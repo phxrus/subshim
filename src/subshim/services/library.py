@@ -1,0 +1,156 @@
+from __future__ import annotations
+
+from subshim.core.models import Album, Artist, ArtistIndex, Directory, Track
+from subshim.core.provider import MusicProvider, ProviderRegistry
+from subshim.core.storage import TrackIndex
+
+
+class LibraryService:
+    """Сервис для работы с метаданными библиотеки.
+
+    Координирует поиск, получение треков/альбомов/исполнителей через провайдеров.
+    """
+
+    def __init__(
+        self,
+        provider_registry: ProviderRegistry,
+        storage: TrackIndex,
+    ) -> None:
+        self._registry = provider_registry
+        self._storage = storage
+
+    def _resolve_provider(self, track_id: str) -> tuple[MusicProvider, str]:
+        """Извлекает провайдер и external_id из составного ID.
+
+        track_id формат: "provider:external_id"
+        """
+        if ":" not in track_id:
+            # Fallback: используем default провайдер
+            provider = self._registry.get_default()
+            if not provider:
+                raise ValueError("No providers available")
+            return provider, track_id
+
+        provider_id, external_id = track_id.split(":", 1)
+        provider = self._registry.get(provider_id)
+        if not provider:
+            raise ValueError(f"Provider not found: {provider_id}")
+        return provider, external_id
+
+    async def search(self, query: str, *, limit: int = 20) -> list[Track]:
+        """Полнотекстовый поиск по всем провайдерам (или default)."""
+        provider = self._registry.get_default()
+        if not provider:
+            raise ValueError("No providers available")
+
+        results = await provider.search(query, limit=limit)
+
+        # Опционально: кэшируем результаты в storage
+        # for track in results:
+        #     await self._storage.cache_set(...)
+
+        return results
+
+    async def get_track(self, track_id: str) -> Track | None:
+        """Получить трек по составному ID."""
+        provider, external_id = self._resolve_provider(track_id)
+
+        # Сначала проверяем кэш в storage
+        cached = await self._storage.get(provider.id, external_id)
+        if cached:
+            # Преобразуем TrackMapping в Track
+            return self._mapping_to_track(cached, provider.id)
+
+        # Не в кэше — идём к провайдеру
+        track = await provider.get_track(external_id)
+        return track
+
+    async def get_album(self, album_id: str) -> Album | None:
+        """Получить альбом по составному ID."""
+        provider, external_id = self._resolve_provider(album_id)
+        return await provider.get_album(external_id)
+
+    async def get_artist(self, artist_id: str) -> Artist | None:
+        """Получить исполнителя по составному ID."""
+        provider, external_id = self._resolve_provider(artist_id)
+        return await provider.get_artist(external_id)
+
+    async def get_music_directory(self, dir_id: str) -> Directory | None:
+        """Получить содержимое директории (альбома/исполнителя/корня)."""
+        provider, external_id = self._resolve_provider(dir_id)
+
+        # Определяем тип по префиксу external_id или контексту
+        # Формат: "album:123", "artist:456", "root"
+        if external_id.startswith("album:"):
+            album = await provider.get_album(external_id[6:])
+            if not album:
+                return None
+            return Directory(
+                id=dir_id,
+                name=album.title,
+                children=album.tracks,
+            )
+        elif external_id.startswith("artist:"):
+            artist = await provider.get_artist(external_id[7:])
+            if not artist:
+                return None
+            # Для исполнителя возвращаем альбомы как поддиректории
+            return Directory(
+                id=dir_id,
+                name=artist.name,
+                subdirectories=[],  # albums будут загружены отдельно
+            )
+        elif external_id == "root":
+            # Корневая директория — список исполнителей
+            indexes = await self.get_indexes()
+            return Directory(
+                id=dir_id,
+                name="Music",
+                subdirectories=[
+                    Directory(id=f"{provider.id}:artist:{a.name}", name=a.name)
+                    for idx in indexes
+                    for a in idx.artists
+                ],
+            )
+
+        return None
+
+    async def get_indexes(self) -> list[ArtistIndex]:
+        """Получить индекс исполнителей (для getIndexes)."""
+        provider = self._registry.get_default()
+        if not provider:
+            return []
+
+        # Получаем всех исполнителей через поиск или спец. метод
+        # Для MVP: ищем пустой запрос с большим лимитом или используем кэш
+        # TODO: добавить метод get_all_artists в MusicProvider
+        return []
+
+    def _mapping_to_track(self, mapping, provider_id: str) -> Track:
+        """Конвертирует TrackMapping из storage в Track."""
+        from subshim.core.models import Quality, Track
+
+        return Track(
+            id=f"{provider_id}:{mapping.external_id}",
+            provider=provider_id,
+            title=mapping.title,
+            artist=mapping.artist,
+            album=mapping.album,
+            album_artist=mapping.album_artist,
+            duration_seconds=mapping.duration_seconds,
+            track_number=mapping.track_number,
+            disc_number=mapping.disc_number,
+            year=mapping.year,
+            genre=mapping.genre,
+            artist_genres=[],
+            isrc=mapping.isrc,
+            explicit=mapping.explicit,
+            cover_url=mapping.cover_url,
+            bitrate=mapping.bitrate,
+            codec=mapping.codec,
+            downloaded_quality=Quality(mapping.downloaded_quality),
+            local_path=mapping.local_path,
+            content_hash=mapping.content_hash,
+            file_size=mapping.file_size,
+            downloaded_at=mapping.downloaded_at,
+        )

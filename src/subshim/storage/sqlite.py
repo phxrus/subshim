@@ -1,0 +1,535 @@
+from __future__ import annotations
+
+import sqlite3
+
+from subshim.core.storage import TrackIndex, TrackMapping
+
+
+class SQLiteTrackIndex(TrackIndex):
+    """SQLite implementation of TrackIndex."""
+
+    def __init__(self, db_path: str) -> None:
+        self.db_path = db_path
+        self._conn: sqlite3.Connection | None = None
+
+    async def initialize(self) -> None:
+        """Initialize database, create tables, run migrations."""
+        self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
+        self._conn.row_factory = sqlite3.Row
+
+        # Enable WAL mode
+        self._conn.execute("PRAGMA journal_mode = WAL")
+        self._conn.execute("PRAGMA synchronous = NORMAL")
+        self._conn.execute("PRAGMA busy_timeout = 5000")
+        self._conn.execute("PRAGMA foreign_keys = ON")
+        self._conn.execute("PRAGMA temp_store = MEMORY")
+
+        await self._create_tables()
+        await self._run_migrations()
+
+    async def _create_tables(self) -> None:
+        """Create all tables from schema."""
+        schema = """
+        CREATE TABLE IF NOT EXISTS schema_version (
+            version INTEGER PRIMARY KEY,
+            applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+        );
+
+        CREATE TABLE IF NOT EXISTS tracks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            provider TEXT NOT NULL,
+            external_id TEXT NOT NULL,
+            local_path TEXT NOT NULL,
+            content_hash TEXT,
+            file_size INTEGER,
+            title TEXT NOT NULL,
+            artist TEXT NOT NULL,
+            album TEXT,
+            album_artist TEXT,
+            duration_seconds INTEGER,
+            track_number INTEGER,
+            disc_number INTEGER,
+            year INTEGER,
+            genre TEXT,
+            artist_genres TEXT,
+            isrc TEXT,
+            explicit INTEGER,
+            cover_url TEXT,
+            downloaded_quality TEXT NOT NULL,
+            bitrate INTEGER,
+            codec TEXT,
+            downloaded_at TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            UNIQUE (provider, external_id)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_tracks_provider_external ON tracks(provider, external_id);
+        CREATE INDEX IF NOT EXISTS idx_tracks_isrc ON tracks(isrc) WHERE isrc IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_tracks_artist ON tracks(artist);
+        CREATE INDEX IF NOT EXISTS idx_tracks_album ON tracks(album);
+        CREATE INDEX IF NOT EXISTS idx_tracks_downloaded_at ON tracks(downloaded_at);
+        CREATE INDEX IF NOT EXISTS idx_tracks_content_hash ON tracks(content_hash) WHERE content_hash IS NOT NULL;
+
+        CREATE TABLE IF NOT EXISTS albums (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            provider TEXT NOT NULL,
+            external_id TEXT NOT NULL,
+            title TEXT NOT NULL,
+            artist TEXT,
+            year INTEGER,
+            genre TEXT,
+            cover_url TEXT,
+            track_count INTEGER DEFAULT 0,
+            duration_seconds INTEGER DEFAULT 0,
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            UNIQUE (provider, external_id)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_albums_provider_external ON albums(provider, external_id);
+        CREATE INDEX IF NOT EXISTS idx_albums_artist ON albums(artist);
+
+        CREATE TABLE IF NOT EXISTS artists (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            provider TEXT NOT NULL,
+            external_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            genres TEXT,
+            cover_url TEXT,
+            album_count INTEGER DEFAULT 0,
+            track_count INTEGER DEFAULT 0,
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            UNIQUE (provider, external_id)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_artists_provider_external ON artists(provider, external_id);
+        CREATE INDEX IF NOT EXISTS idx_artists_name ON artists(name);
+
+        CREATE TABLE IF NOT EXISTS metadata_cache (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            provider TEXT NOT NULL,
+            entity_type TEXT NOT NULL,
+            external_id TEXT NOT NULL,
+            payload TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            UNIQUE (provider, entity_type, external_id)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_metadata_cache_expires ON metadata_cache(expires_at);
+
+        CREATE TABLE IF NOT EXISTS cover_cache (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            url_hash TEXT NOT NULL,
+            url TEXT NOT NULL,
+            local_path TEXT NOT NULL,
+            content_type TEXT,
+            file_size INTEGER,
+            width INTEGER,
+            height INTEGER,
+            accessed_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            UNIQUE (url_hash)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_cover_cache_accessed ON cover_cache(accessed_at);
+
+        CREATE TABLE IF NOT EXISTS playlists (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            provider TEXT NOT NULL,
+            external_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            description TEXT,
+            owner TEXT,
+            is_public INTEGER DEFAULT 0,
+            track_count INTEGER DEFAULT 0,
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            UNIQUE (provider, external_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS playlist_tracks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+            track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+            position INTEGER NOT NULL,
+            added_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            UNIQUE (playlist_id, track_id)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_playlist_tracks_playlist ON playlist_tracks(playlist_id);
+
+        -- Triggers for updated_at
+        CREATE TRIGGER IF NOT EXISTS trg_tracks_updated_at
+        AFTER UPDATE ON tracks
+        BEGIN
+            UPDATE tracks SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+            WHERE id = NEW.id;
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS trg_albums_updated_at
+        AFTER UPDATE ON albums
+        BEGIN
+            UPDATE albums SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+            WHERE id = NEW.id;
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS trg_artists_updated_at
+        AFTER UPDATE ON artists
+        BEGIN
+            UPDATE artists SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+            WHERE id = NEW.id;
+        END;
+        """
+        if self._conn is None:
+            raise RuntimeError("DB not initialized")
+        self._conn.executescript(schema)
+        self._conn.commit()
+
+    async def _run_migrations(self) -> None:
+        """Run pending migrations."""
+        # Get current version
+        assert self._conn is not None, "Connection not initialized"
+        cursor = self._conn.execute("SELECT MAX(version) FROM schema_version")
+        row = cursor.fetchone()
+        current_version = row[0] if row and row[0] is not None else 0
+
+        # Define migrations
+        migrations = {
+            1: self._migration_001_initial,
+        }
+
+        for version in range(current_version + 1, max(migrations.keys()) + 1):
+            if version in migrations:
+                await migrations[version]()
+                self._conn.execute(
+                    "INSERT INTO schema_version (version) VALUES (?)", (version,)
+                )
+                self._conn.commit()
+
+    async def _migration_001_initial(self) -> None:
+        """Initial schema is already created in _create_tables."""
+
+    async def close(self) -> None:
+        if self._conn:
+            self._conn.close()
+            self._conn = None
+
+    def _row_to_mapping(self, row: sqlite3.Row) -> TrackMapping:
+        return TrackMapping(
+            provider=row["provider"],
+            external_id=row["external_id"],
+            local_path=row["local_path"],
+            content_hash=row["content_hash"],
+            file_size=row["file_size"],
+            title=row["title"],
+            artist=row["artist"],
+            album=row["album"],
+            album_artist=row["album_artist"],
+            duration_seconds=row["duration_seconds"],
+            track_number=row["track_number"],
+            disc_number=row["disc_number"],
+            year=row["year"],
+            genre=row["genre"],
+            artist_genres=row["artist_genres"],
+            isrc=row["isrc"],
+            explicit=bool(row["explicit"]) if row["explicit"] is not None else None,
+            cover_url=row["cover_url"],
+            downloaded_quality=row["downloaded_quality"],
+            bitrate=row["bitrate"],
+            codec=row["codec"],
+            downloaded_at=row["downloaded_at"],
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+        )
+
+    async def get(self, provider: str, external_id: str) -> TrackMapping | None:
+        assert self._conn is not None
+        cursor = self._conn.execute(
+            "SELECT * FROM tracks WHERE provider = ? AND external_id = ?",
+            (provider, external_id),
+        )
+        row = cursor.fetchone()
+        return self._row_to_mapping(row) if row else None
+
+    async def upsert(self, record: TrackMapping) -> None:
+        assert self._conn is not None
+        self._conn.execute(
+            """
+            INSERT INTO tracks (
+                provider, external_id, local_path, content_hash, file_size,
+                title, artist, album, album_artist, duration_seconds,
+                track_number, disc_number, year, genre, artist_genres,
+                isrc, explicit, cover_url, downloaded_quality,
+                bitrate, codec, downloaded_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(provider, external_id) DO UPDATE SET
+                local_path = excluded.local_path,
+                content_hash = excluded.content_hash,
+                file_size = excluded.file_size,
+                title = excluded.title,
+                artist = excluded.artist,
+                album = excluded.album,
+                album_artist = excluded.album_artist,
+                duration_seconds = excluded.duration_seconds,
+                track_number = excluded.track_number,
+                disc_number = excluded.disc_number,
+                year = excluded.year,
+                genre = excluded.genre,
+                artist_genres = excluded.artist_genres,
+                isrc = excluded.isrc,
+                explicit = excluded.explicit,
+                cover_url = excluded.cover_url,
+                downloaded_quality = excluded.downloaded_quality,
+                bitrate = excluded.bitrate,
+                codec = excluded.codec,
+                downloaded_at = excluded.downloaded_at,
+                updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+        """,
+            (
+                record.provider,
+                record.external_id,
+                record.local_path,
+                record.content_hash,
+                record.file_size,
+                record.title,
+                record.artist,
+                record.album,
+                record.album_artist,
+                record.duration_seconds,
+                record.track_number,
+                record.disc_number,
+                record.year,
+                record.genre,
+                record.artist_genres,
+                record.isrc,
+                1 if record.explicit else 0 if record.explicit is not None else None,
+                record.cover_url,
+                record.downloaded_quality,
+                record.bitrate,
+                record.codec,
+                record.downloaded_at,
+            ),
+        )
+        self._conn.commit()
+
+    async def delete(self, provider: str, external_id: str) -> bool:
+        assert self._conn is not None
+        cursor = self._conn.execute(
+            "DELETE FROM tracks WHERE provider = ? AND external_id = ?",
+            (provider, external_id),
+        )
+        self._conn.commit()
+        return cursor.rowcount > 0
+
+    async def count(self) -> int:
+        assert self._conn is not None, "Connection not initialized"
+        cursor = self._conn.execute("SELECT COUNT(*) FROM tracks")
+        result = cursor.fetchone()
+        return int(result[0]) if result else 0
+
+    async def search(
+        self,
+        *,
+        query: str | None = None,
+        provider: str | None = None,
+        artist: str | None = None,
+        album: str | None = None,
+        genre: str | None = None,
+        year: int | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[TrackMapping]:
+        assert self._conn is not None, "Connection not initialized"
+        conditions = []
+        params = []
+
+        if provider:
+            conditions.append("provider = ?")
+            params.append(provider)
+        if artist:
+            conditions.append("artist LIKE ?")
+            params.append(f"%{artist}%")
+        if album:
+            conditions.append("album LIKE ?")
+            params.append(f"%{album}%")
+        if genre:
+            conditions.append("genre LIKE ?")
+            params.append(f"%{genre}%")
+        if year:
+            conditions.append("year = ?")
+            params.append(str(year))
+        if query:
+            conditions.append("(title LIKE ? OR artist LIKE ? OR album LIKE ?)")
+            params.extend([f"%{query}%"] * 3)
+
+        where_clause = " WHERE " + " AND ".join(conditions) if conditions else ""
+        sql = f"SELECT * FROM tracks{where_clause} ORDER BY downloaded_at DESC LIMIT ? OFFSET ?"
+        params.extend([str(limit), str(offset)])
+        cursor = self._conn.execute(sql, params)
+        return [self._row_to_mapping(row) for row in cursor.fetchall()]
+
+    async def get_by_hash(self, content_hash: str) -> TrackMapping | None:
+        assert self._conn is not None
+        cursor = self._conn.execute(
+            "SELECT * FROM tracks WHERE content_hash = ?", (content_hash,)
+        )
+        row = cursor.fetchone()
+        return self._row_to_mapping(row) if row else None
+
+    async def get_recent(self, limit: int = 20) -> list[TrackMapping]:
+        assert self._conn is not None
+        cursor = self._conn.execute(
+            "SELECT * FROM tracks ORDER BY downloaded_at DESC LIMIT ?", (limit,)
+        )
+        return [self._row_to_mapping(row) for row in cursor.fetchall()]
+
+    # Album methods
+    async def upsert_album(
+        self,
+        provider: str,
+        external_id: str,
+        title: str,
+        artist: str | None,
+        year: int | None,
+        genre: str | None,
+        cover_url: str | None,
+        track_count: int,
+        duration_seconds: int,
+    ) -> None:
+        self._conn.execute(
+            """
+            INSERT INTO albums (provider, external_id, title, artist, year, genre, cover_url, track_count, duration_seconds)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(provider, external_id) DO UPDATE SET
+                title = excluded.title,
+                artist = excluded.artist,
+                year = excluded.year,
+                genre = excluded.genre,
+                cover_url = excluded.cover_url,
+                track_count = excluded.track_count,
+                duration_seconds = excluded.duration_seconds,
+                updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+        """,
+            (
+                provider,
+                external_id,
+                title,
+                artist,
+                year,
+                genre,
+                cover_url,
+                track_count,
+                duration_seconds,
+            ),
+        )
+        self._conn.commit()
+
+    async def upsert_artist(
+        self,
+        provider: str,
+        external_id: str,
+        name: str,
+        genres: str | None,
+        cover_url: str | None,
+        album_count: int,
+        track_count: int,
+    ) -> None:
+        self._conn.execute(
+            """
+            INSERT INTO artists (provider, external_id, name, genres, cover_url, album_count, track_count)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(provider, external_id) DO UPDATE SET
+                name = excluded.name,
+                genres = excluded.genres,
+                cover_url = excluded.cover_url,
+                album_count = excluded.album_count,
+                track_count = excluded.track_count,
+                updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+        """,
+            (provider, external_id, name, genres, cover_url, album_count, track_count),
+        )
+        self._conn.commit()
+
+    # Metadata cache
+    async def cache_get(
+        self, provider: str, entity_type: str, external_id: str
+    ) -> str | None:
+        assert self._conn is not None
+        cursor = self._conn.execute(
+            "SELECT payload FROM metadata_cache WHERE provider = ? AND entity_type = ? AND external_id = ? AND expires_at > datetime('now')",
+            (provider, entity_type, external_id),
+        )
+        row = cursor.fetchone()
+        return row["payload"] if row else None
+
+    async def cache_set(
+        self,
+        provider: str,
+        entity_type: str,
+        external_id: str,
+        payload: str,
+        ttl_seconds: int,
+    ) -> None:
+        from datetime import datetime, timedelta
+
+        # Use SQLite-compatible format (YYYY-MM-DD HH:MM:SS)
+        expires_at = (datetime.utcnow() + timedelta(seconds=ttl_seconds)).strftime(
+            "%Y-%m-%d %H:%M:%S"
+        )
+        self._conn.execute(
+            """
+            INSERT INTO metadata_cache (provider, entity_type, external_id, payload, expires_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(provider, entity_type, external_id) DO UPDATE SET
+                payload = excluded.payload,
+                expires_at = excluded.expires_at
+        """,
+            (provider, entity_type, external_id, payload, expires_at),
+        )
+        self._conn.commit()
+
+    async def cache_cleanup_expired(self) -> int:
+        cursor = self._conn.execute(
+            "DELETE FROM metadata_cache WHERE expires_at <= datetime('now')"
+        )
+        self._conn.commit()
+        return cursor.rowcount
+
+    # Cover cache
+    async def cover_get(self, url_hash: str) -> str | None:
+        cursor = self._conn.execute(
+            "SELECT local_path FROM cover_cache WHERE url_hash = ?", (url_hash,)
+        )
+        row = cursor.fetchone()
+        if row:
+            await self.cover_update_accessed(url_hash)
+            return row["local_path"]
+        return None
+
+    async def cover_set(
+        self, url_hash: str, url: str, local_path: str, content_type: str, size: int
+    ) -> None:
+        self._conn.execute(
+            """
+            INSERT INTO cover_cache (url_hash, url, local_path, content_type, file_size)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(url_hash) DO UPDATE SET
+                url = excluded.url,
+                local_path = excluded.local_path,
+                content_type = excluded.content_type,
+                file_size = excluded.file_size,
+                accessed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+        """,
+            (url_hash, url, local_path, content_type, size),
+        )
+        self._conn.commit()
+
+    async def cover_update_accessed(self, url_hash: str) -> None:
+        self._conn.execute(
+            "UPDATE cover_cache SET accessed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE url_hash = ?",
+            (url_hash,),
+        )
+        self._conn.commit()

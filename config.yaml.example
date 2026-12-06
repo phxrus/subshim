@@ -1,0 +1,42 @@
+# Subshim Configuration Example
+# Copy to config.yaml and adjust values.
+# Secrets should be set via environment variables (see .env.example)
+
+server:
+  host: "0.0.0.0"
+  port: 8080
+  ssl: false
+  debug: false
+
+upstreams:
+  - name: "main"
+    type: "subsonic"
+    url: "https://music.example.com"
+    username: "${SUBSHIM_UPSTREAM_USER}"
+    password: "${SUBSHIM_UPSTREAM_PASS}"
+    default: true
+    priority: 10
+
+clients:
+  - username: "${SUBSHIM_CLIENT_USER}"
+    password: "${SUBSHIM_CLIENT_PASS}"
+
+storage:
+  backend: "sqlite"
+  sqlite_path: "/data/library.db"
+  wal_mode: true
+
+logging:
+  level: "info"
+  format: "json"
+
+observability:
+  metrics_enabled: true
+  metrics_path: "/metrics"
+
+path_templates:
+  default: "{artist}/{album}/{track:02d} - {title}"
+
+tagging:
+  enabled: true
+  embed_cover: true

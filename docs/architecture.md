@@ -1,0 +1,589 @@
+---
+modified: 2026-12-06T21:45:00+05:00
+---
+**Версия документа:** 0.2 (актуализирована после сборки базового проекта)
+**Аудитория:** Architect-агент, Coder-агенты, участники-люди.
+**Статус проекта:** pre-alpha (0.x). Архитектура ещё может меняться, но
+ключевые решения зафиксированы в `docs/adr/` и помечены 📌.
+
+---
+## 1. Назначение документа
+Это карта системы, а не спецификация каждой функции. Здесь описано:
+- **Границы** — что Subshim делает и что нет.
+- **Слои** — где живёт какая логика.
+- **Потоки данных** — как запрос клиента доходит до источника музыки.
+- **Точки расширения** — где можно добавить новый провайдер, формат
+  тегов, функцию шаблона.
+- **Контракты** — интерфейсы, которые нельзя менять без ADR.
+Детали решений — в `docs/adr/`. Детали формата конфига — в
+`docs/configuration.md`. Спецификация API — в `docs/subsonic-api.md`.
+
+---
+## 2. System Context (C4 L1)
+Кто и как взаимодействует с Subshim.
+```text
+┌──────────────────────┐  
+│ Subsonic-клиент │  
+│ Symfonium / DSub / │  
+│ Feishin / … │  
+└──────────┬───────────┘  
+│ HTTP (Subsonic API)  
+│ JSON / XML  
+▼  
+┌──────────────────────┐  
+│ SUBSHIM │  
+│ (этот проект) │  
+└──────────┬───────────┘  
+│  
+┌────────────┼────────────┐  
+│ │ │  
+▼ ▼ ▼  
+┌──────────┐ ┌──────────┐ ┌──────────┐  
+│ Upstream │ │ Yandex │ │ Локальная│  
+│ Subsonic │ │ Music │ │ папка │  
+│ (Navidro-│ │ API │ │ (TODO) │  
+│ me и │ │ │ │ │  
+│ др.) │ │ │ │ │  
+└──────────┘ └──────────┘ └──────────┘
+```
+
+**Актёры:**
+- **Клиент** — любой Subsonic-совместимый плеер. Не знает, что за
+  Subshim'ом может стоять не-Subsonic источник.
+- **Upstream** — источник музыки. Может быть Subsonic-сервером,
+  API Яндекс.Музыки, локальной папкой — расширяется провайдерами.
+- **Оператор** (человек) — настраивает через `config.yaml` и env,
+  смотрит `/health`, читает логи. Веб-UI нет.
+**Границы системы:**
+- Subshim **не** хранит мастер-копию библиотеки — только локальный
+  кэш/индекс.
+- Subshim **не** рендерит HTML — только JSON/XML Subsonic API и
+  бинарные ответы (`stream`, `getCoverArt`).
+- Subshim **не** является медиасервером в смысле «каталогизатор с UI».
+---
+## 3. Container View (C4 L2)
+Внутри одного процесса — четыре слоя и один внешний сервис.
+
+```text
+┌──────────────────────────────────────────────────────────┐  
+│ Subshim (один процесс, Python 3.12+) │  
+│ │  
+│ ┌────────────────────────────────────────────────────┐ │  
+│ │ HTTP Layer (FastAPI) │ │  
+│ │ /rest/* · /health · /metrics │ │  
+│ └────────────────────────┬───────────────────────────┘ │  
+│ │ │  
+│ ┌────────────────────────▼───────────────────────────┐ │  
+│ │ Service Layer │ │  
+│ │ AuthService · LibraryService · StreamService │ │  
+│ │ PlaylistService · SearchService │ │  
+│ └────┬──────────────┬────────────────┬───────────────┘ │  
+│ │ │ │ │  
+│ ┌────▼─────┐ ┌─────▼──────┐ ┌──────▼──────────────┐ │  
+│ │ Provider │ │ Storage │ │ Path Template │ │  
+│ │ Registry │ │ (SQLite) │ │ Engine │ │  
+│ └────┬─────┘ └────────────┘ └─────────────────────┘ │  
+│ │ │  
+└───────┼──────────────────────────────────────────────────┘  
+│  
+▼  
+┌──────────────────────────────┐  
+│ Провайдеры (плагины) │  
+│ - subsonic (upstream) │  
+│ - local (папка) │  
+│ - yandex (planned) │  
+│ - community/* │  
+└──────────────────────────────┘
+```
+
+
+**Ключевые контейнеры:**
+
+| Контейнер | Ответственность | Статус |
+|---|---|---|
+| HTTP Layer (`api/`) | Принимает Subsonic-запросы, валидирует, маршрутизирует в Service | ✅ |
+| Service Layer (`services/`) | Бизнес-логика: что делать с запросом, какой провайдер выбрать | ✅ |
+| Provider Registry (`core/provider.py`) | Загружает плагины через `entry_points` | ✅ |
+| Storage (`storage/sqlite.py`) | Индекс скачанного, кэш метаданных, история | ✅ |
+| Path Template Engine (`core/path_template.py`) | Рендеринг путей из метаданных | ✅ |
+| CLI (`cli/`) | `serve`, `migrate-mappings`, `version` | ✅ |
+| Tagger | Запись тегов в файлы (mutagen) | 🚧 |
+| Config (`core/config.py`) | Загрузка `config.yaml` + env, валидация | ✅ |
+| Observability | structlog + `/health` + `/metrics` | 🚧 |
+
+✅ — реализовано и покрыто тестами, 🚧 — в работе или заглушка.
+
+---
+## 4. Слои (Component View)
+### 4.1 HTTP Layer (FastAPI) — 📌 decided
+**Что делает:**
+- Парсит Subsonic-запросы (`/rest/{method}` + query params).
+- Проверяет аутентификацию (клиентские credentials из `config`).
+- Вызывает метод `Service`.
+- Формирует ответ в JSON или XML (Subsonic API v1.16.1).
+- Отдаёт бинарные потоки (`stream`, `getCoverArt`) с корректными
+  заголовками (Content-Type, Accept-Ranges, Content-Length).
+**Чего не делает:**
+- Никакой бизнес-логики. Никакого выбора провайдера.
+- Никакой работы с БД напрямую.
+- Никакого рендеринга HTML.
+**Контракт:**
+- Один метод Subsonic = один эндпоинт.
+- Ошибки → Subsonic error format: `{"subsonic-response": {"status": "failed", "error": {"code": N, "message": "..."}}}`.
+- OpenAPI генерируется автоматически (`/docs` в dev, отключён в prod).
+- Аутентификация — на уровне dependency, до вызова Service.
+**Почему FastAPI:** 📌 ADR-0003. Коротко:
+async из коробки, pydantic-валидация, OpenAPI, минимальный boilerplate.
+### 4.2 Service Layer — 📌 decided (ADR-0002)
+**Что делает:**
+- Принимает «намерение» от HTTP-слоя: «получить трек по ID», «найти
+  треки по запросу», «открыть поток».
+- Решает, к какому провайдеру идти (если их несколько).
+- Координирует операции: «найти → скачать → записать теги → сохранить
+  в индекс → отдать клиенту».
+- Возвращает типизированные DTO (`pydantic`).
+**Чего не делает:**
+- Не знает про HTTP (никаких `Request`, `Response`, `HTTPException`).
+- Не знает про конкретные API провайдеров (это дело провайдеров).
+- Не форматирует XML/JSON для клиента.
+**Контракт (ключевой!):**
+
+```python
+class LibraryService:
+    async def search(self, query: str, *, limit: int = 20) -> list[Track]: ...
+    async def get_track(self, track_id: str) -> Track | None: ...
+    async def get_album(self, album_id: str) -> Album | None: ...
+
+
+class StreamService:
+    async def open_stream(
+        self, track_id: str, *, quality: Quality | None = None
+    ) -> StreamHandle: ...
+```
+**Почему отдельный слой:** 📌 ADR-0002. Коротко:
+- Позволяет добавить CLI (`subshim search "..."`) и MCP-адаптер без  
+    переписывания логики.
+- Упрощает тестирование: Service тестируется без HTTP.
+- Защищает от «логики в роутах» — типичной болезни FastAPI-проектов.
+
+**Правило:** любая новая операция сначала добавляется в Service, потом  
+оборачивается в HTTP-роут. Не наоборот.
+
+### 4.3 Provider Layer — 📌 decided (ADR-0008)
+**Что делает:**
+- Реализует протокол `MusicProvider` для конкретного источника.
+- Изолирует специфику API (Yandex, Subsonic, локальная папка).
+- Отдаёт данные в единой модели `Track` / `Album` / `Artist`  
+    независимо от источника.
+
+**Контракт (`core/provider.py`):**
+```python
+class MusicProvider(ABC):
+    id: ClassVar[str]  # "yandex", "subsonic_upstream", ...
+    name: ClassVar[str]  # human-readable
+
+    @abstractmethod
+    async def search(self, query: str, *, limit: int) -> list[Track]: ...
+    @abstractmethod
+    async def get_track(self, track_id: str) -> Track | None: ...
+    @abstractmethod
+    async def get_album(self, album_id: str) -> Album | None: ...
+    @abstractmethod
+    async def open_stream(
+        self, track_id: str, *, quality: Quality | None
+    ) -> StreamHandle: ...
+    async def close(self) -> None: ...  # optional cleanup
+```
+
+**Что НЕ входит в контракт провайдера:**
+- Аутентификация клиентов Subsonic (это HTTP-слой).
+- Хранение состояния (это Storage).
+- Рендеринг путей (это Path Template Engine).
+
+**Регистрация:** через `entry_points` группы `subshim.providers`:
+```toml
+[project.entry-points."subshim.providers"]
+yandex = "subshim_provider_yandex:YandexProvider"
+```
+
+**Почему entry_points:** 📌 ADR-0008. Коротко: стандарт экосистемы  
+(так же делает Music Assistant), не требует изменения кода ядра для  
+нового провайдера, работает в Docker без пересборки образа.
+
+**Сообщества провайдеров:** отдельные pip-пакеты  
+(`subshim-provider-<name>`), устанавливаются в контейнер через  
+`requirements`-манифест, регистрируются автоматически.
+
+### 4.4 Storage Layer — 📌 decided (ADR-0004)
+**Что делает:**
+- SQLite-индекс: что скачано, где лежит, когда, в каком качестве.
+- Кэш метаданных (опционально): чтобы не дёргать провайдера повторно.
+- Кэш обложек: файлы на диске, ключ — хэш URL.
+
+**Контракт (`core/storage.py`):**
+```python
+class TrackIndex(ABC):
+    async def get(self, provider: str, external_id: str) -> TrackMapping | None: ...
+    async def upsert(self, record: TrackMapping) -> None: ...
+    async def delete(self, provider: str, external_id: str) -> bool: ...
+    async def count(self) -> int: ...
+```
+
+**Схема БД:** см. `docs/storage-schema.sql`. Миграции — через  
+`schema_version` таблицу, применяются при старте.
+
+**Почему SQLite:** 📌 ADR-0004. Коротко: транзакционность, индексы,  
+WAL-режим для параллельного чтения, zero-ops (один файл, бэкап —  
+`cp`). Не нужен отдельный сервер БД в контейнере.
+
+**Что НЕ хранится в Storage:**
+- Аудиофайлы (это файловая система, а не БД).
+- Настройки (это config).
+- Логи (это structlog → stdout).
+
+### 4.5 Path Template Engine — 📌 decided (ADR-0005)
+
+**Что делает:**
+- Принимает шаблон (`"{artist}/{album}/{track} - {title}"`) и  
+    метаданные трека.
+- Возвращает относительный путь к файлу.
+- Санитизирует каждый сегмент (запрещённые символы, длина, unicode).
+
+**Контракт:**
+```python
+class PathTemplate:
+    def __init__(self, template: str): ...
+    def render(self, metadata: TrackMetadata) -> PurePosixPath: ...
+```
+
+**Плейсхолдеры (v1):**
+- `{artist}`, `{artistLetter}`, `{album}`, `{title}`
+- `{track}`, `{disc}`, `{year}`, `{genre}`, `{quality}`
+- `{date}`, `{date:FORMAT}` — текущая дата в формате .NET/Python
+- Условные блоки `{if:explicit}...{/if}` — 🚧 planned
+
+**Правила:**
+- `/` — структурный разделитель. Никогда не санитизируется.
+- Последний сегмент = имя файла, расширение добавляется автоматически.
+- Невалидный формат даты → fallback `yyyy-MM-dd` + warning, не падение.
+- Пустые значения (`{track}` без номера) → сегмент удаляется,  
+    сепараторы `-` чистятся.
+### 4.6 Cross-cutting: Config, Tagger, Observability
+
+**Config — 📌 decided:**
+- `pydantic-settings` v2.
+- Источники: `config.yaml` → env vars (префикс `SUBSHIM_`) → CLI флаги.
+- Валидация на старте: при ошибке — падение с понятным сообщением, не  
+    «тихо работает неправильно».
+- Секреты — только через env (не в YAML).
+
+**Tagger — 🚧 planned (Task 3):**
+- `mutagen` для всех форматов (MP3, FLAC, M4A, OGG).
+- Маппинг «поле → тег» — в `docs/tag-mapping.md`.
+- Запись идемпотентна: повторный прогон не плодит дубли `TXXX`.
+- Обложки встраиваются из `cover_url` (кэш по хэшу URL).
+
+**Observability — 📌 decided:**
+- Логи: `structlog` → JSON → stdout. Поля: `timestamp`, `level`,  
+    `event`, `trace_id`, `provider`, `duration_ms`.
+- `/health`: `{"status": "ok|degraded", "upstream": "...", "version": "..."}`.
+- `/metrics`: Prometheus, опционально.
+- **Никакого админ-UI. Никакого веб-дашборда.**
+
+---
+
+## 5. Потоки данных
+
+### 5.1 Метаданные (`search3`, `getAlbum`, `getMusicDirectory`)
+```text
+Client → HTTP Layer (parse + auth)
+       → Service Layer (LibraryService.search)
+       → Provider Registry (выбор провайдера)
+       → MusicProvider.search(query)
+       → [нормализация в Track]
+       → Service Layer (dedupe, сортировка, лимит)
+       → HTTP Layer (формат Subsonic JSON/XML)
+       → Client
+```
+
+**Гидратация (важно):** некоторые провайдеры (Yandex) возвращают  
+неполные объекты в поиске. Провайдер **сам** решает, гидрировать ли  
+(дозапросить полный объект) — это его внутреннее дело. Service  
+получает уже полный `Track`.
+
+**Кэш:** Service может кэшировать результат в Storage (опционально,  
+по TTL). По умолчанию — не кэшируем (MVP).
+
+### 5.2 Поток (`stream`, `download`)
+```text
+Client → HTTP Layer (parse + auth + Range header)
+       → Service Layer (StreamService.open_stream)
+       → Provider Registry (выбор провайдера)
+       → MusicProvider.open_stream(track_id, quality)
+       → StreamHandle (async iterator байтов)
+       → HTTP Layer (StreamingResponse, с корректными заголовками)
+       → Client
+```
+
+**Если трека нет локально и провайдер умеет скачивать:**
+```text
+open_stream → Storage.get(track_id) → not found
+            → Provider.download(track_id) → bytes + metadata
+            → PathTemplate.render(metadata) → target path
+            → Tagger.write(target_path, metadata)
+            → Storage.upsert(mapping)
+            → отдать поток клиенту
+```
+
+Это **фоновый режим** (🚧 planned): скачивание может занять минуты,  
+клиент не должен ждать. MVP — только проксирование без сохранения.  
+Скачивание с сохранением — следующая итерация.
+
+### 5.3 `getCoverArt`
+```text
+Client → HTTP Layer
+       → Service Layer (StreamService.get_cover)
+       → Provider.get_cover(id) → bytes
+       → [кэш на диске по хэшу URL]
+       → HTTP Layer (Content-Type: image/*)
+       → Client
+```
+MVP: проксирование без кэша. Кэш — 🚧 planned.
+
+---
+
+## 6. Data Model (логическая)
+
+**Основные типы (`core/models.py`):**
+```python
+class Track(BaseModel):
+    id: str  # "yandex:123", "subsonic:456"
+    provider: str
+    title: str
+    artist: str
+    album: str | None
+    duration_seconds: int | None
+    track_number: int | None
+    disc_number: int | None
+    year: int | None
+    genre: str | None
+    artist_genres: list[str] | None
+    isrc: str | None
+    explicit: bool | None
+    cover_url: str | None
+    # … поля из Task 3 (14 полей метаданных)
+```
+
+**Ключевой принцип:** `id` — **opaque string** для клиента Subsonic.  
+Внутри — `"<provider>:<external_id>"`. Клиент видит `"yandex:123"` и  
+не знает, что это Yandex; для него это просто ID трека.
+
+**Почему единая модель:** 📌 ADR-0001. Позволяет:
+- Работать Path Template и Tagger с любым провайдером.
+- Делать cross-provider dedup (по ISRC) в будущем.
+- Экспортировать в beets/MA без провайдер-специфичного кода.
+
+---
+
+## 7. Extension Points
+
+### 7.1 Новый провайдер (главная точка расширения)
+**Что нужно:**
+1. Python-пакет (или модуль в `src/providers/<name>/`).
+2. Класс, реализующий `MusicProvider`.
+3. `manifest.json` с полями `id`, `name`, `version`, `requirements`.
+4. `entry_points` в `pyproject.toml`.
+5. Тесты: `search`, `get_track`, `open_stream` на фикстурах.
+**Что НЕ нужно:** правки в ядре, пересборка образа, изменения в  
+`Service`/`HTTP`.
+
+**Ритуал для агентов:** задача «добавить провайдер X» всегда идёт по  
+шаблону `docs/provider-template.md`. Architect не придумывает структуру  
+каждый раз.
+### 7.2 Новый формат тегов
+**Что нужно:** реализация `TagWriter` для формата (если mutagen не  
+справляется) + маппинг в `docs/tag-mapping.md`.
+**Что НЕ нужно:** правки в `Service` (он работает с `TrackMetadata`,  
+не с файлами).
+### 7.3 Новая функция шаблона
+**Что нужно:** новая ветка в `PathTemplateEngine` + тесты + строка в  
+`docs/configuration.md`.
+**Что НЕ нужно:** правки в HTTP/Service.
+### 7.4 Новый адаптер (CLI, MCP) — 🚧 planned
+**Что нужно:** новый модуль, использующий `Service`-слой напрямую.
+**Почему это дёшево:** Service-слой не знает про HTTP — это ADR-0002.
+
+---
+
+## 8. Storage (SQLite)
+
+Каноническая схема — `docs/storage-schema.sql`, применяется при старте:
+`tracks`, `albums`, `artists`, `metadata_cache`, `cover_cache`, `playlists`,
+`playlist_tracks` и `schema_version`. Индексы: провайдер+external_id, ISRC,
+artist, album, `downloaded_at`, `content_hash`; у кэшей — `expires` и
+`accessed`.
+
+**Режимы:** WAL, `synchronous=NORMAL`, `busy_timeout=5000`.
+
+**Где лежит:** `<data_dir>/library.db`. Отдельно от `downloads/`,  
+чтобы не путать монтирования в Docker.
+
+**Миграция с `.mappings.json`:** отдельный CLI `subshim migrate-mappings`,  
+подробности — в `docs/migration.md` (когда появится).
+
+---
+
+## 9. Configuration
+
+**Формат:** `config.yaml` + env overlay.
+```yaml
+server:
+  host: 0.0.0.0
+  port: 8080
+upstreams:
+  - name: main
+    type: subsonic
+    url: https://music.example.com
+    username: ${SUBSHIM_UPSTREAM_USER}
+    password: ${SUBSHIM_UPSTREAM_PASS}
+    default: true
+clients:
+  - username: ${SUBSHIM_CLIENT_USER}
+    password: ${SUBSHIM_CLIENT_PASS}
+storage:
+  backend: sqlite        # sqlite | json
+  sqlite_path: /data/library.db
+logging:
+  level: info
+  format: json
+```
+
+**Правила:**
+- Секреты — только через `${VAR}` (не в YAML).
+- Валидация через `pydantic-settings` на старте.
+- Неизвестные поля → warning, не падение (forward compat).
+- Ошибка валидации → падение с понятным сообщением.
+
+---
+
+## 10. Deployment
+
+**Целевой способ:** Docker (один контейнер).
+```yaml
+# docker-compose.yml (пример)
+services:
+  subshim:
+    image: ghcr.io/<owner>/subshim:latest
+    ports: ["8080:8080"]
+    volumes:
+      - ./config:/config:ro
+      - ./data:/data
+      - ./downloads:/downloads
+    environment:
+      - SUBSHIM_UPSTREAM_USER=...
+      - SUBSHIM_UPSTREAM_PASS=...
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+```
+
+**Размер образа:** цель — **< 200 МБ** (multi-stage build, `python:3.12-slim`,  
+`uv sync --no-dev`). См. [`docs/adr/0006-image-size.md`](adr/0006-image-size.md).
+
+**Где запускается:** VPS с вашим основным Subsonic-сервером; или  
+локально (NAS); или за reverse-proxy (Caddy/Traefik) для TLS.
+
+**Что НЕ делаем:** Kubernetes, sidecar-паттерны, service mesh. Один  
+контейнер — одна задача.
+
+---
+
+## 11. Non-functional requirements
+
+|Требование|Цель|Комментарий|
+|---|---|---|
+|**Startup time**|< 3 сек|Без тяжёлой инициализации; ленивая загрузка провайдеров|
+|**Memory**|< 200 МБ idle|Без кэшей «всё в память»; SQLite стримит|
+|**Image size**|< 200 МБ|multi-stage + slim|
+|**Latency (proxy)**|< 200ms p95|Не должно быть задержки «прослойки»|
+|**Latency (stream)**|зависит от upstream|Streaming pass-through, без буферизации целиком|
+|**Concurrent streams**|10+|async httpx, async iterator|
+|**Log volume**|~1 строка на запрос|JSON, без дублирования|
+|**Backward compat**|Subsonic v1.16.1|Клиенты не должны замечать прослойку|
+
+---
+
+## 12. Out of scope (намеренно)
+- **Веб-UI.** Ни пользовательского, ни админского. Клиенты — UI.
+- **Собственный сканер библиотеки.** Источник истины — провайдеры.
+- **Хранение мастер-копии.** Только кэш/индекс.
+- **Поддержка нескольких одновременных `data_dir`.** Один инстанс =  
+    один файл БД.
+- **Multi-tenant.** Один пользователь, один набор upstream'ов.  
+    (Мульти-профили — возможное будущее, не сейчас.)
+- **Kubernetes-операторы, Helm-чарты.** Docker Compose — достаточно.
+- **Мобильное приложение.** Не наша задача.
+
+---
+
+## 13. Решённые и открытые вопросы
+
+| Вопрос | Статус |
+|---|---|
+| Как выбирается провайдер, если их несколько | ✅ ADR-0007: ID вида `provider:id`; поиск веером по порядку конфига, дедуп по ISRC и метаданным |
+| Ошибка одного upstream'а | ✅ ADR-0007: частичный результат и warning; Subsonic error — только если упали все |
+| JSON или XML | ✅ Оба: JSON по умолчанию, XML при `f=xml` (`api/routes.py`) |
+| Кэш метаданных | ✅ Таблица `metadata_cache` с TTL (`SUBSHIM_METADATA_CACHE_TTL`, по умолчанию 3600 с) |
+| Провайдер-специфичные поля (`r128_gain` и подобные) | ❓ Не решено: хранить в `Track.extra: dict` или отбрасывать в провайдере |
+| Кэш обложек | ❓ Таблица `cover_cache` есть, запись в неё не реализована: проксировать всегда или кэшировать на диск |
+| Инвалидация метаданных при изменении трека у провайдера | ❓ Не решено: только TTL или ещё сравнение хэша |
+
+Открытые вопросы закрываются ADR до кодирования соответствующей части.
+Это не список пожеланий: пока вопрос открыт, поведение по нему считается
+нестабильным.
+
+---
+
+## 14. Ссылки
+- `AGENTS.md` — правила для агентов.
+- `docs/adr/` — Architecture Decision Records.
+- `docs/configuration.md` — справочник конфига.
+- `docs/subsonic-api.md` — реализованные методы Subsonic API.
+- `docs/provider-template.md` — шаблон нового провайдера.
+- `docs/tag-mapping.md` — маппинг «поле → тег».
+- `docs/storage-schema.sql` — схема БД.
+- `docs/migration.md` — миграция с `.mappings.json`.
+- [OpenSubsonic spec](https://opensubsonic.netlify.app/)
+- [Music Assistant](https://github.com/music-assistant/server) — референс  
+    провайдерной архитектуры.
+- [Supysonic](https://github.com/spl0k/supysonic),  
+    [Meelo](https://github.com/Arthi-chaud/Meelo) — референсы Subsonic-серверов.
+
+---
+
+## Appendix A: диаграмма зависимостей слоёв
+Правило: **стрелки только вниз**. Слой не импортирует ничего из слоя  
+выше.
+```text
+HTTP  ──►  Service  ──►  Provider / Storage / PathTemplate / Tagger
+                              │
+                              ▼
+                          внешние API
+```
+Нарушения (например, `Provider` импортирует `Request` из FastAPI) —  
+повод отклонить PR на ревью.
+
+## Appendix B: что считается «контрактом» (нельзя менять без ADR)
+
+📌 **Нельзя менять без ADR:**
+- `MusicProvider` ABC (сигнатуры методов).
+- `Track` / `Album` / `Artist` — поля (можно добавлять, нельзя  
+    удалять/переименовывать).
+- `TrackIndex` ABC.
+- Формат `config.yaml` (добавлять поля — да, ломать — только с миграцией).
+- Формат Subsonic-ответов (это внешний контракт с клиентами).
+
+🚧 **Можно менять свободно:**
+- Внутренняя реализация `HTTP Layer`, `Service`, `Storage`.
+- Логи (поля можно добавлять, убирать — только с согласованием).
+- Схема БД — через миграции.
+- Внутренние типы, не выходящие за границы модуля.

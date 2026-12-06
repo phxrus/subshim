@@ -1,0 +1,132 @@
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from enum import Enum
+from typing import Any, Self
+
+from pydantic import BaseModel, Field
+
+
+class Quality(str, Enum):
+    """Качество стриминга/скачивания."""
+
+    LOW = "low"  # ~96 kbps
+    MEDIUM = "medium"  # ~160-192 kbps
+    HIGH = "high"  # ~320 kbps
+    LOSSLESS = "lossless"  # FLAC/ALAC
+    UNKNOWN = "unknown"
+
+
+class TrackMetadata(BaseModel):
+    """Метаданные трека для шаблонов путей и тегов (14 полей + служебные)."""
+
+    title: str
+    artist: str
+    album: str | None = None
+    album_artist: str | None = None
+    duration_seconds: int | None = None
+    track_number: int | None = None
+    total_tracks: int | None = None
+    disc_number: int | None = None
+    total_discs: int | None = None
+    year: int | None = None
+    genre: str | None = None
+    artist_genres: list[str] | None = None
+    isrc: str | None = None
+    explicit: bool | None = None
+    cover_url: str | None = None
+    # Дополнительные (не в 14 основных, но полезные)
+    composer: str | None = None
+    lyricist: str | None = None
+    conductor: str | None = None
+    bpm: int | None = None
+    mood: str | None = None
+    comment: str | None = None
+    # MusicBrainz / AcoustID
+    musicbrainz_trackid: str | None = None
+    musicbrainz_albumid: str | None = None
+    musicbrainz_artistid: str | None = None
+    musicbrainz_albumartistid: str | None = None
+    acoustid_fingerprint: str | None = None
+    acoustid_id: str | None = None
+    # Провайдер-специфичные (свободный словарь)
+    extra: dict[str, Any] = Field(default_factory=dict)
+
+
+class Track(TrackMetadata):
+    """Полная модель трека с идентификаторами."""
+
+    id: str  # "<provider>:<external_id>"
+    provider: str
+    # Качество и кодек (для скачанных/проксированных)
+    bitrate: int | None = None
+    codec: str | None = None
+    downloaded_quality: Quality = Quality.UNKNOWN
+    local_path: str | None = None
+    content_hash: str | None = None
+    file_size: int | None = None
+    downloaded_at: str | None = None  # ISO8601
+
+
+class Album(BaseModel):
+    id: str
+    provider: str
+    title: str
+    artist: str | None = None  # album artist
+    year: int | None = None
+    genre: str | None = None
+    cover_url: str | None = None
+    track_count: int = 0
+    duration_seconds: int = 0
+    tracks: list[Track] = []
+
+
+class Artist(BaseModel):
+    id: str
+    provider: str
+    name: str
+    genres: list[str] | None = None
+    cover_url: str | None = None
+    album_count: int = 0
+    track_count: int = 0
+
+
+class StreamHandle:
+    """Async iterator для стриминга байтов."""
+
+    def __init__(
+        self,
+        iterator: AsyncIterator[bytes],
+        content_type: str,
+        content_length: int | None = None,
+    ):
+        self._iterator = iterator
+        self.content_type = content_type
+        self.content_length = content_length
+
+    def __aiter__(self) -> Self:
+        return self
+
+    async def __anext__(self) -> bytes:
+        return await self._iterator.__anext__()
+
+    async def close(self) -> None:
+        if hasattr(self._iterator, "aclose"):
+            await self._iterator.aclose()
+
+
+class Directory(BaseModel):
+    """Результат getMusicDirectory."""
+
+    id: str
+    name: str
+    parent: str | None = None
+    children: list[Track] = []
+    subdirectories: list[Directory] = []
+
+
+class ArtistIndex(BaseModel):
+    """Элемент индекса исполнителей (getIndexes)."""
+
+    name: str
+    artists: list[Artist]

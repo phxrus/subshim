@@ -1,0 +1,41 @@
+version: "3.8"
+
+services:
+  subshim:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: subshim:local
+    container_name: subshim
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./config:/config:ro
+      - ./data:/data
+      - ./downloads:/downloads
+    environment:
+      - SUBSHIM_UPSTREAM_USER=${SUBSHIM_UPSTREAM_USER}
+      - SUBSHIM_UPSTREAM_PASS=${SUBSHIM_UPSTREAM_PASS}
+      - SUBSHIM_CLIENT_USER=${SUBSHIM_CLIENT_USER}
+      - SUBSHIM_CLIENT_PASS=${SUBSHIM_CLIENT_PASS}
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+
+  # Example: Navidrome as upstream (for testing)
+  # navidrome:
+  #   image: deluan/navidrome:latest
+  #   container_name: navidrome
+  #   ports:
+  #     - "4533:4533"
+  #   volumes:
+  #     - ./navidrome_data:/data
+  #     - ./music:/music:ro
+  #   environment:
+  #     - ND_BASEURL=/navidrome
+  #     - ND_LOGLEVEL=info
+  #   restart: unless-stopped

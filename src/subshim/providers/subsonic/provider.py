@@ -1,0 +1,90 @@
+from __future__ import annotations
+
+from typing import ClassVar
+
+from subshim.core.models import Album, Artist, Quality, Track
+from subshim.core.provider import MusicProvider, StreamHandle
+from subshim.providers.subsonic.api import SubsonicAPI
+from subshim.providers.subsonic.models import to_album, to_artist, to_track
+
+
+class SubsonicUpstreamProvider(MusicProvider):
+    """Провайдер для подключения к другому Subsonic-совместимому серверу."""
+
+    id: ClassVar[str] = "subsonic_upstream"
+    name: ClassVar[str] = "Subsonic Upstream"
+
+    def __init__(self, config: dict) -> None:
+        self._api = SubsonicAPI(
+            url=config["url"],
+            username=config.get("username"),
+            password=config.get("password"),
+            token=config.get("token"),
+            salt=config.get("salt"),
+        )
+
+    async def search(self, query: str, *, limit: int = 20) -> list[Track]:
+        raw_results = await self._api.search3(query, limit=limit)
+        return [to_track(t, self.id) for t in raw_results.get("song", [])]
+
+    async def get_track(self, track_id: str) -> Track | None:
+        raw = await self._api.get_track(track_id)
+        return to_track(raw, self.id) if raw else None
+
+    async def get_album(self, album_id: str) -> Album | None:
+        raw = await self._api.get_album(album_id)
+        return to_album(raw, self.id) if raw else None
+
+    async def get_artist(self, artist_id: str) -> Artist | None:
+        raw = await self._api.get_artist(artist_id)
+        return to_artist(raw, self.id) if raw else None
+
+    async def open_stream(
+        self, track_id: str, *, quality: Quality | None = None
+    ) -> StreamHandle:
+        # Subsonic stream endpoint supports bitRate parameter for transcoding
+        bitrate = None
+        if quality == Quality.LOW:
+            bitrate = 96
+        elif quality == Quality.MEDIUM:
+            bitrate = 160
+        elif quality == Quality.HIGH:
+            bitrate = 320
+        # LOSSLESS = no transcoding (bitrate=0 or omit)
+
+        return await self._api.stream(track_id, bitrate=bitrate)
+
+    async def get_cover(self, cover_id: str) -> bytes:
+        return await self._api.get_cover(cover_id)
+
+    async def close(self) -> None:
+        await self._api.close()
+
+
+class LocalProvider(MusicProvider):
+    """Провайдер для локальных файлов (planned)."""
+
+    id: ClassVar[str] = "local"
+    name: ClassVar[str] = "Local Files"
+
+    def __init__(self, config: dict) -> None:
+        self._path = config.get("path", "/music")
+        self._recursive = config.get("recursive", True)
+        # TODO: implement local file scanning
+
+    async def search(self, query: str, *, limit: int = 20) -> list[Track]:
+        raise NotImplementedError("Local provider not implemented yet")
+
+    async def get_track(self, track_id: str) -> Track | None:
+        raise NotImplementedError("Local provider not implemented yet")
+
+    async def get_album(self, album_id: str) -> Album | None:
+        raise NotImplementedError("Local provider not implemented yet")
+
+    async def get_artist(self, artist_id: str) -> Artist | None:
+        raise NotImplementedError("Local provider not implemented yet")
+
+    async def open_stream(
+        self, track_id: str, *, quality: Quality | None = None
+    ) -> StreamHandle:
+        raise NotImplementedError("Local provider not implemented yet")

@@ -1,0 +1,103 @@
+"""Pytest configuration and fixtures."""
+
+from __future__ import annotations
+
+import asyncio
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from subshim.core.models import Album, Artist, Quality, Track
+from subshim.core.provider import MusicProvider, ProviderRegistry
+
+
+@pytest.fixture(scope="session")
+def event_loop():
+    """Create an instance of the default event loop for the test session."""
+    loop = asyncio.get_event_loop_policy().new_event_loop()
+    yield loop
+    loop.close()
+
+
+@pytest.fixture
+def mock_provider() -> MagicMock:
+    """Create a mock MusicProvider."""
+    provider = MagicMock(spec=MusicProvider)
+    provider.id = "mock"
+    provider.name = "Mock Provider"
+    provider.search = AsyncMock(return_value=[])
+    provider.get_track = AsyncMock(return_value=None)
+    provider.get_album = AsyncMock(return_value=None)
+    provider.get_artist = AsyncMock(return_value=None)
+    provider.open_stream = AsyncMock()
+    provider.get_cover = AsyncMock(return_value=b"fake_cover")
+    provider.close = AsyncMock()
+    return provider
+
+
+@pytest.fixture
+def provider_registry(mock_provider: MagicMock) -> ProviderRegistry:
+    """Create a ProviderRegistry with a mock provider."""
+    registry = ProviderRegistry()
+    registry.register(mock_provider)
+    return registry
+
+
+@pytest.fixture
+def sample_track() -> Track:
+    """Create a sample Track for testing."""
+    return Track(
+        id="mock:123",
+        provider="mock",
+        title="Test Track",
+        artist="Test Artist",
+        album="Test Album",
+        album_artist="Test Album Artist",
+        duration_seconds=180,
+        track_number=1,
+        disc_number=1,
+        year=2020,
+        genre="Electronic",
+        artist_genres=["electronic", "ambient"],
+        isrc="ABC123456789",
+        explicit=False,
+        cover_url="https://example.com/cover.jpg",
+        bitrate=320000,
+        codec="flac",
+        downloaded_quality=Quality.LOSSLESS,
+        local_path="Artist/Album/01 - Test Track.flac",
+        content_hash="sha256:abcdef123456",
+        file_size=45234123,
+        downloaded_at="2026-01-15T10:30:00Z",
+    )
+
+
+@pytest.fixture
+def sample_album(sample_track: Track) -> Album:
+    """Create a sample Album for testing."""
+    return Album(
+        id="mock:album:456",
+        provider="mock",
+        title="Test Album",
+        artist="Test Artist",
+        year=2020,
+        genre="Electronic",
+        cover_url="https://example.com/cover.jpg",
+        track_count=1,
+        duration_seconds=180,
+        tracks=[sample_track],
+    )
+
+
+@pytest.fixture
+def sample_artist() -> Artist:
+    """Create a sample Artist for testing."""
+    return Artist(
+        id="mock:artist:789",
+        provider="mock",
+        name="Test Artist",
+        genres=["electronic", "ambient"],
+        cover_url="https://example.com/artist.jpg",
+        album_count=5,
+        track_count=50,
+    )

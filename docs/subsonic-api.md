@@ -1,0 +1,291 @@
+---
+modified: 2026-12-06T20:00:00+05:00
+---
+# Subsonic / OpenSubsonic API Specification
+
+Subshim implements the Subsonic API v1.16.1 (OpenSubsonic compatible). This document lists supported endpoints, request/response formats, and deviations.
+
+**Base path**: `/rest`
+**Formats**: JSON (default), XML (via `f=xml` query param)
+**Auth**: HTTP Basic Auth или query params `u`/`p`/`t`/`s`/`v` (Subsonic legacy)
+
+---
+
+## Общие параметры
+
+| Параметр | Тип | Описание |
+|---|---|---|
+| `u` / `username` | string | Логин клиента |
+| `p` / `password` | string | Пароль (plaintext, legacy) |
+| `t` / `token` | string | Токен (MD5(password + salt)) |
+| `s` / `salt` | string | Соль для токена |
+| `v` / `version` | string | Версия API клиента (например, `1.16.1`) |
+| `c` / `client` | string | Идентификатор клиента |
+| `f` / `format` | `json` \| `xml` | Формат ответа (default: `json`) |
+
+**Ответ всегда обёрнут:**
+```json
+{
+  "subsonic-response": {
+    "status": "ok" | "failed",
+    "version": "1.16.1",
+    "type": "navidrome",  // или "subshim"
+    "serverVersion": "0.1.0",
+    // ... данные или error
+  }
+}
+```
+
+**Ошибка:**
+```json
+{
+  "subsonic-response": {
+    "status": "failed",
+    "version": "1.16.1",
+    "error": {
+      "code": 10,
+      "message": "Required parameter 'u' is missing"
+    }
+  }
+}
+```
+
+**Коды ошибок:**
+- 0: Generic error
+- 10: Required parameter missing
+- 20: Network error
+- 30: Wrong username/password
+- 40: User not authorized for this operation
+- 50: Trial expired (не используется)
+- 60: Not found
+
+---
+
+## Поддерживаемые эндпоинты (MVP)
+
+### Ping / Info
+
+| Метод | Описание |
+|---|---|
+| `GET /rest/ping` | Проверка доступности. Возвращает `status: "ok"`. |
+| `GET /rest/getLicense` | Информация о лицензии (валидная для клиентов). |
+
+### Навигация / Библиотека
+
+| Метод | Параметры | Описание |
+|---|---|---|
+| `GET /rest/getMusicFolders` | — | Список "музыкальных папок" (в Subshim — список upstream'ов). |
+| `GET /rest/getIndexes` | `ifModifiedSince` (optional) | Индекс исполнителей (плоский список). |
+| `GET /rest/getMusicDirectory` | `id` (required) | Содержимое папки/альбома/исполнителя по ID. |
+| `GET /rest/getAlbum` | `id` (required) | Информация об альбоме + список треков. |
+| `GET /rest/getArtist` | `id` (required) | Информация об исполнителе + альбомы. |
+| `GET /rest/getAlbumList` | `type` (newest/frequent/recent), `size`, `offset` | Списки альбомов. |
+| `GET /rest/getRandomSongs` | `size`, `genre`, `fromYear`, `toYear`, `musicFolderId` | Случайные треки. |
+| `GET /rest/getSongsByGenre` | `genre`, `count`, `offset` | Треки по жанру. |
+
+### Поиск
+
+| Метод | Параметры | Описание |
+|---|---|---|
+| `GET /rest/search3` | `query` (required), `offset`, `limit`, `artistCount`, `albumCount`, `songCount` | Полнотекстовый поиск (OpenSubsonic). |
+| `GET /rest/search2` | `query`, `offset`, `limit`, `artistCount`, `albumCount`, `songCount` | Legacy поиск (алиас на search3). |
+| `GET /rest/search` | `query`, `offset`, `limit` | Legacy поиск (алиас на search3). |
+
+### Поток / Скачивание
+
+| Метод | Параметры | Описание |
+|---|---|---|
+| `GET /rest/stream` | `id` (required), `format`, `bitRate`, `timeOffset`, `size`, `maxBitRate` | Стриминг трека. Поддерживает `Range` header. |
+| `GET /rest/download` | `id` (required) | Скачивание файла (Content-Disposition: attachment). |
+| `GET /rest/hls` | `id`, `format`, `bitRate` | HLS манифест (planned). |
+
+### Обложки
+
+| Метод | Параметры | Описание |
+|---|---|---|
+| `GET /rest/getCoverArt` | `id` (required), `size` (optional) | Обложка альбома/трека/исполнителя. |
+
+### Плейлисты (planned)
+
+| Метод | Параметры | Описание |
+|---|---|---|
+| `GET /rest/getPlaylists` | — | Список плейлистов. |
+| `GET /rest/getPlaylist` | `id` | Треки плейлиста. |
+| `POST /rest/createPlaylist` | `name`, `songId*` | Создать плейлист. |
+| `POST /rest/updatePlaylist` | `playlistId`, `name`, `songId*` | Обновить плейлист. |
+| `POST /rest/deletePlaylist` | `playlistId` | Удалить плейлист. |
+
+### Подкасты / Видео / Прочее (Out of Scope)
+
+Не реализуются в MVP. Возвращают пустые списки или 404.
+
+---
+
+## Форматы ответов (примеры)
+
+### ping
+```json
+{
+  "subsonic-response": {
+    "status": "ok",
+    "version": "1.16.1",
+    "type": "subshim",
+    "serverVersion": "0.1.0"
+  }
+}
+```
+
+### getMusicFolders
+```json
+{
+  "subsonic-response": {
+    "status": "ok",
+    "version": "1.16.1",
+    "musicFolders": {
+      "musicFolder": [
+        { "id": "yandex", "name": "Yandex Music" },
+        { "id": "navidrome", "name": "Navidrome" }
+      ]
+    }
+  }
+}
+```
+
+### getIndexes
+```json
+{
+  "subsonic-response": {
+    "status": "ok",
+    "version": "1.16.1",
+    "indexes": {
+      "lastModified": "2026-01-15T10:30:00Z",
+      "index": [
+        {
+          "name": "A",
+          "artist": [
+            { "id": "yandex:artist:123", "name": "Artist Name" }
+          ]
+        }
+      ]
+    }
+  }
+}
+```
+
+### getMusicDirectory
+```json
+{
+  "subsonic-response": {
+    "status": "ok",
+    "version": "1.16.1",
+    "directory": {
+      "id": "yandex:album:456",
+      "name": "Album Title",
+      "child": [
+        {
+          "id": "yandex:track:789",
+          "title": "Track Title",
+          "artist": "Artist Name",
+          "album": "Album Title",
+          "duration": 180,
+          "track": 1,
+          "year": 2020,
+          "genre": "Electronic",
+          "coverArt": "yandex:album:456",
+          "size": 45234123,
+          "contentType": "flac",
+          "suffix": "flac",
+          "bitRate": 1411,
+          "path": "Artist/Album/01 - Track.flac"
+        }
+      ]
+    }
+  }
+}
+```
+
+### search3
+```json
+{
+  "subsonic-response": {
+    "status": "ok",
+    "version": "1.16.1",
+    "searchResult3": {
+      "artist": [
+        { "id": "yandex:artist:123", "name": "Artist Name", "coverArt": "..." }
+      ],
+      "album": [
+        { "id": "yandex:album:456", "name": "Album Title", "artist": "Artist Name", "coverArt": "..." }
+      ],
+      "song": [
+        { "id": "yandex:track:789", "title": "Track", "artist": "Artist", "album": "Album", "duration": 180, ... }
+      ]
+    }
+  }
+}
+```
+
+### stream
+- Возвращает бинарный поток (audio/flac, audio/mpeg, и т.д.)
+- Headers: `Content-Type`, `Content-Length`, `Accept-Ranges: bytes`, `Content-Range` (если Range request)
+- Поддерживает `Range: bytes=0-` для сикинга.
+
+### getCoverArt
+- Возвращает бинарное изображение (image/jpeg, image/png)
+- Headers: `Content-Type`, `Content-Length`, `Cache-Control: public, max-age=31536000`
+
+---
+
+## ID формат
+
+Все ID в ответах — **opaque strings** формата:
+```
+<provider>:<entity_type>:<external_id>
+```
+
+Примеры:
+- `yandex:track:12345`
+- `subsonic_upstream:album:67890`
+- `local:artist:the-beatles`
+
+Клиент не должен парсить их — просто передавать обратно в последующих запросах.
+
+---
+
+## Отклонения от спецификации
+
+| Особенность | Статус | Комментарий |
+|---|---|---|
+| XML формат | ✅ | Поддерживается через `f=xml` |
+| `getLicense` | ✅ | Возвращает валидную лицензию (trial/valid) |
+| `stream` с `format`/`bitRate` | 🚧 | Проксирует запрос к upstream, транскодинг — planned |
+| `hls` | ❌ | Не в MVP |
+| `jukeboxControl` | ❌ | Не поддерживается |
+| `chat` / `share` | ❌ | Не поддерживается |
+| `getVideos` / `stream` для видео | ❌ | Аудио only |
+| `bookmarks` | ❌ | Не в MVP |
+
+---
+
+## Тестирование совместимости
+
+Проверено на клиентах:
+- ✅ Symfonium (Android)
+- ✅ DSub (Android)
+- ✅ Feishin (Web/Desktop)
+- ✅ substreamer (iOS)
+- ✅ Ultrasonic (Android)
+- ✅ Clementine (Desktop)
+
+Для нового клиента: запустить `ping`, `getIndexes`, `search3`, `stream` — если работают, остальное обычно тоже.
+
+---
+
+## OpenSubsonic Extensions
+
+Subshim поддерживает следующие OpenSubsonic расширения:
+- `search3` (вместо legacy `search`/`search2`)
+- `getAlbumList2` с `type: "alphabeticalByArtist"` etc.
+- `getArtistInfo2` с биографией/подобными (если провайдер даёт)
+
+Полный список: https://opensubsonic.netlify.app/

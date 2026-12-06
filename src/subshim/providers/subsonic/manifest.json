@@ -1,0 +1,52 @@
+{
+  "id": "subsonic_upstream",
+  "name": "Subsonic Upstream",
+  "version": "0.1.0",
+  "description": "Connect to another Subsonic-compatible server (Navidrome, Airsonic, Gonic, Supysonic, etc.)",
+  "author": "Subshim Team",
+  "license": "MIT",
+  "requirements": [
+    "httpx>=0.27.0"
+  ],
+  "capabilities": {
+    "search": true,
+    "get_track": true,
+    "get_album": true,
+    "get_artist": true,
+    "stream": true,
+    "download": false,
+    "cover_art": true,
+    "playlists": false
+  },
+  "config_schema": {
+    "type": "object",
+    "properties": {
+      "url": {
+        "type": "string",
+        "format": "uri",
+        "description": "Base URL of the Subsonic server (e.g., https://music.example.com)"
+      },
+      "username": {
+        "type": "string",
+        "description": "Username for authentication"
+      },
+      "password": {
+        "type": "string",
+        "description": "Password for authentication (use env var substitution)"
+      },
+      "token": {
+        "type": "string",
+        "description": "Pre-computed token (MD5(password + salt))"
+      },
+      "salt": {
+        "type": "string",
+        "description": "Salt for token authentication"
+      }
+    },
+    "required": ["url"],
+    "oneOf": [
+      {"required": ["username", "password"]},
+      {"required": ["token", "salt"]}
+    ]
+  }
+}

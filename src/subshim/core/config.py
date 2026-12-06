@@ -1,0 +1,164 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import yaml
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class ServerConfig(BaseSettings):
+    host: str = "0.0.0.0"
+    port: int = 8080
+    ssl: bool = False
+    ssl_cert: str = ""
+    ssl_key: str = ""
+    debug: bool = False
+    cors_origins: list[str] = []
+    request_timeout: int = 30
+    max_request_size: int = 104857600  # 100 MB
+
+
+class UpstreamConfig(BaseSettings):
+    name: str
+    type: str  # "subsonic" | "yandex" | "local"
+    url: str | None = None
+    username: str | None = None
+    password: str | None = None
+    token: str | None = None
+    default: bool = False
+    priority: int = 10
+    timeout: int = 15
+    max_connections: int = 20
+    # Дополнительные параметры (type-specific)
+    extra: dict[str, Any] = Field(default_factory=dict)
+
+
+class ClientConfig(BaseSettings):
+    username: str
+    password: str
+    max_bitrate: int | None = None
+    allowed_upstreams: list[str] = []
+
+
+class StorageConfig(BaseSettings):
+    backend: str = "sqlite"
+    sqlite_path: str = "/data/library.db"
+    wal_mode: bool = True
+    busy_timeout: int = 5000
+    synchronous: str = "NORMAL"
+    metadata_cache_ttl: int = 3600
+    cover_cache_dir: str = "/data/covers"
+    cover_cache_max_size: int = 536870912  # 512 MB
+
+
+class LoggingConfig(BaseSettings):
+    level: str = "info"
+    format: str = "json"
+    extra_fields: dict[str, str] = Field(default_factory=lambda: {"service": "subshim"})
+    suppress: list[str] = ["httpx", "httpcore"]
+
+
+class ObservabilityConfig(BaseSettings):
+    health_check_interval: int = 30
+    metrics_enabled: bool = True
+    metrics_path: str = "/metrics"
+
+
+class PathTemplateConfig(BaseSettings):
+    default: str = "{artist}/{album}/{track:02d} - {title}"
+    templates: dict[str, str] = Field(default_factory=dict)
+
+
+class TaggingConfig(BaseSettings):
+    enabled: bool = True
+    embed_cover: bool = True
+    cover_max_size: int = 1048576  # 1 MB
+
+
+class DownloadConfig(BaseSettings):
+    enabled: bool = False
+    concurrent_downloads: int = 3
+    chunk_size: int = 8192
+    downloads_dir: str = "downloads"
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_prefix="SUBSHIM_",
+        env_nested_delimiter="__",
+        extra="ignore",  # forward compat: неизвестные поля = warning, не ошибка
+    )
+
+    server: ServerConfig = Field(default_factory=ServerConfig)
+    upstreams: list[UpstreamConfig] = Field(default_factory=list)
+    clients: list[ClientConfig] = Field(default_factory=list)
+    storage: StorageConfig = Field(default_factory=StorageConfig)
+    logging: LoggingConfig = Field(default_factory=LoggingConfig)
+    observability: ObservabilityConfig = Field(default_factory=ObservabilityConfig)
+    path_templates: PathTemplateConfig = Field(default_factory=PathTemplateConfig)
+    tagging: TaggingConfig = Field(default_factory=TaggingConfig)
+    download: DownloadConfig = Field(default_factory=DownloadConfig)
+
+    @field_validator("upstreams", mode="after")
+    @classmethod
+    def validate_upstreams(cls, v: list[UpstreamConfig]) -> list[UpstreamConfig]:
+        if not v:
+            raise ValueError("At least one upstream is required")
+        defaults = [u for u in v if u.default]
+        if len(defaults) > 1:
+            raise ValueError("Only one upstream can be default")
+        if not defaults:
+            # Делаем первый default
+            v[0].default = True
+        return v
+
+    @field_validator("clients", mode="after")
+    @classmethod
+    def validate_clients(cls, v: list[ClientConfig]) -> list[ClientConfig]:
+        if not v:
+            raise ValueError("At least one client is required")
+        return v
+
+
+# Глобальный экземпляр настроек (загружается при старте)
+settings: Settings | None = None
+
+
+def _load_yaml_config(config_path: Path | None = None) -> dict[str, Any]:
+    """Загрузить конфиг из YAML файла."""
+    if config_path is None:
+        # Проверяем стандартные пути
+        for path in [
+            Path("./config.yaml"),
+            Path("/config/config.yaml"),
+            Path("/etc/subshim/config.yaml"),
+        ]:
+            if path.exists():
+                config_path = path
+                break
+
+    if config_path and config_path.exists():
+        with open(config_path, encoding="utf-8") as f:
+            return yaml.safe_load(f) or {}
+    return {}
+
+
+def load_config(config_path: Path | None = None) -> Settings:
+    """Загрузить и валидировать конфигурацию. Падает при ошибке."""
+    global settings
+
+    # Сначала загружаем YAML
+    yaml_data = _load_yaml_config(config_path)
+
+    # Затем создаем Settings (pydantic-settings наложит env vars поверх)
+    settings = Settings(**yaml_data)
+    return settings
+
+
+def get_settings() -> Settings:
+    if settings is None:
+        raise RuntimeError("Config not loaded. Call load_config() first.")
+    return settings

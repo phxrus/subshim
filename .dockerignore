@@ -1,0 +1,52 @@
+# Git
+.git
+.gitignore
+
+# Python
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+.Python
+*.so
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.coverage
+htmlcov
+.tox
+.venv
+venv
+env
+
+# Build
+dist
+build
+*.egg-info
+
+# IDE
+.vscode
+.idea
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Config (secrets should be in env, not in image)
+config.yaml
+.env
+.env.*
+
+# Data (mounted at runtime)
+data/
+downloads/
+
+# Docs
+docs/
+*.md
+!README.md
+
+# Tests
+tests/

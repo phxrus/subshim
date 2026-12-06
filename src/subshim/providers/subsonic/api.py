@@ -1,0 +1,156 @@
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from typing import Any
+
+import httpx
+
+from subshim.core.models import StreamHandle
+
+
+class SubsonicAPI:
+    """Клиент для Subsonic/OpenSubsonic API."""
+
+    def __init__(
+        self,
+        url: str,
+        username: str | None = None,
+        password: str | None = None,
+        token: str | None = None,
+        salt: str | None = None,
+    ) -> None:
+        self.base_url = url.rstrip("/")
+        self.username = username
+        self.password = password
+        self.token = token
+        self.salt = salt
+
+        self._client = httpx.AsyncClient(
+            base_url=self.base_url,
+            timeout=30.0,
+            headers={"User-Agent": "Subshim/0.1.0"},
+        )
+
+    def _auth_params(self) -> dict[str, str]:
+        """Параметры аутентификации для запросов."""
+        params = {"v": "1.16.1", "c": "subshim", "f": "json"}
+
+        if self.token and self.salt:
+            params["t"] = self.token
+            params["s"] = self.salt
+        elif self.username and self.password:
+            params["u"] = self.username
+            params["p"] = self.password
+        elif self.token:
+            # Token-only (нестандартно, но некоторые серверы поддерживают)
+            params["t"] = self.token
+
+        return params
+
+    async def _request(self, method: str, params: dict | None = None) -> dict[str, Any]:
+        """Выполнить запрос к Subsonic API."""
+        all_params = self._auth_params()
+        if params:
+            all_params.update(params)
+
+        response = await self._client.get(f"/rest/{method}", params=all_params)
+        response.raise_for_status()
+        data = response.json()
+
+        subsonic_resp = data.get("subsonic-response", {})
+        if subsonic_resp.get("status") == "failed":
+            error = subsonic_resp.get("error", {})
+            raise SubsonicError(
+                error.get("code", 0), error.get("message", "Unknown error")
+            )
+
+        return subsonic_resp
+
+    async def ping(self) -> bool:
+        try:
+            await self._request("ping")
+            return True
+        except Exception as _:
+            return False
+
+    async def search3(self, query: str, limit: int = 20) -> dict[str, Any]:
+        return await self._request(
+            "search3",
+            {
+                "query": query,
+                "songCount": limit,
+                "artistCount": 10,
+                "albumCount": 10,
+            },
+        )
+
+    async def get_track(self, track_id: str) -> dict | None:
+        resp = await self._request("getTrack", {"id": track_id})
+        return resp.get("track")
+
+    async def get_album(self, album_id: str) -> dict | None:
+        resp = await self._request("getAlbum", {"id": album_id})
+        return resp.get("album")
+
+    async def get_artist(self, artist_id: str) -> dict | None:
+        resp = await self._request("getArtist", {"id": artist_id})
+        return resp.get("artist")
+
+    async def get_music_directory(self, dir_id: str) -> dict | None:
+        resp = await self._request("getMusicDirectory", {"id": dir_id})
+        return resp.get("directory")
+
+    async def get_indexes(self) -> dict | None:
+        resp = await self._request("getIndexes")
+        return resp.get("indexes")
+
+    async def stream(self, track_id: str, bitrate: int | None = None) -> StreamHandle:
+        """Открыть поток стриминга.
+
+        Возвращает StreamHandle с async iterator байтов.
+        """
+        params = {"id": track_id}
+        if bitrate:
+            params["bitRate"] = str(bitrate)
+
+        # Используем streaming response
+        all_params = self._auth_params()
+        all_params.update(params)
+
+        async def byte_iterator() -> AsyncIterator[bytes]:
+            async with self._client.stream(
+                "GET", "/rest/stream", params=all_params
+            ) as response:
+                response.raise_for_status()
+                async for chunk in response.aiter_bytes(8192):
+                    yield chunk
+
+        # Получаем заголовки для content-type и content-length
+        # Сначала делаем HEAD запрос
+        head_resp = await self._client.head("/rest/stream", params=all_params)
+        head_resp.raise_for_status()
+
+        content_type = head_resp.headers.get("Content-Type", "audio/mpeg")
+        content_length = head_resp.headers.get("Content-Length")
+        content_length = int(content_length) if content_length else None
+
+        return StreamHandle(byte_iterator(), content_type, content_length)
+
+    async def get_cover(self, cover_id: str) -> bytes:
+        """Получить обложку."""
+        resp = await self._client.get(
+            "/rest/getCoverArt",
+            params={**self._auth_params(), "id": cover_id},
+        )
+        resp.raise_for_status()
+        return resp.content
+
+    async def close(self) -> None:
+        await self._client.aclose()
+
+
+class SubsonicError(Exception):
+    def __init__(self, code: int, message: str):
+        self.code = code
+        self.message = message
+        super().__init__(f"Subsonic error {code}: {message}")
