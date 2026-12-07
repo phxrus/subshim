@@ -75,8 +75,7 @@ modified: 2026-12-06T21:45:00+05:00
 │ │ │  
 │ ┌────────────────────────▼───────────────────────────┐ │  
 │ │ Service Layer │ │  
-│ │ AuthService · LibraryService · StreamService │ │  
-│ │ PlaylistService · SearchService │ │  
+│ │ LibraryService · StreamService │ │  
 │ └────┬──────────────┬────────────────┬───────────────┘ │  
 │ │ │ │ │  
 │ ┌────▼─────┐ ┌─────▼──────┐ ┌──────▼──────────────┐ │  
@@ -107,7 +106,7 @@ modified: 2026-12-06T21:45:00+05:00
 | Storage (`storage/sqlite.py`) | Индекс скачанного, кэш метаданных, история | ✅ |
 | Path Template Engine (`core/path_template.py`) | Рендеринг путей из метаданных | ✅ |
 | CLI (`cli/`) | `serve`, `migrate-mappings`, `version` | ✅ |
-| Tagger | Запись тегов в файлы (mutagen) | 🚧 |
+| Tagger | Запись тегов в файлы (не реализовано, в планах; сейчас теги в файлы не пишутся) | 🚧 |
 | Config (`core/config.py`) | Загрузка `config.yaml` + env, валидация | ✅ |
 | Observability | structlog + `/health` + `/metrics` | 🚧 |
 
@@ -286,7 +285,7 @@ class PathTemplate:
 **Observability — 📌 decided:**
 - Логи: `structlog` → JSON → stdout. Поля: `timestamp`, `level`,  
     `event`, `trace_id`, `provider`, `duration_ms`.
-- `/health`: `{"status": "ok|degraded", "upstream": "...", "version": "..."}`.
+- `/health`: `{"status":"ok","version":"0.1.0"}`.
 - `/metrics`: Prometheus, опционально.
 - **Никакого админ-UI. Никакого веб-дашборда.**
 
