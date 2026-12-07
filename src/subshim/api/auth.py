@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import logging
 
 from fastapi import HTTPException, Request
@@ -31,7 +32,7 @@ def extract_credentials(request: Request) -> ClientCredentials | None:
             decoded = base64.b64decode(auth[6:]).decode()
             user, pwd = decoded.split(":", 1)
             return ClientCredentials(username=user, password=pwd)
-        except (base64.binascii.Error, UnicodeDecodeError, ValueError):
+        except (binascii.Error, UnicodeDecodeError, ValueError):
             logger.warning("Failed to decode auth credentials")
     return None
 
