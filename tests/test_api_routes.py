@@ -87,26 +87,23 @@ def test_get_indexes(client: TestClient):
     assert "indexes" in data["subsonic-response"]
 
 
-def test_search3(client: TestClient):
+def test_search3(client: TestClient, monkeypatch: pytest.MonkeyPatch):
     """Test /rest/search3 endpoint."""
     import subshim.api.routes as routes_module
 
     # Override get_library to return empty list
     mock_library = MagicMock()
     mock_library.search = AsyncMock(return_value=[])
-    routes_module.get_library = lambda: mock_library
+    monkeypatch.setattr(routes_module, "get_library", lambda: mock_library)
 
-    try:
-        response = client.get("/rest/search3?query=test")
-        assert response.status_code == 200
-        data = response.json()
-        assert data["subsonic-response"]["status"] == "ok"
-        assert "searchResult3" in data["subsonic-response"]
-    finally:
-        routes_module.get_library = MagicMock
+    response = client.get("/rest/search3?query=test")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["subsonic-response"]["status"] == "ok"
+    assert "searchResult3" in data["subsonic-response"]
 
 
-def test_get_music_directory(client: TestClient):
+def test_get_music_directory(client: TestClient, monkeypatch: pytest.MonkeyPatch):
     """Test /rest/getMusicDirectory endpoint."""
     import subshim.api.routes as routes_module
     from subshim.core.models import Album
@@ -124,24 +121,16 @@ def test_get_music_directory(client: TestClient):
         duration_seconds=180,
     )
 
-    original_get_library = routes_module.get_library
+    monkeypatch.setattr(routes_module, "get_library", lambda: mock_album)
 
-    def mock_get_library():
-        return mock_album
-
-    routes_module.get_library = mock_get_library
-
-    try:
-        response = client.get("/rest/getMusicDirectory?id=mock:album:456")
-        assert response.status_code == 200
-        data = response.json()
-        assert data["subsonic-response"]["status"] == "ok"
-        assert "directory" in data["subsonic-response"]
-    finally:
-        routes_module.get_library = original_get_library
+    response = client.get("/rest/getMusicDirectory?id=mock:album:456")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["subsonic-response"]["status"] == "ok"
+    assert "directory" in data["subsonic-response"]
 
 
-def test_get_album(client: TestClient):
+def test_get_album(client: TestClient, monkeypatch: pytest.MonkeyPatch):
     """Test /rest/getAlbum endpoint."""
     import subshim.api.routes as routes_module
     from subshim.core.models import Album
@@ -159,24 +148,16 @@ def test_get_album(client: TestClient):
         duration_seconds=180,
     )
 
-    original_get_library = routes_module.get_library
+    monkeypatch.setattr(routes_module, "get_library", lambda: mock_album)
 
-    def mock_get_library():
-        return mock_album
-
-    routes_module.get_library = mock_get_library
-
-    try:
-        response = client.get("/rest/getAlbum?id=mock:album:456")
-        assert response.status_code == 200
-        data = response.json()
-        assert data["subsonic-response"]["status"] == "ok"
-        assert "album" in data["subsonic-response"]
-    finally:
-        routes_module.get_library = original_get_library
+    response = client.get("/rest/getAlbum?id=mock:album:456")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["subsonic-response"]["status"] == "ok"
+    assert "album" in data["subsonic-response"]
 
 
-def test_get_artist(client: TestClient):
+def test_get_artist(client: TestClient, monkeypatch: pytest.MonkeyPatch):
     """Test /rest/getArtist endpoint."""
     import subshim.api.routes as routes_module
     from subshim.core.models import Artist
@@ -192,21 +173,13 @@ def test_get_artist(client: TestClient):
         track_count=50,
     )
 
-    original_get_library = routes_module.get_library
+    monkeypatch.setattr(routes_module, "get_library", lambda: mock_artist)
 
-    def mock_get_library():
-        return mock_artist
-
-    routes_module.get_library = mock_get_library
-
-    try:
-        response = client.get("/rest/getArtist?id=mock:artist:789")
-        assert response.status_code == 200
-        data = response.json()
-        assert data["subsonic-response"]["status"] == "ok"
-        assert "artist" in data["subsonic-response"]
-    finally:
-        routes_module.get_library = original_get_library
+    response = client.get("/rest/getArtist?id=mock:artist:789")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["subsonic-response"]["status"] == "ok"
+    assert "artist" in data["subsonic-response"]
 
 
 def test_get_cover_art_not_found(client: TestClient):
@@ -272,7 +245,7 @@ def test_health_endpoint(client: TestClient):
     response = client.get("/health")
     assert response.status_code == 200
     data = response.json()
-    assert data["subsonic-response"]["status"] == "ok"
+    assert data["status"] == "ok"
     assert data["version"] == "0.1.0"
 
 
