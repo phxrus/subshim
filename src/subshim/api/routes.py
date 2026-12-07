@@ -4,7 +4,7 @@ from typing import Any
 from xml.etree import ElementTree as ET
 
 import structlog
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
@@ -41,8 +41,10 @@ from subshim.api.models import (
     SongsByGenreResponse,
     SubsonicError,
     SubsonicErrorResponse,
+    SubsonicResponseBase,
 )
 from subshim.core.models import Quality
+from subshim.core.storage import TrackIndex
 from subshim.services.library import LibraryService
 from subshim.services.stream import StreamService
 
@@ -97,6 +99,12 @@ def get_stream() -> StreamService:
     from subshim.api.main import get_stream_service
 
     return get_stream_service()
+
+
+def get_storage() -> TrackIndex:
+    from subshim.api.main import get_storage as _get_storage
+
+    return _get_storage()
 
 
 # The above imports are inside functions to avoid circular imports
@@ -600,3 +608,71 @@ async def get_playlist(
         ),
         f,
     )
+
+
+# --- Star / Unstar / SetRating ---
+def _resolve_track_id(track_id: str, storage: TrackIndex) -> tuple[str, str]:
+    """Resolve track_id to (provider, external_id). Uses default provider if no prefix."""
+    if ":" in track_id:
+        provider_id, external_id = track_id.split(":", 1)
+    else:
+        # Get default provider from registry (via storage context or fallback)
+        from subshim.api.main import get_provider_registry
+
+        registry = get_provider_registry()
+        default_provider = registry.get_default()
+        if not default_provider:
+            raise HTTPException(status_code=400, detail="No default provider available")
+        provider_id = default_provider.id
+        external_id = track_id
+    return provider_id, external_id
+
+
+@router.get("/star")
+@router.get("/star.view")
+async def star(
+    request: Request,
+    f: str = Depends(get_format),
+    client: str = Depends(get_current_client),
+    id: str = Query(...),
+    albumId: str | None = Query(None),
+    artistId: str | None = Query(None),
+) -> Response:
+    """Mark track as starred (starred=1)."""
+    storage = get_storage()
+    provider, external_id = _resolve_track_id(id, storage)
+    await storage.update_flags(provider, external_id, starred=True)
+    return render_response(SubsonicResponseBase(), f)
+
+
+@router.get("/unstar")
+@router.get("/unstar.view")
+async def unstar(
+    request: Request,
+    f: str = Depends(get_format),
+    client: str = Depends(get_current_client),
+    id: str = Query(...),
+) -> Response:
+    """Unmark track as starred (starred=0)."""
+    storage = get_storage()
+    provider, external_id = _resolve_track_id(id, storage)
+    await storage.update_flags(provider, external_id, starred=False)
+    return render_response(SubsonicResponseBase(), f)
+
+
+@router.get("/setRating")
+@router.get("/setRating.view")
+async def set_rating(
+    request: Request,
+    f: str = Depends(get_format),
+    client: str = Depends(get_current_client),
+    id: str = Query(...),
+    rating: int = Query(...),
+) -> Response:
+    """Set track rating (0-5)."""
+    if rating < 0 or rating > 5:
+        raise HTTPException(status_code=400, detail="Rating must be between 0 and 5")
+    storage = get_storage()
+    provider, external_id = _resolve_track_id(id, storage)
+    await storage.update_flags(provider, external_id, rating=rating)
+    return render_response(SubsonicResponseBase(), f)
