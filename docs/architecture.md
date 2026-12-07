@@ -380,7 +380,7 @@ class Track(BaseModel):
 Внутри — `"<provider>:<external_id>"`. Клиент видит `"yandex:123"` и  
 не знает, что это Yandex; для него это просто ID трека.
 
-**Почему единая модель:** 📌 [ADR-0001](adr/0001-record-project-baseline.md). Позволяет:
+**Почему единая модель:** 📌 decided. Позволяет:
 - Работать Path Template и Tagger с любым провайдером.
 - Делать cross-provider dedup (по ISRC) в будущем.
 - Экспортировать в beets/MA без провайдер-специфичного кода.
