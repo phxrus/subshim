@@ -80,7 +80,7 @@ class PathTemplate:
 
     def render_with_warnings(self, metadata: TrackMetadata) -> RenderResult:
         """Рендерит с возвратом предупреждений."""
-        warnings = []
+        warnings: list[str] = []
 
         # Подготовка значений
         values = self._prepare_values(metadata, warnings)
