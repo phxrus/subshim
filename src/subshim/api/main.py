@@ -92,6 +92,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await _storage.close()
 
 
+def canonical_provider_type(value: str) -> str:
+    """Привести тип upstream'а к имени entry point провайдера.
+
+    В конфиге исторически пишут ``type: subsonic``, а entry point
+    называется ``subsonic_upstream``. Без нормализации провайдер не
+    находится и сервис поднимается без источников.
+    """
+    aliases = {"subsonic": "subsonic_upstream"}
+    return aliases.get(value, value)
+
+
 async def _load_providers() -> None:
     """Загрузить провайдеров через entry_points."""
     import importlib.metadata
@@ -104,14 +115,23 @@ async def _load_providers() -> None:
             provider_class = entry_point.load()
             # Находим конфиг для этого провайдера
             upstream_config = next(
-                (u for u in settings.upstreams if u.type == entry_point.name), None
+                (
+                    u
+                    for u in settings.upstreams
+                    if canonical_provider_type(u.type) == entry_point.name
+                ),
+                None,
             )
             if upstream_config:
                 provider = provider_class(upstream_config.model_dump())
                 registry.register(provider)
                 logger.info("provider_loaded", provider=entry_point.name)
             else:
-                logger.warning("provider_no_config", provider=entry_point.name)
+                logger.warning(
+                    "provider_no_config",
+                    provider=entry_point.name,
+                    configured_types=[u.type for u in settings.upstreams],
+                )
         except Exception as _:
             logger.error("provider_load_failed", provider=entry_point.name)
             # ruff: noqa: BLE001
