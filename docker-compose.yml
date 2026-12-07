@@ -12,14 +12,27 @@ services:
     volumes:
       - ./config:/config:ro
       - ./data:/data
-      - ./downloads:/downloads
     environment:
-      - SUBSHIM_UPSTREAM_USER=${SUBSHIM_UPSTREAM_USER}
-      - SUBSHIM_UPSTREAM_PASS=${SUBSHIM_UPSTREAM_PASS}
-      - SUBSHIM_CLIENT_USER=${SUBSHIM_CLIENT_USER}
-      - SUBSHIM_CLIENT_PASS=${SUBSHIM_CLIENT_PASS}
+      # Upstream and client come from .env; the keys on the left are what the
+      # container settings expect, the values are this deployment's.
+      SUBSHIM_UPSTREAM_URL: ${SUBSHIM_UPSTREAM_URL}
+      SUBSHIM_UPSTREAM_USER: ${SUBSHIM_UPSTREAM_USER}
+      SUBSHIM_UPSTREAM_PASS: ${SUBSHIM_UPSTREAM_PASS}
+      SUBSHIM_CLIENT_USER: ${SUBSHIM_CLIENT_USER}
+      SUBSHIM_CLIENT_PASS: ${SUBSHIM_CLIENT_PASS}
+      SUBSHIM_DATA_DIR: /data
+      SUBSHIM_STORAGE_MODE: ${SUBSHIM_STORAGE_MODE:-cache}
+      SUBSHIM_CACHE_TTL: ${SUBSHIM_CACHE_TTL:-3600}
+      SUBSHIM_PATH_TEMPLATE: ${SUBSHIM_PATH_TEMPLATE:-{artist}/{album}/{track:02d} - {title}}
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      # The runtime image is python:3.12-slim and has no curl.
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8080/health')",
+        ]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -38,4 +51,3 @@ services:
   #   environment:
   #     - ND_BASEURL=/navidrome
   #     - ND_LOGLEVEL=info
-  #   restart: unless-stopped
