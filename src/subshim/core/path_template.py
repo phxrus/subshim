@@ -160,7 +160,9 @@ class PathTemplate:
         path = PurePosixPath(*final_segments) if final_segments else PurePosixPath(".")
         return RenderResult(path=path, warnings=warnings)
 
-    def _prepare_values(self, metadata: TrackMetadata, warnings: list[str]) -> dict[str, str | int]:
+    def _prepare_values(
+        self, metadata: TrackMetadata, warnings: list[str]
+    ) -> dict[str, str | int]:
         """Подготавливает словарь значений для подстановки."""
         values: dict[str, str | int] = {
             "artist": metadata.artist or "",

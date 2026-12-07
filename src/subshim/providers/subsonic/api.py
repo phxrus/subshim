@@ -47,7 +47,9 @@ class SubsonicAPI:
 
         return params
 
-    async def _request(self, method: str, params: dict[str, str | int] | None = None) -> dict[str, Any]:
+    async def _request(
+        self, method: str, params: dict[str, str | int] | None = None
+    ) -> dict[str, Any]:
         """Выполнить запрос к Subsonic API."""
         all_params = self._auth_params()
         if params:
