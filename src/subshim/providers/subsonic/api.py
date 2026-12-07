@@ -70,7 +70,7 @@ class SubsonicAPI:
         try:
             await self._request("ping")
             return True
-        except Exception as _:
+        except (httpx.HTTPError, SubsonicError):
             return False
 
     async def search3(self, query: str, limit: int = 20) -> dict[str, Any]:

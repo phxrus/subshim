@@ -476,10 +476,10 @@ class SQLiteTrackIndex(TrackIndex):
         ttl_seconds: int,
     ) -> None:
         assert self._conn is not None
-        from datetime import datetime, timedelta
+        from datetime import UTC, datetime, timedelta
 
         # Use SQLite-compatible format (YYYY-MM-DD HH:MM:SS)
-        expires_at = (datetime.utcnow() + timedelta(seconds=ttl_seconds)).strftime(
+        expires_at = (datetime.now(UTC) + timedelta(seconds=ttl_seconds)).strftime(
             "%Y-%m-%d %H:%M:%S"
         )
         self._conn.execute(
