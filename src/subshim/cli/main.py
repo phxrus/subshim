@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Annotated
 
+import aiofiles
 import typer
 from rich.console import Console
 
@@ -17,14 +21,16 @@ console = Console()
 
 @app.command()
 def serve(
-    config: Path = typer.Option(
-        Path("./config.yaml"),
-        "--config",
-        "-c",
-        help="Путь к файлу конфигурации",
-        exists=True,
-        readable=True,
-    ),
+    config: Annotated[
+        Path,
+        typer.Option(
+            "--config",
+            "-c",
+            help="Путь к файлу конфигурации",
+            exists=True,
+            readable=True,
+        ),
+    ] = Path("./config.yaml"),
     host: str | None = typer.Option(
         None,
     ),
@@ -60,15 +66,43 @@ def serve(
 
 @app.command()
 def migrate_mappings(
-    input: Path = typer.Option("--input", "-i", help="Путь к .mappings.json"),
-    db: Path = typer.Option("/data/library.db", "--db", "-d", help="Путь к SQLite БД"),
-    dry_run: bool = typer.Option(
-        False, "--dry-run", help="Только показать что будет сделано"
-    ),
-    force: bool = typer.Option(
-        False, "--force", help="Перезаписать существующие записи"
-    ),
-    batch_size: int = typer.Option(1000, "--batch-size", help="Размер батча"),
+    input: Annotated[
+        Path,
+        typer.Option(
+            "--input",
+            "-i",
+            help="Путь к .mappings.json",
+        ),
+    ],
+    db: Annotated[
+        Path,
+        typer.Option(
+            "--db",
+            "-d",
+            help="Путь к SQLite БД",
+        ),
+    ] = Path("/data/library.db"),
+    dry_run: Annotated[
+        bool,
+        typer.Option(
+            "--dry-run",
+            help="Только показать что будет сделано",
+        ),
+    ] = False,
+    force: Annotated[
+        bool,
+        typer.Option(
+            "--force",
+            help="Перезаписать существующие записи",
+        ),
+    ] = False,
+    batch_size: Annotated[
+        int,
+        typer.Option(
+            "--batch-size",
+            help="Размер батча",
+        ),
+    ] = 1000,
 ) -> None:
     """Миграция из .mappings.json (octo-fiesta) в SQLite."""
     asyncio.run(_migrate_mappings(input, db, dry_run, force, batch_size))
@@ -81,17 +115,14 @@ async def _migrate_mappings(
     force: bool,
     batch_size: int,
 ) -> None:
-    import json
-    from datetime import datetime
-
     console.print(f"[blue]📖 Чтение {input_path}...[/blue]")
 
     if not input_path.exists():
         console.print(f"[red]❌ Файл не найден: {input_path}[/red]")
         sys.exit(1)
 
-    with open(input_path, encoding="utf-8") as f:
-        data = json.load(f)
+    async with aiofiles.open(input_path, encoding="utf-8") as f:
+        data = json.loads(await f.read())
 
     if data.get("version") != 1:
         console.print(f"[red]❌ Неподдерживаемая версия: {data.get('version')}[/red]")
@@ -142,7 +173,8 @@ async def _migrate_mappings(
                 cover_url=track_data.get("coverUrl"),
                 downloaded_quality=track_data.get("downloadedQuality", "unknown"),
                 downloaded_at=track_data.get(
-                    "downloadedAt", datetime.utcnow().isoformat() + "Z"
+                    "downloadedAt",
+                    datetime.now(UTC).isoformat().replace("+00:00", "Z"),
                 ),
             )
 
