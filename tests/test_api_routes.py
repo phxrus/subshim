@@ -5,13 +5,14 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from subshim.api.main import get_app
 
 
 @pytest.fixture
-def app():
+def app() -> FastAPI:
     """Create FastAPI app with mocked dependencies."""
     # Reset global state
     import subshim.api.main as main_module
@@ -24,23 +25,23 @@ def app():
     app = get_app()
 
     # Override get_current_client to return testuser for all tests
-    import subshim.api.routes as routes_module
+    from subshim.api.auth import get_current_client
 
-    def mock_get_current_client():
+    def mock_get_current_client() -> str:
         return "testuser"
 
-    app.dependency_overrides[routes_module.get_current_client] = mock_get_current_client
+    app.dependency_overrides[get_current_client] = mock_get_current_client
 
     return app
 
 
 @pytest.fixture
-def client(app):
+def client(app: FastAPI) -> TestClient:
     """Create TestClient for the app."""
     return TestClient(app)
 
 
-def test_ping(client: TestClient):
+def test_ping(client: TestClient) -> None:
     """Test /rest/ping endpoint returns valid Subsonic response."""
     response = client.get("/rest/ping")
     assert response.status_code == 200
@@ -49,7 +50,7 @@ def test_ping(client: TestClient):
     assert data["subsonic-response"]["status"] == "ok"
 
 
-def test_ping_xml_format(client: TestClient):
+def test_ping_xml_format(client: TestClient) -> None:
     """Test /rest/ping with format=xml."""
     response = client.get("/rest/ping?f=xml")
     assert response.status_code == 200
@@ -58,7 +59,7 @@ def test_ping_xml_format(client: TestClient):
     assert "<subsonic-response" in response.text
 
 
-def test_get_license(client: TestClient):
+def test_get_license(client: TestClient) -> None:
     """Test /rest/getLicense endpoint."""
     response = client.get("/rest/getLicense")
     assert response.status_code == 200
@@ -67,7 +68,7 @@ def test_get_license(client: TestClient):
     assert "license" in data["subsonic-response"]
 
 
-def test_get_music_folders(client: TestClient):
+def test_get_music_folders(client: TestClient) -> None:
     """Test /rest/getMusicFolders endpoint."""
 
     response = client.get("/rest/getMusicFolders")
@@ -77,7 +78,7 @@ def test_get_music_folders(client: TestClient):
     assert "musicFolders" in data["subsonic-response"]
 
 
-def test_get_indexes(client: TestClient):
+def test_get_indexes(client: TestClient) -> None:
     """Test /rest/getIndexes endpoint."""
 
     response = client.get("/rest/getIndexes")
@@ -87,7 +88,7 @@ def test_get_indexes(client: TestClient):
     assert "indexes" in data["subsonic-response"]
 
 
-def test_search3(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+def test_search3(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """Test /rest/search3 endpoint."""
     import subshim.api.routes as routes_module
 
@@ -103,7 +104,9 @@ def test_search3(client: TestClient, monkeypatch: pytest.MonkeyPatch):
     assert "searchResult3" in data["subsonic-response"]
 
 
-def test_get_music_directory(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+def test_get_music_directory(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Test /rest/getMusicDirectory endpoint."""
     import subshim.api.routes as routes_module
     from subshim.core.models import Directory, Track
@@ -144,7 +147,7 @@ def test_get_music_directory(client: TestClient, monkeypatch: pytest.MonkeyPatch
     assert "directory" in data["subsonic-response"]
 
 
-def test_get_album(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+def test_get_album(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """Test /rest/getAlbum endpoint."""
     import subshim.api.routes as routes_module
     from subshim.core.models import Album, Track
@@ -191,7 +194,7 @@ def test_get_album(client: TestClient, monkeypatch: pytest.MonkeyPatch):
     assert "album" in data["subsonic-response"]
 
 
-def test_get_artist(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+def test_get_artist(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """Test /rest/getArtist endpoint."""
     import subshim.api.routes as routes_module
     from subshim.core.models import Artist
@@ -218,7 +221,7 @@ def test_get_artist(client: TestClient, monkeypatch: pytest.MonkeyPatch):
     assert "artist" in data["subsonic-response"]
 
 
-def test_get_cover_art_not_found(client: TestClient):
+def test_get_cover_art_not_found(client: TestClient) -> None:
     """Test /rest/getCoverArt returns 404 when cover not available."""
     import subshim.api.routes as routes_module
 
@@ -236,7 +239,7 @@ def test_get_cover_art_not_found(client: TestClient):
         routes_module.get_stream = MagicMock
 
 
-def test_get_album_list(client: TestClient):
+def test_get_album_list(client: TestClient) -> None:
     """Test /rest/getAlbumList endpoint (stub)."""
     response = client.get("/rest/getAlbumList")
     assert response.status_code == 200
@@ -244,7 +247,7 @@ def test_get_album_list(client: TestClient):
     assert data["subsonic-response"]["status"] == "ok"
 
 
-def test_get_random_songs(client: TestClient):
+def test_get_random_songs(client: TestClient) -> None:
     """Test /rest/getRandomSongs endpoint (stub)."""
     response = client.get("/rest/getRandomSongs")
     assert response.status_code == 200
@@ -252,7 +255,7 @@ def test_get_random_songs(client: TestClient):
     assert data["subsonic-response"]["status"] == "ok"
 
 
-def test_get_songs_by_genre(client: TestClient):
+def test_get_songs_by_genre(client: TestClient) -> None:
     """Test /rest/getSongsByGenre endpoint (stub)."""
     response = client.get("/rest/getSongsByGenre?genre=rock")
     assert response.status_code == 200
@@ -260,7 +263,7 @@ def test_get_songs_by_genre(client: TestClient):
     assert data["subsonic-response"]["status"] == "ok"
 
 
-def test_get_playlists(client: TestClient):
+def test_get_playlists(client: TestClient) -> None:
     """Test /rest/getPlaylists endpoint (stub)."""
     response = client.get("/rest/getPlaylists")
     assert response.status_code == 200
@@ -268,7 +271,7 @@ def test_get_playlists(client: TestClient):
     assert data["subsonic-response"]["status"] == "ok"
 
 
-def test_get_playlist(client: TestClient):
+def test_get_playlist(client: TestClient) -> None:
     """Test /rest/getPlaylist endpoint (stub)."""
     response = client.get("/rest/getPlaylist?id=pl1")
     assert response.status_code == 200
@@ -276,7 +279,7 @@ def test_get_playlist(client: TestClient):
     assert data["subsonic-response"]["status"] == "ok"
 
 
-def test_health_endpoint(client: TestClient):
+def test_health_endpoint(client: TestClient) -> None:
     """Test /health endpoint."""
     response = client.get("/health")
     assert response.status_code == 200
@@ -285,14 +288,14 @@ def test_health_endpoint(client: TestClient):
     assert data["version"] == "0.1.0"
 
 
-def test_unauthorized_request(client: TestClient):
+def test_unauthorized_request(client: TestClient) -> None:
     """Test that endpoints require auth."""
     # With auth override in place, this should succeed
     response = client.get("/rest/getMusicFolders")
     assert response.status_code == 200
 
 
-def test_stream_endpoint_requires_auth(client: TestClient):
+def test_stream_endpoint_requires_auth(client: TestClient) -> None:
     """Test that stream endpoint runs without error."""
     client.get("/rest/stream?id=mock:123")
     # Should not crash

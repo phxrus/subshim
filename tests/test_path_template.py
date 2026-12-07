@@ -6,7 +6,7 @@ from subshim.core.models import TrackMetadata
 from subshim.core.path_template import PathTemplate, render_path
 
 
-def test_basic_render():
+def test_basic_render() -> None:
     template = PathTemplate("{artist}/{album}/{track:02d} - {title}")
     metadata = TrackMetadata(
         title="Song Title",
@@ -18,7 +18,7 @@ def test_basic_render():
     assert str(result) == "Artist Name/Album Name/03 - Song Title"
 
 
-def test_render_with_missing_fields():
+def test_render_with_missing_fields() -> None:
     template = PathTemplate("{artist}/{album}/{track:02d} - {title}")
     metadata = TrackMetadata(
         title="Song Title",
@@ -31,7 +31,7 @@ def test_render_with_missing_fields():
     assert str(result) == "Artist Name/03 - Song Title"
 
 
-def test_artist_letter():
+def test_artist_letter() -> None:
     template = PathTemplate("{artistLetter}/{artist}/{title}")
     metadata = TrackMetadata(
         title="Song",
@@ -42,7 +42,7 @@ def test_artist_letter():
     assert str(result).startswith("B/Борис Гребенщиков/")
 
 
-def test_sanitization():
+def test_sanitization() -> None:
     template = PathTemplate("{artist}/{title}")
     metadata = TrackMetadata(
         title='Song <with> "bad" chars',
@@ -56,7 +56,7 @@ def test_sanitization():
     assert ":" not in str(result)
 
 
-def test_unicode_handling():
+def test_unicode_handling() -> None:
     template = PathTemplate("{artist}/{title}")
     metadata = TrackMetadata(
         title="Привет мир",
@@ -67,7 +67,7 @@ def test_unicode_handling():
     assert "Исполнитель" in str(result)
 
 
-def test_max_length():
+def test_max_length() -> None:
     template = PathTemplate("{title}")
     metadata = TrackMetadata(
         title="A" * 300,  # Very long title
@@ -78,7 +78,7 @@ def test_max_length():
     assert len(str(result).encode("utf-8")) <= 255
 
 
-def test_windows_reserved_names():
+def test_windows_reserved_names() -> None:
     template = PathTemplate("{title}")
     metadata = TrackMetadata(
         title="CON",  # Windows reserved name
@@ -88,7 +88,7 @@ def test_windows_reserved_names():
     assert str(result) == "_CON_"
 
 
-def test_date_placeholder():
+def test_date_placeholder() -> None:
     template = PathTemplate("{date:yyyy-MM}/{artist}/{title}")
     metadata = TrackMetadata(
         title="Song",
@@ -102,7 +102,7 @@ def test_date_placeholder():
     assert str(result).startswith(expected_prefix)
 
 
-def test_render_path_helper():
+def test_render_path_helper() -> None:
     metadata = TrackMetadata(
         title="Song",
         artist="Artist",
