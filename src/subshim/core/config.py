@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -102,6 +102,16 @@ class Settings(BaseSettings):
     tagging: TaggingConfig = Field(default_factory=TaggingConfig)
     download: DownloadConfig = Field(default_factory=DownloadConfig)
 
+    # Плоские env-переменные для быстрой настройки без YAML
+    upstream_type: str | None = None
+    upstream_url: str | None = None
+    upstream_user: str | None = None
+    upstream_pass: str | None = None
+    client_user: str | None = None
+    client_pass: str | None = None
+    data_dir: str | None = None
+    path_template: str | None = None
+
     @field_validator("upstreams", mode="after")
     @classmethod
     def validate_upstreams(cls, v: list[UpstreamConfig]) -> list[UpstreamConfig]:
@@ -121,6 +131,89 @@ class Settings(BaseSettings):
         if not v:
             raise ValueError("At least one client is required")
         return v
+
+    @model_validator(mode="before")
+    @classmethod
+    def apply_flat_env(cls, data: Any) -> Any:
+        """Применяет плоские env-переменные поверх YAML-конфига."""
+        # data может быть dict или уже Settings instance
+        if not isinstance(data, dict):
+            return data
+
+        # Извлекаем плоские поля (они уже в data от pydantic-settings)
+        upstream_type = data.get("upstream_type")
+        upstream_url = data.get("upstream_url")
+        upstream_user = data.get("upstream_user")
+        upstream_pass = data.get("upstream_pass")
+        client_user = data.get("client_user")
+        client_pass = data.get("client_pass")
+        data_dir = data.get("data_dir")
+        path_template = data.get("path_template")
+
+        # 1. data_dir — обновляет пути, только если они не заданы в YAML (т.е. дефолтные)
+        if data_dir:
+            data_dir = data_dir.rstrip("/")
+            storage = data.setdefault("storage", {})
+            download = data.setdefault("download", {})
+            # sqlite_path — только если не задано в YAML
+            if "sqlite_path" not in storage:
+                storage["sqlite_path"] = f"{data_dir}/library.db"
+            # cover_cache_dir — только если не задано в YAML
+            if "cover_cache_dir" not in storage:
+                storage["cover_cache_dir"] = f"{data_dir}/covers"
+            # downloads_dir — только если не задано в YAML
+            if "downloads_dir" not in download:
+                download["downloads_dir"] = f"{data_dir}/downloads"
+
+        # 2. upstream — создаём или обновляем первый upstream
+        if upstream_url or upstream_user:
+            upstreams = data.get("upstreams")
+            if not upstreams:
+                data["upstreams"] = [
+                    {
+                        "name": "main",
+                        "type": upstream_type or "subsonic",
+                        "url": upstream_url,
+                        "username": upstream_user,
+                        "password": upstream_pass,
+                        "default": True,
+                    }
+                ]
+            else:
+                u = upstreams[0]
+                # Не перетираем None-полями
+                if upstream_type:
+                    u["type"] = upstream_type
+                if upstream_url:
+                    u["url"] = upstream_url
+                if upstream_user:
+                    u["username"] = upstream_user
+                if upstream_pass:
+                    u["password"] = upstream_pass
+                u["default"] = True
+
+        # 3. client — создаём или обновляем первый client
+        if client_user:
+            clients = data.get("clients")
+            if not clients:
+                data["clients"] = [
+                    {
+                        "username": client_user,
+                        "password": client_pass or "",
+                    }
+                ]
+            else:
+                c = clients[0]
+                c["username"] = client_user
+                if client_pass:
+                    c["password"] = client_pass
+
+        # 4. path_template
+        if path_template:
+            path_templates = data.setdefault("path_templates", {})
+            path_templates["default"] = path_template
+
+        return data
 
 
 # Глобальный экземпляр настроек (загружается при старте)

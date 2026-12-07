@@ -1,0 +1,191 @@
+"""Tests for config loading with flat env variables."""
+
+from __future__ import annotations
+
+import pytest
+
+from subshim.core.config import Settings
+
+
+def test_env_only_upstream_and_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Env-only config: upstream and client from env, no YAML."""
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_TYPE", "subsonic")
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://music.example.com")
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_USER", "upstream_user")
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_PASS", "upstream_pass")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "client_user")
+    monkeypatch.setenv("SUBSHIM_CLIENT_PASS", "client_pass")
+
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    # upstream
+    assert len(settings.upstreams) == 1
+    u = settings.upstreams[0]
+    assert u.type == "subsonic"
+    assert u.url == "https://music.example.com"
+    assert u.username == "upstream_user"
+    assert u.password == "upstream_pass"
+    assert u.default is True
+    assert u.name == "main"
+
+    # client
+    assert len(settings.clients) == 1
+    c = settings.clients[0]
+    assert c.username == "client_user"
+    assert c.password == "client_pass"
+
+
+def test_env_overrides_yaml(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Env variables override YAML values."""
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://env.example.com")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "env_client")
+
+    yaml_data = {
+        "upstreams": [
+            {
+                "name": "yaml_upstream",
+                "type": "subsonic",
+                "url": "https://yaml.example.com",
+                "username": "yaml_user",
+                "password": "yaml_pass",
+                "default": True,
+            }
+        ],
+        "clients": [{"username": "yaml_client", "password": "yaml_client_pass"}],
+    }
+
+    settings = Settings(**yaml_data, _env_file=None)  # type: ignore[call-arg,arg-type]
+
+    # env wins
+    assert settings.upstreams[0].url == "https://env.example.com"
+    assert settings.upstreams[0].name == "yaml_upstream"  # name preserved
+    assert settings.clients[0].username == "env_client"
+
+
+def test_yaml_only_no_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """YAML only, no env vars — behaviour unchanged."""
+    # Ensure no env vars are set
+    for key in [
+        "SUBSHIM_UPSTREAM_TYPE",
+        "SUBSHIM_UPSTREAM_URL",
+        "SUBSHIM_UPSTREAM_USER",
+        "SUBSHIM_UPSTREAM_PASS",
+        "SUBSHIM_CLIENT_USER",
+        "SUBSHIM_CLIENT_PASS",
+        "SUBSHIM_DATA_DIR",
+        "SUBSHIM_PATH_TEMPLATE",
+    ]:
+        monkeypatch.delenv(key, raising=False)
+
+    yaml_data = {
+        "upstreams": [
+            {
+                "name": "main",
+                "type": "subsonic",
+                "url": "https://yaml.example.com",
+                "username": "yaml_user",
+                "password": "yaml_pass",
+                "default": True,
+            }
+        ],
+        "clients": [{"username": "yaml_client", "password": "yaml_client_pass"}],
+    }
+
+    settings = Settings(**yaml_data, _env_file=None)  # type: ignore[call-arg,arg-type]
+
+    assert settings.upstreams[0].url == "https://yaml.example.com"
+    assert settings.upstreams[0].name == "main"
+    assert settings.clients[0].username == "yaml_client"
+
+
+def test_data_dir_sets_paths(monkeypatch: pytest.MonkeyPatch) -> None:
+    """data_dir updates sqlite_path, cover_cache_dir, downloads_dir."""
+    # Need minimal upstream/client to pass validators
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
+    monkeypatch.setenv("SUBSHIM_DATA_DIR", "/custom/data")
+
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    assert settings.storage.sqlite_path == "/custom/data/library.db"
+    assert settings.storage.cover_cache_dir == "/custom/data/covers"
+    assert settings.download.downloads_dir == "/custom/data/downloads"
+
+
+def test_data_dir_does_not_override_custom_paths(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """data_dir does not override non-default paths from YAML."""
+    # Need minimal upstream/client to pass validators
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
+    monkeypatch.setenv("SUBSHIM_DATA_DIR", "/custom/data")
+
+    yaml_data = {
+        "storage": {
+            "sqlite_path": "/custom/yaml/library.db",
+            "cover_cache_dir": "/custom/yaml/covers",
+        },
+        "download": {"downloads_dir": "/custom/yaml/downloads"},
+    }
+
+    settings = Settings(**yaml_data, _env_file=None)  # type: ignore[call-arg,arg-type]
+
+    # YAML values should be preserved
+    assert settings.storage.sqlite_path == "/custom/yaml/library.db"
+    assert settings.storage.cover_cache_dir == "/custom/yaml/covers"
+    assert settings.download.downloads_dir == "/custom/yaml/downloads"
+
+
+def test_path_template(monkeypatch: pytest.MonkeyPatch) -> None:
+    """path_template updates path_templates.default."""
+    # Need minimal upstream/client to pass validators
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
+    monkeypatch.setenv("SUBSHIM_PATH_TEMPLATE", "{artist}/{title}")
+
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    assert settings.path_templates.default == "{artist}/{title}"
+
+
+def test_partial_env_updates_existing_upstream(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Partial env updates only provided fields, keeps YAML for others."""
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://new.example.com")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
+
+    yaml_data = {
+        "upstreams": [
+            {
+                "name": "main",
+                "type": "subsonic",
+                "url": "https://old.example.com",
+                "username": "yaml_user",
+                "password": "yaml_pass",
+                "default": True,
+            }
+        ],
+    }
+
+    settings = Settings(**yaml_data, _env_file=None)  # type: ignore[call-arg,arg-type]
+
+    assert settings.upstreams[0].url == "https://new.example.com"
+    assert settings.upstreams[0].username == "yaml_user"  # preserved
+    assert settings.upstreams[0].password == "yaml_pass"  # preserved
+    assert settings.upstreams[0].type == "subsonic"  # preserved
+
+
+def test_partial_env_updates_existing_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Partial env updates only provided fields for client (requires client_user)."""
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "yaml_client")
+    monkeypatch.setenv("SUBSHIM_CLIENT_PASS", "new_pass")
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
+
+    yaml_data = {
+        "clients": [{"username": "yaml_client", "password": "old_pass"}],
+    }
+
+    settings = Settings(**yaml_data, _env_file=None)  # type: ignore[call-arg,arg-type]
+
+    assert settings.clients[0].username == "yaml_client"  # preserved
+    assert settings.clients[0].password == "new_pass"  # updated
