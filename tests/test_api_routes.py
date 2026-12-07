@@ -13,18 +13,10 @@ from subshim.api.main import get_app
 @pytest.fixture
 def app():
     """Create FastAPI app with mocked dependencies."""
-    # Load config first
-    from subshim.core.config import load_config
-
-    load_config()
-
     # Reset global state
     import subshim.api.main as main_module
 
     main_module._provider_registry = None
-    # Reset global state
-    import subshim.api.main as main_module
-
     main_module._storage = None
     main_module._library_service = None
     main_module._stream_service = None
