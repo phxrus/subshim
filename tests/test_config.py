@@ -189,3 +189,49 @@ def test_partial_env_updates_existing_client(monkeypatch: pytest.MonkeyPatch) ->
 
     assert settings.clients[0].username == "yaml_client"  # preserved
     assert settings.clients[0].password == "new_pass"  # updated
+
+
+def test_storage_mode_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Default storage_mode is 'cache' and cache_ttl is 3600."""
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
+
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    assert settings.storage_mode == "cache"
+    assert settings.cache_ttl == 3600
+
+
+def test_storage_mode_persist(monkeypatch: pytest.MonkeyPatch) -> None:
+    """SUBSHIM_STORAGE_MODE=persist sets storage_mode to 'persist'."""
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
+    monkeypatch.setenv("SUBSHIM_STORAGE_MODE", "persist")
+
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    assert settings.storage_mode == "persist"
+
+
+def test_storage_mode_invalid(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Invalid storage_mode raises ValidationError."""
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
+    monkeypatch.setenv("SUBSHIM_STORAGE_MODE", "bogus")
+
+    with pytest.raises(Exception) as exc_info:
+        Settings(_env_file=None)  # type: ignore[call-arg]
+
+    assert "storage_mode" in str(exc_info.value).lower()
+
+
+def test_cache_ttl_negative_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Negative cache_ttl raises ValidationError."""
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
+    monkeypatch.setenv("SUBSHIM_CACHE_TTL", "-1")
+
+    with pytest.raises(Exception) as exc_info:
+        Settings(_env_file=None)  # type: ignore[call-arg]
+
+    assert "cache_ttl" in str(exc_info.value).lower()
