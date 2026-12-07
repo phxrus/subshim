@@ -1,6 +1,3 @@
----
-modified: 2026-12-06T20:00:00+05:00
----
 # Справочник конфигурации Subshim
 
 Конфигурация загружается в порядке приоритета (позднее перезаписывает раннее):
@@ -8,9 +5,29 @@ modified: 2026-12-06T20:00:00+05:00
 2. Переменные окружения с префиксом `SUBSHIM_`
 3. CLI-флаги (при запуске через `subshim serve`)
 
-Секреты **только** через переменные окружения (не в YAML).
+Секреты **только** через переменные окружения. Подстановка `${VAR}` внутри
+`config.yaml` не выполняется: pydantic не раскрывает её и прочитает значение
+буквально. В YAML пишутся реальные значения или ничего.
 
 ---
+
+## Быстрый старт через .env
+
+Один апстрим и один клиент можно задать без YAML вообще — плоскими
+переменными окружения:
+
+```bash
+SUBSHIM_UPSTREAM_URL=http://navidrome:4533
+SUBSHIM_UPSTREAM_USER=me
+SUBSHIM_UPSTREAM_PASS=secret
+SUBSHIM_CLIENT_USER=player
+SUBSHIM_CLIENT_PASS=secret
+SUBSHIM_DATA_DIR=/data
+```
+
+Из них собираются один `upstreams`-элемент (с `default: true`) и один
+`clients`-элемент. Если те же списки описаны в YAML, плоские переменные
+обновляют первый элемент, а не создают второй.
 
 ## Полный пример `config.yaml`
 
@@ -30,40 +47,30 @@ server:
 # upstreams — источники музыки (провайдеры)
 upstreams:
   - name: "main"                    # уникальное имя upstream'а
-    type: "subsonic"                # тип: subsonic | yandex | local
-    url: "https://music.example.com" # базовый URL (для subsonic)
-    username: "${SUBSHIM_UPSTREAM_USER}"  # логин (env-подстановка)
-    password: "${SUBSHIM_UPSTREAM_PASS}"  # пароль (env-подстановка)
+    type: "subsonic_upstream"       # имя entry point; алиас "subsonic" тоже работает
+    url: "http://navidrome:4533"    # базовый URL
+    username: "me"                  # логин
+    password: "secret"              # пароль
     default: true                   # используется по умолчанию
     priority: 10                    # приоритет при множестве источников
     timeout: 15                     # таймаут запросов к этому upstream'у
     max_connections: 20             # макс. одновременных соединений
-    # Дополнительные параметры для конкретных типов:
-    # yandex:
-    #   token: "${SUBSHIM_YANDEX_TOKEN}"
-    #   country: "ru"
-    # local:
-    #   path: "/music"
-    #   recursive: true
 
 # clients — учётные записи для Subsonic-клиентов
 clients:
-  - username: "${SUBSHIM_CLIENT_USER}"
-    password: "${SUBSHIM_CLIENT_PASS}"
+  - username: "player"
+    password: "secret"
     # Опционально:
     # max_bitrate: 320000        # лимит битрейта для этого клиента (бит/с)
     # allowed_upstreams: []      # пусто = все upstream'ы
 
 # storage — настройки индекса и кэша
 storage:
-  backend: "sqlite"               # sqlite | json (legacy)
+  backend: "sqlite"               # sqlite
   sqlite_path: "/data/library.db" # путь к файлу БД
   wal_mode: true                  # включить WAL (рекомендуется)
   busy_timeout: 5000              # таймаут блокировки БД (мс)
   synchronous: "NORMAL"           # FULL | NORMAL | OFF
-  # Кэш метаданных (опционально):
-  metadata_cache_ttl: 3600        # TTL кэша метаданных (сек), 0 = отключить
-  # Кэш обложек:
   cover_cache_dir: "/data/covers" # директория для кэша обложек
   cover_cache_max_size: 536870912 # макс. размер кэша обложек (байт, 512 МБ)
 
@@ -71,13 +78,10 @@ storage:
 logging:
   level: "info"                   # trace | debug | info | warning | error
   format: "json"                  # json | console
-  # Дополнительные поля, добавляемые к каждому логу:
   extra_fields:
     service: "subshim"
-    environment: "production"
-  # Фильтрация шумных логов:
   suppress:
-    - "httpx"                     # подавить DEBUG от httpx
+    - "httpx"
     - "httpcore"
 
 # observability — мониторинг и метрики
@@ -85,138 +89,134 @@ observability:
   health_check_interval: 30       # интервал проверки upstream'ов (сек)
   metrics_enabled: true           # включить /metrics (Prometheus)
   metrics_path: "/metrics"        # путь эндпоинта метрик
-  # Метрики, которые собираются:
-  # - subshim_requests_total{counter}
-  # - subshim_request_duration_seconds{histogram}
-  # - subshim_upstream_status{gauge}
-  # - subshim_active_streams{gauge}
-  # - subshim_storage_size_bytes{gauge}
 
 # path_templates — шаблоны путей для скачанных файлов
 path_templates:
-  # Ключ = имя шаблона, значение = строка шаблона
-  # Используется в Storage при сохранении файла
   default: "{artist}/{album}/{track:02d} - {title}"
-  # Альтернативные (можно переключать через API в будущем):
-  # flat: "{artist} - {title}"
-  # by_year: "{year}/{artist}/{album}/{track:02d} - {title}"
 
-# tagging — настройки записи тегов
+# tagging — настройки записи тегов (запись тегов пока не реализована)
 tagging:
-  enabled: true                   # записывать теги при скачивании
-  # Форматы, которые поддерживаются:
-  # mp3: ID3v2.4 (mutagen.id3)
-  # flac: VorbisComment (mutagen.flac)
-  # m4a: MP4 (mutagen.mp4)
-  # ogg: VorbisComment (mutagen.oggvorbis)
-  embed_cover: true               # встраивать обложку в файл
+  enabled: true
+  embed_cover: true
   cover_max_size: 1048576         # макс. размер обложки (байт, 1 МБ)
-  # Маппинг полей → теги описан в docs/tag-mapping.md
 
-# download — настройки фонового скачивания (planned)
+# download — настройки фонового скачивания (пока не реализовано)
 download:
-  enabled: false                  # включить фоновое скачивание
-  concurrent_downloads: 3         # макс. параллельных скачиваний
-  chunk_size: 8192                # размер чанка при стриминге (байт)
-  # Путь для сохранения файлов (относительно data_dir):
+  enabled: false
+  concurrent_downloads: 3
+  chunk_size: 8192
   downloads_dir: "downloads"
 ```
 
 ---
 
+## Режим хранилища
+
+`storage_mode` определяет, что происходит со скачанным файлом.
+
+| Режим | Поведение |
+|---|---|
+| `cache` (по умолчанию) | файл скачивается во временную папку; при отметке избранного или рейтинге переносится в постоянную; иначе удаляется после `cache_ttl` минут |
+| `persist` | полностью скачанный файл сразу переносится в постоянную папку и не удаляется |
+
+```yaml
+storage_mode: "cache"
+cache_ttl: 3600   # минуты
+```
+
+Функционально эта подсистема ещё не реализована: сейчас `stream` проксирует
+поток от upstream, файлы на диск не сохраняются. Настройки принимаются и
+валидируются, чтобы конфиг не менялся, когда подсистема появится.
+
+---
+
 ## Переменные окружения
 
-Все настройки можно переопределить через `SUBSHIM_<SECTION>_<KEY>` (вложенность через `_`).
+Вложенные поля задаются через двойное подчёркивание: `SUBSHIM_SERVER__PORT`.
+Плоские переменные работают без двойного подчёркивания.
 
-| Переменная | Раздел | Описание |
+| Переменная | Поле | Описание |
 |---|---|---|
-| `SUBSHIM_SERVER_HOST` | server.host | Интерфейс для бинда |
-| `SUBSHIM_SERVER_PORT` | server.port | Порт |
-| `SUBSHIM_SERVER_SSL` | server.ssl | Включить HTTPS |
-| `SUBSHIM_SERVER_DEBUG` | server.debug | Debug-режим |
-| `SUBSHIM_UPSTREAMS_0_NAME` | upstreams[0].name | Имя первого upstream'а |
-| `SUBSHIM_UPSTREAMS_0_TYPE` | upstreams[0].type | Тип upstream'а |
-| `SUBSHIM_UPSTREAMS_0_URL` | upstreams[0].url | URL upstream'а |
-| `SUBSHIM_UPSTREAMS_0_USERNAME` | upstreams[0].username | Логин upstream'а |
-| `SUBSHIM_UPSTREAMS_0_PASSWORD` | upstreams[0].password | Пароль upstream'а |
-| `SUBSHIM_UPSTREAMS_0_DEFAULT` | upstreams[0].default | upstream по умолчанию |
-| `SUBSHIM_CLIENTS_0_USERNAME` | clients[0].username | Логин клиента |
-| `SUBSHIM_CLIENTS_0_PASSWORD` | clients[0].password | Пароль клиента |
-| `SUBSHIM_STORAGE_BACKEND` | storage.backend | Бэкенд хранилища |
-| `SUBSHIM_STORAGE_SQLITE_PATH` | storage.sqlite_path | Путь к SQLite |
-| `SUBSHIM_LOGGING_LEVEL` | logging.level | Уровень логов |
-| `SUBSHIM_LOGGING_FORMAT` | logging.format | Формат логов |
-| `SUBSHIM_OBSERVABILITY_METRICS_ENABLED` | observability.metrics_enabled | Включить метрики |
-| `SUBSHIM_PATH_TEMPLATES_DEFAULT` | path_templates.default | Шаблон по умолчанию |
-| `SUBSHIM_TAGGING_ENABLED` | tagging.enabled | Записывать теги |
-| `SUBSHIM_DOWNLOAD_ENABLED` | download.enabled | Фоновое скачивание |
+| `SUBSHIM_UPSTREAM_TYPE` | upstream type | тип провайдера, по умолчанию `subsonic_upstream` |
+| `SUBSHIM_UPSTREAM_URL` | upstream url | адрес upstream-сервера |
+| `SUBSHIM_UPSTREAM_USER` | upstream username | логин в upstream |
+| `SUBSHIM_UPSTREAM_PASS` | upstream password | пароль в upstream |
+| `SUBSHIM_CLIENT_USER` | clients[0].username | логин для плеера |
+| `SUBSHIM_CLIENT_PASS` | clients[0].password | пароль для плеера |
+| `SUBSHIM_DATA_DIR` | data_dir | каталог данных: `library.db`, `covers/`, `downloads/` |
+| `SUBSHIM_PATH_TEMPLATE` | path_templates.default | шаблон пути скачанного файла |
+| `SUBSHIM_STORAGE_MODE` | storage_mode | `cache` или `persist` |
+| `SUBSHIM_CACHE_TTL` | cache_ttl | минуты хранения кэша в режиме `cache` |
+| `SUBSHIM_SERVER__HOST` | server.host | интерфейс для бинда |
+| `SUBSHIM_SERVER__PORT` | server.port | порт |
+| `SUBSHIM_SERVER__DEBUG` | server.debug | debug-режим |
+| `SUBSHIM_STORAGE__SQLITE_PATH` | storage.sqlite_path | путь к файлу БД |
+| `SUBSHIM_STORAGE__WAL_MODE` | storage.wal_mode | режим WAL |
+| `SUBSHIM_LOGGING__LEVEL` | logging.level | уровень логов |
+| `SUBSHIM_LOGGING__FORMAT` | logging.format | формат логов |
+| `SUBSHIM_OBSERVABILITY__METRICS_ENABLED` | observability.metrics_enabled | включить `/metrics` |
+| `SUBSHIM_OBSERVABILITY__METRICS_PATH` | observability.metrics_path | путь эндпоинта метрик |
+
+`SUBSHIM_DATA_DIR` заполняет `storage.sqlite_path`, `storage.cover_cache_dir` и
+`download.downloads_dir`, но только если они не заданы явно — значение из YAML
+главнее.
+
+### Зарезервировано под провайдер Yandex
+
+Провайдер пока не реализован, переменные принимаются, но не используются:
+
+- `SUBSHIM_YANDEX_OAUTH_TOKEN`
+- `SUBSHIM_YANDEX_QUALITY`
+- `SUBSHIM_YANDEX_INCLUDE_UNAVAILABLE`
 
 ---
 
 ## Правила валидации
 
-1. **Обязательные поля**: `server.host`, `server.port`, минимум один `upstream`, минимум один `client`.
-2. **Секреты**: `password`, `token` — только через `${VAR}`. При обнаружении plaintext в YAML — warning, не ошибка.
-3. **Неизвестные поля**: warning (forward compatibility), не падение.
-4. **Ошибка валидации**: контейнер падает с понятным сообщением (pydantic `ValidationError`).
-5. **Типы**: строгая проверка (int, bool, str, list, dict).
+1. **Обязательные поля**: минимум один `upstream`, минимум один `client`. Их
+   можно задать плоскими переменными окружения.
+2. **Секреты**: только через переменные окружения.
+3. **Неизвестные поля**: игнорируются (forward compatibility), не падение.
+4. **Ошибка валидации**: процесс падает с понятным `ValidationError`.
+5. **`storage_mode`**: только `cache` или `persist`.
+6. **`cache_ttl`**: не меньше нуля.
 
 ---
 
 ## Примеры
 
-### Только Yandex Music
+### Только плоские переменные окружения
 
-```yaml
-server:
-  host: 0.0.0.0
-  port: 8080
-upstreams:
-  - name: yandex
-    type: yandex
-    token: "${YANDEX_TOKEN}"
-    default: true
-clients:
-  - username: "${CLIENT_USER}"
-    password: "${CLIENT_PASS}"
+`.env`:
+
+```bash
+SUBSHIM_UPSTREAM_URL=http://navidrome:4533
+SUBSHIM_UPSTREAM_USER=me
+SUBSHIM_UPSTREAM_PASS=secret
+SUBSHIM_CLIENT_USER=player
+SUBSHIM_CLIENT_PASS=secret
 ```
 
-### Несколько upstream'ов (Subsonic + Yandex)
+### Несколько upstream'ов через YAML
+
+Плоские переменные обновляют только первый элемент списка, поэтому несколько
+источников описываются в YAML.
 
 ```yaml
-server:
-  host: 0.0.0.0
-  port: 8080
 upstreams:
   - name: navidrome
-    type: subsonic
-    url: "https://music.example.com"
-    username: "${NAVIDROME_USER}"
-    password: "${NAVIDROME_PASS}"
+    type: subsonic_upstream
+    url: "http://navidrome:4533"
+    username: "me"
+    password: "secret"
     default: true
     priority: 10
-  - name: yandex
-    type: yandex
-    token: "${YANDEX_TOKEN}"
-    priority: 5
 clients:
-  - username: "${CLIENT_USER}"
-    password: "${CLIENT_PASS}"
+  - username: "player"
+    password: "secret"
 ```
 
-### Локальная папка
+### Docker
 
-```yaml
-server:
-  host: 0.0.0.0
-  port: 8080
-upstreams:
-  - name: local
-    type: local
-    path: "/music"
-    recursive: true
-    default: true
-clients:
-  - username: "${CLIENT_USER}"
-    password: "${CLIENT_PASS}"
-```
+`docker-compose.yml` пробрасывает переменные из `.env` в контейнер и
+монтирует `./config` в `/config` и `./data` в `/data`.

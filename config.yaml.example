@@ -1,6 +1,11 @@
 # Subshim Configuration Example
 # Copy to config.yaml and adjust values.
-# Secrets should be set via environment variables (see .env.example)
+#
+# Secrets and per-deployment values belong in .env, not here: pydantic does not
+# expand ${VAR} inside this file, so such a value would be read literally.
+# See .env.example for the flat SUBSHIM_UPSTREAM_*, SUBSHIM_CLIENT_* and
+# SUBSHIM_DATA_DIR variables, which build the upstream and client below when
+# this file does not define them.
 
 server:
   host: "0.0.0.0"
@@ -10,16 +15,16 @@ server:
 
 upstreams:
   - name: "main"
-    type: "subsonic"
-    url: "https://music.example.com"
-    username: "${SUBSHIM_UPSTREAM_USER}"
-    password: "${SUBSHIM_UPSTREAM_PASS}"
+    type: "subsonic_upstream"  # matches the provider entry point; "subsonic" also works
+    url: "http://navidrome:4533"
+    username: "your_upstream_username"
+    password: "your_upstream_password"
     default: true
     priority: 10
 
 clients:
-  - username: "${SUBSHIM_CLIENT_USER}"
-    password: "${SUBSHIM_CLIENT_PASS}"
+  - username: "your_client_username"
+    password: "your_client_password"
 
 storage:
   backend: "sqlite"
