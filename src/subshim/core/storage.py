@@ -156,3 +156,17 @@ class TrackIndex(ABC):
     @abstractmethod
     async def cover_update_accessed(self, url_hash: str) -> None:
         """Обновить время последнего доступа (для LRU cleanup)."""
+
+    @abstractmethod
+    async def update_flags(
+        self,
+        provider: str,
+        external_id: str,
+        *,
+        starred: bool | None = None,
+        rating: int | None = None,
+    ) -> None:
+        """Обновить starred/rating у существующей записи.
+
+        Нет записи — не ошибка, ничего не делает.
+        """

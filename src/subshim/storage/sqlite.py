@@ -346,6 +346,37 @@ class SQLiteTrackIndex(TrackIndex):
         self._conn.commit()
         return cursor.rowcount > 0
 
+    async def update_flags(
+        self,
+        provider: str,
+        external_id: str,
+        *,
+        starred: bool | None = None,
+        rating: int | None = None,
+    ) -> None:
+        """Update starred/rating flags for a track. No-op if record doesn't exist."""
+        assert self._conn is not None
+        if starred is None and rating is None:
+            return  # Nothing to update
+
+        set_clauses = []
+        params: list[int | str] = []
+        if starred is not None:
+            set_clauses.append("starred = ?")
+            params.append(1 if starred else 0)
+        if rating is not None:
+            set_clauses.append("rating = ?")
+            params.append(rating)
+
+        # Always update updated_at
+        set_clauses.append("updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')")
+
+        params.extend([provider, external_id])
+
+        sql = f"UPDATE tracks SET {', '.join(set_clauses)} WHERE provider = ? AND external_id = ?"
+        self._conn.execute(sql, params)
+        self._conn.commit()
+
     async def count(self) -> int:
         assert self._conn is not None, "Connection not initialized"
         cursor = self._conn.execute("SELECT COUNT(*) FROM tracks")
