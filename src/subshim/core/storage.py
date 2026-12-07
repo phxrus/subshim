@@ -91,6 +91,10 @@ class TrackIndex(ABC):
     async def get_recent(self, limit: int = 20) -> list[TrackMapping]:
         """Недавно добавленные."""
 
+    @abstractmethod
+    async def list_expired_tmp(self, before_iso: str) -> list[TrackMapping]:
+        """tmp-треки, скачанные раньше before_iso (для TTL-очистки кэша)."""
+
     # Методы для альбомов/исполнителей (агрегаты)
     @abstractmethod
     async def upsert_album(
