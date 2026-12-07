@@ -252,6 +252,49 @@ async def test_metadata_cache(storage: SQLiteTrackIndex) -> None:
     assert retrieved is None
 
 
+async def test_tracks_have_new_columns(storage: SQLiteTrackIndex) -> None:
+    """After init tracks has state/starred/rating columns with default values."""
+    mapping = TrackMapping(
+        provider="yandex",
+        external_id="cache-001",
+        local_path="Artist/Album/01 - Track.flac",
+        title="Track",
+        artist="Artist",
+        album="Album",
+        downloaded_quality="lossless",
+        downloaded_at="2026-01-01T00:00:00Z",
+    )
+    await storage.upsert(mapping)
+    track = await storage.get("yandex", "cache-001")
+    assert track is not None
+    assert track.state == "tmp"
+    assert track.starred is False
+    assert track.rating == 0
+
+
+async def test_migration_002_repeatable(storage: SQLiteTrackIndex) -> None:
+    """A second instance on the same DB initializes without failing."""
+    second = SQLiteTrackIndex(storage.db_path)
+    await second.initialize()
+    try:
+        mapping = TrackMapping(
+            provider="yandex",
+            external_id="cache-002",
+            local_path="Artist/Album/02 - Track.flac",
+            title="Track 2",
+            artist="Artist",
+            album="Album",
+            downloaded_quality="lossless",
+            downloaded_at="2026-01-01T00:00:00Z",
+        )
+        await second.upsert(mapping)
+        track = await second.get("yandex", "cache-002")
+        assert track is not None
+        assert track.state == "tmp"
+    finally:
+        await second.close()
+
+
 @pytest.mark.asyncio
 async def test_cover_cache(storage: SQLiteTrackIndex) -> None:
     await storage.cover_set(

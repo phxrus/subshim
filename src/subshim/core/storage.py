@@ -32,6 +32,9 @@ class TrackMapping:
     downloaded_at: str | None = None
     created_at: str | None = None
     updated_at: str | None = None
+    state: str = "tmp"
+    starred: bool = False
+    rating: int = 0
 
     @property
     def composite_id(self) -> str:
