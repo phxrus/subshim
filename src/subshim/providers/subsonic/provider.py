@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from subshim.core.models import Album, Artist, Quality, Track
 from subshim.core.provider import MusicProvider, StreamHandle
@@ -14,7 +14,7 @@ class SubsonicUpstreamProvider(MusicProvider):
     id: ClassVar[str] = "subsonic_upstream"
     name: ClassVar[str] = "Subsonic Upstream"
 
-    def __init__(self, config: dict) -> None:
+    def __init__(self, config: dict[str, Any]) -> None:
         self._api = SubsonicAPI(
             url=config["url"],
             username=config.get("username"),
@@ -67,7 +67,7 @@ class LocalProvider(MusicProvider):
     id: ClassVar[str] = "local"
     name: ClassVar[str] = "Local Files"
 
-    def __init__(self, config: dict) -> None:
+    def __init__(self, config: dict[str, Any]) -> None:
         self._path = config.get("path", "/music")
         self._recursive = config.get("recursive", True)
         # TODO: implement local file scanning

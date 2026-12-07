@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from subshim.core.models import Album, Artist, ArtistIndex, Directory, Track
 from subshim.core.provider import MusicProvider, ProviderRegistry
-from subshim.core.storage import TrackIndex
+from subshim.core.storage import TrackIndex, TrackMapping
 
 
 class LibraryService:
@@ -126,9 +126,9 @@ class LibraryService:
         # TODO: добавить метод get_all_artists в MusicProvider
         return []
 
-    def _mapping_to_track(self, mapping, provider_id: str) -> Track:
+    def _mapping_to_track(self, mapping: TrackMapping, provider_id: str) -> Track:
         """Конвертирует TrackMapping из storage в Track."""
-        from subshim.core.models import Quality, Track
+        from subshim.core.models import Quality
 
         return Track(
             id=f"{provider_id}:{mapping.external_id}",

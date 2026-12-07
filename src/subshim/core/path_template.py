@@ -95,9 +95,9 @@ class PathTemplate:
 
             token_pattern = re.compile(r"(yyyy|yy|MM|dd|HH|mm|ss|fff|M|d|H|m|s)")
 
-            def replace_token(match):
+            def replace_token(match: re.Match[str]) -> str:
                 token = match.group(1)
-                mapping = {
+                mapping: dict[str, str] = {
                     "yyyy": "%Y",
                     "yy": "%y",
                     "MM": "%m",
@@ -117,7 +117,7 @@ class PathTemplate:
             return token_pattern.sub(replace_token, fmt)
 
         # Рендеринг
-        def replace(match: re.Match) -> str:
+        def replace(match: re.Match[str]) -> str:
             key = match.group(1)
             fmt = match.group(2)
             val = values.get(key)
@@ -160,18 +160,20 @@ class PathTemplate:
         path = PurePosixPath(*final_segments) if final_segments else PurePosixPath(".")
         return RenderResult(path=path, warnings=warnings)
 
-    def _prepare_values(self, metadata: TrackMetadata, warnings: list[str]) -> dict:
+    def _prepare_values(
+        self, metadata: TrackMetadata, warnings: list[str]
+    ) -> dict[str, str | int]:
         """Подготавливает словарь значений для подстановки."""
-        values = {
-            "artist": metadata.artist,
-            "album": metadata.album,
-            "title": metadata.title,
-            "track": metadata.track_number,
-            "disc": metadata.disc_number,
-            "year": metadata.year,
-            "genre": metadata.genre,
+        values: dict[str, str | int] = {
+            "artist": metadata.artist or "",
+            "album": metadata.album or "",
+            "title": metadata.title or "",
+            "track": metadata.track_number if metadata.track_number else 0,
+            "disc": metadata.disc_number if metadata.disc_number else 0,
+            "year": metadata.year if metadata.year else 0,
+            "genre": metadata.genre or "",
             "quality": metadata.extra.get("quality", "unknown"),
-            "album_artist": metadata.album_artist,
+            "album_artist": metadata.album_artist or "",
         }
 
         # artistLetter — первая буква исполнителя (латиница/кириллица)

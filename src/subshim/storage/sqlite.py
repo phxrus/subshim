@@ -511,7 +511,7 @@ class SQLiteTrackIndex(TrackIndex):
         row = cursor.fetchone()
         if row:
             await self.cover_update_accessed(url_hash)
-            return row["local_path"]
+            return str(row["local_path"])
         return None
 
     async def cover_set(

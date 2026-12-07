@@ -1,5 +1,11 @@
 from __future__ import annotations
 
+import hashlib
+from collections.abc import AsyncIterator
+from pathlib import Path
+
+import aiofiles
+
 from subshim.core.config import get_settings
 from subshim.core.models import Quality, StreamHandle
 from subshim.core.provider import MusicProvider, ProviderRegistry
@@ -53,10 +59,6 @@ class StreamService:
 
     async def _open_local_file(self, local_path: str) -> StreamHandle:
         """Открыть локальный файл для стриминга с поддержкой Range."""
-        from pathlib import Path
-
-        import aiofiles
-
         settings = get_settings()
         full_path = Path(settings.storage.sqlite_path).parent / "downloads" / local_path
 
@@ -76,7 +78,7 @@ class StreamService:
         content_type = content_type_map.get(suffix, "application/octet-stream")
         content_length = full_path.stat().st_size
 
-        async def file_iterator():
+        async def file_iterator() -> AsyncIterator[bytes]:
             async with aiofiles.open(full_path, "rb") as f:
                 while chunk := await f.read(8192):
                     yield chunk
@@ -88,13 +90,9 @@ class StreamService:
         provider, external_id = self._resolve_provider(cover_id)
 
         # Проверяем кэш обложек
-        import hashlib
-
         url_hash = hashlib.sha256(external_id.encode()).hexdigest()[:32]
         cached_path = await self._storage.cover_get(url_hash)
         if cached_path:
-            import aiofiles
-
             async with aiofiles.open(cached_path, "rb") as f:
                 return await f.read()
 

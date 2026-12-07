@@ -31,9 +31,9 @@ class SubsonicAPI:
             headers={"User-Agent": "Subshim/0.1.0"},
         )
 
-    def _auth_params(self) -> dict[str, str]:
+    def _auth_params(self) -> dict[str, str | int]:
         """Параметры аутентификации для запросов."""
-        params = {"v": "1.16.1", "c": "subshim", "f": "json"}
+        params: dict[str, str | int] = {"v": "1.16.1", "c": "subshim", "f": "json"}
 
         if self.token and self.salt:
             params["t"] = self.token
@@ -47,7 +47,9 @@ class SubsonicAPI:
 
         return params
 
-    async def _request(self, method: str, params: dict | None = None) -> dict[str, Any]:
+    async def _request(
+        self, method: str, params: dict[str, str | int] | None = None
+    ) -> dict[str, Any]:
         """Выполнить запрос к Subsonic API."""
         all_params = self._auth_params()
         if params:
@@ -64,7 +66,7 @@ class SubsonicAPI:
                 error.get("code", 0), error.get("message", "Unknown error")
             )
 
-        return subsonic_resp
+        return subsonic_resp  # type: ignore[no-any-return]
 
     async def ping(self) -> bool:
         try:
@@ -84,23 +86,23 @@ class SubsonicAPI:
             },
         )
 
-    async def get_track(self, track_id: str) -> dict | None:
+    async def get_track(self, track_id: str) -> dict[str, Any] | None:
         resp = await self._request("getTrack", {"id": track_id})
         return resp.get("track")
 
-    async def get_album(self, album_id: str) -> dict | None:
+    async def get_album(self, album_id: str) -> dict[str, Any] | None:
         resp = await self._request("getAlbum", {"id": album_id})
         return resp.get("album")
 
-    async def get_artist(self, artist_id: str) -> dict | None:
+    async def get_artist(self, artist_id: str) -> dict[str, Any] | None:
         resp = await self._request("getArtist", {"id": artist_id})
         return resp.get("artist")
 
-    async def get_music_directory(self, dir_id: str) -> dict | None:
+    async def get_music_directory(self, dir_id: str) -> dict[str, Any] | None:
         resp = await self._request("getMusicDirectory", {"id": dir_id})
         return resp.get("directory")
 
-    async def get_indexes(self) -> dict | None:
+    async def get_indexes(self) -> dict[str, Any] | None:
         resp = await self._request("getIndexes")
         return resp.get("indexes")
 
