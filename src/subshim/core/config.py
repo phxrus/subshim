@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from pydantic import Field, field_validator, model_validator
@@ -111,6 +111,12 @@ class Settings(BaseSettings):
     client_pass: str | None = None
     data_dir: str | None = None
     path_template: str | None = None
+    storage_mode: Literal["cache", "persist"] = (
+        "cache"  # "cache" — файл в temp, переносится при избранном/рейтинге, иначе удаляется по cache_ttl; "persist" — сразу в постоянную папку, не удаляется
+    )
+    cache_ttl: int = (
+        3600  # минуты, сколько хранить кэш в режиме cache (отрицательные недопустимы)
+    )
 
     @field_validator("upstreams", mode="after")
     @classmethod
@@ -130,6 +136,13 @@ class Settings(BaseSettings):
     def validate_clients(cls, v: list[ClientConfig]) -> list[ClientConfig]:
         if not v:
             raise ValueError("At least one client is required")
+        return v
+
+    @field_validator("cache_ttl", mode="after")
+    @classmethod
+    def validate_cache_ttl(cls, v: int) -> int:
+        if v < 0:
+            raise ValueError("cache_ttl must be non-negative")
         return v
 
     @model_validator(mode="before")
