@@ -161,8 +161,7 @@ class StreamService:
                 part_path.unlink(missing_ok=True)
             raise
         finally:
-            if hasattr(stream_handle, "close"):
-                await stream_handle.close()
+            await stream_handle.close()
 
         os.replace(part_path, final_path)
 
