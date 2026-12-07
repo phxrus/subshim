@@ -47,6 +47,11 @@ CREATE TABLE IF NOT EXISTS tracks (
     created_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     updated_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
 
+    -- Кэш состояния трека
+    state               TEXT NOT NULL DEFAULT 'tmp',-- 'tmp' | 'ready' | 'error' | ...
+    starred             INTEGER NOT NULL DEFAULT 0, -- 0/1 (bool)
+    rating              INTEGER NOT NULL DEFAULT 0, -- 0-5 или аналогичная шкала
+
     -- Уникальность: один внешний ID на провайдера
     UNIQUE (provider, external_id)
 );

@@ -61,6 +61,9 @@ class SQLiteTrackIndex(TrackIndex):
             downloaded_at TEXT NOT NULL,
             created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
             updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            state TEXT NOT NULL DEFAULT 'tmp',
+            starred INTEGER NOT NULL DEFAULT 0,
+            rating INTEGER NOT NULL DEFAULT 0,
             UNIQUE (provider, external_id)
         );
 
@@ -199,6 +202,7 @@ class SQLiteTrackIndex(TrackIndex):
         # Define migrations
         migrations = {
             1: self._migration_001_initial,
+            2: self._migration_002_cache_columns,
         }
 
         for version in range(current_version + 1, max(migrations.keys()) + 1):
@@ -211,6 +215,21 @@ class SQLiteTrackIndex(TrackIndex):
 
     async def _migration_001_initial(self) -> None:
         """Initial schema is already created in _create_tables."""
+
+    async def _migration_002_cache_columns(self) -> None:
+        """Add state, starred, rating columns to tracks table if missing."""
+        assert self._conn is not None, "Connection not initialized"
+        existing = {
+            row["name"]
+            for row in self._conn.execute("PRAGMA table_info(tracks)").fetchall()
+        }
+        for column, ddl in (
+            ("state", "state TEXT NOT NULL DEFAULT 'tmp'"),
+            ("starred", "starred INTEGER NOT NULL DEFAULT 0"),
+            ("rating", "rating INTEGER NOT NULL DEFAULT 0"),
+        ):
+            if column not in existing:
+                self._conn.execute(f"ALTER TABLE tracks ADD COLUMN {ddl}")
 
     async def close(self) -> None:
         if self._conn:
@@ -243,6 +262,9 @@ class SQLiteTrackIndex(TrackIndex):
             downloaded_at=row["downloaded_at"],
             created_at=row["created_at"],
             updated_at=row["updated_at"],
+            state=row["state"],
+            starred=bool(row["starred"]),
+            rating=row["rating"],
         )
 
     async def get(self, provider: str, external_id: str) -> TrackMapping | None:
