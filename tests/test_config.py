@@ -51,9 +51,7 @@ def test_env_overrides_yaml(monkeypatch: pytest.MonkeyPatch) -> None:
                 "default": True,
             }
         ],
-        "clients": [
-            {"username": "yaml_client", "password": "yaml_client_pass"}
-        ],
+        "clients": [{"username": "yaml_client", "password": "yaml_client_pass"}],
     }
 
     settings = Settings(**yaml_data, _env_file=None)  # type: ignore[call-arg,arg-type]
@@ -90,9 +88,7 @@ def test_yaml_only_no_env(monkeypatch: pytest.MonkeyPatch) -> None:
                 "default": True,
             }
         ],
-        "clients": [
-            {"username": "yaml_client", "password": "yaml_client_pass"}
-        ],
+        "clients": [{"username": "yaml_client", "password": "yaml_client_pass"}],
     }
 
     settings = Settings(**yaml_data, _env_file=None)  # type: ignore[call-arg,arg-type]
@@ -116,7 +112,9 @@ def test_data_dir_sets_paths(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.download.downloads_dir == "/custom/data/downloads"
 
 
-def test_data_dir_does_not_override_custom_paths(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_data_dir_does_not_override_custom_paths(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """data_dir does not override non-default paths from YAML."""
     # Need minimal upstream/client to pass validators
     monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
@@ -184,9 +182,7 @@ def test_partial_env_updates_existing_client(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
 
     yaml_data = {
-        "clients": [
-            {"username": "yaml_client", "password": "old_pass"}
-        ],
+        "clients": [{"username": "yaml_client", "password": "old_pass"}],
     }
 
     settings = Settings(**yaml_data, _env_file=None)  # type: ignore[call-arg,arg-type]
