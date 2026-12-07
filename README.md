@@ -1,13 +1,18 @@
----
-modified: 2026-12-06T19:37:27+05:00
----
+![CI](https://github.com/phxrus/subshim/actions/workflows/ci.yml/badge.svg)
+![Python](https://img.shields.io/badge/python-3.12%2B-blue)
+![License](https://img.shields.io/badge/license-MIT-green)
+![Status](https://img.shields.io/badge/status-early%20alpha-orange)
+
 # Subshim
 > Тонкая прослойка, которая говорит с вашими клиентами на языке
 > Subsonic/OpenSubsonic, а с источниками музыки — на языке их API.
+
 **Статус:** ранняя альфа (0.x). Переписывание `octo-fiesta` с C# на
 Python. API и конфиг могут меняться без предупреждения. Не
 используйте в продакшене без бэкапов.
+
 ---
+
 ## Зачем это нужно
 У вас уже есть Subsonic-совместимый сервер (Navidrome, Airsonic,
 Gonic, Supysonic) — или вы хотите подключить клиентов к источникам,
@@ -27,25 +32,41 @@ substreamer ▼ …
 
 Клиенты видят один обычный Subsonic-сервер. Subshim решает, куда
 сходить за треком, как его сохранить и как назвать файл.
+
 ## Что Subshim **не** делает
 - Не рендерит HTML и не имеет веб-интерфейса. Клиент — это UI.
 - Не заменяет ваш основной сервер. Это прослойка, а не медиасервер.
 - Не хранит музыкальную библиотеку отдельно. Он прозрачно
   проксирует и кэширует то, что нужно.
+
 ## Возможности (по мере готовности)
-- [ ] Subsonic/OpenSubsonic API: `ping`, `getLicense`, `search3`,
-      `getMusicDirectory`, `stream`, `getCoverArt`, …
-- [ ] Провайдеры как плагины (`entry points`): Yandex Music,
-      Subsonic upstream, локальная папка.
-- [ ] Шаблоны путей с плейсхолдерами (`{artist}/{album}/{track} - {title}`,
-      `{date:yyyy-MM}`, условные блоки).
-- [ ] Запись метаданных в теги (ID3v2.4 / Vorbis / MP4) через `mutagen`.
-- [ ] SQLite-индекс скачанного (замена `.mappings.json`).
-- [ ] `/health` и `/metrics` для мониторинга.
-- [ ] Конфиг через `config.yaml` + переменные окружения.
+- [x] Subsonic/OpenSubsonic API: 17 методов — `ping`, `getLicense`,
+      `getMusicFolders`, `getIndexes`, `getMusicDirectory`, `getAlbum`,
+      `getArtist`, `search2`, `search3`, `search`, `getAlbumList`,
+      `getSongsByGenre`, `getRandomSongs`, `getPlaylists`, `getPlaylist`,
+      `stream`, `download`, `getCoverArt`
+- [x] Провайдеры как плагины (`entry points`): **subsonic** (upstream) ✅
+      реализован; `yandex`, `local` — [ ] в планах
+- [x] Шаблоны путей с плейсхолдерами (`{artist}/{album}/{track} - {title}`,
+      `{date:yyyy-MM}`, условные блоки — в планах)
+- [ ] Запись метаданных в теги (ID3v2.4 / Vorbis / MP4) через `mutagen`
+- [x] SQLite-индекс скачанного (замена `.mappings.json`)
+- [x] `/health` и `/metrics` для мониторинга
+- [x] Конфиг через `config.yaml` + переменные окружения
+
 ## Быстрый старт
-Требуется Docker.
+
+### Через uv (рекомендуется для разработки)
 ```bash
+uv sync --all-extras
+cp .env.example .env
+# отредактируйте .env: SUBSHIM_UPSTREAM_URL, SUBSHIM_UPSTREAM_USER, SUBSHIM_UPSTREAM_PASS
+uv run subshim serve --config ./config.yaml
+```
+
+### Через Docker (продакшн)
+```bash
+docker build -t subshim .
 docker run -d --name subshim \
   -p 8080:8080 \
   -v "$PWD/config:/config" \
@@ -53,14 +74,14 @@ docker run -d --name subshim \
   -e SUBSHIM_UPSTREAM_URL="https://music.example.com" \
   -e SUBSHIM_UPSTREAM_USER="user" \
   -e SUBSHIM_UPSTREAM_PASS="secret" \
-  ghcr.io/<owner>/subshim:latest
+  subshim
+```
+
+В `config/` положите `config.yaml` (пример в `config.yaml.example`).
 
 Затем укажите в клиенте:
-
 - сервер: `http://localhost:8080`
-    
-- логин/пароль: значения из `config.yaml`
-```
+- логин/пароль: значения из `config.yaml` (секция `clients`)
 
 ## Конфигурация
 
@@ -104,15 +125,14 @@ clients:
 │  SQLite-индекс · Кэш обложек · Конфиг       │
 └─────────────────────────────────────────────┘
 ```
-- **Service-слой** отделён от HTTP. Это значит, что CLI и MCP-  
-    адаптер можно добавить позже, не переписывая логику.
-- **Провайдеры** — плагины через `entry points`. Сторонний  
-    провайдер ставится без пересборки образа.
-- **Никакого UI.** Подробности — в  
-    [`docs/architecture.md`](docs/architecture.md).
+- **Service-слой** отделён от HTTP. Это значит, что CLI и MCP-адаптер (в планах)
+  можно добавить позже, не переписывая логику.
+- **Провайдеры** — плагины через `entry points`. Сторонний
+  провайдер ставится без пересборки образа.
+- **Никакого UI.** Подробности — в
+  [`docs/architecture.md`](docs/architecture.md).
 
 ## Разработка
-
 ```bash
 # Установка зависимостей
 uv sync --all-extras
@@ -124,36 +144,46 @@ uv run subshim serve --config ./config.yaml
 
 Требования: Python 3.12+, `uv`, `docker` (для интеграционных тестов).
 
-Правила для контрибьюторов и агентов — в  
-[`AGENTS.md`](AGENTS.md). Архитектурные решения — в  
+Правила для контрибьюторов и агентов — в
+[`AGENTS.md`](AGENTS.md). Архитектурные решения — в
 [`docs/adr/`](docs/adr/).
 
+## Участие
+См. [`CONTRIBUTING.md`](CONTRIBUTING.md) — как запускать проверки, формат
+PR, соглашения о коммитах.
+
+## Безопасность
+Если вы обнаружили уязвимость, сообщите приватно через
+[GitHub Security Advisories](https://github.com/phxrus/subshim/security/advisories/new)
+или на почту владельца репозитория. Не создавайте публичный issue.
+
 ## Мониторинг
-- `GET /health` — статус прослойки и доступность upstream.
-- `GET /metrics` — Prometheus (опционально).
-- Логи — структурированный JSON (`structlog`), читаются `jq` и  
-    собираются Loki/Grafana.
+- `GET /health` — возвращает `{"status":"ok","version":"0.1.0"}` (без поля upstream).
+- `GET /metrics` — Prometheus, включается флагом `SUBSHIM_OBSERVABILITY_METRICS_ENABLED`
+  (по умолчанию `true`).
+- Логи — структурированный JSON (`structlog`), читаются `jq` и
+  собираются Loki/Grafana.
 Веб-интерфейса нет и не планируется.
+
 ## Происхождение
-Subshim — переписывание [octo-fiesta](https://github.com/V1ck3s/octo-fiesta)  
-с C# на Python. Причины переписывания и архитектурные решения  
+Subshim — переписывание [octo-fiesta](https://github.com/V1ck3s/octo-fiesta)
+с C# на Python. Причины переписывания и архитектурные решения
 зафиксированы в [`docs/adr/`](docs/adr/).
 
-Идеи и структура провайдеров вдохновлены  
-[Music Assistant](https://github.com/music-assistant/server).  
-Некоторые эндпоинты сверены с  
-[Supysonic](https://github.com/spl0k/supysonic) и  
+Идеи и структура провайдеров вдохновлены
+[Music Assistant](https://github.com/music-assistant/server).
+Некоторые эндпоинты сверены с
+[Supysonic](https://github.com/spl0k/supysonic) и
 [Meelo](https://github.com/Arthi-chaud/Meelo).
 
 ## Лицензия
-
 MIT — см. [`LICENSE`](LICENSE).
 
 ## Благодарности
 - [OpenSubsonic](https://opensubsonic.netlify.app/) — спецификация.
-- [Music Assistant](https://github.com/music-assistant/server) —  
+- [Music Assistant](https://github.com/music-assistant/server) —
     референс провайдерной архитектуры.
-- [Supysonic](https://github.com/spl0k/supysonic),  
-    [Meelo](https://github.com/Arthi-chaud/Meelo),  
-    [Navidrome](https://github.com/navidrome/navidrome) — реалии  
+- [Supysonic](https://github.com/spl0k/supysonic),
+    [Meelo](https://github.com/Arthi-chaud/Meelo),
+    [Navidrome](https://github.com/navidrome/navidrome) — реалии
     Subsonic-серверов.
