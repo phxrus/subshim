@@ -272,7 +272,7 @@ class PathTemplate:
     сепараторы `-` чистятся.
 ### 4.6 Cross-cutting: Config, Tagger, Observability
 
-**Config — 📌 [ADR-0001](adr/0001-record-project-baseline.md):**
+**Config — 📌 decided:**
 - `pydantic-settings` v2.
 - Источники: `config.yaml` → env vars (префикс `SUBSHIM_`) → CLI флаги.
 - Валидация на старте: при ошибке — падение с понятным сообщением, не  
@@ -285,7 +285,7 @@ class PathTemplate:
 - Запись идемпотентна: повторный прогон не плодит дубли `TXXX`.
 - Обложки встраиваются из `cover_url` (кэш по хэшу URL).
 
-**Observability — 📌 [ADR-0006](adr/0006-image-size.md):**
+**Observability — 📌 decided:**
 - Логи: `structlog` → JSON → stdout. Поля: `timestamp`, `level`,  
     `event`, `trace_id`, `provider`, `duration_ms`.
 - `/health`: `{"status":"ok","version":"0.1.0"}`.
