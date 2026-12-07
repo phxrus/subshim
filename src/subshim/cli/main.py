@@ -173,7 +173,8 @@ async def _migrate_mappings(
                 cover_url=track_data.get("coverUrl"),
                 downloaded_quality=track_data.get("downloadedQuality", "unknown"),
                 downloaded_at=track_data.get(
-                    "downloadedAt", datetime.now(UTC).isoformat() + "Z"
+                    "downloadedAt",
+                    datetime.now(UTC).isoformat().replace("+00:00", "Z"),
                 ),
             )
 
