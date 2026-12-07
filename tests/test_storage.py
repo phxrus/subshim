@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+from collections.abc import AsyncGenerator
 
 import pytest
 
@@ -12,7 +13,7 @@ from subshim.storage.sqlite import SQLiteTrackIndex
 
 
 @pytest.fixture
-async def storage():
+async def storage() -> AsyncGenerator[SQLiteTrackIndex, None]:
     """Create a temporary SQLite database for testing."""
     with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as f:
         db_path = f.name
@@ -25,7 +26,7 @@ async def storage():
 
 
 @pytest.mark.asyncio
-async def test_upsert_and_get(storage):
+async def test_upsert_and_get(storage: SQLiteTrackIndex) -> None:
     mapping = TrackMapping(
         provider="yandex",
         external_id="12345",
@@ -48,7 +49,7 @@ async def test_upsert_and_get(storage):
 
 
 @pytest.mark.asyncio
-async def test_upsert_updates_existing(storage):
+async def test_upsert_updates_existing(storage: SQLiteTrackIndex) -> None:
     mapping1 = TrackMapping(
         provider="yandex",
         external_id="12345",
@@ -72,13 +73,14 @@ async def test_upsert_updates_existing(storage):
     await storage.upsert(mapping2)
 
     retrieved = await storage.get("yandex", "12345")
+    assert retrieved is not None
     assert retrieved.title == "Track v2"
     assert retrieved.local_path == "path2.flac"
     assert retrieved.downloaded_quality == "lossless"
 
 
 @pytest.mark.asyncio
-async def test_delete(storage):
+async def test_delete(storage: SQLiteTrackIndex) -> None:
     mapping = TrackMapping(
         provider="yandex",
         external_id="12345",
@@ -102,7 +104,7 @@ async def test_delete(storage):
 
 
 @pytest.mark.asyncio
-async def test_count(storage):
+async def test_count(storage: SQLiteTrackIndex) -> None:
     assert await storage.count() == 0
 
     for i in range(5):
@@ -121,7 +123,7 @@ async def test_count(storage):
 
 
 @pytest.mark.asyncio
-async def test_search(storage):
+async def test_search(storage: SQLiteTrackIndex) -> None:
     for i in range(10):
         mapping = TrackMapping(
             provider="yandex",
@@ -159,7 +161,7 @@ async def test_search(storage):
 
 
 @pytest.mark.asyncio
-async def test_get_by_hash(storage):
+async def test_get_by_hash(storage: SQLiteTrackIndex) -> None:
     mapping = TrackMapping(
         provider="yandex",
         external_id="12345",
@@ -182,7 +184,7 @@ async def test_get_by_hash(storage):
 
 
 @pytest.mark.asyncio
-async def test_get_recent(storage):
+async def test_get_recent(storage: SQLiteTrackIndex) -> None:
     for i in range(5):
         mapping = TrackMapping(
             provider="yandex",
@@ -204,7 +206,7 @@ async def test_get_recent(storage):
 
 
 @pytest.mark.asyncio
-async def test_album_upsert(storage):
+async def test_album_upsert(storage: SQLiteTrackIndex) -> None:
     await storage.upsert_album(
         provider="yandex",
         external_id="album123",
@@ -222,7 +224,7 @@ async def test_album_upsert(storage):
 
 
 @pytest.mark.asyncio
-async def test_artist_upsert(storage):
+async def test_artist_upsert(storage: SQLiteTrackIndex) -> None:
     await storage.upsert_artist(
         provider="yandex",
         external_id="artist123",
@@ -237,7 +239,7 @@ async def test_artist_upsert(storage):
 
 
 @pytest.mark.asyncio
-async def test_metadata_cache(storage):
+async def test_metadata_cache(storage: SQLiteTrackIndex) -> None:
     payload = '{"key": "value"}'
     await storage.cache_set("yandex", "track", "123", payload, 3600)
 
@@ -251,7 +253,7 @@ async def test_metadata_cache(storage):
 
 
 @pytest.mark.asyncio
-async def test_cover_cache(storage):
+async def test_cover_cache(storage: SQLiteTrackIndex) -> None:
     await storage.cover_set(
         url_hash="abc123",
         url="https://example.com/cover.jpg",

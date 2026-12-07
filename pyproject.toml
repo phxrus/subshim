@@ -2,6 +2,13 @@
 requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"
 
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["subshim*"]
+
+[tool.setuptools.package-data]
+"subshim" = ["py.typed"]
+
 [project]
 name = "subshim"
 version = "0.1.0"
@@ -72,21 +79,6 @@ python_version = "3.12"
 strict = true
 show_error_codes = true
 pretty = true
-
-# tests/ и conftest/arch_check — временно с пониженной строгостью,
-# до полного приведения в соответствие strict (ADR-00XX).
-[[tool.mypy.overrides]]
-module = [
-    "test_api_routes",
-    "test_models",
-    "test_path_template",
-    "test_storage",
-    "conftest",
-    "arch_check",
-]
-disallow_untyped_defs = false
-disallow_incomplete_defs = false
-check_untyped_defs = false
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

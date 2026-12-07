@@ -5,7 +5,7 @@ from __future__ import annotations
 from subshim.core.models import Album, Artist, Quality, Track, TrackMetadata
 
 
-def test_track_creation():
+def test_track_creation() -> None:
     track = Track(
         id="yandex:123",
         provider="yandex",
@@ -18,7 +18,7 @@ def test_track_creation():
     assert track.artist == "Test Artist"
 
 
-def test_track_with_all_fields():
+def test_track_with_all_fields() -> None:
     track = Track(
         id="yandex:123",
         provider="yandex",
@@ -45,7 +45,7 @@ def test_track_with_all_fields():
     assert track.downloaded_quality == Quality.HIGH
 
 
-def test_album_creation():
+def test_album_creation() -> None:
     album = Album(
         id="yandex:album:456",
         provider="yandex",
@@ -60,7 +60,7 @@ def test_album_creation():
     assert album.track_count == 10
 
 
-def test_artist_creation():
+def test_artist_creation() -> None:
     artist = Artist(
         id="yandex:artist:789",
         provider="yandex",
@@ -73,7 +73,7 @@ def test_artist_creation():
     assert artist.album_count == 5
 
 
-def test_track_metadata():
+def test_track_metadata() -> None:
     metadata = TrackMetadata(
         title="Test",
         artist="Artist",

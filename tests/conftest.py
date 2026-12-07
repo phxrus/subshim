@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Generator
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -14,7 +15,7 @@ from subshim.core.provider import MusicProvider, ProviderRegistry
 
 
 @pytest.fixture(scope="session", autouse=True)
-def load_test_config(tmp_path_factory) -> None:
+def load_test_config(tmp_path_factory: pytest.TempPathFactory) -> None:
     """Load minimal valid config for testing.
 
     Creates a temporary config.yaml with required upstreams and clients,
@@ -51,7 +52,7 @@ def load_test_config(tmp_path_factory) -> None:
 
 
 @pytest.fixture(scope="session")
-def event_loop():
+def event_loop() -> Generator[asyncio.AbstractEventLoop, None, None]:
     """Create an instance of the default event loop for the test session."""
     loop = asyncio.get_event_loop_policy().new_event_loop()
     yield loop
