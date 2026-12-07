@@ -399,6 +399,7 @@ class SQLiteTrackIndex(TrackIndex):
         track_count: int,
         duration_seconds: int,
     ) -> None:
+        assert self._conn is not None
         self._conn.execute(
             """
             INSERT INTO albums (provider, external_id, title, artist, year, genre, cover_url, track_count, duration_seconds)
@@ -437,6 +438,7 @@ class SQLiteTrackIndex(TrackIndex):
         album_count: int,
         track_count: int,
     ) -> None:
+        assert self._conn is not None
         self._conn.execute(
             """
             INSERT INTO artists (provider, external_id, name, genres, cover_url, album_count, track_count)
@@ -473,6 +475,7 @@ class SQLiteTrackIndex(TrackIndex):
         payload: str,
         ttl_seconds: int,
     ) -> None:
+        assert self._conn is not None
         from datetime import datetime, timedelta
 
         # Use SQLite-compatible format (YYYY-MM-DD HH:MM:SS)
@@ -492,6 +495,7 @@ class SQLiteTrackIndex(TrackIndex):
         self._conn.commit()
 
     async def cache_cleanup_expired(self) -> int:
+        assert self._conn is not None
         cursor = self._conn.execute(
             "DELETE FROM metadata_cache WHERE expires_at <= datetime('now')"
         )
@@ -500,6 +504,7 @@ class SQLiteTrackIndex(TrackIndex):
 
     # Cover cache
     async def cover_get(self, url_hash: str) -> str | None:
+        assert self._conn is not None
         cursor = self._conn.execute(
             "SELECT local_path FROM cover_cache WHERE url_hash = ?", (url_hash,)
         )
@@ -512,6 +517,7 @@ class SQLiteTrackIndex(TrackIndex):
     async def cover_set(
         self, url_hash: str, url: str, local_path: str, content_type: str, size: int
     ) -> None:
+        assert self._conn is not None
         self._conn.execute(
             """
             INSERT INTO cover_cache (url_hash, url, local_path, content_type, file_size)
@@ -528,6 +534,7 @@ class SQLiteTrackIndex(TrackIndex):
         self._conn.commit()
 
     async def cover_update_accessed(self, url_hash: str) -> None:
+        assert self._conn is not None
         self._conn.execute(
             "UPDATE cover_cache SET accessed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE url_hash = ?",
             (url_hash,),
