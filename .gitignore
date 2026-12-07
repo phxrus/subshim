@@ -30,3 +30,6 @@ htmlcov/
 # OS
 .DS_Store
 Thumbs.db
+
+# Runtime media cache (downloads_dir default)
+/downloads/

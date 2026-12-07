@@ -1,15 +1,18 @@
 from __future__ import annotations
 
 import hashlib
+import os
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from pathlib import Path
 
 import aiofiles
 
 from subshim.core.config import get_settings
 from subshim.core.models import Quality, StreamHandle
+from subshim.core.path_template import PathTemplate
 from subshim.core.provider import MusicProvider, ProviderRegistry
-from subshim.core.storage import TrackIndex
+from subshim.core.storage import TrackIndex, TrackMapping
 
 
 class StreamService:
@@ -106,11 +109,90 @@ class StreamService:
 
     async def download_track(
         self, track_id: str, *, quality: Quality | None = None
-    ) -> str:
-        """Скачать трек и сохранить локально (planned, background).
+    ) -> TrackMapping:
+        """Скачать трек и сохранить локально.
 
         Returns:
-            local_path — относительный путь к сохранённому файлу.
+            TrackMapping с local_path, state, downloaded_quality, downloaded_at.
         """
-        # TODO: реализовать в Task 3 (фоновое скачивание)
-        raise NotImplementedError("Background download not implemented yet")
+        settings = get_settings()
+        provider, external_id = self._resolve_provider(track_id)
+
+        # Сначала проверяем кэш — если файл уже есть, не вызываем провайдер
+        existing = await self._storage.get(provider.id, external_id)
+        if existing and existing.local_path:
+            full_path = Path(settings.download.downloads_dir) / existing.local_path
+            if full_path.exists():
+                return existing
+
+        # Получаем метаданные трека
+        track = await provider.get_track(external_id)
+        if track is None:
+            raise ValueError(f"Track not found: {track_id}")
+
+        # Рендерим относительный путь из шаблона
+        template = settings.path_template or "{artist}/{title}"
+        rendered = PathTemplate(template).render(track)
+
+        # Расширение файла
+        suffix = ".flac" if quality == Quality.LOSSLESS else ".mp3"
+        if not str(rendered).endswith(suffix):
+            rendered = rendered.with_suffix(suffix)
+
+        rel_path = str(rendered)
+
+        # Путь к скачиванию
+        downloads_dir = Path(settings.download.downloads_dir)
+        downloads_dir.mkdir(parents=True, exist_ok=True)
+        final_path = downloads_dir / rel_path
+        final_path.parent.mkdir(parents=True, exist_ok=True)
+
+        part_path = final_path.with_suffix(final_path.suffix + ".part")
+
+        # Потоковая скачка во временный .part файл
+        stream_handle = await provider.open_stream(external_id, quality=quality)
+        try:
+            async with aiofiles.open(part_path, "wb") as f:
+                async for chunk in stream_handle:
+                    await f.write(chunk)
+        except Exception:
+            # Clean up .part file on error
+            if part_path.exists():
+                part_path.unlink(missing_ok=True)
+            raise
+        finally:
+            await stream_handle.close()
+
+        os.replace(part_path, final_path)
+
+        # Сохраняем в индекс
+        state = "persisted" if settings.storage_mode == "persist" else "tmp"
+        now = datetime.now(UTC).isoformat()
+
+        mapping = TrackMapping(
+            provider=provider.id,
+            external_id=external_id,
+            local_path=rel_path,
+            title=track.title,
+            artist=track.artist,
+            album=track.album,
+            album_artist=track.album_artist,
+            duration_seconds=track.duration_seconds,
+            track_number=track.track_number,
+            disc_number=track.disc_number,
+            year=track.year,
+            genre=track.genre,
+            artist_genres=(
+                ",".join(track.artist_genres) if track.artist_genres else None
+            ),
+            isrc=track.isrc,
+            explicit=track.explicit,
+            cover_url=track.cover_url,
+            downloaded_quality=quality or Quality.UNKNOWN,
+            bitrate=track.bitrate,
+            codec=track.codec,
+            downloaded_at=now,
+            state=state,
+        )
+        await self._storage.upsert(mapping)
+        return mapping
