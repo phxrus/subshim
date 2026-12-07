@@ -285,8 +285,8 @@ class SQLiteTrackIndex(TrackIndex):
                 title, artist, album, album_artist, duration_seconds,
                 track_number, disc_number, year, genre, artist_genres,
                 isrc, explicit, cover_url, downloaded_quality,
-                bitrate, codec, downloaded_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                bitrate, codec, downloaded_at, state
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(provider, external_id) DO UPDATE SET
                 local_path = excluded.local_path,
                 content_hash = excluded.content_hash,
@@ -308,6 +308,7 @@ class SQLiteTrackIndex(TrackIndex):
                 bitrate = excluded.bitrate,
                 codec = excluded.codec,
                 downloaded_at = excluded.downloaded_at,
+                state = excluded.state,
                 updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
         """,
             (
@@ -333,6 +334,7 @@ class SQLiteTrackIndex(TrackIndex):
                 record.bitrate,
                 record.codec,
                 record.downloaded_at,
+                record.state,
             ),
         )
         self._conn.commit()

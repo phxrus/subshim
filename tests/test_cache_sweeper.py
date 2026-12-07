@@ -51,6 +51,7 @@ def _mapping(
     local_path: str,
     *,
     downloaded_at: str | None = None,
+    state: str = "tmp",
 ) -> TrackMapping:
     return TrackMapping(
         provider="mock",
@@ -60,19 +61,16 @@ def _mapping(
         artist="Artist",
         downloaded_quality="lossless",
         downloaded_at=downloaded_at,
-        state="tmp",
+        state=state,
     )
 
 
-def _mark_persisted(storage: SQLiteTrackIndex, external_id: str) -> None:
-    """Перевести запись в state='persisted' (upsert не пишет state)."""
-    conn = storage._conn
-    assert conn is not None
-    conn.execute(
-        "UPDATE tracks SET state = 'persisted' WHERE external_id = ?",
-        (external_id,),
-    )
-    conn.commit()
+async def _mark_persisted(storage: SQLiteTrackIndex, external_id: str) -> None:
+    """Перевести запись в state='persisted' через upsert (сохраняет state)."""
+    existing = await storage.get("mock", external_id)
+    assert existing is not None
+    existing.state = "persisted"
+    await storage.upsert(existing)
 
 
 async def test_list_expired_tmp_returns_only_old_tmp(
@@ -159,7 +157,7 @@ async def test_purge_expired_keeps_persisted_tracks(
             downloaded_at=(now - timedelta(minutes=30)).isoformat(),
         )
     )
-    _mark_persisted(storage, "persisted")
+    await _mark_persisted(storage, "persisted")
 
     removed = await CacheSweeper(storage).purge_expired(ttl_minutes=10)
 
