@@ -41,11 +41,13 @@ modified: 2026-12-06T21:45:00+05:00
 ┌──────────┐ ┌──────────┐ ┌──────────┐  
 │ Upstream │ │ Yandex │ │ Локальная│  
 │ Subsonic │ │ Music │ │ папка │  
-│ (Navidro-│ │ API │ │ (TODO) │  
+│ (Navidro-│ │ API │ │ (планируется) │  
 │ me и │ │ │ │ │  
 │ др.) │ │ │ │ │  
 └──────────┘ └──────────┘ └──────────┘
 ```
+
+> **Примечание:** на данный момент реализован только провайдер `subsonic` (upstream Subsonic-сервер). Провайдеры `yandex` и `local` — в планах.
 
 **Актёры:**
 - **Клиент** — любой Subsonic-совместимый плеер. Не знает, что за
@@ -72,11 +74,9 @@ modified: 2026-12-06T21:45:00+05:00
 │ │ HTTP Layer (FastAPI) │ │  
 │ │ /rest/* · /health · /metrics │ │  
 │ └────────────────────────┬───────────────────────────┘ │  
-│ │ │  
 │ ┌────────────────────────▼───────────────────────────┐ │  
 │ │ Service Layer │ │  
-│ │ AuthService · LibraryService · StreamService │ │  
-│ │ PlaylistService · SearchService │ │  
+│ │ LibraryService · StreamService │ │  
 │ └────┬──────────────┬────────────────┬───────────────┘ │  
 │ │ │ │ │  
 │ ┌────▼─────┐ ┌─────▼──────┐ ┌──────▼──────────────┐ │  
@@ -86,13 +86,13 @@ modified: 2026-12-06T21:45:00+05:00
 │ │ │  
 └───────┼──────────────────────────────────────────────────┘  
 │  
-▼  
-┌──────────────────────────────┐  
-│ Провайдеры (плагины) │  
-│ - subsonic (upstream) │  
-│ - local (папка) │  
-│ - yandex (planned) │  
-│ - community/* │  
+▼
+┌──────────────────────────────┐
+│ Провайдеры (плагины) │
+│ - subsonic (upstream) — ✅ реализован │
+│ - local (папка) — 🚧 планируется │
+│ - yandex (planned) — 🚧 планируется │
+│ - community/* │
 └──────────────────────────────┘
 ```
 
@@ -107,7 +107,7 @@ modified: 2026-12-06T21:45:00+05:00
 | Storage (`storage/sqlite.py`) | Индекс скачанного, кэш метаданных, история | ✅ |
 | Path Template Engine (`core/path_template.py`) | Рендеринг путей из метаданных | ✅ |
 | CLI (`cli/`) | `serve`, `migrate-mappings`, `version` | ✅ |
-| Tagger | Запись тегов в файлы (mutagen) | 🚧 |
+| Tagger | Запись тегов в файлы (не реализовано, в планах; сейчас теги в файлы не пишутся) | 🚧 |
 | Config (`core/config.py`) | Загрузка `config.yaml` + env, валидация | ✅ |
 | Observability | structlog + `/health` + `/metrics` | 🚧 |
 
@@ -115,7 +115,7 @@ modified: 2026-12-06T21:45:00+05:00
 
 ---
 ## 4. Слои (Component View)
-### 4.1 HTTP Layer (FastAPI) — 📌 decided
+### 4.1 HTTP Layer (FastAPI) — 📌 [ADR-0003](adr/0003-fastapi-http-layer.md)
 **Что делает:**
 - Парсит Subsonic-запросы (`/rest/{method}` + query params).
 - Проверяет аутентификацию (клиентские credentials из `config`).
@@ -132,9 +132,9 @@ modified: 2026-12-06T21:45:00+05:00
 - Ошибки → Subsonic error format: `{"subsonic-response": {"status": "failed", "error": {"code": N, "message": "..."}}}`.
 - OpenAPI генерируется автоматически (`/docs` в dev, отключён в prod).
 - Аутентификация — на уровне dependency, до вызова Service.
-**Почему FastAPI:** 📌 ADR-0003. Коротко:
+**Почему FastAPI:** 📌 [ADR-0003](adr/0003-fastapi-http-layer.md). Коротко:
 async из коробки, pydantic-валидация, OpenAPI, минимальный boilerplate.
-### 4.2 Service Layer — 📌 decided (ADR-0002)
+### 4.2 Service Layer — 📌 [ADR-0002](adr/0002-service-layer-separation.md)
 **Что делает:**
 - Принимает «намерение» от HTTP-слоя: «получить трек по ID», «найти
   треки по запросу», «открыть поток».
@@ -160,7 +160,7 @@ class StreamService:
         self, track_id: str, *, quality: Quality | None = None
     ) -> StreamHandle: ...
 ```
-**Почему отдельный слой:** 📌 ADR-0002. Коротко:
+**Почему отдельный слой:** 📌 [ADR-0002](adr/0002-service-layer-separation.md). Коротко:
 - Позволяет добавить CLI (`subshim search "..."`) и MCP-адаптер без  
     переписывания логики.
 - Упрощает тестирование: Service тестируется без HTTP.
@@ -169,7 +169,7 @@ class StreamService:
 **Правило:** любая новая операция сначала добавляется в Service, потом  
 оборачивается в HTTP-роут. Не наоборот.
 
-### 4.3 Provider Layer — 📌 decided (ADR-0008)
+### 4.3 Provider Layer — 📌 [ADR-0008](adr/0008-provider-plugins.md)
 **Что делает:**
 - Реализует протокол `MusicProvider` для конкретного источника.
 - Изолирует специфику API (Yandex, Subsonic, локальная папка).
@@ -206,7 +206,9 @@ class MusicProvider(ABC):
 yandex = "subshim_provider_yandex:YandexProvider"
 ```
 
-**Почему entry_points:** 📌 ADR-0008. Коротко: стандарт экосистемы  
+**Загрузка при старте:** в `src/subshim/api/main.py` функция `_load_providers()` использует `importlib.metadata.entry_points(group="subshim.providers")` для обнаружения и инициализации провайдеров. На текущий момент реализован один провайдер — `subsonic` (в `src/subshim/providers/subsonic/provider.py`).
+
+**Почему entry_points:** 📌 [ADR-0008](adr/0008-provider-plugins.md). Коротко: стандарт экосистемы  
 (так же делает Music Assistant), не требует изменения кода ядра для  
 нового провайдера, работает в Docker без пересборки образа.
 
@@ -214,7 +216,7 @@ yandex = "subshim_provider_yandex:YandexProvider"
 (`subshim-provider-<name>`), устанавливаются в контейнер через  
 `requirements`-манифест, регистрируются автоматически.
 
-### 4.4 Storage Layer — 📌 decided (ADR-0004)
+### 4.4 Storage Layer — 📌 [ADR-0004](adr/0004-sqlite-storage.md)
 **Что делает:**
 - SQLite-индекс: что скачано, где лежит, когда, в каком качестве.
 - Кэш метаданных (опционально): чтобы не дёргать провайдера повторно.
@@ -232,7 +234,7 @@ class TrackIndex(ABC):
 **Схема БД:** см. `docs/storage-schema.sql`. Миграции — через  
 `schema_version` таблицу, применяются при старте.
 
-**Почему SQLite:** 📌 ADR-0004. Коротко: транзакционность, индексы,  
+**Почему SQLite:** 📌 [ADR-0004](adr/0004-sqlite-storage.md). Коротко: транзакционность, индексы,  
 WAL-режим для параллельного чтения, zero-ops (один файл, бэкап —  
 `cp`). Не нужен отдельный сервер БД в контейнере.
 
@@ -241,7 +243,7 @@ WAL-режим для параллельного чтения, zero-ops (оди�
 - Настройки (это config).
 - Логи (это structlog → stdout).
 
-### 4.5 Path Template Engine — 📌 decided (ADR-0005)
+### 4.5 Path Template Engine — 📌 [ADR-0005](adr/0005-path-template-engine.md)
 
 **Что делает:**
 - Принимает шаблон (`"{artist}/{album}/{track} - {title}"`) и  
@@ -286,8 +288,8 @@ class PathTemplate:
 **Observability — 📌 decided:**
 - Логи: `structlog` → JSON → stdout. Поля: `timestamp`, `level`,  
     `event`, `trace_id`, `provider`, `duration_ms`.
-- `/health`: `{"status": "ok|degraded", "upstream": "...", "version": "..."}`.
-- `/metrics`: Prometheus, опционально.
+- `/health`: `{"status":"ok","version":"0.1.0"}`.
+- `/metrics`: Prometheus, включается флагом `settings.observability.metrics_enabled` (по умолчанию `true`). Путь настраивается через `settings.observability.metrics_path` (по умолчанию `/metrics`).
 - **Никакого админ-UI. Никакого веб-дашборда.**
 
 ---
@@ -378,7 +380,7 @@ class Track(BaseModel):
 Внутри — `"<provider>:<external_id>"`. Клиент видит `"yandex:123"` и  
 не знает, что это Yandex; для него это просто ID трека.
 
-**Почему единая модель:** 📌 ADR-0001. Позволяет:
+**Почему единая модель:** 📌 decided. Позволяет:
 - Работать Path Template и Tagger с любым провайдером.
 - Делать cross-provider dedup (по ISRC) в будущем.
 - Экспортировать в beets/MA без провайдер-специфичного кода.
