@@ -6,9 +6,48 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+import yaml
 
+from subshim.core.config import load_config
 from subshim.core.models import Album, Artist, Quality, Track
 from subshim.core.provider import MusicProvider, ProviderRegistry
+
+
+@pytest.fixture(scope="session", autouse=True)
+def load_test_config(tmp_path_factory) -> None:
+    """Load minimal valid config for testing.
+
+    Creates a temporary config.yaml with required upstreams and clients,
+    then calls load_config() with that path. Runs once per session.
+    """
+    # Create minimal valid config
+    data_dir = tmp_path_factory.mktemp("data")
+    config_data = {
+        "upstreams": [
+            {
+                "name": "test",
+                "type": "local",
+                "default": True,
+                "priority": 10,
+            }
+        ],
+        "clients": [
+            {
+                "username": "testuser",
+                "password": "testpass",
+            }
+        ],
+        "storage": {
+            "sqlite_path": str(data_dir / "library.db"),
+        },
+    }
+
+    temp_dir = tmp_path_factory.mktemp("config")
+    config_path = temp_dir / "config.yaml"
+    with open(config_path, "w", encoding="utf-8") as f:
+        yaml.safe_dump(config_data, f)
+
+    load_config(config_path)
 
 
 @pytest.fixture(scope="session")
