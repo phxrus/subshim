@@ -439,6 +439,15 @@ class SQLiteTrackIndex(TrackIndex):
         )
         return [self._row_to_mapping(row) for row in cursor.fetchall()]
 
+    async def list_expired_tmp(self, before_iso: str) -> list[TrackMapping]:
+        """Вернуть tmp-треки, скачанные раньше before_iso."""
+        assert self._conn is not None
+        cursor = self._conn.execute(
+            "SELECT * FROM tracks WHERE state = 'tmp' AND downloaded_at < ?",
+            (before_iso,),
+        )
+        return [self._row_to_mapping(row) for row in cursor.fetchall()]
+
     # Album methods
     async def upsert_album(
         self,
