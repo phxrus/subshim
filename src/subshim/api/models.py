@@ -251,5 +251,5 @@ class PlaylistDetail(BaseModel):
 def to_subsonic_response(data: Any, format: str = "json") -> dict[str, Any]:
     """Преобразовать Pydantic модель в dict для Subsonic ответа."""
     if hasattr(data, "model_dump"):
-        return data.model_dump(mode="json", by_alias=True)
+        return data.model_dump(mode="json", by_alias=True)  # type: ignore[no-any-return]
     return {}

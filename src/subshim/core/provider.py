@@ -5,6 +5,8 @@ from typing import ClassVar
 
 from subshim.core.models import Album, Artist, Quality, StreamHandle, Track
 
+__all__ = ["MusicProvider", "ProviderRegistry", "StreamHandle"]
+
 
 class MusicProvider(ABC):
     """Базовый протокол провайдера музыки.

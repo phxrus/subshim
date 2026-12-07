@@ -72,30 +72,10 @@ strict = true
 show_error_codes = true
 pretty = true
 
-# ВНИМАНИЕ: новые модули в этот список НЕ добавлять — strict с рождения.
+# tests/ и conftest/arch_check — временно с пониженной строгостью,
+# до полного приведения в соответствие strict (ADR-00XX).
 [[tool.mypy.overrides]]
 module = [
-    "subshim",
-    "subshim.api",
-    "subshim.api.auth",
-    "subshim.api.main",
-    "subshim.api.models",
-    "subshim.api.routes",
-    "subshim.cli",
-    "subshim.cli.main",
-    "subshim.core.config",
-    "subshim.core.models",
-    "subshim.core.path_template",
-    "subshim.core.provider",
-    "subshim.core.storage",
-    "subshim.providers.subsonic",
-    "subshim.providers.subsonic.api",
-    "subshim.providers.subsonic.models",
-    "subshim.providers.subsonic.provider",
-    "subshim.services.library",
-    "subshim.services.stream",
-    "subshim.storage",
-    "subshim.storage.sqlite",
     "test_api_routes",
     "test_models",
     "test_path_template",
@@ -103,19 +83,9 @@ module = [
     "conftest",
     "arch_check",
 ]
-disallow_any_generics = false
-disallow_subclassing_any = false
-disallow_untyped_calls = false
 disallow_untyped_defs = false
 disallow_incomplete_defs = false
 check_untyped_defs = false
-disallow_untyped_decorators = false
-warn_redundant_casts = false
-warn_unused_ignores = false
-warn_return_any = false
-no_implicit_reexport = false
-strict_equality = false
-extra_checks = false
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
