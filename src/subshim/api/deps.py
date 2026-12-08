@@ -1,0 +1,113 @@
+"""Shared dependencies and helpers for API routes."""
+
+from __future__ import annotations
+
+from typing import Any
+from xml.etree import ElementTree as ET
+
+import structlog
+from fastapi import HTTPException, Query, Request, Response
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+
+from subshim.api.auth import get_current_client
+from subshim.core.provider import ProviderRegistry
+from subshim.core.storage import TrackIndex
+from subshim.services.library import LibraryService
+from subshim.services.stream import StreamService
+
+logger = structlog.get_logger()
+
+__all__ = [
+    "_resolve_track_id",
+    "get_current_client",
+    "get_format",
+    "get_library",
+    "get_provider_registry",
+    "get_storage",
+    "get_stream",
+    "render_response",
+]
+
+
+# --- Format helper ---
+def get_format(request: Request, f: str | None = Query(None, alias="f")) -> str:
+    """Определить формат ответа: json (default) или xml."""
+    return (f or request.query_params.get("format") or "json").lower()
+
+
+def render_response(data: BaseModel, response_format: str) -> Response:
+    """Отрендерить ответ в JSON или XML."""
+    content = data.model_dump(mode="json", by_alias=True, exclude_none=True)
+    if response_format == "xml":
+        # Простой XML (можно улучшить через dicttoxml)
+        root = ET.Element("subsonic-response")
+        _dict_to_xml(root, content)
+        xml_bytes = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+        return Response(content=xml_bytes, media_type="application/xml")
+    # JSON — оборачиваем в subsonic-response, JSONResponse сам закодирует
+    wrapped = {"subsonic-response": content}
+    return JSONResponse(content=wrapped)
+
+
+def _dict_to_xml(parent: ET.Element, data: Any, key: str | None = None) -> None:
+    """Рекурсивное преобразование dict в XML."""
+
+    if isinstance(data, dict):
+        for k, v in data.items():
+            child = ET.SubElement(parent, k)
+            _dict_to_xml(child, v, k)
+    elif isinstance(data, list):
+        for item in data:
+            child = ET.SubElement(parent, key or "item")
+            _dict_to_xml(child, item, key)
+    else:
+        parent.text = str(data) if data is not None else ""
+
+
+# --- Dependency for services ---
+def get_library() -> LibraryService:
+    from subshim.api.main import get_library_service
+
+    return get_library_service()
+
+
+def get_stream() -> StreamService:
+    from subshim.api.main import get_stream_service
+
+    return get_stream_service()
+
+
+def get_storage() -> TrackIndex:
+    from subshim.api.main import get_storage as _get_storage
+
+    return _get_storage()
+
+
+def get_provider_registry() -> ProviderRegistry:
+    from subshim.api.main import get_provider_registry as _get_provider_registry
+
+    return _get_provider_registry()
+
+
+# The above imports are inside functions to avoid circular imports
+# (api/main.py imports routes, routes imports api/main for DI functions)
+# This is a known pattern for FastAPI dependency injection.
+
+
+# --- Provider resolution helper ---
+def _resolve_track_id(track_id: str, storage: TrackIndex) -> tuple[str, str]:
+    """Resolve track_id to (provider, external_id). Uses default provider if no prefix."""
+    if ":" in track_id:
+        provider_id, external_id = track_id.split(":", 1)
+    else:
+        # Get default provider from registry (via storage context or fallback)
+        from subshim.api.main import get_provider_registry
+
+        registry = get_provider_registry()
+        default_provider = registry.get_default()
+        if not default_provider:
+            raise HTTPException(status_code=400, detail="No default provider available")
+        provider_id = default_provider.id
+        external_id = track_id
+    return provider_id, external_id
