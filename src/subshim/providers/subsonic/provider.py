@@ -45,6 +45,23 @@ class SubsonicUpstreamProvider(MusicProvider):
         resp = await self._api.get_album_list2(list_type, size, offset)
         return [to_album(a, self.id) for a in resp.get("album", [])]
 
+    async def get_random_songs(
+        self,
+        *,
+        size: int = 10,
+        genre: str | None = None,
+        from_year: int | None = None,
+        to_year: int | None = None,
+    ) -> list[Track]:
+        resp = await self._api.get_random_songs(size, genre, from_year, to_year)
+        return [to_track(t, self.id) for t in resp.get("song", [])]
+
+    async def get_songs_by_genre(
+        self, genre: str, *, count: int = 10, offset: int = 0
+    ) -> list[Track]:
+        resp = await self._api.get_songs_by_genre(genre, count, offset)
+        return [to_track(t, self.id) for t in resp.get("song", [])]
+
     async def open_stream(
         self, track_id: str, *, quality: Quality | None = None
     ) -> StreamHandle:

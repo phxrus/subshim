@@ -115,6 +115,31 @@ class SubsonicAPI:
             {"type": list_type, "size": size, "offset": offset},
         )
 
+    async def get_random_songs(
+        self,
+        size: int,
+        genre: str | None = None,
+        from_year: int | None = None,
+        to_year: int | None = None,
+    ) -> dict[str, Any]:
+        """Получить случайные треки (getRandomSongs)."""
+        params: dict[str, Any] = {"size": size}
+        if genre is not None:
+            params["genre"] = genre
+        if from_year is not None:
+            params["fromYear"] = from_year
+        if to_year is not None:
+            params["toYear"] = to_year
+        return await self._request("getRandomSongs", params)
+
+    async def get_songs_by_genre(
+        self, genre: str, count: int, offset: int = 0
+    ) -> dict[str, Any]:
+        """Получить треки жанра (getSongsByGenre)."""
+        return await self._request(
+            "getSongsByGenre", {"genre": genre, "count": count, "offset": offset}
+        )
+
     async def stream(self, track_id: str, bitrate: int | None = None) -> StreamHandle:
         """Открыть поток стриминга.
 
