@@ -71,8 +71,8 @@ storage:
   wal_mode: true                  # включить WAL (рекомендуется)
   busy_timeout: 5000              # таймаут блокировки БД (мс)
   synchronous: "NORMAL"           # FULL | NORMAL | OFF
-  cover_cache_dir: "/data/covers" # директория для кэша обложек
-  cover_cache_max_size: 536870912 # макс. размер кэша обложек (байт, 512 МБ)
+  cover_cache_dir: "/data/covers" # директория для кэша обложек (пока не используется)
+  cover_cache_max_size: 536870912 # макс. размер кэша обложек (байт, 512 МБ; пока не используется)
 
 # logging — настройки логирования
 logging:
@@ -94,11 +94,11 @@ observability:
 path_templates:
   default: "{artist}/{album}/{track:02d} - {title}"
 
-# tagging — запись тегов в скачанные файлы (mutagen)
+# tagging — запись тегов в скачанные аудиофайлы (mutagen)
 tagging:
   enabled: true                   # записывать теги после скачивания
   embed_cover: true               # встраивать обложку (если провайдер её отдаёт)
-  cover_max_size: 1048576         # макс. размер обложки (байт, 1 МБ)
+  cover_max_size: 1048576         # макс. размер обложки (байт, 1 МиБ); крупнее — не пишется
 
 # download — настройки фонового скачивания (пока не реализовано)
 download:
@@ -122,28 +122,18 @@ download:
 ```yaml
 storage_mode: "cache"
 cache_ttl: 3600   # минуты
+promote_min_rating: 5   # 0–5: порог рейтинга для переноса в постоянную папку
 ```
 
-Функционально эта подсистема ещё не реализована: сейчас `stream` проксирует
-поток от upstream, файлы на диск не сохраняются. Настройки принимаются и
-валидируются, чтобы конфиг не менялся, когда подсистема появится.
+`stream` скачивает файл целиком в `download.downloads_dir` и записывает его в
+SQLite-индекс. `star`/`unstar`/`setRating` вызывают перенос: трек, помеченный
+избранным или имеющий рейтинг `>= promote_min_rating`, перемещается из
+`download.downloads_dir` в `download.persisted_dir`. В режиме `persist` запись
+сразу помечается как `persisted`. Удаление по `cache_ttl` ещё не реализовано —
+файлы остаются на диске.
 
 ---
 
-## Запись тегов (`tagging.*`)
-
-После `os.replace` скачанного файла `StreamService` вызывает `apply_tags()`
-(mutagen) и дописывает теги из метаданных трека, не затирая существующие.
-
-- `enabled: false` — теги не пишутся.
-- `embed_cover: true` — обложка запрашивается через `get_cover`; при ошибке
-  получения обложки пишется warning, теги сохраняются без обложки.
-- `cover_max_size` — обложка больше лимита не встраивается (без обрезки).
-- Любая ошибка записи тегов логируется как `tagging_failed`; скачивание
-  при этом не падает. При промоушене (`shutil.move`) повторного тегирования
-  нет — теги уже записаны при скачивании.
-
----
 
 ## Переменные окружения
 
@@ -162,11 +152,17 @@ cache_ttl: 3600   # минуты
 | `SUBSHIM_PATH_TEMPLATE` | path_templates.default | шаблон пути скачанного файла |
 | `SUBSHIM_STORAGE_MODE` | storage_mode | `cache` или `persist` |
 | `SUBSHIM_CACHE_TTL` | cache_ttl | минуты хранения кэша в режиме `cache` |
+| `SUBSHIM_PROMOTE_MIN_RATING` | promote_min_rating | порог рейтинга 0–5 для переноса в постоянную папку |
 | `SUBSHIM_SERVER__HOST` | server.host | интерфейс для бинда |
 | `SUBSHIM_SERVER__PORT` | server.port | порт |
 | `SUBSHIM_SERVER__DEBUG` | server.debug | debug-режим |
 | `SUBSHIM_STORAGE__SQLITE_PATH` | storage.sqlite_path | путь к файлу БД |
 | `SUBSHIM_STORAGE__WAL_MODE` | storage.wal_mode | режим WAL |
+| `SUBSHIM_STORAGE__COVER_CACHE_DIR` | storage.cover_cache_dir | каталог кэша обложек (зарезервировано) |
+| `SUBSHIM_STORAGE__COVER_CACHE_MAX_SIZE` | storage.cover_cache_max_size | лимит кэша обложек, байт (зарезервировано) |
+| `SUBSHIM_TAGGING__ENABLED` | tagging.enabled | включить запись тегов |
+| `SUBSHIM_TAGGING__EMBED_COVER` | tagging.embed_cover | встраивать обложку в файл |
+| `SUBSHIM_TAGGING__COVER_MAX_SIZE` | tagging.cover_max_size | макс. размер обложки для встраивания, байт |
 | `SUBSHIM_LOGGING__LEVEL` | logging.level | уровень логов |
 | `SUBSHIM_LOGGING__FORMAT` | logging.format | формат логов |
 | `SUBSHIM_OBSERVABILITY__METRICS_ENABLED` | observability.metrics_enabled | включить `/metrics` |
@@ -176,13 +172,57 @@ cache_ttl: 3600   # минуты
 `download.downloads_dir`, но только если они не заданы явно — значение из YAML
 главнее.
 
-### Зарезервировано под провайдер Yandex
+### Провайдер Yandex
 
-Провайдер пока не реализован, переменные принимаются, но не используются:
+Провайдер `yandex` реализован (`yandex` в `entry points`):
 
-- `SUBSHIM_YANDEX_OAUTH_TOKEN`
-- `SUBSHIM_YANDEX_QUALITY`
-- `SUBSHIM_YANDEX_INCLUDE_UNAVAILABLE`
+- `SUBSHIM_YANDEX_OAUTH_TOKEN` — OAuth-токен Яндекс Музыки
+- `SUBSHIM_YANDEX_QUALITY` — качество потока
+- `SUBSHIM_YANDEX_INCLUDE_UNAVAILABLE` — включать недоступные треки
+
+---
+
+## Запись тегов (`tagging`)
+
+Модуль `core/tagging.py` пишет теги через `mutagen` для `.mp3` (ID3v2.4),
+`.ogg`/`.opus` (Vorbis comment), `.flac` (Vorbis comment + Picture) и
+`.m4a`/`.m4b`/`.mp4` (MP4 atoms), дополняя существующие и не затирая их.
+Тег ISRC для MP4 не пишется (нестандартный атом).
+
+| Поле | Тип | По умолчанию | Что делает |
+|---|---|---|---|
+| `tagging.enabled` | bool | `true` | включает запись тегов после скачивания |
+| `tagging.embed_cover` | bool | `true` | встраивать обложку в файл |
+| `tagging.cover_max_size` | int (байт) | `1048576` | обложка крупнее порога не пишется (не обрезается) |
+
+Запись вызывается из `StreamService.download_track()` сразу после
+переименования скачанного файла. Нет `enabled` — теги не пишутся. При
+`embed_cover` обложка берётся через `get_cover`; ошибка обложки или записи
+тегов логируется, скачивание не прерывается. При промоушене файл переносится
+как есть — повторного тегирования нет.
+
+```yaml
+tagging:
+  enabled: true
+  embed_cover: true
+  cover_max_size: 1048576
+```
+
+---
+
+## Кэш обложек (`storage.cover_cache_*`)
+
+`storage.cover_cache_dir` и `storage.cover_cache_max_size` читаются конфигом
+(входят в `DATA_DIR`-производные пути), в SQLite есть таблица `cover_cache`,
+но HTTP-слой кэш обложек пока **не использует**: `getCoverArt` проксирует
+обложку от провайдера без записи на диск. Поля зарезервированы под будущую
+реализацию.
+
+```yaml
+storage:
+  cover_cache_dir: "/data/covers"
+  cover_cache_max_size: 536870912
+```
 
 ---
 
