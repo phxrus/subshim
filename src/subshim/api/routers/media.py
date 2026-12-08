@@ -11,6 +11,7 @@ from subshim.api.models import (
     SubsonicError,
     SubsonicErrorResponse,
 )
+from subshim.core.media import guess_image_content_type
 from subshim.core.models import Quality
 
 router: APIRouter = APIRouter()
@@ -131,11 +132,9 @@ async def get_cover_art(
             status_code=500,
         )
 
-    if cover_bytes.startswith(b"\xff\xd8"):
-        content_type = "image/jpeg"
-    elif cover_bytes.startswith(b"\x89PNG"):
-        content_type = "image/png"
-    else:
+    content_type = guess_image_content_type(cover_bytes)
+    if content_type == "application/octet-stream":
+        # Subsonic-клиенты ожидают валидный image/*; неизвестное — считаем jpeg
         content_type = "image/jpeg"
 
     headers = {
