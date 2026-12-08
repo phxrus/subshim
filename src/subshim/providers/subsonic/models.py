@@ -63,14 +63,21 @@ def to_track(data: dict[str, Any], provider_id: str) -> Track:
 def to_album(data: dict[str, Any], provider_id: str) -> Album:
     """Конвертировать Subsonic album в внутреннюю модель."""
     songs = data.get("song", [])
-    track_count = len(songs)
-    duration = sum(int(s.get("duration", 0)) for s in songs)
+    if songs:
+        track_count = len(songs)
+        duration = sum(int(s.get("duration", 0)) for s in songs)
+    else:
+        track_count = int(data.get("songCount", 0))
+        duration = int(data.get("duration", 0))
 
     return Album(
         id=f"{provider_id}:{data['id']}",
         provider=provider_id,
         title=data.get("name", ""),
         artist=data.get("artist"),
+        artist_id=(
+            f"{provider_id}:{data['artistId']}" if data.get("artistId") else None
+        ),
         year=int(data["year"]) if data.get("year") else None,
         genre=data.get("genre"),
         cover_url=data.get("coverArt"),
