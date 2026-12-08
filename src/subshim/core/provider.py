@@ -107,6 +107,10 @@ class MusicProvider(ABC):
         return None
 
     @abstractmethod
+    async def get_cover(self, cover_id: str) -> bytes:
+        """Получить обложку (artwork) по внешнему ID."""
+
+    @abstractmethod
     async def open_stream(
         self, track_id: str, *, quality: Quality | None = None
     ) -> StreamHandle:
