@@ -82,6 +82,11 @@ strict = true
 show_error_codes = true
 pretty = true
 
+[[tool.mypy.overrides]]
+module = ["mutagen.*"]
+ignore_missing_imports = true
+follow_imports = "skip"
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
