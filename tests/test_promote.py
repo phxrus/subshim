@@ -54,7 +54,9 @@ def _install_settings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Settin
     )
     settings = Settings(
         download=dl,
-        upstreams=[UpstreamConfig(name="test", type="local", default=True, priority=10)],
+        upstreams=[
+            UpstreamConfig(name="test", type="local", default=True, priority=10)
+        ],
         clients=[ClientConfig(username="u", password="p")],
     )
     cfg.settings = settings
