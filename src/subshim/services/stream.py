@@ -7,12 +7,16 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import aiofiles
+import structlog
 
-from subshim.core.config import get_settings
-from subshim.core.models import Quality, StreamHandle
+from subshim.core.config import TaggingConfig, get_settings
+from subshim.core.models import Quality, StreamHandle, Track
 from subshim.core.path_template import PathTemplate
 from subshim.core.provider import MusicProvider, ProviderRegistry
 from subshim.core.storage import TrackIndex, TrackMapping
+from subshim.core.tagging import apply_tags
+
+logger = structlog.get_logger()
 
 
 class StreamService:
@@ -110,7 +114,6 @@ class StreamService:
     async def get_cover(self, cover_id: str) -> bytes:
         """Получить обложку по ID."""
         provider, external_id = self._resolve_provider(cover_id)
-
         # Проверяем кэш обложек
         url_hash = hashlib.sha256(external_id.encode()).hexdigest()[:32]
         cached_path = await self._storage.cover_get(url_hash)
@@ -125,6 +128,50 @@ class StreamService:
         # await self._storage.cover_set(...)
 
         return cover_bytes
+
+    async def _tag_downloaded_file(
+        self,
+        provider: MusicProvider,
+        external_id: str,
+        final_path: Path,
+        track: Track,
+    ) -> None:
+        """Записать теги в скачанный файл; ошибки не роняют скачивание."""
+        tagging: TaggingConfig = get_settings().tagging
+        if not tagging.enabled:
+            return
+
+        cover_bytes: bytes | None = None
+        cover_ref = track.cover_url or external_id
+        if tagging.embed_cover and cover_ref:
+            try:
+                fetched = await self.get_cover(f"{provider.id}:{cover_ref}")
+            except Exception as exc:  # noqa: BLE001 — обложка не критична
+                logger.warning(
+                    "cover_fetch_failed",
+                    provider=provider.id,
+                    external_id=external_id,
+                    error=str(exc),
+                )
+            else:
+                cover_bytes = fetched
+
+        try:
+            apply_tags(
+                final_path,
+                track,
+                embed_cover=tagging.embed_cover,
+                cover_bytes=cover_bytes,
+                cover_max_size=tagging.cover_max_size,
+            )
+        except Exception as exc:  # noqa: BLE001 — теги не должны ронять скачивание
+            logger.warning(
+                "tagging_failed",
+                provider=provider.id,
+                external_id=external_id,
+                path=str(final_path),
+                error=str(exc),
+            )
 
     async def download_track(
         self, track_id: str, *, quality: Quality | None = None
@@ -183,6 +230,8 @@ class StreamService:
             await stream_handle.close()
 
         os.replace(part_path, final_path)
+
+        await self._tag_downloaded_file(provider, external_id, final_path, track)
 
         # Сохраняем в индекс
         state = "persisted" if settings.storage_mode == "persist" else "tmp"
