@@ -35,6 +35,8 @@ class TrackMapping:
     state: str = "tmp"
     starred: bool = False
     rating: int = 0
+    play_count: int = 0
+    last_played: str | None = None
 
     @property
     def composite_id(self) -> str:
@@ -177,6 +179,15 @@ class TrackIndex(ABC):
         rating: int | None = None,
     ) -> None:
         """Обновить starred/rating у существующей записи.
+
+        Нет записи — не ошибка, ничего не делает.
+        """
+
+    @abstractmethod
+    async def record_play(
+        self, provider: str, external_id: str, played_at: str
+    ) -> None:
+        """Увеличить счётчик прослушиваний у существующей записи.
 
         Нет записи — не ошибка, ничего не делает.
         """
