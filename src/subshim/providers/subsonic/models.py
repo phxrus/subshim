@@ -75,6 +75,9 @@ def to_album(data: dict[str, Any], provider_id: str) -> Album:
         provider=provider_id,
         title=data.get("name", ""),
         artist=data.get("artist"),
+        artist_id=(
+            f"{provider_id}:{data['artistId']}" if data.get("artistId") else None
+        ),
         year=int(data["year"]) if data.get("year") else None,
         genre=data.get("genre"),
         cover_url=data.get("coverArt"),

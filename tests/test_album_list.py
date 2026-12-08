@@ -43,6 +43,7 @@ def _album(album_id: str, title: str) -> Album:
         provider="mock",
         title=title,
         artist="Test Artist",
+        artist_id=f"mock:artist-{album_id}",
         year=2020,
         genre="Rock",
         cover_url="cover.jpg",
@@ -80,6 +81,8 @@ def test_album_list_returns_albums(
     assert data["status"] == "ok"
     albums = data["albumList"]["album"]
     assert [a["name"] for a in albums] == ["Album One", "Album Two"]
+    assert albums[0]["artist"] == "Test Artist"
+    assert albums[0]["artistId"] == "mock:artist-a1"
     assert albums[0]["songCount"] == 3
     assert albums[0]["duration"] == 600
     provider.get_album_list.assert_awaited_once_with("newest", size=10, offset=0)

@@ -68,7 +68,7 @@ async def get_album_list(
             name=album.title,
             coverArt=album.cover_url,
             artist=album.artist or "",
-            artistId=album.artist or "",
+            artistId=album.artist_id or "",
             songCount=album.track_count,
             duration=album.duration_seconds,
             year=album.year,

@@ -73,6 +73,7 @@ class Album(BaseModel):
     provider: str
     title: str
     artist: str | None = None  # album artist
+    artist_id: str | None = None  # "<provider>:<external_id>", если известен
     year: int | None = None
     genre: str | None = None
     cover_url: str | None = None
