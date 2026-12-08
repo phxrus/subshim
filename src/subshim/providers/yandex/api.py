@@ -39,11 +39,12 @@ class YandexAPI:
             self._client = client
 
     async def close(self) -> None:
+        """Закрыть клиент, если он был создан внутри."""
         if self._owns_client:
             await self._client.aclose()
 
     def _cover_url(self, cover_uri: str, *, size: str = "1000x1000") -> str:
-        if "/{size}/" in cover_uri:
+        if "{size}" in cover_uri:
             return f"https://avatars.yandex.net/get-music-cover/{cover_uri.replace('{size}', size)}"
         return _COVER_URL_TEMPLATE.format(cover_uri=cover_uri, size=size)
 

@@ -74,6 +74,7 @@ subshim = "subshim.cli.main:main"
 [project.entry-points."subshim.providers"]
 subsonic_upstream = "subshim.providers.subsonic.provider:SubsonicUpstreamProvider"
 local = "subshim.providers.local.provider:LocalProvider"
+yandex = "subshim.providers.yandex.provider:YandexProvider"
 
 [tool.mypy]
 python_version = "3.12"
