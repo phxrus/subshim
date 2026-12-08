@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Generator
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -12,6 +13,7 @@ import yaml
 from subshim.core.config import load_config
 from subshim.core.models import Album, Artist, Quality, Track
 from subshim.core.provider import MusicProvider, ProviderRegistry
+from subshim.core.storage import TrackIndex
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -81,6 +83,23 @@ def provider_registry(mock_provider: MagicMock) -> ProviderRegistry:
     registry = ProviderRegistry()
     registry.register(mock_provider)
     return registry
+
+
+@pytest.fixture(autouse=True)
+def api_storage(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> Generator[TrackIndex, None, None]:
+    """Дать API-тестам инициализированный SQLite, если тест не подменил storage."""
+    from subshim.storage.sqlite import SQLiteTrackIndex
+
+    index = SQLiteTrackIndex(str(tmp_path / "api-library.db"))
+    asyncio.run(index.initialize())
+
+    import subshim.api.main as main_module
+
+    monkeypatch.setattr(main_module, "get_storage", lambda: index)
+    yield index
+    asyncio.run(index.close())
 
 
 @pytest.fixture
