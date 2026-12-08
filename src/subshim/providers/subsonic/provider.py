@@ -2,13 +2,8 @@ from __future__ import annotations
 
 from typing import Any, ClassVar
 
-<<<<<<< HEAD
 from subshim.core.models import Album, Artist, Playlist, Quality, Track
-from subshim.core.provider import MusicProvider, StreamHandle
-=======
-from subshim.core.models import Album, Artist, Quality, Track
 from subshim.core.provider import MusicProvider, SearchResult, StreamHandle
->>>>>>> a930582 (feat: артисты и альбомы в результатах поиска)
 from subshim.providers.subsonic.api import SubsonicAPI
 from subshim.providers.subsonic.models import (
     to_album,
