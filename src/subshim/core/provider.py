@@ -55,6 +55,23 @@ class MusicProvider(ABC):
         """
         return []
 
+    async def get_random_songs(
+        self,
+        *,
+        size: int = 10,
+        genre: str | None = None,
+        from_year: int | None = None,
+        to_year: int | None = None,
+    ) -> list[Track]:
+        """Случайные треки; по умолчанию провайдер не поддерживает."""
+        return []
+
+    async def get_songs_by_genre(
+        self, genre: str, *, count: int = 10, offset: int = 0
+    ) -> list[Track]:
+        """Треки жанра; по умолчанию провайдер не поддерживает."""
+        return []
+
     @abstractmethod
     async def open_stream(
         self, track_id: str, *, quality: Quality | None = None

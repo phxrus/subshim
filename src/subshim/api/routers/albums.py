@@ -10,6 +10,7 @@ from subshim.api.models import (
     AlbumEntry,
     AlbumList,
     AlbumListResponse,
+    ChildEntry,
     RandomSongs,
     RandomSongsResponse,
     SongsByGenre,
@@ -17,6 +18,7 @@ from subshim.api.models import (
     SubsonicError,
     SubsonicErrorResponse,
 )
+from subshim.core.models import Track
 
 router: APIRouter = APIRouter()
 
@@ -31,6 +33,26 @@ ALBUM_LIST_TYPES = frozenset(
         "starred",
     }
 )
+
+
+def child_entry_from_track(track: Track) -> ChildEntry:
+    """Смапить внутренний трек в Subsonic ChildEntry."""
+    return ChildEntry(
+        id=track.id,
+        title=track.title,
+        artist=track.artist,
+        album=track.album,
+        duration=track.duration_seconds,
+        track=track.track_number,
+        year=track.year,
+        genre=track.genre,
+        coverArt=track.cover_url,
+        size=track.file_size,
+        contentType=track.codec,
+        suffix=track.codec,
+        bitRate=track.bitrate,
+        path=track.local_path,
+    )
 
 
 # --- Album List ---
@@ -94,8 +116,20 @@ async def get_random_songs(
     toYear: int | None = Query(None),
     musicFolderId: str | None = Query(None),
 ) -> Response:
-    # TODO: implement
-    return routes.render_response(RandomSongsResponse(randomSongs=RandomSongs()), f)
+    provider = routes.get_provider_registry().get_default()
+    tracks = (
+        await provider.get_random_songs(
+            size=size, genre=genre, from_year=fromYear, to_year=toYear
+        )
+        if provider is not None
+        else []
+    )
+    return routes.render_response(
+        RandomSongsResponse(
+            randomSongs=RandomSongs(song=[child_entry_from_track(t) for t in tracks])
+        ),
+        f,
+    )
 
 
 # --- Songs by Genre ---
@@ -109,5 +143,15 @@ async def get_songs_by_genre(
     count: int = Query(10),
     offset: int = Query(0),
 ) -> Response:
-    # TODO: implement
-    return routes.render_response(SongsByGenreResponse(songsByGenre=SongsByGenre()), f)
+    provider = routes.get_provider_registry().get_default()
+    tracks = (
+        await provider.get_songs_by_genre(genre, count=count, offset=offset)
+        if provider is not None
+        else []
+    )
+    return routes.render_response(
+        SongsByGenreResponse(
+            songsByGenre=SongsByGenre(song=[child_entry_from_track(t) for t in tracks])
+        ),
+        f,
+    )
