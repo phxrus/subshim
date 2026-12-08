@@ -73,6 +73,7 @@ subshim = "subshim.cli.main:main"
 
 [project.entry-points."subshim.providers"]
 subsonic_upstream = "subshim.providers.subsonic.provider:SubsonicUpstreamProvider"
+local = "subshim.providers.local.provider:LocalProvider"
 
 [tool.mypy]
 python_version = "3.12"
