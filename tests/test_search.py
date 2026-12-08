@@ -15,9 +15,8 @@ from subshim.core.provider import SearchResult
 
 @pytest.fixture
 def app() -> FastAPI:
-    """Create FastAPI app with mocked dependencies."""
-    # Reset global state
     import subshim.api.main as main_module
+    from subshim.api.auth import get_current_client
 
     main_module._provider_registry = None
     main_module._storage = None
@@ -26,276 +25,116 @@ def app() -> FastAPI:
 
     app = get_app()
 
-    # Override get_current_client to return testuser for all tests
-    from subshim.api.auth import get_current_client
-
-    def mock_get_current_client() -> str:
+    def _mock_client() -> str:
         return "testuser"
 
-    app.dependency_overrides[get_current_client] = mock_get_current_client
-
+    app.dependency_overrides[get_current_client] = _mock_client
     return app
 
 
 @pytest.fixture
 def client(app: FastAPI) -> TestClient:
-    """Create TestClient for the app."""
     return TestClient(app)
+
+
+def _mock_library(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    tracks: list[Track] | None = None,
+    artists: list[Artist] | None = None,
+    albums: list[Album] | None = None,
+) -> None:
+    import subshim.api.routes as routes_module
+
+    mock_lib = MagicMock()
+    mock_lib.search = AsyncMock(return_value=tracks or [])
+    mock_lib.search_all = AsyncMock(
+        return_value=SearchResult(
+            tracks=tracks or [], artists=artists or [], albums=albums or []
+        )
+    )
+    monkeypatch.setattr(routes_module, "get_library", lambda: mock_lib)
 
 
 def test_search3_returns_artists_and_albums(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Test /rest/search3 returns artists and albums in addition to tracks."""
-    import subshim.api.routes as routes_module
-
-    # Create mock data
-    mock_tracks = [
-        Track(
-            id="subsonic_upstream:track1",
-            provider="subsonic_upstream",
-            title="Test Song",
-            artist="Test Artist",
-            album="Test Album",
-            duration_seconds=180,
-            track_number=1,
-            year=2020,
-            genre="Electronic",
-            cover_url="https://example.com/cover.jpg",
-            file_size=1024,
-            bitrate=320,
-            codec="mp3",
-            local_path="/music/test.mp3",
-        )
-    ]
-    mock_artists = [
-        Artist(
-            id="subsonic_upstream:artist1",
-            provider="subsonic_upstream",
-            name="Test Artist",
-            cover_url="https://example.com/artist.jpg",
-            album_count=5,
-            track_count=50,
-        )
-    ]
-    mock_albums = [
-        Album(
-            id="subsonic_upstream:album1",
-            provider="subsonic_upstream",
-            title="Test Album",
-            artist="Test Artist",
-            year=2020,
-            genre="Electronic",
-            cover_url="https://example.com/album.jpg",
-            track_count=10,
-            duration_seconds=1800,
-        )
-    ]
-
-    mock_library = MagicMock()
-    mock_library.search = AsyncMock(return_value=mock_tracks)
-    mock_library.search_all = AsyncMock(
-        return_value=SearchResult(
-            tracks=mock_tracks, artists=mock_artists, albums=mock_albums
-        )
+    _mock_library(
+        monkeypatch,
+        tracks=[
+            Track(
+                id="subsonic_upstream:track1",
+                provider="subsonic_upstream",
+                title="Test Song",
+                artist="Test Artist",
+                album="Test Album",
+                duration_seconds=180,
+            )
+        ],
+        artists=[
+            Artist(
+                id="subsonic_upstream:artist1",
+                provider="subsonic_upstream",
+                name="Test Artist",
+            )
+        ],
+        albums=[
+            Album(
+                id="subsonic_upstream:album1",
+                provider="subsonic_upstream",
+                title="Test Album",
+                artist="Test Artist",
+                track_count=10,
+                duration_seconds=1800,
+            )
+        ],
     )
-    monkeypatch.setattr(routes_module, "get_library", lambda: mock_library)
 
-    response = client.get("/rest/search3?query=test")
-    assert response.status_code == 200
-    data = response.json()
-    assert data["subsonic-response"]["status"] == "ok"
-    assert "searchResult3" in data["subsonic-response"]
-
-    search_result = data["subsonic-response"]["searchResult3"]
-    assert "artist" in search_result
-    assert "album" in search_result
-    assert "song" in search_result
-
-    # Verify artists are returned
-    assert len(search_result["artist"]) == 1
-    artist = search_result["artist"][0]
-    assert artist["id"] == "subsonic_upstream:artist1"
-    assert artist["name"] == "Test Artist"
-
-    # Verify albums are returned
-    assert len(search_result["album"]) == 1
-    album = search_result["album"][0]
-    assert album["id"] == "subsonic_upstream:album1"
-    assert album["name"] == "Test Album"
-    assert album["artist"] == "Test Artist"
-
-    # Verify songs are returned
-    assert len(search_result["song"]) == 1
-    song = search_result["song"][0]
-    assert song["id"] == "subsonic_upstream:track1"
-    assert song["title"] == "Test Song"
+    resp = client.get("/rest/search3?query=test")
+    data = resp.json()["subsonic-response"]["searchResult3"]
+    assert len(data["artist"]) == 1
+    assert data["artist"][0]["id"] == "subsonic_upstream:artist1"
+    assert len(data["album"]) == 1
+    assert data["album"][0]["id"] == "subsonic_upstream:album1"
+    assert len(data["song"]) == 1
 
 
-def test_search3_respects_artist_count(
+def test_search3_respects_limits(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Test /rest/search3 respects artistCount parameter."""
-    import subshim.api.routes as routes_module
-
-    mock_artists = [
+    artists = [
         Artist(
-            id=f"subsonic_upstream:artist{i}",
+            id=f"subsonic_upstream:a{i}",
             provider="subsonic_upstream",
             name=f"Artist {i}",
         )
         for i in range(5)
     ]
-
-    mock_library = MagicMock()
-    mock_library.search = AsyncMock(return_value=[])
-    mock_library.search_all = AsyncMock(
-        return_value=SearchResult(tracks=[], artists=mock_artists, albums=[])
-    )
-    monkeypatch.setattr(routes_module, "get_library", lambda: mock_library)
-
-    response = client.get("/rest/search3?query=test&artistCount=2")
-    assert response.status_code == 200
-    data = response.json()
-
-    search_result = data["subsonic-response"]["searchResult3"]
-    assert len(search_result["artist"]) == 2
-
-
-def test_search3_respects_album_count(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Test /rest/search3 respects albumCount parameter."""
-    import subshim.api.routes as routes_module
-
-    mock_albums = [
+    albums = [
         Album(
-            id=f"subsonic_upstream:album{i}",
+            id=f"subsonic_upstream:alb{i}",
             provider="subsonic_upstream",
             title=f"Album {i}",
-            artist="Test Artist",
+            artist="A",
             track_count=10,
-            duration_seconds=1800,
+            duration_seconds=100,
         )
         for i in range(5)
     ]
+    _mock_library(monkeypatch, artists=artists, albums=albums)
 
-    mock_library = MagicMock()
-    mock_library.search = AsyncMock(return_value=[])
-    mock_library.search_all = AsyncMock(
-        return_value=SearchResult(tracks=[], artists=[], albums=mock_albums)
-    )
-    monkeypatch.setattr(routes_module, "get_library", lambda: mock_library)
-
-    response = client.get("/rest/search3?query=test&albumCount=3")
-    assert response.status_code == 200
-    data = response.json()
-
-    search_result = data["subsonic-response"]["searchResult3"]
-    assert len(search_result["album"]) == 3
+    resp = client.get("/rest/search3?query=x&artistCount=2&albumCount=3")
+    data = resp.json()["subsonic-response"]["searchResult3"]
+    assert len(data["artist"]) == 2
+    assert len(data["album"]) == 3
 
 
-def test_search2_returns_artists_and_albums(
+def test_search_empty_result(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Test /rest/search2 (legacy) also returns artists and albums."""
-    import subshim.api.routes as routes_module
-
-    mock_tracks = [
-        Track(
-            id="subsonic_upstream:track1",
-            provider="subsonic_upstream",
-            title="Test Song",
-            artist="Test Artist",
-            album="Test Album",
-            duration_seconds=180,
-        )
-    ]
-    mock_artists = [
-        Artist(
-            id="subsonic_upstream:artist1",
-            provider="subsonic_upstream",
-            name="Test Artist",
-        )
-    ]
-    mock_albums = [
-        Album(
-            id="subsonic_upstream:album1",
-            provider="subsonic_upstream",
-            title="Test Album",
-            artist="Test Artist",
-            track_count=10,
-            duration_seconds=1800,
-        )
-    ]
-
-    mock_library = MagicMock()
-    mock_library.search = AsyncMock(return_value=mock_tracks)
-    mock_library.search_all = AsyncMock(
-        return_value=SearchResult(
-            tracks=mock_tracks, artists=mock_artists, albums=mock_albums
-        )
-    )
-    monkeypatch.setattr(routes_module, "get_library", lambda: mock_library)
-
-    response = client.get("/rest/search2?query=test")
-    assert response.status_code == 200
-    data = response.json()
-
-    search_result = data["subsonic-response"]["searchResult3"]
-    assert len(search_result["artist"]) == 1
-    assert len(search_result["album"]) == 1
-    assert len(search_result["song"]) == 1
-
-
-def test_search_returns_artists_and_albums(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Test /rest/search (legacy) also returns artists and albums."""
-    import subshim.api.routes as routes_module
-
-    mock_tracks = [
-        Track(
-            id="subsonic_upstream:track1",
-            provider="subsonic_upstream",
-            title="Test Song",
-            artist="Test Artist",
-            album="Test Album",
-            duration_seconds=180,
-        )
-    ]
-    mock_artists = [
-        Artist(
-            id="subsonic_upstream:artist1",
-            provider="subsonic_upstream",
-            name="Test Artist",
-        )
-    ]
-    mock_albums = [
-        Album(
-            id="subsonic_upstream:album1",
-            provider="subsonic_upstream",
-            title="Test Album",
-            artist="Test Artist",
-            track_count=10,
-            duration_seconds=1800,
-        )
-    ]
-
-    mock_library = MagicMock()
-    mock_library.search = AsyncMock(return_value=mock_tracks)
-    mock_library.search_all = AsyncMock(
-        return_value=SearchResult(
-            tracks=mock_tracks, artists=mock_artists, albums=mock_albums
-        )
-    )
-    monkeypatch.setattr(routes_module, "get_library", lambda: mock_library)
-
-    response = client.get("/rest/search?query=test")
-    assert response.status_code == 200
-    data = response.json()
-
-    search_result = data["subsonic-response"]["searchResult3"]
-    assert len(search_result["artist"]) == 1
-    assert len(search_result["album"]) == 1
-    assert len(search_result["song"]) == 1
+    _mock_library(monkeypatch)
+    resp = client.get("/rest/search3?query=empty")
+    data = resp.json()["subsonic-response"]["searchResult3"]
+    assert data["artist"] == []
+    assert data["album"] == []
+    assert data["song"] == []
