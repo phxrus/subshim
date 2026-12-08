@@ -1,6 +1,8 @@
-"""Annotation endpoints: star, unstar, setRating."""
+"""Annotation endpoints: star, unstar, setRating, scrobble."""
 
 from __future__ import annotations
+
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
@@ -128,3 +130,32 @@ async def get_starred(
         ),
         f,
     )
+
+
+# --- Scrobble ---
+@router.get("/scrobble")
+@router.get("/scrobble.view")
+async def scrobble(
+    request: Request,
+    f: str = Depends(routes.get_format),
+    client: str = Depends(get_current_client),
+    id: str = Query(...),
+    submission: bool = Query(True),
+    time: int | None = Query(None),
+    musicFolderId: str | None = Query(None),
+) -> Response:
+    """Принять историю прослушивания (scrobble).
+
+    Для MVP записываем и submission=true (дослушал), и submission=false
+    (начал играть) — счётчик растёт одинаково. time от клиента (мс)
+    принимаем, но не используем: время ставим серверное.
+    """
+    storage = routes.get_storage()
+    played_at = datetime.now(UTC).isoformat()
+    for one in id.split(","):
+        one = one.strip()
+        if not one:
+            continue
+        provider, external_id = routes._resolve_track_id(one, storage)
+        await storage.record_play(provider, external_id, played_at)
+    return routes.render_response(SubsonicResponseBase(), f)

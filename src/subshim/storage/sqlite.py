@@ -64,6 +64,8 @@ class SQLiteTrackIndex(TrackIndex):
             state TEXT NOT NULL DEFAULT 'tmp',
             starred INTEGER NOT NULL DEFAULT 0,
             rating INTEGER NOT NULL DEFAULT 0,
+            play_count INTEGER NOT NULL DEFAULT 0,
+            last_played TEXT,
             UNIQUE (provider, external_id)
         );
 
@@ -203,6 +205,7 @@ class SQLiteTrackIndex(TrackIndex):
         migrations = {
             1: self._migration_001_initial,
             2: self._migration_002_cache_columns,
+            3: self._migration_003_play_columns,
         }
 
         for version in range(current_version + 1, max(migrations.keys()) + 1):
@@ -227,6 +230,20 @@ class SQLiteTrackIndex(TrackIndex):
             ("state", "state TEXT NOT NULL DEFAULT 'tmp'"),
             ("starred", "starred INTEGER NOT NULL DEFAULT 0"),
             ("rating", "rating INTEGER NOT NULL DEFAULT 0"),
+        ):
+            if column not in existing:
+                self._conn.execute(f"ALTER TABLE tracks ADD COLUMN {ddl}")
+
+    async def _migration_003_play_columns(self) -> None:
+        """Add play_count and last_played columns to tracks table if missing."""
+        assert self._conn is not None, "Connection not initialized"
+        existing = {
+            row["name"]
+            for row in self._conn.execute("PRAGMA table_info(tracks)").fetchall()
+        }
+        for column, ddl in (
+            ("play_count", "play_count INTEGER NOT NULL DEFAULT 0"),
+            ("last_played", "last_played TEXT"),
         ):
             if column not in existing:
                 self._conn.execute(f"ALTER TABLE tracks ADD COLUMN {ddl}")
@@ -265,6 +282,8 @@ class SQLiteTrackIndex(TrackIndex):
             state=row["state"],
             starred=bool(row["starred"]),
             rating=row["rating"],
+            play_count=row["play_count"],
+            last_played=row["last_played"],
         )
 
     async def get(self, provider: str, external_id: str) -> TrackMapping | None:
@@ -377,6 +396,21 @@ class SQLiteTrackIndex(TrackIndex):
 
         sql = f"UPDATE tracks SET {', '.join(set_clauses)} WHERE provider = ? AND external_id = ?"
         self._conn.execute(sql, params)
+        self._conn.commit()
+
+    async def record_play(
+        self, provider: str, external_id: str, played_at: str
+    ) -> None:
+        """Увеличить счётчик прослушиваний. Нет записи — не ошибка."""
+        assert self._conn is not None, "Connection not initialized"
+        self._conn.execute(
+            """
+            UPDATE tracks SET play_count = play_count + 1,
+                last_played = ?, updated_at = ?
+            WHERE provider = ? AND external_id = ?
+            """,
+            (played_at, played_at, provider, external_id),
+        )
         self._conn.commit()
 
     async def count(self) -> int:
