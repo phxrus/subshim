@@ -91,10 +91,14 @@ def test_get_indexes(client: TestClient) -> None:
 def test_search3(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """Test /rest/search3 endpoint."""
     import subshim.api.routes as routes_module
+    from subshim.core.provider import SearchResult
 
-    # Override get_library to return empty list
+    # Override get_library to return empty result
     mock_library = MagicMock()
     mock_library.search = AsyncMock(return_value=[])
+    mock_library.search_all = AsyncMock(
+        return_value=SearchResult(tracks=[], artists=[], albums=[])
+    )
     monkeypatch.setattr(routes_module, "get_library", lambda: mock_library)
 
     response = client.get("/rest/search3?query=test")

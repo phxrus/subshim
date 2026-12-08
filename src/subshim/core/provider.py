@@ -1,11 +1,21 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
 from typing import ClassVar
 
 from subshim.core.models import Album, Artist, Playlist, Quality, StreamHandle, Track
 
-__all__ = ["MusicProvider", "ProviderRegistry", "StreamHandle"]
+__all__ = ["MusicProvider", "ProviderRegistry", "SearchResult", "StreamHandle"]
+
+
+@dataclass
+class SearchResult:
+    """Результат полного поиска (треки, артисты, альбомы)."""
+
+    tracks: list[Track] = field(default_factory=list)
+    artists: list[Artist] = field(default_factory=list)
+    albums: list[Album] = field(default_factory=list)
 
 
 class MusicProvider(ABC):
@@ -29,6 +39,22 @@ class MusicProvider(ABC):
         Возвращает список треков (как в Subsonic search3 -> song).
         Провайдер сам решает, гидрировать ли результаты (дозапрашивать полные объекты).
         """
+
+    async def search_all(
+        self,
+        query: str,
+        *,
+        limit: int = 20,
+        artist_count: int = 10,
+        album_count: int = 10,
+    ) -> SearchResult:
+        """Полнотекстовый поиск с возвратом треков, артистов и альбомов.
+
+        Базовая реализация вызывает search() и возвращает только треки.
+        Провайдеры могут переопределить для эффективного единого запроса.
+        """
+        tracks = await self.search(query, limit=limit)
+        return SearchResult(tracks=tracks)
 
     @abstractmethod
     async def get_track(self, track_id: str) -> Track | None:
@@ -84,42 +110,48 @@ class MusicProvider(ABC):
     async def open_stream(
         self, track_id: str, *, quality: Quality | None = None
     ) -> StreamHandle:
-        """Открыть поток для воспроизведения.
+        """Открыть поток для стриминга/скачивания.
 
-        Возвращает StreamHandle (async iterator байтов).
+        track_id — внешний ID трека.
         quality — желаемое качество (провайдер может игнорировать).
+        Возвращает асинхронный итератор байтов + content-type/length.
         """
 
-    async def get_cover(self, cover_id: str) -> bytes:
-        """Получить обложку по ID. По умолчанию — не поддерживается."""
-        raise NotImplementedError(f"{self.id} does not support get_cover")
-
     async def close(self) -> None:
-        """Очистка ресурсов (закрыть HTTP клиенты и т.д.)."""
+        """Закрыть соединения/ресурсы. Вызывается при выгрузке."""
 
 
 class ProviderRegistry:
-    """Реестр загруженных провайдеров."""
+    """Реестр зарегистрированных провайдеров."""
 
     def __init__(self) -> None:
         self._providers: dict[str, MusicProvider] = {}
+        self._default_id: str | None = None
 
-    def register(self, provider: MusicProvider) -> None:
+    def register(self, provider: MusicProvider, *, default: bool = False) -> None:
+        """Зарегистрировать провайдер."""
         if provider.id in self._providers:
-            raise ValueError(f"Provider {provider.id} already registered")
+            raise ValueError(f"Provider already registered: {provider.id}")
         self._providers[provider.id] = provider
+        if default or self._default_id is None:
+            self._default_id = provider.id
 
     def get(self, provider_id: str) -> MusicProvider | None:
+        """Получить провайдер по ID."""
         return self._providers.get(provider_id)
 
     def get_default(self) -> MusicProvider | None:
-        # Возвращает первый (или помеченный default) провайдер
-        return next(iter(self._providers.values()), None)
+        """Получить провайдер по умолчанию."""
+        if self._default_id is None:
+            return None
+        return self._providers.get(self._default_id)
 
     def all(self) -> list[MusicProvider]:
+        """Все зарегистрированные провайдеры."""
         return list(self._providers.values())
 
     async def close_all(self) -> None:
+        """Закрыть все провайдеры."""
         for p in self._providers.values():
             await p.close()
         self._providers.clear()

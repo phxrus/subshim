@@ -2,8 +2,13 @@ from __future__ import annotations
 
 from typing import Any, ClassVar
 
+<<<<<<< HEAD
 from subshim.core.models import Album, Artist, Playlist, Quality, Track
 from subshim.core.provider import MusicProvider, StreamHandle
+=======
+from subshim.core.models import Album, Artist, Quality, Track
+from subshim.core.provider import MusicProvider, SearchResult, StreamHandle
+>>>>>>> a930582 (feat: артисты и альбомы в результатах поиска)
 from subshim.providers.subsonic.api import SubsonicAPI
 from subshim.providers.subsonic.models import (
     to_album,
@@ -31,6 +36,25 @@ class SubsonicUpstreamProvider(MusicProvider):
     async def search(self, query: str, *, limit: int = 20) -> list[Track]:
         raw_results = await self._api.search3(query, limit=limit)
         return [to_track(t, self.id) for t in raw_results.get("song", [])]
+
+    async def search_all(
+        self,
+        query: str,
+        *,
+        limit: int = 20,
+        artist_count: int = 10,
+        album_count: int = 10,
+    ) -> SearchResult:
+        raw_results = await self._api.search3(
+            query,
+            limit=limit,
+            artist_count=artist_count,
+            album_count=album_count,
+        )
+        tracks = [to_track(t, self.id) for t in raw_results.get("song", [])]
+        artists = [to_artist(a, self.id) for a in raw_results.get("artist", [])]
+        albums = [to_album(a, self.id) for a in raw_results.get("album", [])]
+        return SearchResult(tracks=tracks, artists=artists, albums=albums)
 
     async def get_track(self, track_id: str) -> Track | None:
         raw = await self._api.get_track(track_id)
