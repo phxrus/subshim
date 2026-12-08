@@ -1,8 +1,16 @@
 from __future__ import annotations
 
+import shutil
+from pathlib import Path
+
+import structlog
+
+from subshim.core.config import get_settings
 from subshim.core.models import Album, Artist, ArtistIndex, Directory, Track
 from subshim.core.provider import MusicProvider, ProviderRegistry
 from subshim.core.storage import TrackIndex, TrackMapping
+
+logger = structlog.get_logger()
 
 
 class LibraryService:
@@ -154,3 +162,48 @@ class LibraryService:
             file_size=mapping.file_size,
             downloaded_at=mapping.downloaded_at,
         )
+
+    async def promote_if_needed(self, provider: str, external_id: str) -> None:
+        """Перенести трек в постоянную папку, если он избранный или рейтинг >= порога.
+
+        Нет записи / не state='tmp' / нет local_path — ничего не делать.
+        Файл перемещается shutil.move (работает через разные диски).
+        При отсутствии файла state остаётся 'tmp', не падает, лог warning.
+        """
+        settings = get_settings()
+        record = await self._storage.get(provider, external_id)
+        if record is None:
+            return
+        if record.state != "tmp":
+            return
+        if not record.local_path:
+            return
+
+        starred = bool(record.starred)
+        rating = int(record.rating or 0)
+        should_promote = starred or (
+            rating > 0 and rating >= settings.promote_min_rating
+        )
+        if not should_promote:
+            return
+
+        downloads_dir = Path(settings.download.downloads_dir)
+        persisted_dir = Path(settings.download.persisted_dir)
+        src = downloads_dir / record.local_path
+        dst = persisted_dir / record.local_path
+
+        if not src.exists():
+            logger.warning(
+                "promote_file_missing",
+                provider=provider,
+                external_id=external_id,
+                local_path=record.local_path,
+            )
+            return
+
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(src), str(dst))
+
+        record.state = "persisted"
+        await self._storage.upsert(record)
+        logger.info("promoted", provider=provider, external_id=external_id, to=str(dst))

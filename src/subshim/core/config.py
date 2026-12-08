@@ -82,6 +82,7 @@ class DownloadConfig(BaseSettings):
     concurrent_downloads: int = 3
     chunk_size: int = 8192
     downloads_dir: str = "downloads"
+    persisted_dir: str = "downloads-persisted"
 
 
 class Settings(BaseSettings):
@@ -117,6 +118,14 @@ class Settings(BaseSettings):
     cache_ttl: int = (
         3600  # минуты, сколько хранить кэш в режиме cache (отрицательные недопустимы)
     )
+    promote_min_rating: int = 5
+
+    @field_validator("promote_min_rating", mode="after")
+    @classmethod
+    def validate_promote_min_rating(cls, v: int) -> int:
+        if v < 0 or v > 5:
+            raise ValueError("promote_min_rating must be between 0 and 5")
+        return v
 
     @field_validator("upstreams", mode="after")
     @classmethod
@@ -162,6 +171,9 @@ class Settings(BaseSettings):
         client_pass = data.get("client_pass")
         data_dir = data.get("data_dir")
         path_template = data.get("path_template")
+        promote_min_rating = data.get("promote_min_rating")
+        if promote_min_rating is not None:
+            data["promote_min_rating"] = promote_min_rating
 
         # 1. data_dir — обновляет пути, только если они не заданы в YAML (т.е. дефолтные)
         if data_dir:

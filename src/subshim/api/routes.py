@@ -642,6 +642,8 @@ async def star(
     storage = get_storage()
     provider, external_id = _resolve_track_id(id, storage)
     await storage.update_flags(provider, external_id, starred=True)
+    library = get_library()
+    await library.promote_if_needed(provider, external_id)
     return render_response(SubsonicResponseBase(), f)
 
 
@@ -675,4 +677,6 @@ async def set_rating(
     storage = get_storage()
     provider, external_id = _resolve_track_id(id, storage)
     await storage.update_flags(provider, external_id, rating=rating)
+    library = get_library()
+    await library.promote_if_needed(provider, external_id)
     return render_response(SubsonicResponseBase(), f)
