@@ -98,6 +98,30 @@ class SubsonicUpstreamProvider(MusicProvider):
         raw = resp.get("playlist")
         return to_playlist(raw, self.id) if raw else None
 
+    async def create_playlist(
+        self, name: str, *, song_ids: list[str] | None = None
+    ) -> Playlist:
+        resp = await self._api.create_playlist(name, song_ids or [])
+        raw = resp.get("playlist")
+        if raw is None:
+            raise ValueError("Playlist not returned from API")
+        return to_playlist(raw, self.id)
+
+    async def update_playlist(
+        self,
+        playlist_id: str,
+        *,
+        name: str | None = None,
+        comment: str | None = None,
+        song_ids: list[str] | None = None,
+    ) -> None:
+        await self._api.update_playlist(
+            playlist_id, name=name, comment=comment, song_ids=song_ids
+        )
+
+    async def delete_playlist(self, playlist_id: str) -> None:
+        await self._api.delete_playlist(playlist_id)
+
     async def open_stream(
         self, track_id: str, *, quality: Quality | None = None
     ) -> StreamHandle:

@@ -1,4 +1,4 @@
-"""Playlist endpoints: getPlaylists, getPlaylist."""
+"""Playlist endpoints: getPlaylists, getPlaylist, createPlaylist, updatePlaylist, deletePlaylist."""
 
 from __future__ import annotations
 
@@ -14,8 +14,10 @@ from subshim.api.models import (
     PlaylistsResponse,
     SubsonicError,
     SubsonicErrorResponse,
+    SubsonicResponseBase,
 )
 from subshim.api.routers.albums import child_entry_from_track
+from subshim.providers.subsonic.api import SubsonicError as SubsonicAPIError
 
 router: APIRouter = APIRouter()
 
@@ -93,3 +95,140 @@ async def get_playlist(
         ),
         f,
     )
+
+
+# --- createPlaylist ---
+@router.get("/createPlaylist")
+@router.get("/createPlaylist.view")
+async def create_playlist(
+    request: Request,
+    f: str = Depends(routes.get_format),
+    client: str = Depends(get_current_client),
+    name: str = Query(...),
+    songId: list[str] | None = Query(None),  # noqa: B008
+) -> Response:
+    provider = routes.get_provider_registry().get_default()
+    if provider is None:
+        return routes.render_response(
+            SubsonicErrorResponse(
+                error=SubsonicError(code=0, message="No provider available")
+            ),
+            f,
+        )
+
+    try:
+        await provider.create_playlist(name, song_ids=songId or [])
+    except SubsonicAPIError as e:
+        return routes.render_response(
+            SubsonicErrorResponse(error=SubsonicError(code=e.code, message=e.message)),
+            f,
+        )
+    except Exception as e:  # noqa: BLE001
+        return routes.render_response(
+            SubsonicErrorResponse(
+                error=SubsonicError(code=0, message=f"Create playlist failed: {e}")
+            ),
+            f,
+        )
+
+    return routes.render_response(SubsonicResponseBase(), f)
+
+
+# --- updatePlaylist ---
+@router.get("/updatePlaylist")
+@router.get("/updatePlaylist.view")
+async def update_playlist(
+    request: Request,
+    f: str = Depends(routes.get_format),
+    client: str = Depends(get_current_client),
+    playlistId: str = Query(...),
+    name: str | None = Query(None),
+    comment: str | None = Query(None),
+    songId: list[str] | None = Query(None),  # noqa: B008
+) -> Response:
+    provider = routes.get_provider_registry().get_default()
+    if provider is None:
+        return routes.render_response(
+            SubsonicErrorResponse(
+                error=SubsonicError(code=0, message="No provider available")
+            ),
+            f,
+        )
+
+    # id приходит составным (<provider>:<external_id>), upstream ждёт external_id
+    external_id = playlistId.split(":", 1)[1] if ":" in playlistId else playlistId
+
+    try:
+        await provider.update_playlist(
+            external_id,
+            name=name,
+            comment=comment,
+            song_ids=songId or None,
+        )
+    except SubsonicAPIError as e:
+        if e.code == 70:
+            return routes.render_response(
+                SubsonicErrorResponse(
+                    error=SubsonicError(code=70, message="Playlist not found")
+                ),
+                f,
+            )
+        return routes.render_response(
+            SubsonicErrorResponse(error=SubsonicError(code=e.code, message=e.message)),
+            f,
+        )
+    except Exception as e:  # noqa: BLE001
+        return routes.render_response(
+            SubsonicErrorResponse(
+                error=SubsonicError(code=0, message=f"Update playlist failed: {e}")
+            ),
+            f,
+        )
+
+    return routes.render_response(SubsonicResponseBase(), f)
+
+
+# --- deletePlaylist ---
+@router.get("/deletePlaylist")
+@router.get("/deletePlaylist.view")
+async def delete_playlist(
+    request: Request,
+    f: str = Depends(routes.get_format),
+    client: str = Depends(get_current_client),
+    id: str = Query(...),
+) -> Response:
+    provider = routes.get_provider_registry().get_default()
+    if provider is None:
+        return routes.render_response(
+            SubsonicErrorResponse(
+                error=SubsonicError(code=0, message="No provider available")
+            ),
+            f,
+        )
+
+    # id приходит составным (<provider>:<external_id>), upstream ждёт external_id
+    external_id = id.split(":", 1)[1] if ":" in id else id
+
+    try:
+        await provider.delete_playlist(external_id)
+    except SubsonicAPIError as e:
+        if e.code == 70:
+            return routes.render_response(
+                SubsonicErrorResponse(
+                    error=SubsonicError(code=70, message="Playlist not found")
+                ),
+                f,
+            )
+        return routes.render_response(
+            SubsonicErrorResponse(error=SubsonicError(code=e.code, message=e.message)),
+            f,
+        )
+    except Exception as e:  # noqa: BLE001
+        return routes.render_response(
+            SubsonicErrorResponse(
+                error=SubsonicError(code=0, message=f"Delete playlist failed: {e}")
+            ),
+            f,
+        )
+
+    return routes.render_response(SubsonicResponseBase(), f)
