@@ -3,7 +3,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import ClassVar
 
-from subshim.core.models import Album, Artist, Quality, StreamHandle, Track
+from subshim.core.models import Album, Artist, Playlist, Quality, StreamHandle, Track
 
 __all__ = ["MusicProvider", "ProviderRegistry", "StreamHandle"]
 
@@ -71,6 +71,14 @@ class MusicProvider(ABC):
     ) -> list[Track]:
         """Треки жанра; по умолчанию провайдер не поддерживает."""
         return []
+
+    async def get_playlists(self) -> list[Playlist]:
+        """Плейлисты; по умолчанию провайдер не поддерживает."""
+        return []
+
+    async def get_playlist(self, playlist_id: str) -> Playlist | None:
+        """Плейлист по ID; по умолчанию провайдер не поддерживает."""
+        return None
 
     @abstractmethod
     async def open_stream(

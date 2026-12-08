@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from subshim.core.models import Album, Artist, Quality, Track
+from subshim.core.models import Album, Artist, Playlist, Quality, Track
 
 
 def to_track(data: dict[str, Any], provider_id: str) -> Track:
@@ -104,4 +104,22 @@ def to_artist(data: dict[str, Any], provider_id: str) -> Artist:
         cover_url=data.get("coverArt"),
         album_count=album_count,
         track_count=track_count,
+    )
+
+
+def to_playlist(data: dict[str, Any], provider_id: str) -> Playlist:
+    """Конвертировать Subsonic playlist в внутреннюю модель."""
+    return Playlist(
+        id=f"{provider_id}:{data['id']}",
+        provider=provider_id,
+        name=data.get("name", ""),
+        comment=data.get("comment"),
+        owner=data.get("owner", ""),
+        public=bool(data.get("public", False)),
+        song_count=int(data.get("songCount", 0)),
+        duration_seconds=int(data.get("duration", 0)),
+        created=data.get("created"),
+        changed=data.get("changed"),
+        cover_url=data.get("coverArt"),
+        entries=[to_track(s, provider_id) for s in data.get("entry", [])],
     )

@@ -140,6 +140,14 @@ class SubsonicAPI:
             "getSongsByGenre", {"genre": genre, "count": count, "offset": offset}
         )
 
+    async def get_playlists(self) -> dict[str, Any]:
+        """Получить список плейлистов (getPlaylists)."""
+        return await self._request("getPlaylists", {})
+
+    async def get_playlist(self, playlist_id: str) -> dict[str, Any]:
+        """Получить плейлист по ID (getPlaylist)."""
+        return await self._request("getPlaylist", {"id": playlist_id})
+
     async def stream(self, track_id: str, bitrate: int | None = None) -> StreamHandle:
         """Открыть поток стриминга.
 
