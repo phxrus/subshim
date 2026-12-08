@@ -75,14 +75,16 @@ class SubsonicAPI:
         except (httpx.HTTPError, SubsonicError):
             return False
 
-    async def search3(self, query: str, limit: int = 20) -> dict[str, Any]:
+    async def search3(
+        self, query: str, limit: int = 20, artist_count: int = 10, album_count: int = 10
+    ) -> dict[str, Any]:
         return await self._request(
             "search3",
             {
                 "query": query,
                 "songCount": limit,
-                "artistCount": 10,
-                "albumCount": 10,
+                "artistCount": artist_count,
+                "albumCount": album_count,
             },
         )
 

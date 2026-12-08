@@ -7,6 +7,8 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from subshim.api import routes
 from subshim.api.auth import get_current_client
 from subshim.api.models import (
+    AlbumEntry,
+    ArtistEntry,
     ChildEntry,
     Search3Response,
     SearchResult3,
@@ -30,10 +32,15 @@ async def search3(
     songCount: int = Query(20),
 ) -> Response:
     library = routes.get_library()
-    tracks = await library.search(query, limit=max(songCount, limit))
+    result = await library.search_all(
+        query,
+        limit=max(songCount, limit),
+        artist_count=artistCount,
+        album_count=albumCount,
+    )
 
     songs = []
-    for track in tracks[:songCount]:
+    for track in result.tracks[:songCount]:
         songs.append(
             ChildEntry(
                 id=track.id,
@@ -53,11 +60,36 @@ async def search3(
             )
         )
 
+    artists = []
+    for artist in result.artists[:artistCount]:
+        artists.append(
+            ArtistEntry(
+                id=artist.id,
+                name=artist.name,
+            )
+        )
+
+    albums = []
+    for album in result.albums[:albumCount]:
+        albums.append(
+            AlbumEntry(
+                id=album.id,
+                name=album.title,
+                coverArt=album.cover_url,
+                artist=album.artist or "",
+                artistId=album.id.split(":")[0] + ":artist:" + (album.artist or ""),
+                songCount=album.track_count,
+                duration=album.duration_seconds,
+                year=album.year,
+                genre=album.genre,
+            )
+        )
+
     return routes.render_response(
         Search3Response(
             searchResult3=SearchResult3(
-                artist=[],  # TODO: artist search
-                album=[],  # TODO: album search
+                artist=artists,
+                album=albums,
                 song=songs,
             )
         ),

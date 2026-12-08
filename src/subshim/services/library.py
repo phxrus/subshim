@@ -7,7 +7,7 @@ import structlog
 
 from subshim.core.config import get_settings
 from subshim.core.models import Album, Artist, ArtistIndex, Directory, Track
-from subshim.core.provider import MusicProvider, ProviderRegistry
+from subshim.core.provider import MusicProvider, ProviderRegistry, SearchResult
 from subshim.core.storage import TrackIndex, TrackMapping
 
 logger = structlog.get_logger()
@@ -58,6 +58,23 @@ class LibraryService:
         #     await self._storage.cache_set(...)
 
         return results
+
+    async def search_all(
+        self,
+        query: str,
+        *,
+        limit: int = 20,
+        artist_count: int = 10,
+        album_count: int = 10,
+    ) -> SearchResult:
+        """Полнотекстовый поиск с возвратом треков, артистов и альбомов."""
+        provider = self._registry.get_default()
+        if not provider:
+            raise ValueError("No providers available")
+
+        return await provider.search_all(
+            query, limit=limit, artist_count=artist_count, album_count=album_count
+        )
 
     async def get_track(self, track_id: str) -> Track | None:
         """Получить трек по составному ID."""
