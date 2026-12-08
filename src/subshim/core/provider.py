@@ -106,6 +106,27 @@ class MusicProvider(ABC):
         """Плейлист по ID; по умолчанию провайдер не поддерживает."""
         return None
 
+    async def create_playlist(
+        self, name: str, *, song_ids: list[str] | None = None
+    ) -> Playlist:
+        """Создать плейлист; по умолчанию провайдер не поддерживает."""
+        raise NotImplementedError
+
+    async def update_playlist(
+        self,
+        playlist_id: str,
+        *,
+        name: str | None = None,
+        comment: str | None = None,
+        song_ids: list[str] | None = None,
+    ) -> None:
+        """Обновить плейлист; по умолчанию провайдер не поддерживает."""
+        raise NotImplementedError
+
+    async def delete_playlist(self, playlist_id: str) -> None:
+        """Удалить плейлист; по умолчанию провайдер не поддерживает."""
+        raise NotImplementedError
+
     async def get_cover(self, cover_id: str) -> bytes:
         """Получить обложку (artwork) по внешнему ID."""
         raise NotImplementedError
