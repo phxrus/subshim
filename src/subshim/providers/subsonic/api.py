@@ -106,6 +106,15 @@ class SubsonicAPI:
         resp = await self._request("getIndexes")
         return resp.get("indexes")
 
+    async def get_album_list2(
+        self, list_type: str, size: int, offset: int
+    ) -> dict[str, Any]:
+        """Получить список альбомов (getAlbumList2)."""
+        return await self._request(
+            "getAlbumList2",
+            {"type": list_type, "size": size, "offset": offset},
+        )
+
     async def stream(self, track_id: str, bitrate: int | None = None) -> StreamHandle:
         """Открыть поток стриминга.
 

@@ -7,20 +7,37 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from subshim.api import routes
 from subshim.api.auth import get_current_client
 from subshim.api.models import (
+    AlbumEntry,
     AlbumList,
     AlbumListResponse,
     RandomSongs,
     RandomSongsResponse,
     SongsByGenre,
     SongsByGenreResponse,
+    SubsonicError,
+    SubsonicErrorResponse,
 )
 
 router: APIRouter = APIRouter()
+
+ALBUM_LIST_TYPES = frozenset(
+    {
+        "newest",
+        "random",
+        "frequent",
+        "recent",
+        "alphabeticalByName",
+        "alphabeticalByArtist",
+        "starred",
+    }
+)
 
 
 # --- Album List ---
 @router.get("/getAlbumList")
 @router.get("/getAlbumList.view")
+@router.get("/getAlbumList2")
+@router.get("/getAlbumList2.view")
 async def get_album_list(
     request: Request,
     f: str = Depends(routes.get_format),
@@ -28,9 +45,40 @@ async def get_album_list(
     type: str = Query("newest"),
     size: int = Query(10),
     offset: int = Query(0),
+    musicFolderId: str | None = Query(None),
 ) -> Response:
-    # TODO: implement
-    return routes.render_response(AlbumListResponse(albumList=AlbumList()), f)
+    if type not in ALBUM_LIST_TYPES:
+        return routes.render_response(
+            SubsonicErrorResponse(
+                error=SubsonicError(code=0, message=f"Invalid album list type: {type}")
+            ),
+            f,
+        )
+
+    provider = routes.get_provider_registry().get_default()
+    albums = (
+        await provider.get_album_list(type, size=size, offset=offset)
+        if provider is not None
+        else []
+    )
+
+    entries = [
+        AlbumEntry(
+            id=album.id,
+            name=album.title,
+            coverArt=album.cover_url,
+            artist=album.artist or "",
+            artistId=album.artist or "",
+            songCount=album.track_count,
+            duration=album.duration_seconds,
+            year=album.year,
+            genre=album.genre,
+        )
+        for album in albums
+    ]
+    return routes.render_response(
+        AlbumListResponse(albumList=AlbumList(album=entries)), f
+    )
 
 
 # --- Random Songs ---

@@ -39,6 +39,12 @@ class SubsonicUpstreamProvider(MusicProvider):
         raw = await self._api.get_artist(artist_id)
         return to_artist(raw, self.id) if raw else None
 
+    async def get_album_list(
+        self, list_type: str, *, size: int = 10, offset: int = 0
+    ) -> list[Album]:
+        resp = await self._api.get_album_list2(list_type, size, offset)
+        return [to_album(a, self.id) for a in resp.get("album", [])]
+
     async def open_stream(
         self, track_id: str, *, quality: Quality | None = None
     ) -> StreamHandle:

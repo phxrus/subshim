@@ -46,6 +46,15 @@ class MusicProvider(ABC):
     async def get_artist(self, artist_id: str) -> Artist | None:
         """Получить исполнителя по внешнему ID."""
 
+    async def get_album_list(
+        self, list_type: str, *, size: int = 10, offset: int = 0
+    ) -> list[Album]:
+        """Получить список альбомов (например, «недавно добавленные»).
+
+        По умолчанию провайдер не поддерживает — пустой список.
+        """
+        return []
+
     @abstractmethod
     async def open_stream(
         self, track_id: str, *, quality: Quality | None = None
