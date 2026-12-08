@@ -6,9 +6,36 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
 from subshim.api import routes
 from subshim.api.auth import get_current_client
-from subshim.api.models import SubsonicResponseBase
+from subshim.api.models import (
+    ChildEntry,
+    Starred,
+    Starred2,
+    Starred2Response,
+    StarredResponse,
+    SubsonicResponseBase,
+)
+from subshim.core.storage import TrackMapping
 
 router: APIRouter = APIRouter()
+
+
+def _child_from_mapping(mapping: TrackMapping) -> ChildEntry:
+    """Смапить запись индекса в Subsonic ChildEntry."""
+    return ChildEntry(
+        id=f"{mapping.provider}:{mapping.external_id}",
+        title=mapping.title,
+        artist=mapping.artist,
+        album=mapping.album,
+        duration=mapping.duration_seconds,
+        track=mapping.track_number,
+        year=mapping.year,
+        genre=mapping.genre,
+        coverArt=mapping.cover_url,
+        size=mapping.file_size,
+        contentType=mapping.codec,
+        suffix=mapping.codec,
+        bitRate=mapping.bitrate,
+    )
 
 
 # --- Star / Unstar / SetRating ---
@@ -64,3 +91,40 @@ async def set_rating(
     library = routes.get_library()
     await library.promote_if_needed(provider, external_id)
     return routes.render_response(SubsonicResponseBase(), f)
+
+
+# --- Starred lists ---
+@router.get("/getStarred2")
+@router.get("/getStarred2.view")
+async def get_starred2(
+    request: Request,
+    f: str = Depends(routes.get_format),
+    client: str = Depends(get_current_client),
+    musicFolderId: str | None = Query(None),
+) -> Response:
+    """Список избранных треков (OpenSubsonic starred2)."""
+    records = await routes.get_storage().list_starred()
+    return routes.render_response(
+        Starred2Response(
+            starred2=Starred2(song=[_child_from_mapping(m) for m in records])
+        ),
+        f,
+    )
+
+
+@router.get("/getStarred")
+@router.get("/getStarred.view")
+async def get_starred(
+    request: Request,
+    f: str = Depends(routes.get_format),
+    client: str = Depends(get_current_client),
+    musicFolderId: str | None = Query(None),
+) -> Response:
+    """Список избранных треков (legacy getStarred)."""
+    records = await routes.get_storage().list_starred()
+    return routes.render_response(
+        StarredResponse(
+            starred=Starred(song=[_child_from_mapping(m) for m in records])
+        ),
+        f,
+    )
