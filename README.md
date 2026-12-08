@@ -39,18 +39,25 @@ substreamer ▼ …
 - Не хранит музыкальную библиотеку отдельно. Он прозрачно
   проксирует и кэширует то, что нужно.
 
-## Возможности (по мере готовности)
-- [x] Subsonic/OpenSubsonic API: 17 методов — `ping`, `getLicense`,
+## Возможности
+- [x] Subsonic/OpenSubsonic API: 28 эндпоинтов — `ping`, `getLicense`,
       `getMusicFolders`, `getIndexes`, `getMusicDirectory`, `getAlbum`,
-      `getArtist`, `search2`, `search3`, `search`, `getAlbumList`,
-      `getSongsByGenre`, `getRandomSongs`, `getPlaylists`, `getPlaylist`,
-      `stream`, `download`, `getCoverArt`
-- [x] Провайдеры как плагины (`entry points`): **subsonic** (upstream) ✅
-      реализован; `yandex`, `local` — [ ] в планах
+      `getArtist`, `getAlbumList`, `getAlbumList2`, `getRandomSongs`,
+      `getSongsByGenre`, `search`, `search2`, `search3`, `stream`,
+      `download`, `getCoverArt`, `getPlaylists`, `getPlaylist`,
+      `createPlaylist`, `updatePlaylist`, `deletePlaylist`, `star`,
+      `unstar`, `setRating`, `scrobble`, `getStarred`, `getStarred2`
+      (каждый принимает и суффикс `.view`)
+- [x] Провайдеры как плагины (`entry points`): **subsonic** (upstream),
+      **yandex**, **local** — все реализованы
 - [x] Шаблоны путей с плейсхолдерами (`{artist}/{album}/{track} - {title}`,
       `{date:yyyy-MM}`, условные блоки — в планах)
-- [ ] Запись метаданных в теги (ID3v2.4 / Vorbis / MP4) через `mutagen`
-- [x] SQLite-индекс скачанного (замена `.mappings.json`)
+- [x] Запись метаданных в теги (ID3v2.4 / Vorbis / MP4) через `mutagen` —
+      при скачивании (`tagging.enabled`, обложка по `tagging.embed_cover`)
+- [x] SQLite-индекс скачанного (замена `.mappings.json`), локальная библиотека
+- [x] Плейлисты (чтение и запись), избранное (star/unstar), рейтинги,
+      scrobble
+- [ ] Кэш обложек на диске
 - [x] `/health` и `/metrics` для мониторинга
 - [x] Конфиг через `config.yaml` + переменные окружения
 

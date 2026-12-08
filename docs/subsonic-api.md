@@ -3,7 +3,7 @@ modified: 2026-12-06T20:00:00+05:00
 ---
 # Subsonic / OpenSubsonic API Specification
 
-Subshim implements the Subsonic API v1.16.1 (OpenSubsonic compatible). This document lists supported endpoints, request/response formats, and deviations.
+Subshim implements the Subsonic API v1.16.1 (OpenSubsonic compatible). This document lists supported endpoints, request/response formats, and deviations. Смонтировано 28 эндпоинтов (каждый также с суффиксом `.view`).
 
 **Base path**: `/rest`
 **Formats**: JSON (default), XML (via `f=xml` query param)
@@ -80,6 +80,7 @@ Subshim implements the Subsonic API v1.16.1 (OpenSubsonic compatible). This docu
 | `GET /rest/getAlbum` | `id` (required) | Информация об альбоме + список треков. |
 | `GET /rest/getArtist` | `id` (required) | Информация об исполнителе + альбомы. |
 | `GET /rest/getAlbumList` | `type` (newest/frequent/recent), `size`, `offset` | Списки альбомов. |
+| `GET /rest/getAlbumList2` | `type`, `size`, `offset` | Списки альбомов в формате ID3 (OpenSubsonic). |
 | `GET /rest/getRandomSongs` | `size`, `genre`, `fromYear`, `toYear`, `musicFolderId` | Случайные треки. |
 | `GET /rest/getSongsByGenre` | `genre`, `count`, `offset` | Треки по жанру. |
 
@@ -97,7 +98,6 @@ Subshim implements the Subsonic API v1.16.1 (OpenSubsonic compatible). This docu
 |---|---|---|
 | `GET /rest/stream` | `id` (required), `format`, `bitRate`, `timeOffset`, `size`, `maxBitRate` | Стриминг трека. Поддерживает `Range` header. |
 | `GET /rest/download` | `id` (required) | Скачивание файла (Content-Disposition: attachment). |
-| `GET /rest/hls` | `id`, `format`, `bitRate` | HLS манифест (planned). |
 
 ### Обложки
 
@@ -105,15 +105,25 @@ Subshim implements the Subsonic API v1.16.1 (OpenSubsonic compatible). This docu
 |---|---|---|
 | `GET /rest/getCoverArt` | `id` (required), `size` (optional) | Обложка альбома/трека/исполнителя. |
 
-### Плейлисты (planned)
+### Плейлисты, рейтинги, scrobble
 
 | Метод | Параметры | Описание |
 |---|---|---|
-| `GET /rest/getPlaylists` | — | Список плейлистов. |
-| `GET /rest/getPlaylist` | `id` | Треки плейлиста. |
-| `POST /rest/createPlaylist` | `name`, `songId*` | Создать плейлист. |
-| `POST /rest/updatePlaylist` | `playlistId`, `name`, `songId*` | Обновить плейлист. |
-| `POST /rest/deletePlaylist` | `playlistId` | Удалить плейлист. |
+| `GET/POST /rest/getPlaylists` | — | Список плейлистов. |
+| `GET/POST /rest/getPlaylist` | `id` | Треки плейлиста. |
+| `GET/POST /rest/createPlaylist` | `name`, `songId*` | Создать плейлист. |
+| `GET/POST /rest/updatePlaylist` | `playlistId`, `name`, `songId*` | Обновить плейлист. |
+| `GET/POST /rest/deletePlaylist` | `playlistId` | Удалить плейлист. |
+| `GET /rest/star` | `id`, `albumId`, `artistId` | Добавить в избранное. |
+| `GET /rest/unstar` | `id`, `albumId`, `artistId` | Убрать из избранного. |
+| `GET /rest/setRating` | `id`, `rating` (0–5) | Оценка трека. |
+| `GET /rest/scrobble` | `id`, `submission`, `time` | Отметка прослушивания. |
+| `GET /rest/getStarred` | — | Избранное (формат v1). |
+| `GET /rest/getStarred2` | — | Избранное (формат ID3). |
+
+Методы плейлистов смонтированы и как `GET`, и как `POST` (клиенты Subsonic
+традиционно шлют их `POST`). Каждый метод принимает и суффикс `.view`
+(например, `getPlaylist.view`), это тот же обработчик.
 
 ### Подкасты / Видео / Прочее (Out of Scope)
 
@@ -259,7 +269,7 @@ Subshim implements the Subsonic API v1.16.1 (OpenSubsonic compatible). This docu
 | XML формат | ✅ | Поддерживается через `f=xml` |
 | `getLicense` | ✅ | Возвращает валидную лицензию (trial/valid) |
 | `stream` с `format`/`bitRate` | 🚧 | Проксирует запрос к upstream, транскодинг — planned |
-| `hls` | ❌ | Не в MVP |
+| `hls` | ❌ | Не реализован |
 | `jukeboxControl` | ❌ | Не поддерживается |
 | `chat` / `share` | ❌ | Не поддерживается |
 | `getVideos` / `stream` для видео | ❌ | Аудио only |
@@ -285,7 +295,6 @@ Subshim implements the Subsonic API v1.16.1 (OpenSubsonic compatible). This docu
 
 Subshim поддерживает следующие OpenSubsonic расширения:
 - `search3` (вместо legacy `search`/`search2`)
-- `getAlbumList2` с `type: "alphabeticalByArtist"` etc.
-- `getArtistInfo2` с биографией/подобными (если провайдер даёт)
+- `getAlbumList2` (формат ответа ID3)
 
 Полный список: https://opensubsonic.netlify.app/
