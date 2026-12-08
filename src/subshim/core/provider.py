@@ -106,9 +106,9 @@ class MusicProvider(ABC):
         """Плейлист по ID; по умолчанию провайдер не поддерживает."""
         return None
 
-    @abstractmethod
     async def get_cover(self, cover_id: str) -> bytes:
         """Получить обложку (artwork) по внешнему ID."""
+        raise NotImplementedError
 
     @abstractmethod
     async def open_stream(
