@@ -42,11 +42,12 @@ def client(app: FastAPI) -> TestClient:
 
 
 @pytest.fixture
-def mock_storage(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
-    """Mock storage with update_flags method."""
+def mock_storage(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    """Mock storage with star_track method."""
     import subshim.api.main as main_module
 
     mock = MagicMock()
+    mock.star_track = AsyncMock()
     mock.update_flags = AsyncMock()
     mock.get = AsyncMock(return_value=None)
     mock.upsert = AsyncMock()
@@ -54,16 +55,14 @@ def mock_storage(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
     return mock
 
 
-def test_star_calls_update_flags_with_starred_true(
-    client: TestClient, mock_storage: AsyncMock
-) -> None:
-    """GET /rest/star?id=mock:123 calls update_flags(starred=True)."""
+def test_star_calls_star_track(client: TestClient, mock_storage: MagicMock) -> None:
+    """GET /rest/star?id=mock:123 calls star_track(provider, external_id)."""
     response = client.get("/rest/star?id=mock:123")
     assert response.status_code == 200
     data = response.json()
     assert data["subsonic-response"]["status"] == "ok"
 
-    mock_storage.update_flags.assert_awaited_once_with("mock", "123", starred=True)
+    mock_storage.star_track.assert_awaited_once_with("mock", "123")
 
 
 def test_star_without_colon_uses_default_provider(
@@ -83,9 +82,7 @@ def test_star_without_colon_uses_default_provider(
     response = client.get("/rest/star?id=123")
     assert response.status_code == 200
 
-    mock_storage.update_flags.assert_awaited_once_with(
-        "default_provider", "123", starred=True
-    )
+    mock_storage.star_track.assert_awaited_once_with("default_provider", "123")
 
 
 def test_unstar_calls_update_flags_with_starred_false(
@@ -145,11 +142,11 @@ def test_star_returns_empty_subsonic_response(
     assert data["subsonic-response"]["type"] == "subshim"
 
 
-def test_star_xml_format(client: TestClient, mock_storage: AsyncMock) -> None:
+def test_star_xml_format(client: TestClient, mock_storage: MagicMock) -> None:
     """Star endpoint works with f=xml."""
     response = client.get("/rest/star?id=mock:123&f=xml")
     assert response.status_code == 200
     assert response.headers["content-type"] == "application/xml"
     assert "<status>ok</status>" in response.text
 
-    mock_storage.update_flags.assert_awaited_once_with("mock", "123", starred=True)
+    mock_storage.star_track.assert_awaited_once_with("mock", "123")

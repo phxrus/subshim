@@ -413,6 +413,24 @@ class SQLiteTrackIndex(TrackIndex):
         )
         self._conn.commit()
 
+    async def star_track(self, provider: str, external_id: str) -> None:
+        """Отметить трек избранным: UPSERT, не трогая путь/состояние существующих."""
+        assert self._conn is not None, "Connection not initialized"
+        self._conn.execute(
+            """
+            INSERT INTO tracks (provider, external_id, local_path, title, artist,
+                                downloaded_quality, downloaded_at, state, starred,
+                                updated_at)
+            VALUES (?, ?, '', '', '', '',
+                    strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+                    'known', 1, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+            ON CONFLICT(provider, external_id) DO UPDATE SET
+                starred = 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+            """,
+            (provider, external_id),
+        )
+        self._conn.commit()
+
     async def count(self) -> int:
         assert self._conn is not None, "Connection not initialized"
         cursor = self._conn.execute("SELECT COUNT(*) FROM tracks")

@@ -122,3 +122,37 @@ def test_legacy_starred_returns_starred(
     data = response.json()["subsonic-response"]
     assert data["status"] == "ok"
     assert [s["id"] for s in data["starred"]["song"]] == ["mock:1"]
+
+
+def test_star_unknown_track_creates_known_placeholder(
+    client: TestClient, storage: SQLiteTrackIndex
+) -> None:
+    """Star трека без локальной записи создаёт placeholder state='known'."""
+    response = client.get("/rest/star?id=mock:9")
+
+    assert response.status_code == 200
+    assert response.json()["subsonic-response"]["status"] == "ok"
+
+    record = asyncio.run(storage.get("mock", "9"))
+    assert record is not None
+    assert record.state == "known"
+    assert record.local_path == ""
+    assert record.starred is True
+
+    starred = client.get("/rest/getStarred2").json()["subsonic-response"]
+    assert [s["id"] for s in starred["starred2"]["song"]] == ["mock:9"]
+
+
+def test_star_existing_track_keeps_path(
+    client: TestClient, storage: SQLiteTrackIndex
+) -> None:
+    """Star существующего трека не трогает local_path/state."""
+    _seed(storage)
+
+    client.get("/rest/star?id=mock:2")
+
+    record = asyncio.run(storage.get("mock", "2"))
+    assert record is not None
+    assert record.state == "tmp"
+    assert record.local_path == "Artist/Album/2.flac"
+    assert record.starred is True

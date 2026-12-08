@@ -54,7 +54,7 @@ async def star(
     """Mark track as starred (starred=1)."""
     storage = routes.get_storage()
     provider, external_id = routes._resolve_track_id(id, storage)
-    await storage.update_flags(provider, external_id, starred=True)
+    await storage.star_track(provider, external_id)
     library = routes.get_library()
     await library.promote_if_needed(provider, external_id)
     return routes.render_response(SubsonicResponseBase(), f)

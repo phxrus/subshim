@@ -191,3 +191,11 @@ class TrackIndex(ABC):
 
         Нет записи — не ошибка, ничего не делает.
         """
+
+    @abstractmethod
+    async def star_track(self, provider: str, external_id: str) -> None:
+        """Отметить трек избранным.
+
+        Нет записи — создать placeholder (state='known', local_path='').
+        Есть запись — только поднять starred=1, не трогая путь/состояние.
+        """
