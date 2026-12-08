@@ -441,6 +441,17 @@ class SQLiteTrackIndex(TrackIndex):
         )
         return [self._row_to_mapping(row) for row in cursor.fetchall()]
 
+    async def list_starred(
+        self, *, limit: int = 100, offset: int = 0
+    ) -> list[TrackMapping]:
+        assert self._conn is not None
+        cursor = self._conn.execute(
+            "SELECT * FROM tracks WHERE starred = 1 "
+            "ORDER BY updated_at DESC, external_id LIMIT ? OFFSET ?",
+            (limit, offset),
+        )
+        return [self._row_to_mapping(row) for row in cursor.fetchall()]
+
     async def list_expired_tmp(self, before_iso: str) -> list[TrackMapping]:
         """Вернуть tmp-треки, скачанные раньше before_iso."""
         assert self._conn is not None

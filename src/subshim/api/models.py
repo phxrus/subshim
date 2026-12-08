@@ -206,6 +206,25 @@ class SongsByGenre(BaseModel):
     song: list[ChildEntry] = []
 
 
+# --- Starred ---
+class Starred2Response(SubsonicResponseBase):
+    starred2: Starred2
+
+
+class Starred2(BaseModel):
+    song: list[ChildEntry] = []
+
+
+class StarredResponse(SubsonicResponseBase):
+    starred: Starred
+
+
+class Starred(BaseModel):
+    artist: list[ArtistEntry] = []
+    album: list[AlbumEntry] = []
+    song: list[ChildEntry] = []
+
+
 # --- Playlists (stub) ---
 class PlaylistsResponse(SubsonicResponseBase):
     playlists: Playlists

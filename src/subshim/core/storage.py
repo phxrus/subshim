@@ -92,6 +92,12 @@ class TrackIndex(ABC):
         """Недавно добавленные."""
 
     @abstractmethod
+    async def list_starred(
+        self, *, limit: int = 100, offset: int = 0
+    ) -> list[TrackMapping]:
+        """Избранные треки (starred=1), новые сверху."""
+
+    @abstractmethod
     async def list_expired_tmp(self, before_iso: str) -> list[TrackMapping]:
         """tmp-треки, скачанные раньше before_iso (для TTL-очистки кэша)."""
 
