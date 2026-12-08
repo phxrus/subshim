@@ -25,6 +25,20 @@ from subshim.api.models import (
 router: APIRouter = APIRouter()
 
 
+async def _starred_flag(track_id: str) -> str | None:
+    """Вернуть дату добавления в избранное (updated_at) или None.
+
+    Это N+1 запрос к SQLite на каждый трек списка — допустимо для MVP,
+    отдельный батч-метод хранилища появится позже.
+    """
+    storage = routes.get_storage()
+    provider, external_id = routes._resolve_track_id(track_id, storage)
+    mapping = await storage.get(provider, external_id)
+    if mapping is not None and mapping.starred:
+        return mapping.updated_at
+    return None
+
+
 # --- Indexes (Artists) ---
 @router.get("/getIndexes")
 @router.get("/getIndexes.view")
@@ -89,6 +103,7 @@ async def get_music_directory(
                 suffix=track.codec,
                 bitRate=track.bitrate,
                 path=track.local_path,
+                starred=await _starred_flag(track.id),
             )
         )
 
@@ -142,6 +157,7 @@ async def get_album(
                 suffix=track.codec,
                 bitRate=track.bitrate,
                 path=track.local_path,
+                starred=await _starred_flag(track.id),
             )
         )
 
