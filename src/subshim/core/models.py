@@ -92,6 +92,21 @@ class Artist(BaseModel):
     track_count: int = 0
 
 
+class Playlist(BaseModel):
+    id: str
+    provider: str
+    name: str
+    comment: str | None = None
+    owner: str = ""
+    public: bool = False
+    song_count: int = 0
+    duration_seconds: int = 0
+    created: str | None = None
+    changed: str | None = None
+    cover_url: str | None = None
+    entries: list[Track] = []
+
+
 class StreamHandle:
     """Async iterator для стриминга байтов."""
 

@@ -271,12 +271,13 @@ def test_get_playlists(client: TestClient) -> None:
     assert data["subsonic-response"]["status"] == "ok"
 
 
-def test_get_playlist(client: TestClient) -> None:
-    """Test /rest/getPlaylist endpoint (stub)."""
+def test_get_playlist_no_provider(client: TestClient) -> None:
+    """Test /rest/getPlaylist returns error 70 when there is no provider."""
     response = client.get("/rest/getPlaylist?id=pl1")
     assert response.status_code == 200
-    data = response.json()
-    assert data["subsonic-response"]["status"] == "ok"
+    data = response.json()["subsonic-response"]
+    assert data["status"] == "failed"
+    assert data["error"]["code"] == 70
 
 
 def test_health_endpoint(client: TestClient) -> None:

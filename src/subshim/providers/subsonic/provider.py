@@ -2,10 +2,15 @@ from __future__ import annotations
 
 from typing import Any, ClassVar
 
-from subshim.core.models import Album, Artist, Quality, Track
+from subshim.core.models import Album, Artist, Playlist, Quality, Track
 from subshim.core.provider import MusicProvider, StreamHandle
 from subshim.providers.subsonic.api import SubsonicAPI
-from subshim.providers.subsonic.models import to_album, to_artist, to_track
+from subshim.providers.subsonic.models import (
+    to_album,
+    to_artist,
+    to_playlist,
+    to_track,
+)
 
 
 class SubsonicUpstreamProvider(MusicProvider):
@@ -61,6 +66,18 @@ class SubsonicUpstreamProvider(MusicProvider):
     ) -> list[Track]:
         resp = await self._api.get_songs_by_genre(genre, count, offset)
         return [to_track(t, self.id) for t in resp.get("song", [])]
+
+    async def get_playlists(self) -> list[Playlist]:
+        resp = await self._api.get_playlists()
+        return [
+            to_playlist(p, self.id)
+            for p in resp.get("playlists", {}).get("playlist", [])
+        ]
+
+    async def get_playlist(self, playlist_id: str) -> Playlist | None:
+        resp = await self._api.get_playlist(playlist_id)
+        raw = resp.get("playlist")
+        return to_playlist(raw, self.id) if raw else None
 
     async def open_stream(
         self, track_id: str, *, quality: Quality | None = None
