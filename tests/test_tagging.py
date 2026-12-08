@@ -1,0 +1,300 @@
+"""Тесты записи тегов через mutagen на синтетических аудиофайлах.
+
+Фикстуры генерируются в тесте (base64/бинарные константы): минимально
+валидные для mutagen mp3/m4a/ogg/flac. Проверяется запись и чтение полей,
+поведение обложки (embed_cover, лимит размера), сохранение старых тегов
+и ошибка на неизвестном формате.
+"""
+
+from __future__ import annotations
+
+import struct
+import zlib
+from pathlib import Path
+from typing import Any
+
+import pytest
+from mutagen import MutagenError
+from mutagen.flac import FLAC
+from mutagen.id3 import ID3, TCON
+from mutagen.mp4 import MP4
+from mutagen.oggvorbis import OggVorbis
+
+from subshim.core.models import TrackMetadata
+from subshim.core.tagging import apply_tags
+
+COVER = b"\xff\xd8\xff\xe0" + b"\x00" * 32  # jpeg-заглушка
+COVER_BIG = b"\xff\xd8" + b"\x00" * 4096
+
+
+def _syncsafe(n: int) -> bytes:
+    return bytes([(n >> 21) & 0x7F, (n >> 14) & 0x7F, (n >> 7) & 0x7F, n & 0x7F])
+
+
+# --- MP3: ID3v2.3 заголовок, размер 0, padding ---
+def _mp3_data() -> bytes:
+    return b"ID3\x03\x00\x00" + _syncsafe(0) + b"\x00" * 64
+
+
+# --- M4A: ftyp + moov(mvhd) ---
+def _m4a_data() -> bytes:
+    mvhd = struct.pack(">I4sI", 108, b"mvhd", 0)
+    mvhd += struct.pack(">IIII", 0, 0, 1000, 0)
+    mvhd += struct.pack(">IhH", 0x00010000, 0x0100, 0)
+    mvhd += b"\x00" * 8 + b"\x00" * 36 + b"\x00" * 24 + struct.pack(">I", 2)
+    moov = struct.pack(">I", 8 + len(mvhd)) + b"moov" + mvhd
+    ftyp = (
+        struct.pack(">I", 28)
+        + b"ftyp"
+        + b"M4A "
+        + struct.pack(">I", 0)
+        + b"M4A mp42isom"
+    )
+    return ftyp + moov
+
+
+# --- FLAC: fLaC + STREAMINFO (последний блок, тип 0) ---
+def _flac_data() -> bytes:
+    st = bytearray(34)
+    st[0:2] = (4096).to_bytes(2, "big")
+    st[2:4] = (4096).to_bytes(2, "big")
+    st[4:10] = b"\x00" * 6
+    st[10:12] = (44100 >> 4).to_bytes(2, "big")
+    st[12] = ((44100 & 0xF) << 4) | ((2 - 1) << 1) | 0
+    st[13:18] = (15 << 36).to_bytes(5, "big")
+    st[18:34] = b"\x00" * 16
+    return b"fLaC" + b"\x80" + (34).to_bytes(3, "big") + bytes(st)
+
+
+# --- OGG: OggS страница ID-заголовка (BOS) + страница комментария ---
+def _ogg_page(packet: bytes, serial: int, seq: int, htype: int = 0) -> bytes:
+    segs = (len(packet) + 254) // 255
+    laces = b"\xff" * (segs - 1) + bytes([len(packet) - 255 * (segs - 1)])
+    page = struct.pack("<4sBBqIIi", b"OggS", 0, htype, 0, serial, seq, 0)
+    page += bytes([segs]) + laces + packet
+    crc = zlib.crc32(page) & 0xFFFFFFFF
+    return page[:22] + struct.pack("<I", crc) + page[26:]
+
+
+def _ogg_data() -> bytes:
+    ident = b"\x01vorbis" + struct.pack("<I", 0) + bytes([2]) + struct.pack("<I", 44100)
+    ident += struct.pack("<i", -1) * 3 + bytes([0xB8, 0x01])
+    vendor = b"subshim-test"
+    comment = (
+        b"\x03vorbis"
+        + struct.pack("<I", len(vendor))
+        + vendor
+        + struct.pack("<I", 0)
+        + b"\x01"
+    )
+    return _ogg_page(ident, 1, 0, htype=0x02) + _ogg_page(comment, 1, 1)
+
+
+@pytest.fixture
+def audio_files(tmp_path: Path) -> dict[str, Path]:
+    files = {
+        "mp3": tmp_path / "track.mp3",
+        "ogg": tmp_path / "track.ogg",
+        "flac": tmp_path / "track.flac",
+        "m4a": tmp_path / "track.m4a",
+    }
+    files["mp3"].write_bytes(_mp3_data())
+    files["ogg"].write_bytes(_ogg_data())
+    files["flac"].write_bytes(_flac_data())
+    files["m4a"].write_bytes(_m4a_data())
+    return files
+
+
+def _metadata() -> TrackMetadata:
+    return TrackMetadata(
+        title="Test Title",
+        artist="Test Artist",
+        album_artist="Test Album Artist",
+        album="Test Album",
+        track_number=3,
+        total_tracks=12,
+        disc_number=1,
+        total_discs=2,
+        year=2020,
+        genre="Rock",
+        isrc="USRC12345678",
+        explicit=True,
+    )
+
+
+def _load(path: Path) -> Any:
+    suffix = path.suffix.lower()
+    if suffix == ".mp3":
+        return ID3(path)
+    if suffix in {".ogg", ".opus"}:
+        return OggVorbis(path)
+    if suffix == ".flac":
+        return FLAC(path)
+    return MP4(path)
+
+
+_MP4_ALIASES = {
+    "TITLE": "©nam",
+    "ARTIST": "©art",
+    "ALBUM": "©alb",
+    "ALBUMARTIST": "aART",
+    "GENRE": "©gen",
+    "DATE": "©day",
+}
+
+
+def _read(tags: Any, key: str) -> Any:
+    if isinstance(tags, MP4):
+        key = _MP4_ALIASES.get(key, key)
+    if isinstance(tags, ID3):
+        frame = tags.get(key)
+        return str(frame.text[0]) if frame is not None else None
+    value = tags.get(key)
+    if isinstance(value, list) and len(value) == 1:
+        return value[0]
+    return value
+
+
+@pytest.mark.parametrize("fmt", ["mp3", "ogg", "flac", "m4a"])
+def test_basic_tags(audio_files: dict[str, Path], fmt: str) -> None:
+    path = audio_files[fmt]
+    apply_tags(path, _metadata(), cover_bytes=COVER)
+
+    tags = _load(path)
+    assert _read(tags, "TIT2" if fmt == "mp3" else "TITLE") == "Test Title"
+    assert _read(tags, "TPE1" if fmt == "mp3" else "ARTIST") == "Test Artist"
+    assert _read(tags, "TALB" if fmt == "mp3" else "ALBUM") == "Test Album"
+    assert _read(tags, "TPE2" if fmt == "mp3" else "ALBUMARTIST") == "Test Album Artist"
+    assert _read(tags, "TCON" if fmt == "mp3" else "GENRE") == "Rock"
+
+    year_key = "TDRC" if fmt == "mp3" else "DATE"
+    assert _read(tags, year_key) == "2020"
+
+
+@pytest.mark.parametrize("fmt", ["mp3", "ogg", "flac", "m4a"])
+def test_numbering_explicit_isrc(audio_files: dict[str, Path], fmt: str) -> None:
+    path = audio_files[fmt]
+    apply_tags(path, _metadata(), cover_bytes=COVER)
+
+    tags = _load(path)
+    if fmt == "mp3":
+        assert _read(tags, "TRCK") == "3/12"
+        assert _read(tags, "TPOS") == "1/2"
+        assert _read(tags, "TSRC") == "USRC12345678"
+        assert _read(tags, "TXXX:EXPLICIT") == "1"
+    elif fmt == "m4a":
+        assert tags["trkn"][0] == (3, 12)
+        assert tags["disk"][0] == (1, 2)
+        assert tags["rtng"][0] == 1
+    else:
+        assert _read(tags, "TRACKNUMBER") == "3"
+        assert _read(tags, "TOTALTRACKS") == "12"
+        assert _read(tags, "DISCNUMBER") == "1"
+        assert _read(tags, "TOTALDISCS") == "2"
+        assert _read(tags, "ISRC") == "USRC12345678"
+        assert _read(tags, "EXPLICIT") == "1"
+
+
+@pytest.mark.parametrize("fmt", ["mp3", "ogg", "flac", "m4a"])
+def test_cover_embed_false(audio_files: dict[str, Path], fmt: str) -> None:
+    path = audio_files[fmt]
+    apply_tags(path, _metadata(), embed_cover=False, cover_bytes=COVER)
+
+    tags = _load(path)
+    if fmt == "mp3":
+        assert "APIC" not in tags
+    elif fmt == "flac":
+        assert len(tags.pictures) == 0
+    elif fmt == "m4a":
+        assert "covr" not in tags
+    else:
+        assert "METADATA_BLOCK_PICTURE" not in tags
+    assert _read(tags, "TIT2" if fmt == "mp3" else "TITLE") == "Test Title"
+
+
+@pytest.mark.parametrize("fmt", ["mp3", "ogg", "flac", "m4a"])
+def test_cover_without_bytes(audio_files: dict[str, Path], fmt: str) -> None:
+    path = audio_files[fmt]
+    apply_tags(path, _metadata(), cover_bytes=None)
+
+    tags = _load(path)
+    if fmt == "mp3":
+        assert "APIC" not in tags
+    elif fmt == "flac":
+        assert len(tags.pictures) == 0
+    elif fmt == "m4a":
+        assert "covr" not in tags
+    else:
+        assert "METADATA_BLOCK_PICTURE" not in tags
+
+
+@pytest.mark.parametrize("fmt", ["mp3", "ogg", "flac", "m4a"])
+def test_cover_over_max_size(audio_files: dict[str, Path], fmt: str) -> None:
+    path = audio_files[fmt]
+    apply_tags(path, _metadata(), cover_bytes=COVER_BIG, cover_max_size=1024)
+
+    tags = _load(path)
+    if fmt == "mp3":
+        assert "APIC" not in tags
+    elif fmt == "flac":
+        assert len(tags.pictures) == 0
+    elif fmt == "m4a":
+        assert "covr" not in tags
+    else:
+        assert "METADATA_BLOCK_PICTURE" not in tags
+    assert _read(tags, "TIT2" if fmt == "mp3" else "TITLE") == "Test Title"
+
+
+@pytest.mark.parametrize("fmt", ["mp3", "ogg", "flac", "m4a"])
+def test_existing_tags_preserved(audio_files: dict[str, Path], fmt: str) -> None:
+    path = audio_files[fmt]
+    tags = _load(path)
+    if fmt == "mp3":
+        tags.delall("TCON")
+        tags.add(TCON(text=["Old Genre"]))
+    elif fmt == "m4a":
+        tags[f"{'\xa9'}gen"] = ["Old Genre"]
+    else:
+        tags["GENRE"] = ["Old Genre"]
+    tags.save()
+
+    apply_tags(path, _metadata(), cover_bytes=COVER)
+
+    tags = _load(path)
+    assert _read(tags, "TCON" if fmt == "mp3" else "GENRE") == "Rock"
+    if fmt == "mp3":
+        assert _read(tags, "TIT2") == "Test Title"
+    else:
+        assert _read(tags, "TITLE") == "Test Title"
+
+
+def test_unsupported_suffix(tmp_path: Path) -> None:
+    path = tmp_path / "track.wav"
+    path.write_bytes(b"RIFF" + b"\x00" * 16)
+    with pytest.raises(ValueError, match="unsupported format"):
+        apply_tags(path, _metadata())
+
+
+def test_missing_file(tmp_path: Path) -> None:
+    with pytest.raises(MutagenError):
+        apply_tags(tmp_path / "missing.mp3", _metadata())
+
+
+def test_track_number_without_total(tmp_path: Path) -> None:
+    meta = _metadata()
+    meta.track_number = 5
+    meta.total_tracks = None
+    path = tmp_path / "track.mp3"
+    path.write_bytes(_mp3_data())
+    apply_tags(path, meta)
+    assert _read(ID3(path), "TRCK") == "5"
+
+
+def test_empty_fields_not_written(tmp_path: Path) -> None:
+    meta = TrackMetadata(title="  ", artist="", album=None)
+    path = tmp_path / "track.m4a"
+    path.write_bytes(_m4a_data())
+    apply_tags(path, meta)
+    tags = MP4(path)
+    assert "\xa9nam" not in tags
+    assert "\xa9art" not in tags
