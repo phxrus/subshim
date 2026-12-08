@@ -48,6 +48,8 @@ def mock_storage(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
 
     mock = MagicMock()
     mock.update_flags = AsyncMock()
+    mock.get = AsyncMock(return_value=None)
+    mock.upsert = AsyncMock()
     monkeypatch.setattr(main_module, "get_storage", lambda: mock)
     return mock
 
