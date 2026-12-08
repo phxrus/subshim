@@ -31,9 +31,13 @@ class SubsonicAPI:
             headers={"User-Agent": "Subshim/0.1.0"},
         )
 
-    def _auth_params(self) -> dict[str, str | int]:
+    def _auth_params(self) -> dict[str, str | int | list[str]]:
         """Параметры аутентификации для запросов."""
-        params: dict[str, str | int] = {"v": "1.16.1", "c": "subshim", "f": "json"}
+        params: dict[str, str | int | list[str]] = {
+            "v": "1.16.1",
+            "c": "subshim",
+            "f": "json",
+        }
 
         if self.token and self.salt:
             params["t"] = self.token
@@ -48,14 +52,29 @@ class SubsonicAPI:
         return params
 
     async def _request(
-        self, method: str, params: dict[str, str | int] | None = None
+        self,
+        method: str,
+        params: dict[str, str | int | list[str]] | None = None,
+        http_method: str = "GET",
     ) -> dict[str, Any]:
         """Выполнить запрос к Subsonic API."""
         all_params = self._auth_params()
         if params:
-            all_params.update(params)
+            for key, value in params.items():
+                if isinstance(value, list):
+                    # Для повторяющихся параметров (songId) используем тот же ключ
+                    # httpx поддерживает списки в params
+                    all_params[key] = value
+                else:
+                    all_params[key] = value
 
-        response = await self._client.get(f"/rest/{method}", params=all_params)
+        if http_method == "GET":
+            response = await self._client.get(f"/rest/{method}", params=all_params)
+        elif http_method == "POST":
+            response = await self._client.post(f"/rest/{method}", data=all_params)
+        else:
+            raise ValueError(f"Unsupported HTTP method: {http_method}")
+
         response.raise_for_status()
         data = response.json()
 
@@ -66,7 +85,7 @@ class SubsonicAPI:
                 error.get("code", 0), error.get("message", "Unknown error")
             )
 
-        return subsonic_resp  # type: ignore[no-any-return]
+        return dict(subsonic_resp)
 
     async def ping(self) -> bool:
         try:
@@ -149,6 +168,36 @@ class SubsonicAPI:
     async def get_playlist(self, playlist_id: str) -> dict[str, Any]:
         """Получить плейлист по ID (getPlaylist)."""
         return await self._request("getPlaylist", {"id": playlist_id})
+
+    async def create_playlist(self, name: str, song_ids: list[str]) -> dict[str, Any]:
+        """Создать плейлист (createPlaylist)."""
+        params: dict[str, Any] = {"name": name}
+        for sid in song_ids:
+            params.setdefault("songId", []).append(sid)
+        return await self._request("createPlaylist", params, http_method="POST")
+
+    async def update_playlist(
+        self,
+        playlist_id: str,
+        *,
+        name: str | None = None,
+        comment: str | None = None,
+        song_ids: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Обновить плейлист (updatePlaylist)."""
+        params: dict[str, Any] = {"playlistId": playlist_id}
+        if name is not None:
+            params["name"] = name
+        if comment is not None:
+            params["comment"] = comment
+        if song_ids is not None:
+            for sid in song_ids:
+                params.setdefault("songId", []).append(sid)
+        return await self._request("updatePlaylist", params, http_method="POST")
+
+    async def delete_playlist(self, playlist_id: str) -> dict[str, Any]:
+        """Удалить плейлист (deletePlaylist)."""
+        return await self._request("deletePlaylist", {"id": playlist_id})
 
     async def stream(self, track_id: str, bitrate: int | None = None) -> StreamHandle:
         """Открыть поток стриминга.
