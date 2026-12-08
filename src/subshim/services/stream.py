@@ -60,13 +60,32 @@ class StreamService:
         # Файла нет — проксируем от провайдера
         return await provider.open_stream(external_id, quality=quality)
 
+    async def _resolve_local_file(self, local_path: str) -> Path | None:
+        """Resolve local file path checking persisted_dir first, then downloads_dir."""
+        settings = get_settings()
+        # Check persisted_dir first (promoted tracks)
+        persisted_path = Path(settings.download.persisted_dir) / local_path
+        if persisted_path.exists():
+            return persisted_path
+        # Fallback to downloads_dir (tmp tracks)
+        downloads_path = Path(settings.download.downloads_dir) / local_path
+        if downloads_path.exists():
+            return downloads_path
+        return None
+
     async def _open_local_file(self, local_path: str) -> StreamHandle:
         """Открыть локальный файл для стриминга с поддержкой Range."""
-        settings = get_settings()
-        full_path = Path(settings.storage.sqlite_path).parent / "downloads" / local_path
+        full_path = await self._resolve_local_file(local_path)
 
-        if not full_path.exists():
-            raise FileNotFoundError(f"Local file not found: {full_path}")
+        if full_path is None:
+            settings = get_settings()
+            candidates = [
+                str(Path(settings.download.persisted_dir) / local_path),
+                str(Path(settings.download.downloads_dir) / local_path),
+            ]
+            raise FileNotFoundError(
+                f"Local file not found in persisted_dir or downloads_dir: {candidates}"
+            )
 
         # Определяем content-type по расширению
         suffix = full_path.suffix.lower()
@@ -121,8 +140,8 @@ class StreamService:
         # Сначала проверяем кэш — если файл уже есть, не вызываем провайдер
         existing = await self._storage.get(provider.id, external_id)
         if existing and existing.local_path:
-            full_path = Path(settings.download.downloads_dir) / existing.local_path
-            if full_path.exists():
+            full_path = await self._resolve_local_file(existing.local_path)
+            if full_path is not None:
                 return existing
 
         # Получаем метаданные трека
