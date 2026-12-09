@@ -113,13 +113,18 @@ ENTRYPOINT ["subshim", "serve", "--config", "/config/config.yaml"]
 
 ### Expected Size Breakdown
 
-| Component | Est. Size |
+| Component | Uncompressed |
 |---|---|
 | Base `python:3.12-slim` | ~114 MB |
 | System deps (ca-certificates) | ~1 MB |
 | Python deps (incl. bytecode) | ~57 MB |
 | Application code | ~1 MB |
-| **Total** | **~175 MB** |
+| **Total on disk** | **~175 MB** |
+
+On-disk footprint is ~175 MB. CI gates on `docker image inspect --format '{{.Size}}'`,
+which on the GitHub runner sums the **compressed** layers (base ≈41 MiB +
+deps ≈17 MiB): the current image measures **58 MiB** against the 200 MiB
+limit.
 
 Target: **< 200 MiB** (comfortably under with margin).
 
