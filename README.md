@@ -125,7 +125,7 @@ clients:
 Secrets come from environment variables only. Everything else lives  in YAML. 
 Validation runs at startup: on error the container does not  start and prints the reason.
 
-Full reference: [docs/configuration.md](https://docs/configuration.md).
+Full reference: [docs/configuration.md](docs/configuration.md).
 
 ## Architecture
 
@@ -160,7 +160,7 @@ flowchart TB
     the logic.
 - Providers are plugins loaded via entry_points. A third-party  
     provider installs without rebuilding the image.
-- No UI. Details: [docs/architecture.md](https://docs/architecture.md).
+- No UI. Details: [docs/architecture.md](docs/architecture.md).
 
 ## Development
 
@@ -181,11 +181,11 @@ uv run subshim serve --config ./config.yaml
 
 Requirements: Python 3.12+, uv, Docker (for integration tests).
 
-Contributor and agent rules: [AGENTS.md](https://agents.md/). Architecture  
-decisions: [docs/adr/](https://docs/adr/).
+Contributor and agent rules: [AGENTS.md](AGENTS.md). Architecture  
+decisions: [docs/adr/](docs/adr/).
 
 ## Contributing
-See [CONTRIBUTING.md](https://contributing.md/): how to run checks, PR format, commit conventions.
+See [CONTRIBUTING.md](CONTRIBUTING.md): how to run checks, PR format, commit conventions.
 
 ## Security
 If you find a vulnerability, report it privately via [GitHub Security Advisories](https://github.com/phxrus/subshim/security/advisories/new)  
@@ -202,12 +202,12 @@ There is no web UI and none is planned.
 
 ## Origin
 Subshim is a rewrite of [octo-fiesta](https://github.com/V1ck3s/octo-fiesta) from C# to Python. 
-The reasons and architectural decisions are recorded in [docs/adr/](https://docs/adr/).
+The reasons and architectural decisions are recorded in [docs/adr/](docs/adr/).
 
 Provider ideas and structure are inspired by  [Music Assistant](https://github.com/music-assistant/server). 
 Some  endpoints are cross-checked against [Supysonic](https://github.com/spl0k/supysonic) and [Meelo](https://github.com/Arthi-chaud/Meelo).
 ## License
-MIT. See [LICENSE](https://license/).
+MIT. See [LICENSE](LICENSE).
 ## Acknowledgements
 - [OpenSubsonic](https://opensubsonic.netlify.app/) - specification.
 - [Music Assistant](https://github.com/music-assistant/server) - reference for the provider architecture.
