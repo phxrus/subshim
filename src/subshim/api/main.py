@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 import structlog
 from fastapi import FastAPI, Request, Response
@@ -64,6 +65,27 @@ def get_stream_service() -> StreamService:
     return _stream_service
 
 
+# Период TTL-очистки кэша: 5 минут. Фиксированный интервал даёт предсказуемую
+# задержку удаления (не больше cache_ttl + 5 минут) и не зависит от значения
+# cache_ttl; сам запрос к SQLite-индексу дешёвый.
+_CACHE_SWEEP_INTERVAL_SECONDS = 300.0
+
+
+async def _cache_sweep_loop(storage: TrackIndex, ttl_minutes: int) -> None:
+    """Периодически удалять просроченные tmp-треки (storage_mode=cache)."""
+    from subshim.services.cache import CacheSweeper
+
+    sweeper = CacheSweeper(storage)
+    while True:
+        await asyncio.sleep(_CACHE_SWEEP_INTERVAL_SECONDS)
+        try:
+            removed = await sweeper.purge_expired(ttl_minutes)
+            if removed:
+                logger.info("cache_swept", removed=len(removed))
+        except Exception as exc:
+            logger.warning("cache_sweep_failed", error=str(exc))
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Startup / shutdown."""
@@ -76,6 +98,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     _storage = get_storage()
     await _storage.initialize()
 
+    # TTL-очистка кэша: только для storage_mode=cache с ненулевым cache_ttl
+    settings = get_settings()
+    cache_sweep_task: asyncio.Task[None] | None = None
+    if settings.storage_mode == "cache" and settings.cache_ttl > 0:
+        cache_sweep_task = asyncio.create_task(
+            _cache_sweep_loop(_storage, settings.cache_ttl),
+            name="cache-sweeper",
+        )
+
     # Загрузка провайдеров через entry_points
     await _load_providers()
 
@@ -86,6 +117,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     # Shutdown
     logger.info("shutting_down_subshim")
+    if cache_sweep_task is not None:
+        cache_sweep_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await cache_sweep_task
     if _provider_registry:
         await _provider_registry.close_all()
     if _storage:
