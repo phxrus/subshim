@@ -15,6 +15,11 @@ __all__ = ["YandexProvider"]
 
 DEFAULT_QUALITY = "MP3_320"
 
+# Лимит артистов для getIndexes (одна страница search_tracks).
+_ALL_ARTISTS_LIMIT = 10_000
+# Глубина поиска для резолва одного артиста по имени.
+_ARTIST_LOOKUP_LIMIT = 50
+
 
 class YandexProvider(MusicProvider):
     """Провайдер для Yandex Music.
@@ -53,6 +58,57 @@ class YandexProvider(MusicProvider):
     async def close(self) -> None:
         """Закрыть API-клиент."""
         await self._api.close()
+
+    @staticmethod
+    def _artist_id(raw_artist: dict[str, Any]) -> str | None:
+        """Числовой Yandex ID артиста из сырого dict, если он валиден."""
+        artist_id = raw_artist.get("id")
+        if isinstance(artist_id, bool) or not isinstance(artist_id, int | str):
+            return None
+        artist_id_str = str(artist_id)
+        return artist_id_str if artist_id_str.isdigit() else None
+
+    def _first_artist(self, raw: dict[str, Any]) -> Artist | None:
+        """Первый артист трека как Artist с реальным Yandex ID (None если нет)."""
+        artists_raw = raw.get("artists", [])
+        if not artists_raw:
+            return None
+        first = artists_raw[0]
+        if not isinstance(first, dict):
+            return None
+        name = first.get("name")
+        artist_id = self._artist_id(first)
+        if not name or artist_id is None:
+            return None
+        return Artist(
+            id=f"{self.id}:{artist_id}",
+            provider=self.id,
+            name=name,
+            cover_url=None,
+            album_count=0,
+            track_count=0,
+        )
+
+    def _lookup_artist(self, raw: dict[str, Any], artist_id: str) -> Artist | None:
+        """Найти в ответе API артиста с заданным ID."""
+        album = raw.get("album")
+        album_artists = album.get("artists", []) if isinstance(album, dict) else []
+        for artists_raw in (raw.get("artists", []), album_artists):
+            for item in artists_raw:
+                if not isinstance(item, dict) or self._artist_id(item) != artist_id:
+                    continue
+                name = item.get("name")
+                if not name:
+                    continue
+                return Artist(
+                    id=f"{self.id}:{artist_id}",
+                    provider=self.id,
+                    name=name,
+                    cover_url=None,
+                    album_count=0,
+                    track_count=0,
+                )
+        return None
 
     def _to_track(self, raw: dict[str, Any]) -> Track:
         """Преобразовать сырый ответ API в Track."""
@@ -174,6 +230,42 @@ class YandexProvider(MusicProvider):
             albums=albums[:album_count],
         )
 
+    async def get_all_artists(self) -> list[Artist]:
+        """Все артисты для getIndexes из трендов Yandex (без пустого поиска).
+
+        Пустой ``text`` в ``/search`` у Yandex даёт пустой результат, поэтому
+        базовая реализация через ``search_all("")`` не годится. Здесь берём
+        тренды через ``search_tracks("")``: уникальные первые артисты треков,
+        нормализация по ``casefold + strip``.
+
+        ``Artist.id`` — реальный Yandex ID артиста (``yandex:<numeric id>``) из
+        ``raw["artists"][0]["id"]``, а не имя: такой ID резолвит
+        :meth:`get_artist`, поэтому артист из getIndexes открывается. Треки без
+        числового ID артиста пропускаются — для них get_artist вернул бы None.
+
+        Глубина: одна страница ``search_tracks`` с ``limit=_ALL_ARTISTS_LIMIT``,
+        без постраничного обхода; недоступные треки отсекаются, если не
+        ``include_unavailable``.
+        """
+        raw_items = await self._api.search_tracks("", page=0, limit=_ALL_ARTISTS_LIMIT)
+
+        seen: set[str] = set()
+        artists: list[Artist] = []
+        for raw in raw_items:
+            if not self._include_unavailable and raw.get("unavailable"):
+                continue
+            artist = self._first_artist(raw)
+            if artist is None:
+                continue
+            key = artist.name.casefold().strip()
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            artists.append(artist)
+            if len(artists) >= _ALL_ARTISTS_LIMIT:
+                break
+        return artists
+
     async def get_track(self, track_id: str) -> Track | None:
         """Получить трек по external_id."""
         raw = await self._api.get_track(track_id)
@@ -186,7 +278,47 @@ class YandexProvider(MusicProvider):
         return None
 
     async def get_artist(self, artist_id: str) -> Artist | None:
-        """Заглушка: загрузка исполнителя по ID."""
+        """Исполнитель по Yandex ID (или по имени — легаси-формат).
+
+        Отдельного ``/artists/{id}`` в ``YandexAPI`` нет и в этом PR не
+        добавляется, поэтому резолвим через уже существующий ``search_tracks``:
+        числовой ID ищем в ``artists`` трендовой выдачи, имя — как поисковый
+        запрос с фильтром по нормализованному имени. Это делает артистов из
+        :meth:`get_all_artists` открываемыми из getIndexes.
+
+        Пустой или невалидный ID, а также отсутствие совпадений → None.
+        """
+        raw_id = artist_id.removeprefix(f"{self.id}:")
+        if not raw_id:
+            return None
+
+        if raw_id.isdigit():
+            found = await self._find_by_numeric_id(raw_id)
+            if found is not None:
+                return found
+            return None
+
+        raw_items = await self._api.search_tracks(
+            raw_id, page=0, limit=_ARTIST_LOOKUP_LIMIT
+        )
+        wanted = raw_id.casefold().strip()
+        for raw in raw_items:
+            if not self._include_unavailable and raw.get("unavailable"):
+                continue
+            artist = self._first_artist(raw)
+            if artist is not None and artist.name.casefold().strip() == wanted:
+                return artist
+        return None
+
+    async def _find_by_numeric_id(self, artist_id: str) -> Artist | None:
+        """Найти артиста по числовому ID через ту же трендовую выдачу."""
+        raw_items = await self._api.search_tracks("", page=0, limit=_ALL_ARTISTS_LIMIT)
+        for raw in raw_items:
+            if not self._include_unavailable and raw.get("unavailable"):
+                continue
+            artist = self._lookup_artist(raw, artist_id)
+            if artist is not None:
+                return artist
         return None
 
     def _codec_for_quality(self, quality: str | None) -> tuple[str, str]:

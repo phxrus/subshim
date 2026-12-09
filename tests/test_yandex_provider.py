@@ -268,9 +268,158 @@ async def test_get_album_none() -> None:
 
 
 @pytest.mark.asyncio
-async def test_get_artist_none() -> None:
-    provider = YandexProvider({"token": "t"})
+async def test_get_artist_none_on_empty_search() -> None:
+    transport = _make_transport({"result": {"tracks": {"items": []}}})
+    client = httpx.AsyncClient(transport=transport)
+    provider = YandexProvider({"token": "t"}, api_client=client)
+    provider._api = __import__(
+        "subshim.providers.yandex.api", fromlist=["YandexAPI"]
+    ).YandexAPI("t", client=client)
+
     try:
         assert await provider.get_artist("yandex:a1") is None
+        assert await provider.get_artist("yandex:999") is None
     finally:
         await provider.close()
+
+
+def _artist_tracks(
+    names: list[str], *, unavailable: set[int] | None = None
+) -> list[dict[str, Any]]:
+    skip = unavailable or set()
+    return [
+        {
+            "id": str(i + 1),
+            "title": f"Track {i + 1}",
+            "artists": [{"id": str(100 + i), "name": name}],
+            "albums": [],
+            "unavailable": i in skip,
+        }
+        for i, name in enumerate(names)
+    ]
+
+
+def _make_artists_provider(
+    raw_tracks: list[dict[str, Any]], *, include_unavailable: bool
+) -> YandexProvider:
+    transport = _make_transport({"result": {"tracks": {"items": raw_tracks}}})
+    client = httpx.AsyncClient(transport=transport)
+    provider = YandexProvider(
+        {"token": "t", "extra": {"include_unavailable": include_unavailable}},
+        api_client=client,
+    )
+    provider._api = __import__(
+        "subshim.providers.yandex.api", fromlist=["YandexAPI"]
+    ).YandexAPI("t", client=client)
+    return provider
+
+
+@pytest.mark.asyncio
+async def test_get_all_artists_unique_in_order() -> None:
+    names = [f"Artist {i:02d}" for i in range(1, 21)]
+    names += ["Artist 05", "artist 10", "  Artist 12  "]
+    provider = _make_artists_provider(_artist_tracks(names), include_unavailable=False)
+
+    try:
+        artists = await provider.get_all_artists()
+    finally:
+        await provider.close()
+
+    assert [a.name for a in artists] == [f"Artist {i:02d}" for i in range(1, 21)]
+    assert all(a.provider == "yandex" for a in artists)
+    # id — реальный Yandex id артиста, а не имя.
+    assert artists[0].id == "yandex:100"
+
+
+@pytest.mark.asyncio
+async def test_get_all_artists_skips_unavailable() -> None:
+    names = ["Artist One", "Artist Two", "Artist Three"]
+    provider = _make_artists_provider(
+        _artist_tracks(names, unavailable={1}), include_unavailable=False
+    )
+
+    try:
+        artists = await provider.get_all_artists()
+    finally:
+        await provider.close()
+
+    assert [a.name for a in artists] == ["Artist One", "Artist Three"]
+
+
+@pytest.mark.asyncio
+async def test_get_all_artists_includes_unavailable() -> None:
+    names = ["Artist One", "Artist Two", "Artist Three"]
+    provider = _make_artists_provider(
+        _artist_tracks(names, unavailable={1}), include_unavailable=True
+    )
+
+    try:
+        artists = await provider.get_all_artists()
+    finally:
+        await provider.close()
+
+    assert [a.name for a in artists] == names
+
+
+@pytest.mark.asyncio
+async def test_get_all_artists_skips_tracks_without_artist_id() -> None:
+    """Без реального artist id артист не попадает в getIndexes."""
+    raw_tracks: list[dict[str, Any]] = [
+        {"id": "1", "title": "T1", "artists": [{"name": "No Id"}], "albums": []},
+        {"id": "2", "title": "T2", "artists": [], "albums": []},
+    ]
+    provider = _make_artists_provider(raw_tracks, include_unavailable=False)
+
+    try:
+        artists = await provider.get_all_artists()
+    finally:
+        await provider.close()
+
+    assert artists == []
+
+
+@pytest.mark.asyncio
+async def test_get_artist_resolves_id_from_get_all_artists() -> None:
+    """Каждый артист из getIndexes открывается через get_artist (не None)."""
+    provider = _make_artists_provider(
+        _artist_tracks(["Artist One", "Artist Two"]), include_unavailable=False
+    )
+
+    try:
+        artists = await provider.get_all_artists()
+        resolved = [await provider.get_artist(a.id) for a in artists]
+    finally:
+        await provider.close()
+
+    assert [a.id if a else None for a in resolved] == ["yandex:100", "yandex:101"]
+    assert [a.name if a else None for a in resolved] == ["Artist One", "Artist Two"]
+
+
+@pytest.mark.asyncio
+async def test_get_artist_unknown_id_returns_none() -> None:
+    provider = _make_artists_provider(
+        _artist_tracks(["Artist One"]), include_unavailable=False
+    )
+
+    try:
+        assert await provider.get_artist("yandex:999") is None
+        assert await provider.get_artist("") is None
+    finally:
+        await provider.close()
+
+
+@pytest.mark.asyncio
+async def test_get_artist_by_legacy_name_format() -> None:
+    """Формат yandex:<name> (как в старом getIndexes) резолвится поиском."""
+    provider = _make_artists_provider(
+        _artist_tracks(["Artist One", "Other"]), include_unavailable=False
+    )
+
+    try:
+        artist = await provider.get_artist("yandex:artist one")
+    finally:
+        await provider.close()
+
+    assert artist is not None
+    assert artist.id == "yandex:100"
+    assert artist.name == "Artist One"
