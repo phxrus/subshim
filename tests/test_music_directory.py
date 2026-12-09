@@ -1,0 +1,289 @@
+"""Tests for getMusicDirectory (artist -> albums, album -> tracks, root)."""
+
+from __future__ import annotations
+
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from subshim.api.main import get_app
+from subshim.core.models import Album, Artist, Directory, Track
+from subshim.core.provider import ProviderRegistry
+from subshim.services.library import LibraryService
+
+
+def _make_track(track_id: str = "mock:track:1") -> Track:
+    return Track(
+        id=track_id,
+        provider="mock",
+        title="Track One",
+        artist="Test Artist",
+        album="Test Album",
+        duration_seconds=180,
+        track_number=1,
+        year=2020,
+        genre="Electronic",
+        cover_url="https://example.com/cover.jpg",
+        file_size=1024,
+        codec="mp3",
+        bitrate=192,
+        local_path="/music/track1.mp3",
+    )
+
+
+def _make_album(
+    album_id: str = "mock:album:1", artist_id: str = "mock:artist:1"
+) -> Album:
+    return Album(
+        id=album_id,
+        provider="mock",
+        title="Test Album",
+        artist="Test Artist",
+        artist_id=artist_id,
+        year=2020,
+        cover_url="https://example.com/cover.jpg",
+        track_count=1,
+        duration_seconds=180,
+        tracks=[_make_track()],
+    )
+
+
+class _FakeProvider:
+    id = "mock"
+    name = "Mock"
+
+    def __init__(self) -> None:
+        self.get_artist = AsyncMock(
+            return_value=Artist(id="mock:artist:1", provider="mock", name="Test Artist")
+        )
+        self.get_album = AsyncMock(return_value=_make_album())
+        self.get_album_list = AsyncMock(return_value=[_make_album()])
+        self.get_all_artists = AsyncMock(
+            return_value=[
+                Artist(id="mock:artist:1", provider="mock", name="Test Artist")
+            ]
+        )
+        self.search = AsyncMock(return_value=[])
+        self.search_all = AsyncMock()
+        self.get_track = AsyncMock(return_value=_make_track())
+        self.open_stream = AsyncMock()
+
+
+@pytest.mark.asyncio
+async def test_get_music_directory_artist_returns_albums() -> None:
+    provider = _FakeProvider()
+    registry = ProviderRegistry()
+    registry.register(provider, default=True)  # type: ignore[arg-type]
+    service = LibraryService(registry, storage=MagicMock())
+
+    directory = await service.get_music_directory("mock:artist:artist:1")
+
+    assert directory is not None
+    assert directory.id == "mock:artist:artist:1"
+    assert directory.name == "Test Artist"
+    assert directory.children == []
+    assert len(directory.subdirectories) == 1
+    album_dir = directory.subdirectories[0]
+    assert album_dir.id == "mock:album:1"
+    assert album_dir.name == "Test Album"
+    assert album_dir.parent == "mock:artist:artist:1"
+    assert album_dir.artist == "Test Artist"
+    assert album_dir.cover_url == "https://example.com/cover.jpg"
+    assert album_dir.year == 2020
+    provider.get_album_list.assert_awaited()
+
+
+@pytest.mark.asyncio
+async def test_get_music_directory_artist_filters_other_artists() -> None:
+    provider = _FakeProvider()
+    provider.get_album_list = AsyncMock(
+        return_value=[
+            _make_album(album_id="mock:album:1", artist_id="mock:artist:1"),
+            _make_album(album_id="mock:album:2", artist_id="mock:artist:OTHER"),
+        ]
+    )
+    registry = ProviderRegistry()
+    registry.register(provider, default=True)  # type: ignore[arg-type]
+    service = LibraryService(registry, storage=MagicMock())
+
+    directory = await service.get_music_directory("mock:artist:artist:1")
+
+    assert directory is not None
+    assert [d.id for d in directory.subdirectories] == ["mock:album:1"]
+
+
+@pytest.mark.asyncio
+async def test_get_music_directory_artist_falls_back_to_other_list_types() -> None:
+    provider = _FakeProvider()
+
+    async def fake_album_list(
+        list_type: str, *, size: int = 10, offset: int = 0
+    ) -> list[Album]:
+        if list_type == "alphabeticalByName":
+            return []
+        if list_type == "newest":
+            return [_make_album()]
+        return []
+
+    provider.get_album_list = AsyncMock(side_effect=fake_album_list)
+    registry = ProviderRegistry()
+    registry.register(provider, default=True)  # type: ignore[arg-type]
+    service = LibraryService(registry, storage=MagicMock())
+
+    directory = await service.get_music_directory("mock:artist:artist:1")
+
+    assert directory is not None
+    assert [d.id for d in directory.subdirectories] == ["mock:album:1"]
+
+
+@pytest.mark.asyncio
+async def test_get_music_directory_album_returns_tracks() -> None:
+    provider = _FakeProvider()
+    registry = ProviderRegistry()
+    registry.register(provider, default=True)  # type: ignore[arg-type]
+    service = LibraryService(registry, storage=MagicMock())
+
+    directory = await service.get_music_directory("mock:album:album:1")
+
+    assert directory is not None
+    assert directory.id == "mock:album:album:1"
+    assert directory.name == "Test Album"
+    assert len(directory.children) == 1
+    assert directory.children[0].id == "mock:track:1"
+    assert directory.subdirectories == []
+
+
+@pytest.mark.asyncio
+async def test_get_music_directory_root_returns_artists() -> None:
+    provider = _FakeProvider()
+    registry = ProviderRegistry()
+    registry.register(provider, default=True)  # type: ignore[arg-type]
+    service = LibraryService(registry, storage=MagicMock())
+
+    directory = await service.get_music_directory("mock:root")
+
+    assert directory is not None
+    assert directory.name == "Music"
+    assert len(directory.subdirectories) == 1
+    artist_dir = directory.subdirectories[0]
+    assert artist_dir.id == "mock:artist:artist:1"
+    assert artist_dir.name == "Test Artist"
+    assert artist_dir.parent == "mock:root"
+
+
+@pytest.mark.asyncio
+async def test_get_music_directory_bare_provider_id_returns_artists() -> None:
+    provider = _FakeProvider()
+    registry = ProviderRegistry()
+    registry.register(provider, default=True)  # type: ignore[arg-type]
+    service = LibraryService(registry, storage=MagicMock())
+
+    directory = await service.get_music_directory("mock")
+
+    assert directory is not None
+    assert directory.id == "mock"
+    assert directory.name == "Music"
+    assert [d.id for d in directory.subdirectories] == ["mock:artist:artist:1"]
+
+
+@pytest.mark.asyncio
+async def test_get_music_directory_unknown_id_returns_none() -> None:
+    provider = _FakeProvider()
+    registry = ProviderRegistry()
+    registry.register(provider, default=True)  # type: ignore[arg-type]
+    service = LibraryService(registry, storage=MagicMock())
+
+    assert await service.get_music_directory("mock:unknown:1") is None
+
+
+@pytest.fixture
+def app() -> FastAPI:
+    import subshim.api.main as main_module
+
+    main_module._provider_registry = None
+    main_module._storage = None
+    main_module._library_service = None
+    main_module._stream_service = None
+
+    app = get_app()
+    from subshim.api.auth import get_current_client
+
+    app.dependency_overrides[get_current_client] = lambda: "testuser"
+    return app
+
+
+@pytest.fixture
+def client(app: FastAPI) -> TestClient:
+    return TestClient(app)
+
+
+def test_get_music_directory_artist_http_renders_album_children(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subshim.api.routes as routes_module
+
+    mock_library = MagicMock()
+    mock_library.get_music_directory = AsyncMock(
+        return_value=Directory(
+            id="mock:artist:1",
+            name="Test Artist",
+            parent="mock:root",
+            subdirectories=[
+                Directory(
+                    id="mock:album:1",
+                    name="Test Album",
+                    parent="mock:artist:1",
+                    artist="Test Artist",
+                    cover_url="https://example.com/cover.jpg",
+                    year=2020,
+                )
+            ],
+        )
+    )
+    monkeypatch.setattr(routes_module, "get_library", lambda: mock_library)
+
+    response = client.get("/rest/getMusicDirectory?id=mock:artist:1")
+    assert response.status_code == 200
+    data = response.json()["subsonic-response"]
+    assert data["status"] == "ok"
+    children = data["directory"]["child"]
+    assert len(children) == 1
+    child = children[0]
+    assert child["id"] == "mock:album:1"
+    assert child["title"] == "Test Album"
+    assert child["album"] == "Test Album"
+    assert child["artist"] == "Test Artist"
+    assert child["isDir"] is True
+    assert child["coverArt"] == "https://example.com/cover.jpg"
+    assert child["year"] == 2020
+    assert child["parent"] == "mock:artist:1"
+
+
+def test_get_music_directory_album_http_renders_tracks(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subshim.api.routes as routes_module
+
+    mock_library = MagicMock()
+    mock_library.get_music_directory = AsyncMock(
+        return_value=Directory(
+            id="mock:album:1",
+            name="Test Album",
+            parent="mock:artist:1",
+            children=[_make_track()],
+        )
+    )
+    monkeypatch.setattr(routes_module, "get_library", lambda: mock_library)
+
+    response = client.get("/rest/getMusicDirectory?id=mock:album:1")
+    assert response.status_code == 200
+    data = response.json()["subsonic-response"]
+    children = data["directory"]["child"]
+    assert len(children) == 1
+    child = children[0]
+    assert child["id"] == "mock:track:1"
+    assert child["title"] == "Track One"
+    assert child["isDir"] is False
+    assert child["parent"] == "mock:album:1"

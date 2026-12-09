@@ -102,7 +102,13 @@ class LibraryService:
 
     async def get_music_directory(self, dir_id: str) -> Directory | None:
         """Получить содержимое директории (альбома/исполнителя/корня)."""
-        provider, external_id = self._resolve_provider(dir_id)
+        # Голый ID провайдера ("yandex", "subsonic_upstream") — это его корень;
+        # так клиенты обращаются к музыкальной папке из getMusicFolders.
+        bare_provider = self._registry.get(dir_id) if ":" not in dir_id else None
+        if bare_provider is not None:
+            provider, external_id = bare_provider, "root"
+        else:
+            provider, external_id = self._resolve_provider(dir_id)
 
         # Определяем тип по префиксу external_id или контексту
         # Формат: "album:123", "artist:456", "root"
@@ -113,40 +119,148 @@ class LibraryService:
             return Directory(
                 id=dir_id,
                 name=album.title,
+                parent=self._artist_dir_id(provider.id, album.artist_id),
                 children=album.tracks,
             )
         elif external_id.startswith("artist:"):
-            artist = await provider.get_artist(external_id[7:])
+            artist_external_id = external_id[7:]
+            artist = await provider.get_artist(artist_external_id)
             if not artist:
                 return None
-            # Для исполнителя возвращаем альбомы как поддиректории
+            albums = await self._get_artist_albums(
+                provider, artist_external_id, artist.name
+            )
             return Directory(
                 id=dir_id,
                 name=artist.name,
-                subdirectories=[],  # albums будут загружены отдельно
+                parent=f"{provider.id}:root",
+                subdirectories=[
+                    Directory(
+                        id=album.id,
+                        name=album.title,
+                        parent=dir_id,
+                        artist=album.artist or artist.name,
+                        cover_url=album.cover_url,
+                        year=album.year,
+                    )
+                    for album in albums
+                ],
             )
         elif external_id == "root":
-            # Корневая директория — список исполнителей
-            indexes = await self.get_indexes()
+            # Корневая директория — список исполнителей этого провайдера
+            indexes = await self.get_indexes(provider)
             return Directory(
                 id=dir_id,
                 name="Music",
                 subdirectories=[
-                    Directory(id=f"{provider.id}:artist:{a.name}", name=a.name)
+                    Directory(
+                        id=self._artist_dir_id(provider.id, artist.id) or artist.id,
+                        name=artist.name,
+                        parent=dir_id,
+                        artist=artist.name,
+                        cover_url=artist.cover_url,
+                    )
                     for idx in indexes
-                    for a in idx.artists
+                    for artist in idx.artists
                 ],
             )
 
         return None
 
-    async def get_indexes(self) -> list[ArtistIndex]:
+    @staticmethod
+    def _artist_dir_id(provider_id: str, artist_id: str | None) -> str | None:
+        """Составной ID директории артиста из (возможно составного) artist_id."""
+        if not artist_id:
+            return None
+        external_id = artist_id.removeprefix(f"{provider_id}:")
+        return f"{provider_id}:artist:{external_id}"
+
+    async def _get_artist_albums(
+        self, provider: MusicProvider, artist_external_id: str, artist_name: str
+    ) -> list[Album]:
+        """Получить альбомы артиста через провайдер.
+
+        Использует get_album_list (без N+1 get_album на каждый альбом) и фильтрует
+        по artist_id/имени артиста. Если провайдер не поддерживает основной тип
+        сортировки (например, local не умеет "alphabeticalByName"), перебираем
+        остальные типы. Не поддерживающие get_album_list провайдеры дают пустой
+        список — это безопасный fallback.
+        """
+        seen: dict[str, Album] = {}
+        list_types = (
+            "alphabeticalByName",
+            "newest",
+            "frequent",
+            "recent",
+            "alphabeticalByArtist",
+        )
+        for list_type in list_types:
+            await self._collect_artist_albums(
+                provider, list_type, artist_external_id, artist_name, seen
+            )
+            if seen:
+                break
+
+        return sorted(seen.values(), key=lambda a: ((a.year or 0), a.title.casefold()))
+
+    async def _collect_artist_albums(
+        self,
+        provider: MusicProvider,
+        list_type: str,
+        artist_external_id: str,
+        artist_name: str,
+        seen: dict[str, Album],
+    ) -> None:
+        """Собрать альбомы артиста из постраничного get_album_list."""
+        offset = 0
+        size = 500
+        # Ограничиваем число страниц, чтобы не делать бесконечный обход.
+        for _ in range(4):
+            try:
+                batch = await provider.get_album_list(
+                    list_type, size=size, offset=offset
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "get_artist_albums_list_failed",
+                    provider=provider.id,
+                    list_type=list_type,
+                    error=str(exc),
+                )
+                return
+            if not batch:
+                return
+            for album in batch:
+                if self._album_belongs_to_artist(
+                    album, artist_external_id, artist_name
+                ):
+                    seen.setdefault(album.id, album)
+            offset += len(batch)
+            if len(batch) < size:
+                return
+
+    @staticmethod
+    def _album_belongs_to_artist(
+        album: Album, artist_external_id: str, artist_name: str
+    ) -> bool:
+        if album.artist_id:
+            candidate = album.artist_id
+            prefix = f"{album.provider}:"
+            candidate = candidate.removeprefix(prefix)
+            return candidate == artist_external_id
+        if album.artist:
+            return album.artist.casefold() == artist_name.casefold()
+        return False
+
+    async def get_indexes(
+        self, provider: MusicProvider | None = None
+    ) -> list[ArtistIndex]:
         """Индекс исполнителей (для getIndexes), сгруппированный по первой букве.
 
         Не-латинские буквы и цифры попадают в группу "#". Дубликаты по имени
         схлопываются. Ошибка провайдера логируется, возвращается пустой список.
         """
-        provider = self._registry.get_default()
+        provider = provider or self._registry.get_default()
         if not provider:
             return []
 

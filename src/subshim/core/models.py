@@ -137,6 +137,9 @@ class Directory(BaseModel):
     id: str
     name: str
     parent: str | None = None
+    artist: str | None = None
+    cover_url: str | None = None
+    year: int | None = None
     children: list[Track] = []
     subdirectories: list[Directory] = []
 
