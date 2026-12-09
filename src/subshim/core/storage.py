@@ -53,6 +53,7 @@ class AlbumMapping:
     external_id: str
     title: str
     artist: str | None = None
+    artist_id: str | None = None
     year: int | None = None
     genre: str | None = None
     cover_url: str | None = None

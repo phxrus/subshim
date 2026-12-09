@@ -128,7 +128,9 @@ async def get_starred2(
                         name=m.title,
                         coverArt=m.cover_url or "",
                         artist=m.artist or "",
-                        artistId=f"{m.provider}:artist:{m.artist}" if m.artist else "",
+                        artistId=f"{m.provider}:artist:{m.artist_id}"
+                        if m.artist_id
+                        else "",
                         songCount=m.track_count,
                         duration=m.duration_seconds or 0,
                         year=m.year,
@@ -169,7 +171,9 @@ async def get_starred(
                         name=m.title,
                         coverArt=m.cover_url or "",
                         artist=m.artist or "",
-                        artistId=f"{m.provider}:artist:{m.artist}" if m.artist else "",
+                        artistId=f"{m.provider}:artist:{m.artist_id}"
+                        if m.artist_id
+                        else "",
                         songCount=m.track_count,
                         duration=m.duration_seconds or 0,
                         year=m.year,

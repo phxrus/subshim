@@ -547,7 +547,7 @@ class SQLiteTrackIndex(TrackIndex):
         """
         assert self._conn is not None
         cursor = self._conn.execute(
-            "SELECT t.provider as provider, t.album as title, t.artist as artist, MAX(t.album_id) as album_id,"
+            "SELECT t.provider as provider, t.album as title, t.artist as artist, MAX(t.album_id) as album_id, MAX(t.artist_id) as album_artist_id,"
             " MIN(t.year) as year, MAX(t.genre) as genre,"
             " MAX(t.cover_url) as cover_url, COUNT(*) as track_count,"
             " MAX(t.duration_seconds) as duration_seconds,"
@@ -566,6 +566,7 @@ class SQLiteTrackIndex(TrackIndex):
                 external_id=t["album_id"] or f"{t['provider']}:{t['title']}",
                 title=t["title"],
                 artist=t["artist"],
+                artist_id=t["album_artist_id"],
                 year=t["year"],
                 genre=t["genre"],
                 cover_url=t["cover_url"],
