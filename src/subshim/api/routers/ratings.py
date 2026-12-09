@@ -117,14 +117,14 @@ async def get_starred2(
                 song=[_child_from_mapping(m) for m in starred_records],
                 artist=[
                     ArtistEntry(
-                        id=f"{m.provider}:artist:{m.name}",
+                        id=f"{m.provider}:artist:{m.external_id}",
                         name=m.name,
                     )
                     for m in artist_records
                 ],
                 album=[
                     AlbumEntry(
-                        id=f"{m.provider}:album:{m.title}",
+                        id=f"{m.provider}:album:{m.external_id}",
                         name=m.title,
                         coverArt=m.cover_url or "",
                         artist=m.artist or "",
@@ -160,12 +160,12 @@ async def get_starred(
             starred=Starred(
                 song=[_child_from_mapping(m) for m in starred_records],
                 artist=[
-                    ArtistEntry(id=f"{m.provider}:artist:{m.name}", name=m.name)
+                    ArtistEntry(id=f"{m.provider}:artist:{m.external_id}", name=m.name)
                     for m in artist_records
                 ],
                 album=[
                     AlbumEntry(
-                        id=f"{m.provider}:album:{m.title}",
+                        id=f"{m.provider}:album:{m.external_id}",
                         name=m.title,
                         coverArt=m.cover_url or "",
                         artist=m.artist or "",

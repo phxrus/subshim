@@ -540,14 +540,14 @@ class SQLiteTrackIndex(TrackIndex):
     ) -> list[AlbumMapping]:
         """Избранные альбомы (по трекам со starred=1), новые сверху.
 
-        Известное ограничение: external_idアルバム строится как {provider}:{title}
-        (исполнитель резолвится по имени, альбом — нет), клик по альбому из
-        getStarred2 через getMusicDirectory вернёт 'Album not found'. Реальный
-        external_id альбома требует колонки в tracks (миграция) — отдельный item.
+        external_id берёт реальный t.album_id из трека, если он не NULL —
+        тогда getMusicDirectory(id) резолвит альбом через provider.get_album.
+        Для старых строк без album_id fallback — f'{provider}:{title}' (такие
+        альбомы не навигабельны, заполнится при следующем upsert трека).
         """
         assert self._conn is not None
         cursor = self._conn.execute(
-            "SELECT t.provider as provider, t.album as title, t.artist as artist,"
+            "SELECT t.provider as provider, t.album as title, t.artist as artist, t.album_id as album_id,"
             " MIN(t.year) as year, MAX(t.genre) as genre,"
             " MAX(t.cover_url) as cover_url, COUNT(*) as track_count,"
             " MAX(t.duration_seconds) as duration_seconds,"
@@ -563,7 +563,7 @@ class SQLiteTrackIndex(TrackIndex):
         return [
             AlbumMapping(
                 provider=t["provider"],
-                external_id=f"{t['provider']}:{t['title']}",
+                external_id=t["album_id"] or f"{t['provider']}:{t['title']}",
                 title=t["title"],
                 artist=t["artist"],
                 year=t["year"],
@@ -580,10 +580,16 @@ class SQLiteTrackIndex(TrackIndex):
     async def list_starred_artists(
         self, limit: int = 100, offset: int = 0
     ) -> list[ArtistMapping]:
-        """Избранные исполнители (по трекам со starred=1), новые сверху."""
+        """Избранные исполнители (по трекам со starred=1), новые сверху.
+
+        external_id берёт реальный t.artist_id из трека, если он не NULL —
+        тогда getMusicDirectory(id) резолвит артиста через provider.get_artist.
+        Для старых строк без artist_id fallback — f'{provider}:{name}'
+        (такие исполнители не навигабельны, заполнится при следующем upsert).
+        """
         assert self._conn is not None
         cursor = self._conn.execute(
-            "SELECT t.provider as provider, t.artist as name,"
+            "SELECT t.provider as provider, t.artist as name, t.artist_id as artist_id,"
             " MAX(t.genre) as genres, MAX(t.cover_url) as cover_url,"
             " COUNT(DISTINCT t.album) as album_count, COUNT(*) as track_count,"
             " MAX(t.created_at) as created_at, MAX(t.updated_at) as updated_at"
@@ -598,7 +604,7 @@ class SQLiteTrackIndex(TrackIndex):
         return [
             ArtistMapping(
                 provider=t["provider"],
-                external_id=f"{t['provider']}:{t['name']}",
+                external_id=t["artist_id"] or f"{t['provider']}:{t['name']}",
                 name=t["name"],
                 genres=t["genres"],
                 cover_url=t["cover_url"],

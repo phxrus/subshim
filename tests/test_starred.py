@@ -56,7 +56,9 @@ def storage(
     asyncio.run(index.close())
 
 
-def _mapping(external_id: str) -> TrackMapping:
+def _mapping(
+    external_id: str, album_id: str | None = None, artist_id: str | None = None
+) -> TrackMapping:
     return TrackMapping(
         provider="mock",
         external_id=external_id,
@@ -64,6 +66,8 @@ def _mapping(external_id: str) -> TrackMapping:
         title=f"Track {external_id}",
         artist="Test Artist",
         album="Test Album",
+        album_id=album_id,
+        artist_id=artist_id,
         duration_seconds=200,
         track_number=1,
         year=2020,
@@ -79,8 +83,8 @@ def _mapping(external_id: str) -> TrackMapping:
 
 def _seed(index: SQLiteTrackIndex) -> None:
     async def seed() -> None:
-        await index.upsert(_mapping("1"))
-        await index.upsert(_mapping("2"))
+        await index.upsert(_mapping("1", album_id="album:1", artist_id="artist:1"))
+        await index.upsert(_mapping("2", album_id="album:2", artist_id="artist:2"))
         await index.update_flags("mock", "1", starred=True)
 
     asyncio.run(seed())
@@ -167,19 +171,19 @@ def test_starred2_artist_id_format(
     app: FastAPI,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """getStarred2 отдаёт artistId в формате provider:artist:name."""
+    """getStarred2 отдаёт artistId с реальным ID из tracks: provider:artist:{artist_id}."""
     _seed(storage)
 
     import subshim.api.main as main_module
     from subshim.api.auth import get_current_client
 
-    # Настраиваем мок-провайдера, который резолвит артиста по имени
+    # Мок-провайдер резолвит артиста по реальному ID (без префикса provider:artist:)
     provider = MagicMock(spec=MusicProvider)
     provider.id = "mock"
     provider.name = "Mock Provider"
     provider.get_artist = AsyncMock(
         return_value=Artist(
-            id="mock:artist:Test Artist", provider="mock", name="Test Artist"
+            id="mock:artist:artist:1", provider="mock", name="Test Artist"
         )
     )
 
@@ -193,7 +197,7 @@ def test_starred2_artist_id_format(
     data = response.json()["subsonic-response"]
     artists = data["starred2"]["artist"]
     assert len(artists) == 1
-    assert artists[0]["id"] == "mock:artist:Test Artist"
+    assert artists[0]["id"] == "mock:artist:artist:1"
     assert artists[0]["name"] == "Test Artist"
 
 
@@ -214,7 +218,7 @@ def test_starred2_artist_navigates_via_get_music_directory(
     provider.name = "Mock Provider"
     provider.get_artist = AsyncMock(
         return_value=Artist(
-            id="mock:artist:Test Artist", provider="mock", name="Test Artist"
+            id="mock:artist:artist:1", provider="mock", name="Test Artist"
         )
     )
     provider.get_album_list = AsyncMock(return_value=[])
@@ -234,6 +238,52 @@ def test_starred2_artist_navigates_via_get_music_directory(
     dir_data = dir_response.json()["subsonic-response"]
     assert dir_data["status"] == "ok"
     assert dir_data["directory"]["id"] == artist_id
+
+
+def test_starred2_album_id_format(
+    client: TestClient, storage: SQLiteTrackIndex, app: FastAPI
+) -> None:
+    """getStarred2 отдаёт albumId с реальным ID из tracks: provider:album:{album_id}."""
+    _seed(storage)
+
+    from subshim.api.auth import get_current_client
+
+    app.dependency_overrides[get_current_client] = lambda: "testuser"
+
+    response = client.get("/rest/getStarred2")
+    assert response.status_code == 200
+    data = response.json()["subsonic-response"]
+    albums = data["starred2"]["album"]
+    assert len(albums) == 1
+    assert albums[0]["id"] == "mock:album:album:1"
+    assert albums[0]["name"] == "Test Album"
+
+
+def test_starred2_fallback_when_ids_null(
+    client: TestClient, storage: SQLiteTrackIndex, app: FastAPI
+) -> None:
+    """Если album_id/artist_id NULL — внешний ID синтетический (ограничение старых строк)."""
+
+    async def seed_null() -> None:
+        await storage.upsert(
+            _mapping("9")  # без album_id/artist_id
+        )
+        await storage.update_flags("mock", "9", starred=True)
+
+    asyncio.run(seed_null())
+
+    from subshim.api.auth import get_current_client
+
+    app.dependency_overrides[get_current_client] = lambda: "testuser"
+
+    response = client.get("/rest/getStarred2")
+    assert response.status_code == 200
+    data = response.json()["subsonic-response"]
+    artists = data["starred2"]["artist"]
+    albums = data["starred2"]["album"]
+    # Synthetic fallback: provider:name (no artist:/album: prefix inside)
+    assert artists[0]["id"] == "mock:artist:mock:Test Artist"
+    assert albums[0]["id"] == "mock:album:mock:Test Album"
 
 
 def test_legacy_starred_has_artist_and_album_lists(
