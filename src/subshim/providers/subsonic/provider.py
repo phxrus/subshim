@@ -152,32 +152,3 @@ class SubsonicUpstreamProvider(MusicProvider):
 
     async def close(self) -> None:
         await self._api.close()
-
-
-class LocalProvider(MusicProvider):
-    """Провайдер для локальных файлов (planned)."""
-
-    id: ClassVar[str] = "local"
-    name: ClassVar[str] = "Local Files"
-
-    def __init__(self, config: dict[str, Any]) -> None:
-        self._path = config.get("path", "/music")
-        self._recursive = config.get("recursive", True)
-        # TODO: implement local file scanning
-
-    async def search(self, query: str, *, limit: int = 20) -> list[Track]:
-        raise NotImplementedError("Local provider not implemented yet")
-
-    async def get_track(self, track_id: str) -> Track | None:
-        raise NotImplementedError("Local provider not implemented yet")
-
-    async def get_album(self, album_id: str) -> Album | None:
-        raise NotImplementedError("Local provider not implemented yet")
-
-    async def get_artist(self, artist_id: str) -> Artist | None:
-        raise NotImplementedError("Local provider not implemented yet")
-
-    async def open_stream(
-        self, track_id: str, *, quality: Quality | None = None
-    ) -> StreamHandle:
-        raise NotImplementedError("Local provider not implemented yet")
