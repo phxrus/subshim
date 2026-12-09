@@ -11,6 +11,7 @@ from subshim.core.config import get_settings
 from subshim.core.models import Album, Artist, ArtistIndex, Directory, Track
 from subshim.core.provider import MusicProvider, ProviderRegistry, SearchResult
 from subshim.core.storage import TrackIndex, TrackMapping
+from subshim.services.dedupe import dedupe_tracks
 
 logger = structlog.get_logger()
 
@@ -58,7 +59,8 @@ class LibraryService:
     async def search(self, query: str, *, limit: int = 20) -> list[Track]:
         """Полнотекстовый поиск по всем search-target провайдерам параллельно.
 
-        Результаты конкатенируются в порядке приоритета (порядок регистрации);
+        Результаты конкатенируются в порядке приоритета (порядок регистрации),
+        дубликаты треков схлопываются (побеждает высший приоритет), затем
         возвращаются первые ``limit``. Упавший провайдер пропускается с warning.
         """
         targets = self._registry.search_targets()
@@ -82,7 +84,7 @@ class LibraryService:
             tracks.extend(outcome)
         self._raise_if_all_failed(failures, len(targets))
 
-        return tracks[:limit]
+        return dedupe_tracks(tracks)[:limit]
 
     async def search_all(
         self,
@@ -95,7 +97,8 @@ class LibraryService:
         """Полнотекстовый поиск по всем search-target провайдерам параллельно.
 
         Треки/артисты/альбомы объединяются в порядке приоритета и обрезаются
-        до соответствующих лимитов. Merge/dedupe — отдельная задача.
+        до соответствующих лимитов. Дубликаты схлопываются только у треков
+        (ADR 0007 §4); артисты и альбомы не трогаются.
         """
         targets = self._registry.search_targets()
         if not targets:
@@ -126,7 +129,7 @@ class LibraryService:
             merged.albums.extend(outcome.albums)
         self._raise_if_all_failed(failures, len(targets))
 
-        merged.tracks = merged.tracks[:limit]
+        merged.tracks = dedupe_tracks(merged.tracks)[:limit]
         merged.artists = merged.artists[:artist_count]
         merged.albums = merged.albums[:album_count]
         return merged
