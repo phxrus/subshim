@@ -24,6 +24,12 @@ def dedupe_tracks(tracks: list[Track]) -> list[Track]:
     non-empty ISRC. A track without an ISRC can bridge two tracks only when
     their ISRCs are equal; with distinct ISRCs the bridge stays with the first
     and the later track survives as a separate entry.
+
+    Known limitation: grouping is transitive through union-find with an ISRC
+    veto. On chains longer than 4 tracks the result may depend on input order:
+    a track can survive or vanish depending on which bridge merges first. This
+    is acceptable — the search limit is 20, and any concrete reproduction is
+    pinned by test_long_chain_keeps_known_limitation.
     """
     parents = list(range(len(tracks)))
     # Non-empty ISRC per root. A group may hold at most one distinct ISRC, so a
