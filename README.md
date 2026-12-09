@@ -57,7 +57,8 @@ substreamer ▼ …
 - [x] SQLite-индекс скачанного (замена `.mappings.json`), локальная библиотека
 - [x] Плейлисты (чтение и запись), избранное (star/unstar), рейтинги,
       scrobble
-- [ ] Кэш обложек на диске
+- [x] Кэш обложек на диске: файлы `<dir>/<hash[:2]>/<hash>` + LRU-вытеснение по
+      лимиту (`storage.cover_cache_dir`, `storage.cover_cache_max_size`, по умолчанию 512 МБ)
 - [x] `/health` и `/metrics` для мониторинга
 - [x] Конфиг через `config.yaml` + переменные окружения
 

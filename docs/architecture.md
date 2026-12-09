@@ -1,7 +1,7 @@
 ---
-modified: 2026-12-06T21:45:00+05:00
+modified: 2026-12-09T12:00:00+05:00
 ---
-**Версия документа:** 0.2 (актуализирована после сборки базового проекта)
+**Версия документа:** 0.3 (актуализирована: провайдеры, теги, кэш обложек)
 **Аудитория:** Architect-агент, Coder-агенты, участники-люди.
 **Статус проекта:** pre-alpha (0.x). Архитектура ещё может меняться, но
 ключевые решения зафиксированы в `docs/adr/` и помечены 📌.
@@ -41,13 +41,13 @@ modified: 2026-12-06T21:45:00+05:00
 ┌──────────┐ ┌──────────┐ ┌──────────┐  
 │ Upstream │ │ Yandex │ │ Локальная│  
 │ Subsonic │ │ Music │ │ папка │  
-│ (Navidro-│ │ API │ │ (планируется) │  
+│ (Navidro-│ │ API │ │ (реализована) │  
 │ me и │ │ │ │ │  
 │ др.) │ │ │ │ │  
 └──────────┘ └──────────┘ └──────────┘
 ```
 
-> **Примечание:** на данный момент реализован только провайдер `subsonic` (upstream Subsonic-сервер). Провайдеры `yandex` и `local` — в планах.
+> **Примечание:** реализованы все три встроенных провайдера — `subsonic_upstream` (upstream Subsonic-сервер, `src/subshim/providers/subsonic/`), `yandex` (`src/subshim/providers/yandex/`) и `local` (локальная папка, `src/subshim/providers/local/`). Все три зарегистрированы в `[project.entry-points."subshim.providers"]` в `pyproject.toml`.
 
 **Актёры:**
 - **Клиент** — любой Subsonic-совместимый плеер. Не знает, что за
@@ -90,8 +90,8 @@ modified: 2026-12-06T21:45:00+05:00
 ┌──────────────────────────────┐
 │ Провайдеры (плагины) │
 │ - subsonic (upstream) — ✅ реализован │
-│ - local (папка) — 🚧 планируется │
-│ - yandex (planned) — 🚧 планируется │
+│ - local (папка) — ✅ реализован │  
+│ - yandex — ✅ реализован │  
 │ - community/* │
 └──────────────────────────────┘
 ```
@@ -107,9 +107,9 @@ modified: 2026-12-06T21:45:00+05:00
 | Storage (`storage/sqlite.py`) | Индекс скачанного, кэш метаданных, история | ✅ |
 | Path Template Engine (`core/path_template.py`) | Рендеринг путей из метаданных | ✅ |
 | CLI (`cli/`) | `serve`, `migrate-mappings`, `version` | ✅ |
-| Tagger | Запись тегов в файлы (не реализовано, в планах; сейчас теги в файлы не пишутся) | 🚧 |
+| Tagger (`core/tagging.py`) | Запись тегов в аудиофайлы через `mutagen`; вызывается из `StreamService._tag_downloaded_file` при `tagging.enabled` | ✅ |
 | Config (`core/config.py`) | Загрузка `config.yaml` + env, валидация | ✅ |
-| Observability | structlog + `/health` + `/metrics` | 🚧 |
+| Observability | structlog + `/health` + `/metrics` | ✅ |
 
 ✅ — реализовано и покрыто тестами, 🚧 — в работе или заглушка.
 
@@ -206,7 +206,7 @@ class MusicProvider(ABC):
 yandex = "subshim_provider_yandex:YandexProvider"
 ```
 
-**Загрузка при старте:** в `src/subshim/api/main.py` функция `_load_providers()` использует `importlib.metadata.entry_points(group="subshim.providers")` для обнаружения и инициализации провайдеров. На текущий момент реализован один провайдер — `subsonic` (в `src/subshim/providers/subsonic/provider.py`).
+**Загрузка при старте:** в `src/subshim/api/main.py` функция `_load_providers()` использует `importlib.metadata.entry_points(group="subshim.providers")` для обнаружения и инициализации провайдеров. Сейчас зарегистрированы три провайдера: `subsonic_upstream` (`src/subshim/providers/subsonic/provider.py`), `local` (`src/subshim/providers/local/provider.py`) и `yandex` (`src/subshim/providers/yandex/provider.py`).
 
 **Почему entry_points:** 📌 [ADR-0008](adr/0008-provider-plugins.md). Коротко: стандарт экосистемы  
 (так же делает Music Assistant), не требует изменения кода ядра для  
@@ -279,11 +279,14 @@ class PathTemplate:
     «тихо работает неправильно».
 - Секреты — только через env (не в YAML).
 
-**Tagger — 🚧 planned (Task 3):**
-- `mutagen` для всех форматов (MP3, FLAC, M4A, OGG).
+**Tagger — реализовано (`core/tagging.py`):**
+- `apply_tags(path, metadata, *, embed_cover=True, cover_bytes=None, cover_max_size=1048576)` —
+  пишет теги по расширению файла, не затирая существующие (для ID3 используется `delall` перед `add`, поэтому повторный прогон не плодит дубли).
+- Форматы через `mutagen`: `.mp3` → ID3v2.4, `.ogg`/`.opus`/`.flac` → Vorbis comment (+ `Picture` для FLAC), `.m4a`/`.m4b`/`.mp4` → MP4-атомы. Неизвестное расширение → `ValueError`.
 - Маппинг «поле → тег» — в `docs/tag-mapping.md`.
-- Запись идемпотентна: повторный прогон не плодит дубли `TXXX`.
-- Обложки встраиваются из `cover_url` (кэш по хэшу URL).
+- Вызывается из `StreamService._tag_downloaded_file` после скачивания, только при `tagging.enabled`; ошибки тегирования логируются и не роняют скачивание.
+- Обложка встраивается только при `tagging.embed_cover` и если её размер ≤ `tagging.cover_max_size` (крупнее — не пишется, не обрезается). Байты обложки берутся через `get_cover` (тот же дисковый кэш).
+- Настройки: `tagging.enabled` (по умолчанию `true`), `tagging.embed_cover` (`true`), `tagging.cover_max_size` (`1048576`).
 
 **Observability — 📌 decided:**
 - Логи: `structlog` → JSON → stdout. Поля: `timestamp`, `level`,  
@@ -313,8 +316,7 @@ Client → HTTP Layer (parse + auth)
 (дозапросить полный объект) — это его внутреннее дело. Service  
 получает уже полный `Track`.
 
-**Кэш:** Service может кэшировать результат в Storage (опционально,  
-по TTL). По умолчанию — не кэшируем (MVP).
+**Кэш метаданных:** в SQLite есть таблица `metadata_cache` и методы `cache_get`/`cache_set` с TTL (`storage.metadata_cache_ttl`, по умолчанию 3600 с), но путь поиска в `LibraryService.search` их пока не использует — результат каждый раз запрашивается у провайдера.
 
 ### 5.2 Поток (`stream`, `download`)
 ```text
@@ -327,19 +329,20 @@ Client → HTTP Layer (parse + auth + Range header)
        → Client
 ```
 
-**Если трека нет локально и провайдер умеет скачивать:**
+**`StreamService.download_track` (реализован в сервисе, но HTTP-слой его пока не вызывает):**
 ```text
-open_stream → Storage.get(track_id) → not found
-            → Provider.download(track_id) → bytes + metadata
-            → PathTemplate.render(metadata) → target path
-            → Tagger.write(target_path, metadata)
-            → Storage.upsert(mapping)
-            → отдать поток клиенту
+download_track → Storage.get(track_id) → файл уже есть? вернуть mapping
+              → Provider.get_track(track_id) → metadata
+              → PathTemplate.render(metadata) → target path
+              → Provider.open_stream(track_id) → .part-файл
+              → os.replace(.part → final)
+              → _tag_downloaded_file → apply_tags (при tagging.enabled)
+              → Storage.upsert(mapping)
 ```
 
 Это **фоновый режим** (🚧 planned): скачивание может занять минуты,  
-клиент не должен ждать. MVP — только проксирование без сохранения.  
-Скачивание с сохранением — следующая итерация.
+клиент не должен ждать. Сейчас HTTP `stream`/`download` только проксируют  
+от провайдера без сохранения; подключение `download_track` к API — следующая итерация.
 
 ### 5.3 `getCoverArt`
 ```text
@@ -350,7 +353,25 @@ Client → HTTP Layer
        → HTTP Layer (Content-Type: image/*)
        → Client
 ```
-MVP: проксирование без кэша. Кэш — 🚧 planned.
+Кэш обложек — реализован, см. 5.4.
+
+### 5.4 Дисковый кэш обложек (реализовано)
+
+`StreamService.get_cover` кэширует байты на диске:
+```text
+get_cover(cover_id)
+  → url_hash = sha256(cover_id)[:32]
+  → storage.cover_get(url_hash):
+      файл есть            → отдать байты с диска
+      запись есть, файла нет → cover_delete + запрос к провайдеру
+      промах                → provider.get_cover → _store_cover
+  → _store_cover:
+      файл: <cover_cache_dir>/<url_hash[:2]>/<url_hash>
+      перед записью — LRU-вытеснение по accessed_at,
+      пока суммарный размер не уложится в storage.cover_cache_max_size (512 МБ)
+      (обложка больше лимита не кэшируется)
+```
+Если `storage.cover_cache_dir` пуст — кэш отключён и байты проксируются напрямую. Запись в кэш не критична: ошибка логируется, клиент всё равно получает байты.
 
 ---
 
@@ -403,16 +424,16 @@ class Track(BaseModel):
 шаблону `docs/provider-template.md`. Architect не придумывает структуру  
 каждый раз.
 ### 7.2 Новый формат тегов
-**Что нужно:** реализация `TagWriter` для формата (если mutagen не  
-справляется) + маппинг в `docs/tag-mapping.md`.
+**Что нужно:** новая ветка в `apply_tags` (`core/tagging.py`) для формата (если mutagen не справляется) + маппинг в `docs/tag-mapping.md`.
 **Что НЕ нужно:** правки в `Service` (он работает с `TrackMetadata`,  
 не с файлами).
 ### 7.3 Новая функция шаблона
 **Что нужно:** новая ветка в `PathTemplateEngine` + тесты + строка в  
 `docs/configuration.md`.
 **Что НЕ нужно:** правки в HTTP/Service.
-### 7.4 Новый адаптер (CLI, MCP) — 🚧 planned
-**Что нужно:** новый модуль, использующий `Service`-слой напрямую.
+### 7.4 Новый адаптер (CLI, MCP) — 🚧 MCP planned, CLI готов
+**CLI уже реализован:** `subshim serve`, `subshim migrate-mappings`, `subshim version` (`src/subshim/cli/main.py`).
+**MCP-адаптер — 🚧 planned:** новый модуль, использующий `Service`-слой напрямую.
 **Почему это дёшево:** Service-слой не знает про HTTP — это ADR-0002.
 
 ---
@@ -534,9 +555,9 @@ services:
 | Как выбирается провайдер, если их несколько | ✅ ADR-0007: ID вида `provider:id`; поиск веером по порядку конфига, дедуп по ISRC и метаданным |
 | Ошибка одного upstream'а | ✅ ADR-0007: частичный результат и warning; Subsonic error — только если упали все |
 | JSON или XML | ✅ Оба: JSON по умолчанию, XML при `f=xml` (`api/routes.py`) |
-| Кэш метаданных | ✅ Таблица `metadata_cache` с TTL (`SUBSHIM_METADATA_CACHE_TTL`, по умолчанию 3600 с) |
+| Кэш метаданных | 🚧 Таблица `metadata_cache` и методы с TTL (`SUBSHIM_STORAGE__METADATA_CACHE_TTL`, по умолчанию 3600 с) есть, но `LibraryService.search` их пока не использует |
 | Провайдер-специфичные поля (`r128_gain` и подобные) | ❓ Не решено: хранить в `Track.extra: dict` или отбрасывать в провайдере |
-| Кэш обложек | ❓ Таблица `cover_cache` есть, запись в неё не реализована: проксировать всегда или кэшировать на диск |
+| Кэш обложек | ✅ Реализован: файлы на диске (`storage.cover_cache_dir`) + LRU-вытеснение по `storage.cover_cache_max_size` (512 МБ), таблица `cover_cache` |
 | Инвалидация метаданных при изменении трека у провайдера | ❓ Не решено: только TTL или ещё сравнение хэша |
 
 Открытые вопросы закрываются ADR до кодирования соответствующей части.
