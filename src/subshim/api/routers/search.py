@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import structlog
 from fastapi import APIRouter, Depends, Query, Request, Response
 
 from subshim.api import routes
@@ -12,9 +13,13 @@ from subshim.api.models import (
     ChildEntry,
     Search3Response,
     SearchResult3,
+    SubsonicError,
+    SubsonicErrorResponse,
 )
+from subshim.services.library import ProviderUnavailableError
 
 router: APIRouter = APIRouter()
+logger = structlog.get_logger()
 
 
 # --- Search3 (OpenSubsonic) ---
@@ -32,12 +37,21 @@ async def search3(
     songCount: int = Query(20),
 ) -> Response:
     library = routes.get_library()
-    result = await library.search_all(
-        query,
-        limit=max(songCount, limit),
-        artist_count=artistCount,
-        album_count=albumCount,
-    )
+    try:
+        result = await library.search_all(
+            query,
+            limit=max(songCount, limit),
+            artist_count=artistCount,
+            album_count=albumCount,
+        )
+    except ProviderUnavailableError as exc:
+        logger.warning("search_all_failed", error=str(exc))
+        return routes.render_response(
+            SubsonicErrorResponse(
+                error=SubsonicError(code=0, message="No search provider available")
+            ),
+            f,
+        )
 
     songs = []
     for track in result.tracks[:songCount]:

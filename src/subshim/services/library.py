@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import shutil
+import time
 from pathlib import Path
 
 import structlog
@@ -11,6 +13,14 @@ from subshim.core.provider import MusicProvider, ProviderRegistry, SearchResult
 from subshim.core.storage import TrackIndex, TrackMapping
 
 logger = structlog.get_logger()
+
+
+class ProviderUnavailableError(RuntimeError):
+    """Ни один search-target провайдер не отдал результат."""
+
+    def __init__(self, provider_ids: list[str]) -> None:
+        self.provider_ids = list(provider_ids)
+        super().__init__("All search providers failed: " + ", ".join(self.provider_ids))
 
 
 class LibraryService:
@@ -46,18 +56,33 @@ class LibraryService:
         return provider, external_id
 
     async def search(self, query: str, *, limit: int = 20) -> list[Track]:
-        """Полнотекстовый поиск по всем провайдерам (или default)."""
-        provider = self._registry.get_default()
-        if not provider:
-            raise ValueError("No providers available")
+        """Полнотекстовый поиск по всем search-target провайдерам параллельно.
 
-        results = await provider.search(query, limit=limit)
+        Результаты конкатенируются в порядке приоритета (порядок регистрации);
+        возвращаются первые ``limit``. Упавший провайдер пропускается с warning.
+        """
+        targets = self._registry.search_targets()
+        if not targets:
+            return []
 
-        # Опционально: кэшируем результаты в storage
-        # for track in results:
-        #     await self._storage.cache_set(...)
+        outcomes = await asyncio.gather(
+            *(
+                self._search_target(provider, query, limit=limit)
+                for provider in targets
+            ),
+            return_exceptions=True,
+        )
 
-        return results
+        tracks: list[Track] = []
+        failures: list[str] = []
+        for provider, outcome in zip(targets, outcomes, strict=True):
+            if isinstance(outcome, BaseException):
+                failures.append(provider.id)
+                continue
+            tracks.extend(outcome)
+        self._raise_if_all_failed(failures, len(targets))
+
+        return tracks[:limit]
 
     async def search_all(
         self,
@@ -67,14 +92,101 @@ class LibraryService:
         artist_count: int = 10,
         album_count: int = 10,
     ) -> SearchResult:
-        """Полнотекстовый поиск с возвратом треков, артистов и альбомов."""
-        provider = self._registry.get_default()
-        if not provider:
-            raise ValueError("No providers available")
+        """Полнотекстовый поиск по всем search-target провайдерам параллельно.
 
-        return await provider.search_all(
-            query, limit=limit, artist_count=artist_count, album_count=album_count
+        Треки/артисты/альбомы объединяются в порядке приоритета и обрезаются
+        до соответствующих лимитов. Merge/dedupe — отдельная задача.
+        """
+        targets = self._registry.search_targets()
+        if not targets:
+            return SearchResult()
+
+        outcomes = await asyncio.gather(
+            *(
+                self._search_all_target(
+                    provider,
+                    query,
+                    limit=limit,
+                    artist_count=artist_count,
+                    album_count=album_count,
+                )
+                for provider in targets
+            ),
+            return_exceptions=True,
         )
+
+        merged = SearchResult()
+        failures: list[str] = []
+        for provider, outcome in zip(targets, outcomes, strict=True):
+            if isinstance(outcome, BaseException):
+                failures.append(provider.id)
+                continue
+            merged.tracks.extend(outcome.tracks)
+            merged.artists.extend(outcome.artists)
+            merged.albums.extend(outcome.albums)
+        self._raise_if_all_failed(failures, len(targets))
+
+        merged.tracks = merged.tracks[:limit]
+        merged.artists = merged.artists[:artist_count]
+        merged.albums = merged.albums[:album_count]
+        return merged
+
+    async def _search_target(
+        self, provider: MusicProvider, query: str, *, limit: int
+    ) -> list[Track]:
+        """Поиск одного провайдера с таймаутом; ошибка → warning и проброс."""
+        started = time.perf_counter()
+        try:
+            return await asyncio.wait_for(
+                provider.search(query, limit=limit),
+                timeout=self._registry.timeout_for(provider.id),
+            )
+        except Exception as exc:
+            self._log_search_failure(provider.id, exc, started)
+            raise
+
+    async def _search_all_target(
+        self,
+        provider: MusicProvider,
+        query: str,
+        *,
+        limit: int,
+        artist_count: int,
+        album_count: int,
+    ) -> SearchResult:
+        """search_all одного провайдера с таймаутом; ошибка → warning и проброс."""
+        started = time.perf_counter()
+        try:
+            return await asyncio.wait_for(
+                provider.search_all(
+                    query,
+                    limit=limit,
+                    artist_count=artist_count,
+                    album_count=album_count,
+                ),
+                timeout=self._registry.timeout_for(provider.id),
+            )
+        except Exception as exc:
+            self._log_search_failure(provider.id, exc, started)
+            raise
+
+    @staticmethod
+    def _log_search_failure(
+        provider_id: str, exc: BaseException, started: float
+    ) -> None:
+        logger.warning(
+            "search_provider_failed",
+            provider=provider_id,
+            error=str(exc) or type(exc).__name__,
+            error_type=type(exc).__name__,
+            duration_ms=round((time.perf_counter() - started) * 1000, 1),
+        )
+
+    @staticmethod
+    def _raise_if_all_failed(failures: list[str], total: int) -> None:
+        """Ошибка клиенту, только если упали все search-target провайдеры."""
+        if failures and len(failures) == total:
+            raise ProviderUnavailableError(failures)
 
     async def get_track(self, track_id: str) -> Track | None:
         """Получить трек по составному ID."""
