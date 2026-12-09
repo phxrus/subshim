@@ -100,12 +100,13 @@ tagging:
   embed_cover: true               # встраивать обложку (если провайдер её отдаёт)
   cover_max_size: 1048576         # макс. размер обложки (байт, 1 МиБ); крупнее — не пишется
 
-# download — настройки фонового скачивания (пока не реализовано)
+# download — фоновое скачивание треков при стриминге
 download:
-  enabled: false
+  enabled: false                   # true — при промахе stream кэширует трек в фоне
   concurrent_downloads: 3
   chunk_size: 8192
   downloads_dir: "downloads"
+  persisted_dir: "downloads-persisted"
 ```
 
 ---
@@ -125,14 +126,20 @@ cache_ttl: 3600   # минуты
 promote_min_rating: 5   # 0–5: порог рейтинга для переноса в постоянную папку
 ```
 
-`stream` скачивает файл целиком в `download.downloads_dir` и записывает его в
-SQLite-индекс. `star`/`unstar`/`setRating` вызывают перенос: трек, помеченный
-избранным или имеющий рейтинг `>= promote_min_rating`, перемещается из
-`download.downloads_dir` в `download.persisted_dir`. В режиме `persist` запись
-сразу помечается как `persisted`. В режиме `cache` раз в 5 минут запускается
-фоновая очистка: tmp-треки старше `cache_ttl` минут удаляются с диска и из
-SQLite-индекса; записи со state `persisted` не трогаются. При `cache_ttl: 0`
-очистка отключена (поведение — как при `persist`: файлы остаются).
+`stream` и `download` сначала пытаются отдать файл из кэша (сначала
+`download.persisted_dir`, затем `download.downloads_dir`). Если файла нет —
+клиент сразу получает поток от провайдера, а при `download.enabled: true`
+сервис параллельно скачивает трек в `download.downloads_dir` и записывает его
+в SQLite-индекс (`state="tmp"`). Первый запрос поэтому не ждёт полной загрузки;
+следующий запрос того же трека отдаётся уже из файла. Дублирующиеся загрузки
+одного трека не запускаются. `star`/`unstar`/`setRating` вызывают перенос:
+трек, помеченный избранным или имеющий рейтинг `>= promote_min_rating`,
+перемещается из `download.downloads_dir` в `download.persisted_dir`. В режиме
+`persist` запись сразу помечается как `persisted`. В режиме `cache` раз в 5
+минут запускается фоновая очистка: tmp-треки старше `cache_ttl` минут удаляются
+с диска и из SQLite-индекса; записи со state `persisted` не трогаются. При
+`cache_ttl: 0` очистка отключена (поведение — как при `persist`: файлы
+остаются). При остановке сервиса незавершённые фоновые загрузки отменяются.
 
 ---
 
