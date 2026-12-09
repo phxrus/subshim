@@ -213,6 +213,8 @@ class Starred2Response(SubsonicResponseBase):
 
 class Starred2(BaseModel):
     song: list[ChildEntry] = []
+    artist: list[ArtistEntry] = []
+    album: list[AlbumEntry] = []
 
 
 class StarredResponse(SubsonicResponseBase):

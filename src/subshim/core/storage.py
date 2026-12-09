@@ -45,6 +45,39 @@ class TrackMapping:
         return f"{self.provider}:{self.external_id}"
 
 
+@dataclass
+class AlbumMapping:
+    """Избранный альбом, выведенный из треков со starred=1."""
+
+    provider: str
+    external_id: str
+    title: str
+    artist: str | None = None
+    artist_id: str | None = None
+    year: int | None = None
+    genre: str | None = None
+    cover_url: str | None = None
+    track_count: int = 0
+    duration_seconds: int | None = None
+    created_at: str | None = None
+    updated_at: str | None = None
+
+
+@dataclass
+class ArtistMapping:
+    """Избранный исполнитель, выведенный из треков со starred=1."""
+
+    provider: str
+    external_id: str
+    name: str
+    genres: str | None = None
+    cover_url: str | None = None
+    album_count: int = 0
+    track_count: int = 0
+    created_at: str | None = None
+    updated_at: str | None = None
+
+
 class TrackIndex(ABC):
     """Абстракция над хранилищем индекса треков."""
 
@@ -100,6 +133,18 @@ class TrackIndex(ABC):
         self, *, limit: int = 100, offset: int = 0
     ) -> list[TrackMapping]:
         """Избранные треки (starred=1), новые сверху."""
+
+    @abstractmethod
+    async def list_starred_albums(
+        self, *, limit: int = 100, offset: int = 0
+    ) -> list[AlbumMapping]:
+        """Избранные альбомы (по трекам со starred=1), новые сверху."""
+
+    @abstractmethod
+    async def list_starred_artists(
+        self, *, limit: int = 100, offset: int = 0
+    ) -> list[ArtistMapping]:
+        """Избранные исполнители (по трекам со starred=1), новые сверху."""
 
     @abstractmethod
     async def list_expired_tmp(self, before_iso: str) -> list[TrackMapping]:
