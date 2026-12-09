@@ -135,6 +135,13 @@ class TrackIndex(ABC):
         """Избранные треки (starred=1), новые сверху."""
 
     @abstractmethod
+    async def get_starred_map(
+        self, keys: list[tuple[str, str]]
+    ) -> dict[tuple[str, str], str | None]:
+        """Для набора ключей (provider, external_id) вернуть только те, у
+        которых starred=1. Значение — updated_at. Пустой список -> пустой dict."""
+
+    @abstractmethod
     async def list_starred_albums(
         self, *, limit: int = 100, offset: int = 0
     ) -> list[AlbumMapping]:
