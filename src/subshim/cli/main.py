@@ -160,6 +160,8 @@ async def _migrate_mappings(
                 artist=track_data["artist"],
                 album=track_data.get("album"),
                 album_artist=track_data.get("albumArtist"),
+                album_id=track_data.get("albumId"),
+                artist_id=track_data.get("artistId"),
                 duration_seconds=track_data.get("durationSeconds"),
                 track_number=track_data.get("trackNumber"),
                 disc_number=track_data.get("discNumber"),

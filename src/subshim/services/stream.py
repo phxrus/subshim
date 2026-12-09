@@ -364,6 +364,8 @@ class StreamService:
             artist=track.artist,
             album=track.album,
             album_artist=track.album_artist,
+            album_id=track.album_id,
+            artist_id=track.artist_id,
             duration_seconds=track.duration_seconds,
             track_number=track.track_number,
             disc_number=track.disc_number,

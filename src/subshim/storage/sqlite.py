@@ -53,6 +53,8 @@ class SQLiteTrackIndex(TrackIndex):
             artist TEXT NOT NULL,
             album TEXT,
             album_artist TEXT,
+            album_id TEXT,
+            artist_id TEXT,
             duration_seconds INTEGER,
             track_number INTEGER,
             disc_number INTEGER,
@@ -213,6 +215,7 @@ class SQLiteTrackIndex(TrackIndex):
             1: self._migration_001_initial,
             2: self._migration_002_cache_columns,
             3: self._migration_003_play_columns,
+            4: self._migration_004_external_album_artist_ids,
         }
 
         for version in range(current_version + 1, max(migrations.keys()) + 1):
@@ -255,6 +258,20 @@ class SQLiteTrackIndex(TrackIndex):
             if column not in existing:
                 self._conn.execute(f"ALTER TABLE tracks ADD COLUMN {ddl}")
 
+    async def _migration_004_external_album_artist_ids(self) -> None:
+        """Add album_id and artist_id columns to tracks table if missing."""
+        assert self._conn is not None, "Connection not initialized"
+        existing = {
+            row["name"]
+            for row in self._conn.execute("PRAGMA table_info(tracks)").fetchall()
+        }
+        for column, ddl in (
+            ("album_id", "album_id TEXT"),
+            ("artist_id", "artist_id TEXT"),
+        ):
+            if column not in existing:
+                self._conn.execute(f"ALTER TABLE tracks ADD COLUMN {ddl}")
+
     async def close(self) -> None:
         if self._conn:
             self._conn.close()
@@ -271,6 +288,8 @@ class SQLiteTrackIndex(TrackIndex):
             artist=row["artist"],
             album=row["album"],
             album_artist=row["album_artist"],
+            album_id=row["album_id"],
+            artist_id=row["artist_id"],
             duration_seconds=row["duration_seconds"],
             track_number=row["track_number"],
             disc_number=row["disc_number"],
@@ -308,11 +327,12 @@ class SQLiteTrackIndex(TrackIndex):
             """
             INSERT INTO tracks (
                 provider, external_id, local_path, content_hash, file_size,
-                title, artist, album, album_artist, duration_seconds,
+                title, artist, album, album_artist, album_id, artist_id,
+                duration_seconds,
                 track_number, disc_number, year, genre, artist_genres,
                 isrc, explicit, cover_url, downloaded_quality,
                 bitrate, codec, downloaded_at, state
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(provider, external_id) DO UPDATE SET
                 local_path = excluded.local_path,
                 content_hash = excluded.content_hash,
@@ -321,6 +341,8 @@ class SQLiteTrackIndex(TrackIndex):
                 artist = excluded.artist,
                 album = excluded.album,
                 album_artist = excluded.album_artist,
+                album_id = excluded.album_id,
+                artist_id = excluded.artist_id,
                 duration_seconds = excluded.duration_seconds,
                 track_number = excluded.track_number,
                 disc_number = excluded.disc_number,
@@ -347,6 +369,8 @@ class SQLiteTrackIndex(TrackIndex):
                 record.artist,
                 record.album,
                 record.album_artist,
+                record.album_id,
+                record.artist_id,
                 record.duration_seconds,
                 record.track_number,
                 record.disc_number,
