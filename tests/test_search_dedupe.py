@@ -108,6 +108,16 @@ def test_isrc_bridge_does_not_merge_conflicting_isrcs() -> None:
     assert [t.id for t in dedupe_tracks([a, bridge, c])] == ["a:1", "c:1"]
 
 
+def test_isrc_vetoes_conflicting_bridge_group_formed_first() -> None:
+    # The bridge joins the Y group before X arrives, so the ISRC of the group
+    # was never written to its root by a union: the veto must still fire.
+    x = _track("x", isrc="USABC1234567")
+    bridge = _track("bridge", isrc=None)
+    y = _track("y", isrc="USABC7654321")
+
+    assert [t.id for t in dedupe_tracks([x, bridge, y])] == ["x:1", "y:1"]
+
+
 def test_isrc_bridge_merges_tracks_with_equal_isrc() -> None:
     a = _track("a", isrc="USABC1234567")
     bridge = _track("bridge", isrc=None)

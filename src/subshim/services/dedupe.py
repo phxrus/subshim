@@ -36,15 +36,34 @@ def dedupe_tracks(tracks: list[Track]) -> list[Track]:
             index = parents[index]
         return index
 
+    def root_isrc_of(index: int) -> str | None:
+        """ISRC of the group holding ``index``, filled lazily from its track.
+
+        A root only learns its ISRC when a union carries one, which misses a
+        track whose group was never merged with anything; read the member
+        track instead.
+        """
+        root = find(index)
+        cached = root_isrc.get(root)
+        if cached is not None:
+            return cached
+        isrc = _isrc(tracks[index])
+        if isrc is not None:
+            root_isrc[root] = isrc
+        return isrc
+
     def union(left: int, right: int) -> None:
         root_left, root_right = find(left), find(right)
         if root_left == root_right:
             return
-        # The bridge track's own ISRC matters: it is not in either root's dict
-        # yet when the pair is merged for the first time.
-        isrcs = {root_isrc.get(root_left), root_isrc.get(root_right)}
-        isrcs.add(_isrc(tracks[left]))
-        isrcs.add(_isrc(tracks[right]))
+        # Both the roots' and both tracks' ISRCs take part: a bridge track's
+        # ISRC is not in a root's dict yet when the pair is first merged.
+        isrcs = {
+            root_isrc_of(left),
+            root_isrc_of(right),
+            _isrc(tracks[left]),
+            _isrc(tracks[right]),
+        }
         known: set[str] = {isrc for isrc in isrcs if isrc}
         if len(known) > 1:
             return
