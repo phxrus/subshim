@@ -8,6 +8,9 @@ from subshim.core.models import Album, Artist, Playlist, Quality, StreamHandle, 
 
 __all__ = ["MusicProvider", "ProviderRegistry", "SearchResult", "StreamHandle"]
 
+# Лимит артистов для дефолтной реализации get_all_artists.
+_ALL_ARTISTS_LIMIT = 10_000
+
 
 @dataclass
 class SearchResult:
@@ -55,6 +58,15 @@ class MusicProvider(ABC):
         """
         tracks = await self.search(query, limit=limit)
         return SearchResult(tracks=tracks)
+
+    async def get_all_artists(self) -> list[Artist]:
+        """Все артисты провайдера (для getIndexes).
+
+        Базовая реализация — пустой запрос через search_all. Провайдер,
+        у которого пустой запрос не работает, переопределяет метод.
+        """
+        result = await self.search_all("", artist_count=_ALL_ARTISTS_LIMIT)
+        return result.artists
 
     @abstractmethod
     async def get_track(self, track_id: str) -> Track | None:

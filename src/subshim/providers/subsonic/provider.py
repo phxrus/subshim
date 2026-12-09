@@ -63,6 +63,16 @@ class SubsonicUpstreamProvider(MusicProvider):
         raw = await self._api.get_artist(artist_id)
         return to_artist(raw, self.id) if raw else None
 
+    async def get_all_artists(self) -> list[Artist]:
+        """Все артисты через upstream getIndexes (index[].artist[])."""
+        indexes = await self._api.get_indexes()
+        if not indexes:
+            return []
+        artists: list[Artist] = []
+        for index in indexes.get("index", []):
+            artists.extend(to_artist(a, self.id) for a in index.get("artist", []))
+        return artists
+
     async def get_album_list(
         self, list_type: str, *, size: int = 10, offset: int = 0
     ) -> list[Album]:

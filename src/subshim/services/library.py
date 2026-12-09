@@ -141,15 +141,41 @@ class LibraryService:
         return None
 
     async def get_indexes(self) -> list[ArtistIndex]:
-        """Получить индекс исполнителей (для getIndexes)."""
+        """Индекс исполнителей (для getIndexes), сгруппированный по первой букве.
+
+        Не-латинские буквы и цифры попадают в группу "#". Дубликаты по имени
+        схлопываются. Ошибка провайдера логируется, возвращается пустой список.
+        """
         provider = self._registry.get_default()
         if not provider:
             return []
 
-        # Получаем всех исполнителей через поиск или спец. метод
-        # Для MVP: ищем пустой запрос с большим лимитом или используем кэш
-        # TODO: добавить метод get_all_artists в MusicProvider
-        return []
+        try:
+            artists = await provider.get_all_artists()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("get_indexes_failed", provider=provider.id, error=str(exc))
+            return []
+
+        return self._group_artists(artists)
+
+    @staticmethod
+    def _group_artists(artists: list[Artist]) -> list[ArtistIndex]:
+        """Сгруппировать артистов по первой букве имени (A-Z или "#")."""
+        unique: dict[str, Artist] = {}
+        for artist in artists:
+            unique.setdefault(artist.name, artist)
+
+        groups: dict[str, list[Artist]] = {}
+        for artist in unique.values():
+            first = artist.name.strip()[:1].upper()
+            letter = first if first.isascii() and first.isalpha() else "#"
+            groups.setdefault(letter, []).append(artist)
+
+        indexes: list[ArtistIndex] = []
+        for name in sorted(groups):
+            group = sorted(groups[name], key=lambda a: a.name.casefold())
+            indexes.append(ArtistIndex(name=name, artists=group))
+        return indexes
 
     def _mapping_to_track(self, mapping: TrackMapping, provider_id: str) -> Track:
         """Конвертирует TrackMapping из storage в Track."""

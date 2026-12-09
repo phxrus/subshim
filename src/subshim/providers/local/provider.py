@@ -333,6 +333,11 @@ class LocalProvider(MusicProvider):
         key = track_id if ":" in track_id else f"local:{track_id}"
         return self._cache.tracks_by_id.get(key)
 
+    async def get_all_artists(self) -> list[Artist]:
+        """Все уникальные артисты из просканированных треков."""
+        await self._ensure_index()
+        return list(self._cache.artists_by_name.values())
+
     async def get_album(self, album_id: str) -> Album | None:
         """Получить альбом по external_id (относительный путь папки)."""
         await self._ensure_index()

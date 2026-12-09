@@ -1,0 +1,202 @@
+"""Тесты getIndexes: группировка в LibraryService и роутер."""
+
+from __future__ import annotations
+
+import asyncio
+from unittest.mock import MagicMock
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from subshim.core.models import Album, Artist, Quality, StreamHandle, Track
+from subshim.core.provider import MusicProvider, ProviderRegistry
+from subshim.services.library import LibraryService
+
+
+class FakeProvider(MusicProvider):
+    """Провайдер с заранее заданным списком артистов."""
+
+    id = "fake"
+    name = "Fake"
+
+    def __init__(
+        self, artists: list[Artist] | None = None, error: Exception | None = None
+    ) -> None:
+        self._artists = artists or []
+        self._error = error
+
+    async def search(self, query: str, *, limit: int = 20) -> list[Track]:
+        return []
+
+    async def get_track(self, track_id: str) -> Track | None:
+        return None
+
+    async def get_album(self, album_id: str) -> Album | None:
+        return None
+
+    async def get_artist(self, artist_id: str) -> Artist | None:
+        return None
+
+    async def open_stream(
+        self, track_id: str, *, quality: Quality | None = None
+    ) -> StreamHandle:
+        raise NotImplementedError
+
+    async def get_all_artists(self) -> list[Artist]:
+        if self._error is not None:
+            raise self._error
+        return self._artists
+
+
+def _artist(name: str, artist_id: str | None = None) -> Artist:
+    return Artist(
+        id=artist_id or f"fake:{name}",
+        provider="fake",
+        name=name,
+    )
+
+
+def _library(provider: MusicProvider) -> LibraryService:
+    registry = ProviderRegistry()
+    registry.register(provider)
+    return LibraryService(registry, MagicMock())
+
+
+async def test_grouping_by_first_letter() -> None:
+    """Aphex Twin, Björk, 2Pac, !!! → группы A, B, #."""
+    library = _library(
+        FakeProvider(
+            [
+                _artist("Aphex Twin"),
+                _artist("Björk"),
+                _artist("2Pac"),
+                _artist("!!!"),
+            ]
+        )
+    )
+
+    indexes = await library.get_indexes()
+
+    assert [idx.name for idx in indexes] == ["#", "A", "B"]
+    assert [a.name for a in indexes[0].artists] == ["!!!", "2Pac"]
+    assert [a.name for a in indexes[1].artists] == ["Aphex Twin"]
+    assert [a.name for a in indexes[2].artists] == ["Björk"]
+
+
+async def test_sorting_groups_and_artists() -> None:
+    """Группы по алфавиту, артисты внутри группы — регистронезависимо."""
+    library = _library(
+        FakeProvider(
+            [
+                _artist("beta"),
+                _artist("Alpha"),
+                _artist("apricot"),
+                _artist("9 Lives"),
+            ]
+        )
+    )
+
+    indexes = await library.get_indexes()
+
+    assert [idx.name for idx in indexes] == ["#", "A", "B"]
+    assert [a.name for a in indexes[1].artists] == ["Alpha", "apricot"]
+    assert [a.name for a in indexes[2].artists] == ["beta"]
+
+
+async def test_duplicate_artists_collapsed() -> None:
+    """Одинаковые имена схлопываются в одного артиста."""
+    library = _library(
+        FakeProvider(
+            [
+                _artist("Aphex Twin", "fake:1"),
+                _artist("Aphex Twin", "fake:2"),
+            ]
+        )
+    )
+
+    indexes = await library.get_indexes()
+
+    assert len(indexes) == 1
+    assert len(indexes[0].artists) == 1
+
+
+async def test_empty_library() -> None:
+    """Пустая библиотека → []."""
+    assert await _library(FakeProvider()).get_indexes() == []
+
+
+async def test_provider_error_returns_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ошибка провайдера → warning и [] (не исключение)."""
+    import subshim.services.library as library_module
+
+    logger = MagicMock()
+    monkeypatch.setattr(library_module, "logger", logger)
+
+    library = _library(FakeProvider(error=RuntimeError("upstream down")))
+
+    assert await library.get_indexes() == []
+    logger.warning.assert_called_once()
+
+
+@pytest.fixture
+def app() -> FastAPI:
+    """Приложение с отключённой аутентификацией."""
+    import subshim.api.main as main_module
+
+    main_module._provider_registry = None
+    main_module._storage = None
+    main_module._library_service = None
+    main_module._stream_service = None
+
+    from subshim.api.auth import get_current_client
+
+    app = main_module.get_app()
+    app.dependency_overrides[get_current_client] = lambda: "testuser"
+    return app
+
+
+def test_router_getindexes_returns_artists(
+    app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GET /rest/getIndexes.view отдаёт непустой index[0].artist[]."""
+    import subshim.api.routes as routes_module
+
+    library = _library(FakeProvider([_artist("Aphex Twin"), _artist("Björk")]))
+    monkeypatch.setattr(routes_module, "get_library", lambda: library)
+
+    client = TestClient(app)
+    response = client.get("/rest/getIndexes.view")
+
+    assert response.status_code == 200
+    data = response.json()["subsonic-response"]
+    assert data["status"] == "ok"
+    index = data["indexes"]["index"]
+    assert index[0]["name"] == "A"
+    assert index[0]["artist"] == [{"id": "fake:Aphex Twin", "name": "Aphex Twin"}]
+    assert [entry["name"] for entry in index] == ["A", "B"]
+
+
+def test_default_get_all_artists_uses_search_all() -> None:
+    """Дефолтная реализация берёт артистов из search_all."""
+    from subshim.core.provider import SearchResult
+
+    class SearchOnlyProvider(FakeProvider):
+        async def get_all_artists(self) -> list[Artist]:
+            return await MusicProvider.get_all_artists(self)
+
+        async def search_all(
+            self,
+            query: str,
+            *,
+            limit: int = 20,
+            artist_count: int = 10,
+            album_count: int = 10,
+        ) -> SearchResult:
+            assert query == ""
+            return SearchResult(artists=[_artist("Aphex Twin")])
+
+    artists = asyncio.run(MusicProvider.get_all_artists(SearchOnlyProvider()))
+    assert [a.name for a in artists] == ["Aphex Twin"]
