@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 from fastapi import APIRouter, Query, Request, Response
 from pydantic import BaseModel
 
@@ -63,8 +61,8 @@ def get_provider_registry() -> ProviderRegistry:
     return _deps_get_provider_registry()
 
 
-def get_current_client(creds: Any) -> str:
-    return _deps_get_current_client(creds)
+def get_current_client(request: Request) -> str:
+    return _deps_get_current_client(request)
 
 
 def _resolve_track_id(track_id: str, storage: TrackIndex) -> tuple[str, str]:
