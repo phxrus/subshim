@@ -1,17 +1,20 @@
 ---
 modified: 2026-12-06T20:00:00+05:00
 ---
-# Маппинг метаданных → теги (mutagen)
 
-Этот документ описывает, как поля `TrackMetadata` (внутренняя модель) маппятся в теги для каждого поддерживаемого формата.
+# Metadata-to-tag mapping (mutagen)
 
-**Принцип:** запись идемпотентна. Повторный прогон не плодит дубли фреймов (TXXX, ----, и т.д.).
+This document describes how `TrackMetadata` fields (the internal model)
+map to tags in each supported format.
+
+**Principle:** writes are idempotent. Re-running does not accumulate
+duplicate frames (TXXX, `----`, and so on).
 
 ---
 
-## Таблица маппинга
+## Mapping table
 
-| Поле модели | MP3 (ID3v2.4) | FLAC (VorbisComment) | M4A (MP4) | OGG (VorbisComment) |
+| Model field | MP3 (ID3v2.4) | FLAC (VorbisComment) | M4A (MP4) | OGG (VorbisComment) |
 |---|---|---|---|---|
 | `title` | TIT2 | TITLE | ©nam | TITLE |
 | `artist` | TPE1 | ARTIST | ©ART | ARTIST |
@@ -21,43 +24,45 @@ modified: 2026-12-06T20:00:00+05:00
 | `disc_number` | TPOS | DISCNUMBER | disk | DISCNUMBER |
 | `year` | TDRC (DATE) | DATE | ©day | DATE |
 | `genre` | TCON | GENRE | ©gen | GENRE |
-| `duration_seconds` | TLEN (мс) | — | — | — |
-| `isrc` | TSRC | ISRC | ----:com.apple.iTunes:ISRC | ISRC |
-| `explicit` | TXXX:EXPLICIT | EXPLICIT | ----:com.apple.iTunes:EXPLICIT | EXPLICIT |
-| `cover_url` | APIC (встраивается) | METADATA_BLOCK_PICTURE | covr | METADATA_BLOCK_PICTURE |
-| `album` (для обложки) | — | — | — | — |
+| `duration_seconds` | TLEN (ms) | — | — | — |
+| `isrc` | TSRC | ISRC | `----:com.apple.iTunes:ISRC` | ISRC |
+| `explicit` | TXXX:EXPLICIT | EXPLICIT | `----:com.apple.iTunes:EXPLICIT` | EXPLICIT |
+| cover (from `cover_url`) | APIC (embedded) | METADATA_BLOCK_PICTURE | covr | METADATA_BLOCK_PICTURE |
 
-**Примечания:**
-- `TDRC` в ID3v2.4 — полная дата (ISO 8601). Год записывается как `YYYY`.
-- `TRCK` и `TPOS` в формате `num/total` (например, `3/10`). Если total неизвестен — только `num`.
-- `TLEN` — длительность в миллисекундах (string).
-- Обложка: встраивается из кэша (`cover_url` → скачанный файл). Макс. размер — см. `tagging.cover_max_size` в конфиге.
+**Notes:**
+
+- `TDRC` in ID3v2.4 is a full date (ISO 8601). The year is written as `YYYY`.
+- `TRCK` and `TPOS` use the `num/total` form (for example, `3/10`). If
+  total is unknown, only `num`.
+- `TLEN` is the duration in milliseconds (as a string).
+- Cover art is embedded from the cache (`cover_url` -> downloaded file).
+  Maximum size is controlled by `tagging.cover_max_size` in the config.
 
 ---
 
-## Дополнительные теги (записываются, если есть значение)
+## Additional tags (written only if a value is present)
 
-| Поле модели | MP3 | FLAC | M4A | OGG |
+| Model field | MP3 | FLAC | M4A | OGG |
 |---|---|---|---|---|
 | `composer` | TCOM | COMPOSER | ©wrt | COMPOSER |
-| `lyricist` | TEXT | LYRICIST | ----:com.apple.iTunes:LYRICIST | LYRICIST |
-| `conductor` | TPE3 | CONDUCTOR | ----:com.apple.iTunes:CONDUCTOR | CONDUCTOR |
+| `lyricist` | TEXT | LYRICIST | `----:com.apple.iTunes:LYRICIST` | LYRICIST |
+| `conductor` | TPE3 | CONDUCTOR | `----:com.apple.iTunes:CONDUCTOR` | CONDUCTOR |
 | `bpm` | TBPM | BPM | tmpo | BPM |
-| `mood` | TMOO | MOOD | ----:com.apple.iTunes:MOOD | MOOD |
+| `mood` | TMOO | MOOD | `----:com.apple.iTunes:MOOD` | MOOD |
 | `comment` | COMM | COMMENT | ©cmt | COMMENT |
-| `musicbrainz_trackid` | TXXX:MusicBrainz Track Id | MUSICBRAINZ_TRACKID | ----:com.apple.iTunes:MusicBrainz Track Id | MUSICBRAINZ_TRACKID |
-| `musicbrainz_albumid` | TXXX:MusicBrainz Album Id | MUSICBRAINZ_ALBUMID | ----:com.apple.iTunes:MusicBrainz Album Id | MUSICBRAINZ_ALBUMID |
-| `musicbrainz_artistid` | TXXX:MusicBrainz Artist Id | MUSICBRAINZ_ARTISTID | ----:com.apple.iTunes:MusicBrainz Artist Id | MUSICBRAINZ_ARTISTID |
-| `musicbrainz_albumartistid` | TXXX:MusicBrainz Album Artist Id | MUSICBRAINZ_ALBUMARTISTID | ----:com.apple.iTunes:MusicBrainz Album Artist Id | MUSICBRAINZ_ALBUMARTISTID |
-| `acoustid_fingerprint` | TXXX:Acoustid Fingerprint | ACOUSTID_FINGERPRINT | ----:com.apple.iTunes:Acoustid Fingerprint | ACOUSTID_FINGERPRINT |
-| `acoustid_id` | TXXX:Acoustid Id | ACOUSTID_ID | ----:com.apple.iTunes:Acoustid Id | ACOUSTID_ID |
+| `musicbrainz_trackid` | TXXX:MusicBrainz Track Id | MUSICBRAINZ_TRACKID | `----:com.apple.iTunes:MusicBrainz Track Id` | MUSICBRAINZ_TRACKID |
+| `musicbrainz_albumid` | TXXX:MusicBrainz Album Id | MUSICBRAINZ_ALBUMID | `----:com.apple.iTunes:MusicBrainz Album Id` | MUSICBRAINZ_ALBUMID |
+| `musicbrainz_artistid` | TXXX:MusicBrainz Artist Id | MUSICBRAINZ_ARTISTID | `----:com.apple.iTunes:MusicBrainz Artist Id` | MUSICBRAINZ_ARTISTID |
+| `musicbrainz_albumartistid` | TXXX:MusicBrainz Album Artist Id | MUSICBRAINZ_ALBUMARTISTID | `----:com.apple.iTunes:MusicBrainz Album Artist Id` | MUSICBRAINZ_ALBUMARTISTID |
+| `acoustid_fingerprint` | TXXX:Acoustid Fingerprint | ACOUSTID_FINGERPRINT | `----:com.apple.iTunes:Acoustid Fingerprint` | ACOUSTID_FINGERPRINT |
+| `acoustid_id` | TXXX:Acoustid Id | ACOUSTID_ID | `----:com.apple.iTunes:Acoustid Id` | ACOUSTID_ID |
 
 ---
 
-## Реализация (Tagger)
+## Implementation (Tagger)
 
 ```python
-# core/tagger.py (планируется в Task 3)
+# core/tagger.py (planned for Task 3)
 from mutagen import File
 from mutagen.id3 import (
     ID3,
@@ -82,7 +87,7 @@ from subshim.core.models import TrackMetadata
 
 
 class TagWriter:
-    """Записывает теги в аудиофайл. Идемпотентно."""
+    """Writes tags to an audio file. Idempotent."""
 
     def write(
         self, path: Path, metadata: TrackMetadata, cover_bytes: bytes | None = None
@@ -105,7 +110,7 @@ class TagWriter:
         audio.save()
 
     def _write_mp3(self, audio: ID3, meta: TrackMetadata, cover: bytes | None):
-        # Удаляем старые фреймы того же типа (идемпотентность)
+        # Remove existing frames of the same type (idempotency)
         for key in list(audio.keys()):
             if key.startswith(
                 (
@@ -153,7 +158,7 @@ class TagWriter:
                 TXXX(encoding=3, desc="EXPLICIT", text="1" if meta.explicit else "0")
             )
 
-        # Обложка
+        # Cover art
         if cover:
             for key in list(audio.keys()):
                 if key.startswith("APIC"):
@@ -168,11 +173,11 @@ class TagWriter:
                 )
             )
 
-        # Дополнительные теги (если есть в метаданных)
+        # Additional tags (if present)
         self._write_extra_mp3(audio, meta)
 
     def _write_flac(self, audio: FLAC, meta: TrackMetadata, cover: bytes | None):
-        # VorbisComment: просто перезаписываем ключи
+        # VorbisComment: overwrite keys
         audio.clear()
 
         audio["title"] = meta.title
@@ -194,7 +199,7 @@ class TagWriter:
         if meta.explicit is not None:
             audio["explicit"] = "1" if meta.explicit else "0"
 
-        # Обложка
+        # Cover art
         if cover:
             audio.clear_pictures()
             pic = Picture()
@@ -257,13 +262,13 @@ class TagWriter:
         if meta.explicit is not None:
             audio["explicit"] = "1" if meta.explicit else "0"
 
-        # Обложка в OGG — через METADATA_BLOCK_PICTURE (как во FLAC)
+        # OGG cover art goes through METADATA_BLOCK_PICTURE (like FLAC)
         if cover:
-            # mutagen не поддерживает нативно, нужен workaround
+            # mutagen does not support this natively; requires a workaround
             pass  # TODO: implement via base64 in metadata block
 
     def _write_extra_mp3(self, audio: ID3, meta: TrackMetadata):
-        # MusicBrainz, AcoustID и др. — если есть в meta.extra
+        # MusicBrainz, AcoustID, etc. — if present in meta.extra
         extra = meta.extra or {}
         mapping = {
             "musicbrainz_trackid": "MusicBrainz Track Id",
@@ -275,7 +280,7 @@ class TagWriter:
         }
         for key, desc in mapping.items():
             if val := extra.get(key):
-                # Удаляем старый TXXX с тем же desc
+                # Remove any old TXXX with the same desc
                 for k in list(audio.keys()):
                     if k.startswith("TXXX:") and audio[k].desc == desc:
                         del audio[k]
@@ -283,23 +288,24 @@ class TagWriter:
 ```
 
 ---
-
-## Правила валидации тегов
-
-1. **Длина строк**: обрезать до разумных лимитов (ID3: 255 байт на фрейм, Vorbis: без строгого лимита, но разумно).
-2. **Кодировка**: UTF-8 везде (mutagen делает это по умолчанию).
-3. **Очистка**: перед записью — `strip()`, удаление управляющих символов.
-4. **Отсутствие значения**: не писать пустой тег (лучше не писать вообще).
-5. **Обложка**: если `cover_url` есть, но скачать не удалось — пишем без обложки, warning в лог.
+## Tag validation rules
+1. **String length:** truncate to sensible limits (ID3: 255 bytes per  
+    frame; Vorbis: no hard limit, but a sensible cap applies).
+2. **Encoding:** UTF-8 everywhere (mutagen does this by default).
+3. **Normalization:** before writing, `strip()` and remove control  
+    characters.
+4. **Missing value:** do not write an empty tag (skip it entirely).
+5. **Cover art:** if `cover_url` exists but the fetch fails, write the  
+    file without a cover and log a warning.
 
 ---
 
-## Тестирование
+## Testing
 
-Для каждого формата (mp3, flac, m4a, ogg):
-1. Создать тестовый файл (тишина 1 сек).
-2. Вызвать `TagWriter.write()` с полным набором метаданных.
-3. Прочитать файл обратно через mutagen.
-4. Проверить, что все поля записаны корректно.
-5. Вызвать `write()` второй раз — проверить, что дублей нет.
-6. Проверить, что файл валиден (проигрывается).
+For each format (mp3, flac, m4a, ogg):
+1. Create a test file (one second of silence).
+2. Call `TagWriter.write()` with the full set of metadata.
+3. Read the file back through mutagen.
+4. Verify all fields were written correctly.
+5. Call `write()` a second time and verify no duplicates appear.
+6. Verify the file is still valid (plays).

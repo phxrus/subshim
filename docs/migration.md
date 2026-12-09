@@ -1,13 +1,15 @@
 ---
 modified: 2026-12-06T20:00:00+05:00
 ---
-# Миграция с `.mappings.json` на SQLite
+# Migrating from `.mappings.json` to SQLite
 
-В `octo-fiesta` (C# версия) индекс скачанного хранился в `.mappings.json`. Subshim использует SQLite. Этот документ описывает процесс миграции.
+In `octo-fiesta` (the C# version), the download index lived in
+`.mappings.json`. Subshim uses SQLite. This document describes the
+migration process.
 
 ---
 
-## Формат `.mappings.json` (старый)
+## `.mappings.json` format (old)
 
 ```json
 {
@@ -37,120 +39,119 @@ modified: 2026-12-06T20:00:00+05:00
 ```
 
 ---
-
-## CLI команда миграции
+## CLI migration command
 
 ```bash
-# В контейнере
+# Inside the container
 subshim migrate-mappings --input /data/.mappings.json --db /data/library.db
-
-# Или через docker
+# Or via docker
 docker run --rm -v "$PWD/data:/data" ghcr.io/<owner>/subshim:latest \
   migrate-mappings --input /data/.mappings.json --db /data/library.db
 ```
 
-**Параметры:**
-- `--input` — путь к `.mappings.json` (обязателен)
-- `--db` — путь к SQLite БД (по умолчанию `/data/library.db`)
-- `--dry-run` — только показать, что будет сделано, без записи
-- `--force` — перезаписать существующие записи (по умолчанию skip)
-- `--batch-size` — размер батча (по умолчанию 1000)
+**Options:**
+- `--input` - path to `.mappings.json` (required)
+- `--db` - path to SQLite DB (default `/data/library.db`)
+- `--dry-run` - show what would happen without writing
+- `--force` - overwrite existing records (default: skip)
+- `--batch-size` - batch size (default 1000)
 
 ---
 
-## Алгоритм миграции
+## Migration algorithm
 
-1. **Валидация входного JSON**: проверить схему, версию.
-2. **Открыть SQLite** (создать таблицы, если нет — схема из `storage-schema.sql`).
-3. **Для каждого трека в JSON**:
-   - Проверить, существует ли файл по `localPath` (относительно `downloads_dir`).
-   - Если файл не найден — warning, пропустить (или `--force-missing`).
-   - Вычислить `content_hash` (SHA-256) файла, если не задан или `--recompute-hash`.
-   - Проверить уникальность `(provider, external_id)` в БД.
-     - Если есть и `--force` — обновить.
-     - Если есть и без `--force` — warning, пропустить.
-   - Вставить/обновить запись в `tracks`.
-   - Если есть `album`/`artist` — обновить/создать записи в `albums`/`artists` (агрегаты).
-4. **Коммит** транзакции.
-5. **Вывод**: статистика (успешно, пропущено, ошибок).
+1. **Validate the input JSON**: check the schema and version.
+2. **Open SQLite** (create tables if missing - schema from  
+    `storage-schema.sql`).
+3. **For each track in the JSON**:
+    - Check that the file exists at `localPath` (relative to  
+        `downloads_dir`).
+    - If the file is missing - warning, skip (or `--force-missing`).
+    - Compute the file's `content_hash` (SHA-256) if it is missing or  
+        `--recompute-hash` is set.
+    - Check `(provider, external_id)` uniqueness in the DB.
+        - Present with `--force` - update.
+        - Present without `--force` - warning, skip.
+    - Insert or update the record in `tracks`.
+    - If `album`/`artist` are present - update or create entries in  
+        `albums`/`artists` (aggregates).
+4. **Commit** the transaction.
+5. **Output**: statistics (migrated, skipped, errors).
 
 ---
 
-## Пример вывода
+## Example output
 
 ```text
 $ subshim migrate-mappings --input /data/.mappings.json --db /data/library.db
-
-📖 Чтение /data/.mappings.json...
-✅ Версия 1, найдено 1247 треков
-🔗 Открытие БД /data/library.db...
-🔍 Проверка файлов...
-   ✅ 1240 файлов найдено
-   ⚠️  7 файлов не найдено (пропущены)
-📝 Миграция...
-   ✅ 1240 записей вставлено в tracks
-   ✅ 89 альбомов создано в albums
-   ✅ 234 исполнителя создано в artists
-⏱️  Затрачено: 2.3 сек
-✅ Миграция завершена успешно
+Reading /data/.mappings.json...
+Version 1, 1247 tracks found
+Opening DB /data/library.db...
+Checking files...
+   1240 files found
+   7 files not found (skipped)
+Migrating...
+   1240 records inserted into tracks
+   89 albums created in albums
+   234 artists created in artists
+Elapsed: 2.3 sec
+Migration completed successfully
 ```
 
 ---
 
-## Обратная совместимость
+## Backward compatibility
 
-После миграции `.mappings.json` **не удаляется** автоматически. Оператор может:
-- Оставить как бэкап.
-- Удалить вручную после проверки.
-- Использовать `--backup` флаг для автоматического переименования в `.mappings.json.bak`.
+After migration, `.mappings.json` is **not** deleted automatically. The  
+operator may:
+- Keep it as a backup.
+- Delete it manually after verification.
+- Use the `--backup` flag to have it automatically renamed to  
+    `.mappings.json.bak`.
 
 ---
 
-## Проверка после миграции
+## Post-migration checks
 
 ```bash
-# Посчитать треки в БД
+# Count tracks in the DB
 sqlite3 /data/library.db "SELECT COUNT(*) FROM tracks;"
-
-# Проверить несколько записей
+# Inspect a few records
 sqlite3 /data/library.db "SELECT provider, external_id, title, artist FROM tracks LIMIT 5;"
-
-# Проверить индексы
+# List indexes
 sqlite3 /data/library.db ".indexes"
 ```
 
 ---
 
-## Распространённые проблемы
+## Common problems
 
-| Проблема | Решение |
+|Problem|Solution|
 |---|---|
-| `UNIQUE constraint failed` | Запустить с `--force` или вручную почистить дубли в JSON |
-| Файл не найден | Проверить `downloads_dir`, пути в JSON относительны к нему |
-| Неверный `content_hash` | Запустить с `--recompute-hash` |
-| Ошибка кодировки JSON | Убедиться, что файл в UTF-8 |
+|`UNIQUE constraint failed`|Run with `--force`, or clean up duplicates in the JSON by hand|
+|File not found|Check `downloads_dir`; paths in the JSON are relative to it|
+|Wrong `content_hash`|Run with `--recompute-hash`|
+|JSON encoding error|Make sure the file is UTF-8|
 
 ---
 
-## Автоматизация в Docker
+## Automation in Docker
 
-В `entrypoint.sh` можно добавить авто-миграцию при первом запуске:
+You can add auto-migration on first start to `entrypoint.sh`:
 
 ```bash
 #!/bin/bash
 set -e
-
 DB_PATH="/data/library.db"
 MAPPINGS_PATH="/data/.mappings.json"
-
 if [ ! -f "$DB_PATH" ] && [ -f "$MAPPINGS_PATH" ]; then
-    echo "🔄 Обнаружен .mappings.json, запуск миграции..."
+    echo "Found .mappings.json, running migration..."
     subshim migrate-mappings --input "$MAPPINGS_PATH" --db "$DB_PATH"
     mv "$MAPPINGS_PATH" "$MAPPINGS_PATH.migrated"
-    echo "✅ Миграция завершена, старый файл переименован"
+    echo "Migration complete, old file renamed"
 fi
-
 exec "$@"
 ```
 
-Так при первом старте нового контейнера миграция пройдёт прозрачно.
+On the first start of a new container, migration then happens  
+transparently.

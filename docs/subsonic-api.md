@@ -1,42 +1,49 @@
 ---
-modified: 2026-12-06T20:00:00+05:00
+modified: 2026-12-09T23:36:30+05:00
 ---
+
 # Subsonic / OpenSubsonic API Specification
 
-Subshim implements the Subsonic API v1.16.1 (OpenSubsonic compatible). This document lists supported endpoints, request/response formats, and deviations. Смонтировано 28 эндпоинтов (каждый также с суффиксом `.view`).
+Subshim implements Subsonic API v1.16.1 (OpenSubsonic compatible). This
+document lists supported endpoints, request/response formats, and
+deviations. 28 endpoints are mounted (each also with the `.view` suffix).
 
-**Base path**: `/rest`
-**Formats**: JSON (default), XML (via `f=xml` query param)
-**Auth**: HTTP Basic Auth или query params `u`/`p` (+ `v`); token-auth `t`/`s` не поддерживается (см. [Аутентификация](#аутентификация))
+**Base path:** `/rest`
+**Formats:** JSON (default), XML (via the `f=xml` query param)
+**Auth:** HTTP Basic Auth or query params `u`/`p` (plus `v`); token-auth
+`t`/`s` is not supported (see [Authentication](#authentication))
 
 ---
 
-## Общие параметры
+## Common parameters
 
-| Параметр | Тип | Описание |
+| Parameter | Type | Description |
 |---|---|---|
-| `u` / `username` | string | Логин клиента |
-| `p` / `password` | string | Пароль (plaintext, legacy) |
-| `t` / `token` | string | Токен (MD5(password + salt)) — **не поддерживается**, запрос отклоняется с 401 |
-| `s` / `salt` | string | Соль для токена — **не поддерживается**, запрос отклоняется с 401 |
-| `v` / `version` | string | Версия API клиента (например, `1.16.1`) |
-| `c` / `client` | string | Идентификатор клиента |
-| `f` / `format` | `json` \| `xml` | Формат ответа (default: `json`) |
+| `u` / `username` | string | Client username |
+| `p` / `password` | string | Password (plaintext, legacy) |
+| `t` / `token` | string | Token (MD5(password + salt)) — **not supported**, request rejected with 401 |
+| `s` / `salt` | string | Salt for the token — **not supported**, request rejected with 401 |
+| `v` / `version` | string | Client API version (for example `1.16.1`) |
+| `c` / `client` | string | Client identifier |
+| `f` / `format` | `json` \| `xml` | Response format (default `json`) |
 
-**Ответ всегда обёрнут:**
+**The response is always wrapped:**
+
 ```json
 {
   "subsonic-response": {
-    "status": "ok" | "failed",
+    "status": "ok",
     "version": "1.16.1",
-    "type": "navidrome",  // или "subshim"
-    "serverVersion": "0.1.0",
-    // ... данные или error
+    "type": "navidrome",
+    "serverVersion": "0.1.0"
   }
 }
 ```
 
-**Ошибка:**
+`type` is `subshim` (or `navidrome` if you are emulating one for  
+compatibility with clients that refuse unknown server types).
+
+**Error:**
 ```json
 {
   "subsonic-response": {
@@ -50,90 +57,92 @@ Subshim implements the Subsonic API v1.16.1 (OpenSubsonic compatible). This docu
 }
 ```
 
-**Коды ошибок:**
+**Error codes:**
 - 0: Generic error
 - 10: Required parameter missing
 - 20: Network error
 - 30: Wrong username/password
 - 40: User not authorized for this operation
-- 50: Trial expired (не используется)
+- 50: Trial expired (not used)
 - 60: Not found
 
 ---
 
-## Поддерживаемые эндпоинты (MVP)
+## Supported endpoints (MVP)
 
 ### Ping / Info
 
-| Метод | Описание |
+|Method|Description|
 |---|---|
-| `GET /rest/ping` | Проверка доступности. Возвращает `status: "ok"`. |
-| `GET /rest/getLicense` | Информация о лицензии (валидная для клиентов). |
+|`GET /rest/ping`|Availability check. Returns `status: "ok"`.|
+|`GET /rest/getLicense`|License information (valid for clients).|
 
-### Навигация / Библиотека
+### Navigation / Library
 
-| Метод | Параметры | Описание |
+|Method|Parameters|Description|
 |---|---|---|
-| `GET /rest/getMusicFolders` | — | Список "музыкальных папок" (в Subshim — список upstream'ов). |
-| `GET /rest/getIndexes` | `ifModifiedSince` (optional) | Индекс исполнителей, сгруппированный по первой букве (`A`–`Z`, не-латинские и цифры — `#`). |
-| `GET /rest/getMusicDirectory` | `id` (required) | Содержимое папки/альбома/исполнителя по ID. |
-| `GET /rest/getAlbum` | `id` (required) | Информация об альбоме + список треков. |
-| `GET /rest/getArtist` | `id` (required) | Информация об исполнителе + альбомы. |
-| `GET /rest/getAlbumList` | `type` (newest/frequent/recent), `size`, `offset` | Списки альбомов. |
-| `GET /rest/getAlbumList2` | `type`, `size`, `offset` | Списки альбомов в формате ID3 (OpenSubsonic). |
-| `GET /rest/getRandomSongs` | `size`, `genre`, `fromYear`, `toYear`, `musicFolderId` | Случайные треки. |
-| `GET /rest/getSongsByGenre` | `genre`, `count`, `offset` | Треки по жанру. |
+|`GET /rest/getMusicFolders`|—|List of "music folders" (in Subshim: the list of upstreams).|
+|`GET /rest/getIndexes`|`ifModifiedSince` (optional)|Artist index grouped by first letter (`A`–`Z`; non-Latin and digits go into `#`).|
+|`GET /rest/getMusicDirectory`|`id` (required)|Contents of a folder/album/artist by ID.|
+|`GET /rest/getAlbum`|`id` (required)|Album info plus track list.|
+|`GET /rest/getArtist`|`id` (required)|Artist info plus albums.|
+|`GET /rest/getAlbumList`|`type` (newest/frequent/recent), `size`, `offset`|Album lists.|
+|`GET /rest/getAlbumList2`|`type`, `size`, `offset`|Album lists in ID3 format (OpenSubsonic).|
+|`GET /rest/getRandomSongs`|`size`, `genre`, `fromYear`, `toYear`, `musicFolderId`|Random tracks.|
+|`GET /rest/getSongsByGenre`|`genre`, `count`, `offset`|Tracks by genre.|
 
-### Поиск
+### Search
 
-| Метод | Параметры | Описание |
+|Method|Parameters|Description|
 |---|---|---|
-| `GET /rest/search3` | `query` (required), `offset`, `limit`, `artistCount`, `albumCount`, `songCount` | Полнотекстовый поиск (OpenSubsonic). |
-| `GET /rest/search2` | `query`, `offset`, `limit`, `artistCount`, `albumCount`, `songCount` | Legacy поиск (алиас на search3). |
-| `GET /rest/search` | `query`, `offset`, `limit` | Legacy поиск (алиас на search3). |
+|`GET /rest/search3`|`query` (required), `offset`, `limit`, `artistCount`, `albumCount`, `songCount`|Full-text search (OpenSubsonic).|
+|`GET /rest/search2`|`query`, `offset`, `limit`, `artistCount`, `albumCount`, `songCount`|Legacy search (alias of search3).|
+|`GET /rest/search`|`query`, `offset`, `limit`|Legacy search (alias of search3).|
 
-### Поток / Скачивание
+### Stream / Download
 
-| Метод | Параметры | Описание |
+|Method|Parameters|Description|
 |---|---|---|
-| `GET /rest/stream` | `id` (required), `format`, `bitRate`, `timeOffset`, `size`, `maxBitRate` | Стриминг трека. Поддерживает `Range` header. |
-| `GET /rest/download` | `id` (required) | Скачивание файла (Content-Disposition: attachment). |
+|`GET /rest/stream`|`id` (required), `format`, `bitRate`, `timeOffset`, `size`, `maxBitRate`|Stream a track. Supports the `Range` header.|
+|`GET /rest/download`|`id` (required)|Download a file (Content-Disposition: attachment).|
 
-### Обложки
+### Cover art
 
-| Метод | Параметры | Описание |
+|Method|Parameters|Description|
 |---|---|---|
-| `GET /rest/getCoverArt` | `id` (required), `size` (optional) | Обложка альбома/трека/исполнителя. |
+|`GET /rest/getCoverArt`|`id` (required), `size` (optional)|Album/track/artist cover art.|
 
-### Плейлисты, рейтинги, scrobble
+### Playlists, ratings, scrobble
 
-| Метод | Параметры | Описание |
+|Method|Parameters|Description|
 |---|---|---|
-| `GET/POST /rest/getPlaylists` | — | Список плейлистов. |
-| `GET/POST /rest/getPlaylist` | `id` | Треки плейлиста. |
-| `GET/POST /rest/createPlaylist` | `name`, `songId*` | Создать плейлист. |
-| `GET/POST /rest/updatePlaylist` | `playlistId`, `name`, `songId*` | Обновить плейлист. |
-| `GET/POST /rest/deletePlaylist` | `playlistId` | Удалить плейлист. |
-| `GET /rest/star` | `id`, `albumId`, `artistId` | Добавить в избранное. |
-| `GET /rest/unstar` | `id`, `albumId`, `artistId` | Убрать из избранного. |
-| `GET /rest/setRating` | `id`, `rating` (0–5) | Оценка трека. |
-| `GET /rest/scrobble` | `id`, `submission`, `time` | Отметка прослушивания. |
-| `GET /rest/getStarred` | — | Избранное (формат v1). |
-| `GET /rest/getStarred2` | — | Избранное (формат ID3). |
+|`GET/POST /rest/getPlaylists`|—|List playlists.|
+|`GET/POST /rest/getPlaylist`|`id`|Playlist tracks.|
+|`GET/POST /rest/createPlaylist`|`name`, `songId*`|Create a playlist.|
+|`GET/POST /rest/updatePlaylist`|`playlistId`, `name`, `songId*`|Update a playlist.|
+|`GET/POST /rest/deletePlaylist`|`playlistId`|Delete a playlist.|
+|`GET /rest/star`|`id`, `albumId`, `artistId`|Add to favourites.|
+|`GET /rest/unstar`|`id`, `albumId`, `artistId`|Remove from favourites.|
+|`GET /rest/setRating`|`id`, `rating` (0–5)|Rate a track.|
+|`GET /rest/scrobble`|`id`, `submission`, `time`|Record a play.|
+|`GET /rest/getStarred`|—|Favourites (v1 format).|
+|`GET /rest/getStarred2`|—|Favourites (ID3 format).|
 
-Методы плейлистов смонтированы и как `GET`, и как `POST` (клиенты Subsonic
-традиционно шлют их `POST`). Каждый метод принимает и суффикс `.view`
-(например, `getPlaylist.view`), это тот же обработчик.
+Playlist methods are mounted both as `GET` and `POST` (Subsonic clients  
+traditionally send them as `POST`). Every method also accepts the  
+`.view` suffix (for example, `getPlaylist.view`), handled by the same  
+handler.
 
-### Подкасты / Видео / Прочее (Out of Scope)
+### Podcasts / Video / Other (out of scope)
 
-Не реализуются в MVP. Возвращают пустые списки или 404.
+Not implemented in MVP. They return empty lists or 404.
 
 ---
 
-## Форматы ответов (примеры)
+## Response examples
 
 ### ping
+
 ```json
 {
   "subsonic-response": {
@@ -146,6 +155,7 @@ Subshim implements the Subsonic API v1.16.1 (OpenSubsonic compatible). This docu
 ```
 
 ### getMusicFolders
+
 ```json
 {
   "subsonic-response": {
@@ -162,6 +172,7 @@ Subshim implements the Subsonic API v1.16.1 (OpenSubsonic compatible). This docu
 ```
 
 ### getIndexes
+
 ```json
 {
   "subsonic-response": {
@@ -182,13 +193,16 @@ Subshim implements the Subsonic API v1.16.1 (OpenSubsonic compatible). This docu
 }
 ```
 
-Группировка:
-- `name` группы — первая буква имени артиста в верхнем регистре; не-латинские буквы и цифры попадают в группу `#`.
-- Группы отсортированы по алфавиту (`#` идёт первой), артисты внутри группы — по имени без учёта регистра.
-- Дубликаты артистов (одинаковое имя) схлопываются.
-- Пустая библиотека или ошибка провайдера → пустой `index`, а не ошибка.
+Grouping:
+- Group `name` is the first letter of the artist name, uppercased;  
+    non-Latin letters and digits go into group `#`.
+- Groups are sorted alphabetically (`#` comes first); artists within a  
+    group are sorted by name case-insensitively.
+- Duplicate artists (same name) are collapsed.
+- Empty library or provider error -> empty `index`, not an error.
 
 ### getMusicDirectory
+
 ```json
 {
   "subsonic-response": {
@@ -219,8 +233,8 @@ Subshim implements the Subsonic API v1.16.1 (OpenSubsonic compatible). This docu
   }
 }
 ```
-
 ### search3
+
 ```json
 {
   "subsonic-response": {
@@ -234,93 +248,106 @@ Subshim implements the Subsonic API v1.16.1 (OpenSubsonic compatible). This docu
         { "id": "yandex:album:456", "name": "Album Title", "artist": "Artist Name", "coverArt": "..." }
       ],
       "song": [
-        { "id": "yandex:track:789", "title": "Track", "artist": "Artist", "album": "Album", "duration": 180, ... }
+        { "id": "yandex:track:789", "title": "Track", "artist": "Artist", "album": "Album", "duration": 180 }
       ]
     }
   }
 }
 ```
-
 ### stream
-- Возвращает бинарный поток (audio/flac, audio/mpeg, и т.д.)
-- Headers: `Content-Type`, `Content-Length`, `Accept-Ranges: bytes`, `Content-Range` (если Range request)
-- Поддерживает `Range: bytes=0-` для сикинга.
+- Returns a binary stream (`audio/flac`, `audio/mpeg`, and so on).
+- Headers: `Content-Type`, `Content-Length`, `Accept-Ranges: bytes`,  
+    `Content-Range` (when it is a Range request).
+- Supports `Range: bytes=0-` for seeking.
 
 ### getCoverArt
-- Возвращает бинарное изображение (image/jpeg, image/png)
-- Headers: `Content-Type`, `Content-Length`, `Cache-Control: public, max-age=31536000`
+- Returns a binary image (`image/jpeg`, `image/png`).
+- Headers: `Content-Type`, `Content-Length`,  
+    `Cache-Control: public, max-age=31536000`.
 
 ---
 
-## ID формат
+## ID format
 
-Все ID в ответах — **opaque strings** формата:
-```
+All IDs in responses are **opaque strings** of the form:
+
+```text
 <provider>:<entity_type>:<external_id>
 ```
 
-Примеры:
+Examples:
 - `yandex:track:12345`
 - `subsonic_upstream:album:67890`
 - `local:artist:the-beatles`
 
-Клиент не должен парсить их — просто передавать обратно в последующих запросах.
+Clients must not parse them — they just pass them back in subsequent  
+requests.
 
 ---
 
-## Аутентификация
+## Authentication
 
-Поддерживается **только plaintext-аутентификация**: HTTP Basic Auth (`Authorization: Basic ...`) или query params `u` + `p`.
+Only **plaintext authentication** is supported: HTTP Basic Auth  
+(`Authorization: Basic ...`) or query params `u` + `p`.
 
-| Способ | Статус |
+|Method|Status|
 |---|---|
-| HTTP Basic Auth | ✅ |
-| `u` + `p` (query) | ✅ |
-| `t` + `s` (token = MD5(password + salt)) | ❌ отклоняется с HTTP 401 |
+|HTTP Basic Auth|(supported)|
+|`u` + `p` (query)|(supported)|
+|`t` + `s` (token = MD5(password + salt))|(rejected with HTTP 401)|
 
-**Token-auth (`t`/`s`) намеренно отклоняется, а не игнорируется.** Если запрос содержит `t` и/или `s`, сервер возвращает 401 с сообщением `Token authentication (t/s) is not supported; use plaintext password (p)`. Причины:
+**Token-auth (`t`/`s`) is rejected on purpose, not silently ignored.**  
+If the request contains `t` and/or `s`, the server returns 401 with the  
+message `Token authentication (t/s) is not supported; use plaintext password (p)`. Reasons:
+- Silently ignoring the token would look like "token accepted", when in  
+    fact it is not being checked. That would mask a misconfigured client  
+    and make diagnosis harder.
+- Checking the token partially without MD5 comparison would give  
+    false-positive access, i.e. weaken credential verification.
 
-- Молчаливое игнорирование токена выглядело бы как «токен принят», хотя проверяется не он: это замаскировало бы неправильно сконфигурированный клиент и усложнило диагностику.
-- Частичная проверка токена без сравнения MD5 давала бы ложноположительный доступ, то есть ослабляла бы проверку креденшелов.
-
-**Следствие для клиентов:** клиент, настроенный только на token-auth (например, некоторые плееры по умолчанию), получит 401 до тех пор, пока не будет переключён на plaintext-пароль (`p`) или Basic Auth. Включение token-auth — planned, потребует хранения salt и постоянного сравнения MD5.
+**Consequence for clients:** a client configured only for token-auth  
+(some players default to this) will get 401 until it is switched to a  
+plaintext password (`p`) or Basic Auth. Enabling token-auth is  
+(planned); it will require storing the salt and constant-time MD5  
+comparison.
 
 ---
 
-## Отклонения от спецификации
+## Deviations from the specification
 
-| Особенность | Статус | Комментарий |
+|Feature|Status|Comment|
 |---|---|---|
-| XML формат | ✅ | Поддерживается через `f=xml` |
-| `getLicense` | ✅ | Возвращает валидную лицензию (trial/valid) |
-| `stream` с `format`/`bitRate` | 🚧 | Проксирует запрос к upstream, транскодинг — planned |
-| `hls` | ❌ | Не реализован |
-| token-auth (`t`/`s`) | ❌ | Только plaintext (`u`+`p`/Basic); `t`/`s` отклоняются с 401 |
-| `jukeboxControl` | ❌ | Не поддерживается |
-| `chat` / `share` | ❌ | Не поддерживается |
-| `getVideos` / `stream` для видео | ❌ | Аудио only |
-| `bookmarks` | ❌ | Не в MVP |
+|XML format|(supported)|Supported via `f=xml`|
+|`getLicense`|(supported)|Returns a valid license (trial/valid)|
+|`stream` with `format`/`bitRate`|(planned)|Proxies the request to upstream; transcoding is (planned)|
+|`hls`|(not implemented)||
+|token-auth (`t`/`s`)|(not implemented)|Only plaintext (`u`+`p`/Basic); `t`/`s` rejected with 401|
+|`jukeboxControl`|(not implemented)||
+|`chat` / `share`|(not implemented)||
+|`getVideos` / video `stream`|(not implemented)|Audio only|
+|`bookmarks`|(not implemented)|Not in MVP|
 
 ---
 
-## Тестирование совместимости
+## Compatibility testing
 
-Проверено на клиентах:
-- ✅ Symfonium (Android)
-- ✅ DSub (Android)
-- ✅ Feishin (Web/Desktop)
-- ✅ substreamer (iOS)
-- ✅ Ultrasonic (Android)
-- ✅ Clementine (Desktop)
+Tested against clients:
+- Symfonium (Android)
+- DSub (Android)
+- Feishin (Web/Desktop)
+- substreamer (iOS)
+- Ultrasonic (Android)
+- Clementine (Desktop)
 
-Для нового клиента: запустить `ping`, `getIndexes`, `search3`, `stream` — если работают, остальное обычно тоже.
+For a new client: run `ping`, `getIndexes`, `search3`, `stream`. If those  
+work, the rest usually does too.
 
 ---
 
-## OpenSubsonic Extensions
+## OpenSubsonic extensions
+Subshim supports the following OpenSubsonic extensions:
 
-Subshim поддерживает следующие OpenSubsonic расширения:
-- `search3` (вместо legacy `search`/`search2`)
-- `getAlbumList2` (формат ответа ID3)
+- `search3` (instead of legacy `search`/`search2`)
+- `getAlbumList2` (ID3 response format)
 
-Полный список: https://opensubsonic.netlify.app/
+Full list: [https://opensubsonic.netlify.app/](https://opensubsonic.netlify.app/)

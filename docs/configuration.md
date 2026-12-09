@@ -1,21 +1,19 @@
-# Справочник конфигурации Subshim
-
-Конфигурация загружается в порядке приоритета (позднее перезаписывает раннее):
-1. `config.yaml` (файл)
-2. Переменные окружения с префиксом `SUBSHIM_`
-3. CLI-флаги (при запуске через `subshim serve`)
-
-Секреты **только** через переменные окружения. Подстановка `${VAR}` внутри
-`config.yaml` не выполняется: pydantic не раскрывает её и прочитает значение
-буквально. В YAML пишутся реальные значения или ничего.
-
+---
+modified: 2026-12-06T20:00:00+05:00
 ---
 
-## Быстрый старт через .env
-
-Один апстрим и один клиент можно задать без YAML вообще — плоскими
-переменными окружения:
-
+# Subshim Configuration Reference
+Configuration is loaded in priority order (later overrides earlier):
+1. `config.yaml` (file)
+2. Environment variables with the `SUBSHIM_` prefix
+3. CLI flags (when launching via `subshim serve`)
+Secrets come **only** from environment variables. `${VAR}` substitution
+inside `config.yaml` is not performed: pydantic does not expand it and
+reads the value literally. In YAML, write real values or nothing.
+---
+## Quick start via .env
+A single upstream and a single client can be set up without YAML at all -
+with flat environment variables:
 ```bash
 SUBSHIM_UPSTREAM_URL=http://navidrome:4533
 SUBSHIM_UPSTREAM_USER=me
@@ -25,57 +23,57 @@ SUBSHIM_CLIENT_PASS=secret
 SUBSHIM_DATA_DIR=/data
 ```
 
-Из них собираются один `upstreams`-элемент (с `default: true`) и один
-`clients`-элемент. Если те же списки описаны в YAML, плоские переменные
-обновляют первый элемент, а не создают второй.
+From these, one `upstreams` entry (with `default: true`) and one `clients`  
+entry are assembled. If the same lists are described in YAML, the flat  
+variables update the first entry rather than creating a second one.
 
-## Полный пример `config.yaml`
+## Full config.yaml example
 
 ```yaml
-# server — настройки HTTP-сервера
+# server - HTTP server settings
 server:
-  host: "0.0.0.0"           # интерфейс для бинда
-  port: 8080                # порт
-  ssl: false                # включить HTTPS (требует cert/key)
-  ssl_cert: ""              # путь к сертификату (если ssl: true)
-  ssl_key: ""               # путь к ключу (если ssl: true)
-  debug: false              # debug-режим (подробные ошибки, /docs включён)
-  cors_origins: []          # список разрешённых origins для CORS
-  request_timeout: 30       # таймаут запроса к upstream (сек)
-  max_request_size: 104857600  # 100 МБ макс. размер тела
+  host: "0.0.0.0"           # bind interface
+  port: 8080                # port
+  ssl: false                # enable HTTPS (requires cert/key)
+  ssl_cert: ""              # path to certificate (if ssl: true)
+  ssl_key: ""               # path to key (if ssl: true)
+  debug: false              # debug mode (verbose errors, /docs enabled)
+  cors_origins: []          # list of allowed CORS origins
+  request_timeout: 30       # upstream request timeout (seconds)
+  max_request_size: 104857600  # 100 MB max body size
 
-# upstreams — источники музыки (провайдеры)
+# upstreams - music sources (providers)
 upstreams:
-  - name: "main"                    # уникальное имя upstream'а
-    type: "subsonic_upstream"       # имя entry point; алиас "subsonic" тоже работает
-    url: "http://navidrome:4533"    # базовый URL
-    username: "me"                  # логин
-    password: "secret"              # пароль
-    default: true                   # используется по умолчанию
-    priority: 10                    # приоритет при множестве источников
-    timeout: 15                     # таймаут запросов к этому upstream'у
-    max_connections: 20             # макс. одновременных соединений
-    search_target: true             # участвует в fan-out поиска (search/search2/search3)
+  - name: "main"                    # unique upstream name
+    type: "subsonic_upstream"       # entry point name; the alias "subsonic" also works
+    url: "http://navidrome:4533"    # base URL
+    username: "me"                  # username
+    password: "secret"              # password
+    default: true                   # used by default
+    priority: 10                    # priority when multiple sources exist
+    timeout: 15                     # request timeout for this upstream
+    max_connections: 20             # max concurrent connections
+    search_target: true             # participates in search fan-out (search/search2/search3)
 
-# clients — учётные записи для Subsonic-клиентов
+# clients - accounts for Subsonic clients
 clients:
   - username: "player"
     password: "secret"
-    # Опционально:
-    # max_bitrate: 320000        # лимит битрейта для этого клиента (бит/с)
-    # allowed_upstreams: []      # пусто = все upstream'ы
+    # Optional:
+    # max_bitrate: 320000        # bitrate limit for this client (bit/s)
+    # allowed_upstreams: []      # empty = all upstreams
 
-# storage — настройки индекса и кэша
+# storage - index and cache settings
 storage:
   backend: "sqlite"               # sqlite
-  sqlite_path: "/data/library.db" # путь к файлу БД
-  wal_mode: true                  # включить WAL (рекомендуется)
-  busy_timeout: 5000              # таймаут блокировки БД (мс)
+  sqlite_path: "/data/library.db" # path to DB file
+  wal_mode: true                  # enable WAL (recommended)
+  busy_timeout: 5000              # DB lock timeout (ms)
   synchronous: "NORMAL"           # FULL | NORMAL | OFF
-  cover_cache_dir: "/data/covers" # директория для кэша обложек (пока не используется)
-  cover_cache_max_size: 536870912 # макс. размер кэша обложек (байт, 512 МБ; пока не используется)
+  cover_cache_dir: "/data/covers" # cover cache directory (not used yet)
+  cover_cache_max_size: 536870912 # max cover cache size (bytes, 512 MB; not used yet)
 
-# logging — настройки логирования
+# logging - logging settings
 logging:
   level: "info"                   # trace | debug | info | warning | error
   format: "json"                  # json | console
@@ -85,25 +83,25 @@ logging:
     - "httpx"
     - "httpcore"
 
-# observability — мониторинг и метрики
+# observability - monitoring and metrics
 observability:
-  health_check_interval: 30       # интервал проверки upstream'ов (сек)
-  metrics_enabled: true           # включить /metrics (Prometheus)
-  metrics_path: "/metrics"        # путь эндпоинта метрик
+  health_check_interval: 30       # upstream health check interval (seconds)
+  metrics_enabled: true           # enable /metrics (Prometheus)
+  metrics_path: "/metrics"        # metrics endpoint path
 
-# path_templates — шаблоны путей для скачанных файлов
+# path_templates - path templates for downloaded files
 path_templates:
   default: "{artist}/{album}/{track:02d} - {title}"
 
-# tagging — запись тегов в скачанные аудиофайлы (mutagen)
+# tagging - write tags into downloaded audio files (mutagen)
 tagging:
-  enabled: true                   # записывать теги после скачивания
-  embed_cover: true               # встраивать обложку (если провайдер её отдаёт)
-  cover_max_size: 1048576         # макс. размер обложки (байт, 1 МиБ); крупнее — не пишется
+  enabled: true                   # write tags after download
+  embed_cover: true               # embed cover (if provider supplies it)
+  cover_max_size: 1048576         # max cover size (bytes, 1 MiB); larger covers are skipped
 
-# download — фоновое скачивание треков при стриминге
+# download - background track download during streaming
 download:
-  enabled: false                   # true — при промахе stream кэширует трек в фоне
+  enabled: false                   # true - on stream miss, cache the track in background
   concurrent_downloads: 3
   chunk_size: 8192
   downloads_dir: "downloads"
@@ -111,107 +109,103 @@ download:
 ```
 
 ---
+## Storage mode
 
-## Режим хранилища
+`storage_mode` determines what happens to a downloaded file.
 
-`storage_mode` определяет, что происходит со скачанным файлом.
-
-| Режим | Поведение |
+|Mode|Behavior|
 |---|---|
-| `cache` (по умолчанию) | файл скачивается во временную папку; при отметке избранного или рейтинге переносится в постоянную; иначе удаляется после `cache_ttl` минут |
-| `persist` | полностью скачанный файл сразу переносится в постоянную папку и не удаляется |
-
+|`cache` (default)|file is downloaded to a temp folder; when starred or rated, it is moved to the persistent folder; otherwise it is deleted after `cache_ttl` minutes|
+|`persist`|a fully downloaded file is immediately moved to the persistent folder and never deleted|
 ```yaml
 storage_mode: "cache"
-cache_ttl: 3600   # минуты
-promote_min_rating: 5   # 0–5: порог рейтинга для переноса в постоянную папку
+cache_ttl: 3600   # minutes
+promote_min_rating: 5   # 0–5: rating threshold for promotion to the persistent folder
 ```
 
-`stream` и `download` сначала пытаются отдать файл из кэша (сначала
-`download.persisted_dir`, затем `download.downloads_dir`). Если файла нет —
-клиент сразу получает поток от провайдера, а при `download.enabled: true`
-сервис параллельно скачивает трек в `download.downloads_dir` и записывает его
-в SQLite-индекс (`state="tmp"`). Первый запрос поэтому не ждёт полной загрузки;
-следующий запрос того же трека отдаётся уже из файла. Дублирующиеся загрузки
-одного трека не запускаются. `star`/`unstar`/`setRating` вызывают перенос:
-трек, помеченный избранным или имеющий рейтинг `>= promote_min_rating`,
-перемещается из `download.downloads_dir` в `download.persisted_dir`. В режиме
-`persist` запись сразу помечается как `persisted`. В режиме `cache` раз в 5
-минут запускается фоновая очистка: tmp-треки старше `cache_ttl` минут удаляются
-с диска и из SQLite-индекса; записи со state `persisted` не трогаются. При
-`cache_ttl: 0` очистка отключена (поведение — как при `persist`: файлы
-остаются). При остановке сервиса незавершённые фоновые загрузки отменяются.
+`stream` and `download` first try to serve a file from cache (`download.persisted_dir`  
+first, then `download.downloads_dir`). If the file is missing, the client gets  
+the stream directly from the provider; and when `download.enabled: true`, the  
+service also downloads the track in parallel into `download.downloads_dir` and  
+records it in the SQLite index (`state="tmp"`). The first request therefore does  
+not wait for the full download; the next request for the same track is served  
+from the file. Duplicate downloads of the same track are not started.  
+`star`/`unstar`/`setRating` trigger promotion: a track that is starred or has a  
+rating `>= promote_min_rating` is moved from `download.downloads_dir` to  
+`download.persisted_dir`. In `persist` mode, the record is marked `persisted`  
+immediately. In `cache` mode, a background cleanup runs every 5 minutes:  
+tmp-tracks older than `cache_ttl` minutes are removed from disk and from the  
+SQLite index; records with state `persisted` are left untouched. With  
+`cache_ttl: 0`, cleanup is disabled (behavior is the same as `persist`: files  
+remain). On service shutdown, unfinished background downloads are cancelled.
 
 ---
 
+## Environment variables
 
-## Переменные окружения
+Nested fields use a double underscore: `SUBSHIM_SERVER__PORT`. Flat  
+variables work without a double underscore.
 
-Вложенные поля задаются через двойное подчёркивание: `SUBSHIM_SERVER__PORT`.
-Плоские переменные работают без двойного подчёркивания.
-
-| Переменная | Поле | Описание |
+|Variable|Field|Description|
 |---|---|---|
-| `SUBSHIM_UPSTREAM_TYPE` | upstream type | тип провайдера, по умолчанию `subsonic_upstream` |
-| `SUBSHIM_UPSTREAM_URL` | upstream url | адрес upstream-сервера |
-| `SUBSHIM_UPSTREAM_USER` | upstream username | логин в upstream |
-| `SUBSHIM_UPSTREAM_PASS` | upstream password | пароль в upstream |
-| `SUBSHIM_CLIENT_USER` | clients[0].username | логин для плеера |
-| `SUBSHIM_CLIENT_PASS` | clients[0].password | пароль для плеера |
-| `SUBSHIM_DATA_DIR` | data_dir | каталог данных: `library.db`, `covers/`, `downloads/` |
-| `SUBSHIM_UPSTREAM_SEARCH_TARGET` | upstreams[0].search_target | участвует ли upstream в fan-out поиска (по умолчанию `true`) |
-| `SUBSHIM_PATH_TEMPLATE` | path_templates.default | шаблон пути скачанного файла |
-| `SUBSHIM_STORAGE_MODE` | storage_mode | `cache` или `persist` |
-| `SUBSHIM_CACHE_TTL` | cache_ttl | минуты хранения кэша в режиме `cache` |
-| `SUBSHIM_PROMOTE_MIN_RATING` | promote_min_rating | порог рейтинга 0–5 для переноса в постоянную папку |
-| `SUBSHIM_SERVER__HOST` | server.host | интерфейс для бинда |
-| `SUBSHIM_SERVER__PORT` | server.port | порт |
-| `SUBSHIM_SERVER__DEBUG` | server.debug | debug-режим |
-| `SUBSHIM_STORAGE__SQLITE_PATH` | storage.sqlite_path | путь к файлу БД |
-| `SUBSHIM_STORAGE__WAL_MODE` | storage.wal_mode | режим WAL |
-| `SUBSHIM_STORAGE__COVER_CACHE_DIR` | storage.cover_cache_dir | каталог кэша обложек (зарезервировано) |
-| `SUBSHIM_STORAGE__COVER_CACHE_MAX_SIZE` | storage.cover_cache_max_size | лимит кэша обложек, байт (зарезервировано) |
-| `SUBSHIM_TAGGING__ENABLED` | tagging.enabled | включить запись тегов |
-| `SUBSHIM_TAGGING__EMBED_COVER` | tagging.embed_cover | встраивать обложку в файл |
-| `SUBSHIM_TAGGING__COVER_MAX_SIZE` | tagging.cover_max_size | макс. размер обложки для встраивания, байт |
-| `SUBSHIM_LOGGING__LEVEL` | logging.level | уровень логов |
-| `SUBSHIM_LOGGING__FORMAT` | logging.format | формат логов |
-| `SUBSHIM_OBSERVABILITY__METRICS_ENABLED` | observability.metrics_enabled | включить `/metrics` |
-| `SUBSHIM_OBSERVABILITY__METRICS_PATH` | observability.metrics_path | путь эндпоинта метрик |
+|`SUBSHIM_UPSTREAM_TYPE`|upstream type|provider type, defaults to `subsonic_upstream`|
+|`SUBSHIM_UPSTREAM_URL`|upstream url|upstream server URL|
+|`SUBSHIM_UPSTREAM_USER`|upstream username|upstream username|
+|`SUBSHIM_UPSTREAM_PASS`|upstream password|upstream password|
+|`SUBSHIM_CLIENT_USER`|clients[0].username|player username|
+|`SUBSHIM_CLIENT_PASS`|clients[0].password|player password|
+|`SUBSHIM_DATA_DIR`|data_dir|data directory: `library.db`, `covers/`, `downloads/`|
+|`SUBSHIM_UPSTREAM_SEARCH_TARGET`|upstreams[0].search_target|whether the upstream participates in search fan-out (default `true`)|
+|`SUBSHIM_PATH_TEMPLATE`|path_templates.default|path template for the downloaded file|
+|`SUBSHIM_STORAGE_MODE`|storage_mode|`cache` or `persist`|
+|`SUBSHIM_CACHE_TTL`|cache_ttl|cache retention in minutes in `cache` mode|
+|`SUBSHIM_PROMOTE_MIN_RATING`|promote_min_rating|rating threshold 0–5 for promotion to the persistent folder|
+|`SUBSHIM_SERVER__HOST`|[server.host](https://server.host/)|bind interface|
+|`SUBSHIM_SERVER__PORT`|server.port|port|
+|`SUBSHIM_SERVER__DEBUG`|server.debug|debug mode|
+|`SUBSHIM_STORAGE__SQLITE_PATH`|storage.sqlite_path|path to DB file|
+|`SUBSHIM_STORAGE__WAL_MODE`|storage.wal_mode|WAL mode|
+|`SUBSHIM_STORAGE__COVER_CACHE_DIR`|storage.cover_cache_dir|cover cache directory (reserved)|
+|`SUBSHIM_STORAGE__COVER_CACHE_MAX_SIZE`|storage.cover_cache_max_size|cover cache size limit, bytes (reserved)|
+|`SUBSHIM_TAGGING__ENABLED`|tagging.enabled|enable tag writing|
+|`SUBSHIM_TAGGING__EMBED_COVER`|tagging.embed_cover|embed cover into the file|
+|`SUBSHIM_TAGGING__COVER_MAX_SIZE`|tagging.cover_max_size|max cover size for embedding, bytes|
+|`SUBSHIM_LOGGING__LEVEL`|logging.level|log level|
+|`SUBSHIM_LOGGING__FORMAT`|logging.format|log format|
+|`SUBSHIM_OBSERVABILITY__METRICS_ENABLED`|observability.metrics_enabled|enable `/metrics`|
+|`SUBSHIM_OBSERVABILITY__METRICS_PATH`|observability.metrics_path|metrics endpoint path|
 
-`SUBSHIM_DATA_DIR` заполняет `storage.sqlite_path`, `storage.cover_cache_dir` и
-`download.downloads_dir`, но только если они не заданы явно — значение из YAML
-главнее.
+`SUBSHIM_DATA_DIR` fills in `storage.sqlite_path`, `storage.cover_cache_dir`,  
+and `download.downloads_dir`, but only when they are not set explicitly - a  
+value from YAML takes precedence.
 
-### Провайдер Yandex
+### Yandex provider
 
-Провайдер `yandex` реализован (`yandex` в `entry points`):
-
-- `SUBSHIM_YANDEX_OAUTH_TOKEN` — OAuth-токен Яндекс Музыки
-- `SUBSHIM_YANDEX_QUALITY` — качество потока
-- `SUBSHIM_YANDEX_INCLUDE_UNAVAILABLE` — включать недоступные треки
+The `yandex` provider is implemented (`yandex` entry point):
+- `SUBSHIM_YANDEX_OAUTH_TOKEN` - Yandex Music OAuth token
+- `SUBSHIM_YANDEX_QUALITY` - stream quality
+- `SUBSHIM_YANDEX_INCLUDE_UNAVAILABLE` - include unavailable tracks
 
 ---
 
-## Запись тегов (`tagging`)
+## Tag writing (`tagging`)
 
-Модуль `core/tagging.py` пишет теги через `mutagen` для `.mp3` (ID3v2.4),
-`.ogg`/`.opus` (Vorbis comment), `.flac` (Vorbis comment + Picture) и
-`.m4a`/`.m4b`/`.mp4` (MP4 atoms), дополняя существующие и не затирая их.
-Тег ISRC для MP4 не пишется (нестандартный атом).
+The `core/tagging.py` module writes tags via `mutagen` for `.mp3` (ID3v2.4),  
+`.ogg`/`.opus` (Vorbis comment), `.flac` (Vorbis comment + Picture), and  
+`.m4a`/`.m4b`/`.mp4` (MP4 atoms), extending existing tags without  
+overwriting them. The ISRC tag is not written for MP4 (non-standard atom).
 
-| Поле | Тип | По умолчанию | Что делает |
+|Field|Type|Default|What it does|
 |---|---|---|---|
-| `tagging.enabled` | bool | `true` | включает запись тегов после скачивания |
-| `tagging.embed_cover` | bool | `true` | встраивать обложку в файл |
-| `tagging.cover_max_size` | int (байт) | `1048576` | обложка крупнее порога не пишется (не обрезается) |
+|`tagging.enabled`|bool|`true`|enables tag writing after download|
+|`tagging.embed_cover`|bool|`true`|embeds the cover into the file|
+|`tagging.cover_max_size`|int (bytes)|`1048576`|covers larger than the threshold are skipped (not resized)|
 
-Запись вызывается из `StreamService.download_track()` сразу после
-переименования скачанного файла. Нет `enabled` — теги не пишутся. При
-`embed_cover` обложка берётся через `get_cover`; ошибка обложки или записи
-тегов логируется, скачивание не прерывается. При промоушене файл переносится
-как есть — повторного тегирования нет.
-
+Writing is triggered from `StreamService.download_track()` right after the  
+downloaded file is renamed. Without `enabled`, tags are not written. With  
+`embed_cover`, the cover is fetched via `get_cover`; an error in cover  
+fetching or tag writing is logged and the download is not interrupted.  
+On promotion, the file is moved as-is - no re-tagging.
 ```yaml
 tagging:
   enabled: true
@@ -220,14 +214,13 @@ tagging:
 ```
 
 ---
+## Cover cache (`storage.cover_cache_*`)
 
-## Кэш обложек (`storage.cover_cache_*`)
-
-`storage.cover_cache_dir` и `storage.cover_cache_max_size` читаются конфигом
-(входят в `DATA_DIR`-производные пути), в SQLite есть таблица `cover_cache`,
-но HTTP-слой кэш обложек пока **не использует**: `getCoverArt` проксирует
-обложку от провайдера без записи на диск. Поля зарезервированы под будущую
-реализацию.
+`storage.cover_cache_dir` and `storage.cover_cache_max_size` are read from  
+config (they participate in `DATA_DIR`-derived paths), and SQLite has a  
+`cover_cache` table, but the HTTP layer **does not use** the cover cache  
+yet: `getCoverArt` proxies the cover from the provider without writing to  
+disk. The fields are reserved for a future implementation.
 
 ```yaml
 storage:
@@ -236,22 +229,21 @@ storage:
 ```
 
 ---
+## Validation rules
 
-## Правила валидации
-
-1. **Обязательные поля**: минимум один `upstream`, минимум один `client`. Их
-   можно задать плоскими переменными окружения.
-2. **Секреты**: только через переменные окружения.
-3. **Неизвестные поля**: игнорируются (forward compatibility), не падение.
-4. **Ошибка валидации**: процесс падает с понятным `ValidationError`.
-5. **`storage_mode`**: только `cache` или `persist`.
-6. **`cache_ttl`**: не меньше нуля.
+1. **Required fields**: at least one `upstream`, at least one `client`.  
+    They can be supplied via flat environment variables.
+2. **Secrets**: only via environment variables.
+3. **Unknown fields**: ignored (forward compatibility), never a crash.
+4. **Validation error**: the process crashes with a clear `ValidationError`.
+5. **`storage_mode`**: only `cache` or `persist`.
+6. **`cache_ttl`**: not less than zero.
 
 ---
 
-## Примеры
+## Examples
 
-### Только плоские переменные окружения
+### Flat environment variables only
 
 `.env`:
 
@@ -263,10 +255,10 @@ SUBSHIM_CLIENT_USER=player
 SUBSHIM_CLIENT_PASS=secret
 ```
 
-### Несколько upstream'ов через YAML
+### Multiple upstreams via YAML
 
-Плоские переменные обновляют только первый элемент списка, поэтому несколько
-источников описываются в YAML.
+Flat variables update only the first entry in the list, so multiple  
+sources must be described in YAML.
 
 ```yaml
 upstreams:
@@ -283,6 +275,5 @@ clients:
 ```
 
 ### Docker
-
-`docker-compose.yml` пробрасывает переменные из `.env` в контейнер и
-монтирует `./config` в `/config` и `./data` в `/data`.
+`docker-compose.yml` passes variables from `.env` into the container and  
+mounts `./config` to `/config` and `./data` to `/data`.
