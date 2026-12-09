@@ -155,10 +155,10 @@ def test_albums_returned_healthy(
     assert subs[0]["title"] == "Test Album"
 
 
-def test_first_type_fails_second_succeeds(
+def test_recovered_after_one_type_failure_is_not_degraded(
     client: TestClient, storage: SQLiteTrackIndex, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Тест D: исключение на первом типе, успех на втором -> degraded=True, альбомы есть."""
+    """Первый тип бросает, второй возвращает альбом -> ok, degraded=False."""
     album = Album(
         id="mock:album:1",
         provider="mock",
@@ -171,12 +171,9 @@ def test_first_type_fails_second_succeeds(
         duration_seconds=180,
     )
 
-    call_count = {"n": 0}
-
     async def flaky_album_list(
         list_type: str, *, size: int = 10, offset: int = 0
     ) -> list[Album]:
-        call_count["n"] += 1
         if list_type == "alphabeticalByName":
             raise RuntimeError("first type fails")
         return [album]
@@ -192,9 +189,64 @@ def test_first_type_fails_second_succeeds(
     resp = client.get("/rest/getMusicDirectory.view?id=mock:artist:artist:1&f=json")
     assert resp.status_code == 200
     data = resp.json()["subsonic-response"]
+    assert data["status"] == "ok"
+    directory = data["directory"]
+    assert directory["child"][0]["id"] == "mock:album:1"
+
+
+def test_first_type_fails_second_returns_empty_is_not_degraded(
+    client: TestClient, storage: SQLiteTrackIndex, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Первый тип бросает, второй возвращает [] успешно -> ok, degraded=False, child пустой."""
+
+    async def flaky_album_list(
+        list_type: str, *, size: int = 10, offset: int = 0
+    ) -> list[Album]:
+        if list_type == "alphabeticalByName":
+            raise RuntimeError("first type fails")
+        return []
+
+    p = _make_provider(AsyncMock(side_effect=flaky_album_list))
+    registry = ProviderRegistry()
+    registry.register(p)
+
+    import subshim.api.main as main_module
+
+    main_module._provider_registry = registry
+
+    resp = client.get("/rest/getMusicDirectory.view?id=mock:artist:artist:1&f=json")
+    assert resp.status_code == 200
+    data = resp.json()["subsonic-response"]
+    assert data["status"] == "ok"
+    directory = data["directory"]
+    assert directory["child"] == []
+
+
+def test_all_types_fail_is_degraded(
+    client: TestClient, storage: SQLiteTrackIndex, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Все типы бросают исключение -> failed, code=0."""
+
+    async def always_fail(
+        list_type: str, *, size: int = 10, offset: int = 0
+    ) -> list[Album]:
+        raise RuntimeError("all types fail")
+
+    p = _make_provider(AsyncMock(side_effect=always_fail))
+    registry = ProviderRegistry()
+    registry.register(p)
+
+    import subshim.api.main as main_module
+
+    main_module._provider_registry = registry
+
+    resp = client.get("/rest/getMusicDirectory.view?id=mock:artist:artist:1&f=json")
+    assert resp.status_code == 200
+    data = resp.json()["subsonic-response"]
     assert data["status"] == "failed"
     assert "error" in data
     assert data["error"]["code"] == 0
+    assert "Upstream provider error" in data["error"]["message"]
 
 
 def test_service_level_degraded_flag() -> None:

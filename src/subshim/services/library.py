@@ -302,8 +302,8 @@ class LibraryService:
         остальные типы. Не поддерживающие get_album_list провайдеры дают пустой
         список — это безопасный fallback.
 
-        Возвращает (albums, degraded), где degraded=True если хотя бы один
-        list_type завершился с ошибкой провайдера.
+        Деградация = ни один list_type не ответил успешно, а хотя бы один упал
+        с исключением. Если хотя бы один тип вернул ответ (даже пустой), degraded=False.
         """
         seen: dict[str, Album] = {}
         list_types = (
@@ -313,15 +313,20 @@ class LibraryService:
             "recent",
             "alphabeticalByArtist",
         )
-        degraded = False
+        any_failed = False
+        any_ok = False
         for list_type in list_types:
             ok = await self._collect_artist_albums(
                 provider, list_type, artist_external_id, artist_name, seen
             )
             if not ok:
-                degraded = True
+                any_failed = True
+            else:
+                any_ok = True
             if seen:
                 break
+
+        degraded = any_failed and not any_ok
 
         return (
             sorted(seen.values(), key=lambda a: ((a.year or 0), a.title.casefold())),
