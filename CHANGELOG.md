@@ -1,0 +1,44 @@
+# Changelog
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.0] - 2026-12-10
+
+### Added
+- Subsonic-compatible REST API (version 1.16.1): ping, getLicense, getIndexes, getMusicDirectory, getAlbumList, getAlbumList2, getRandomSongs, getSongsByGenre, search3, getStarred2, star/unstar/setRating, stream, download, getCoverArt, getPlaylists/getPlaylist/createPlaylist/updatePlaylist/deletePlaylist, scrobble, getMusicDirectory tree artist -> albums -> tracks.
+- Provider abstraction with plugin entry points: local (folder scan + streaming), subsonic upstream, yandex (search, track, stream, cover).
+- Search fan-out across all search-target providers with per-provider timeout and partial-failure handling.
+- Merged-search deduplication per ADR 0007 §4, with transitive grouping and ISRC veto.
+- Persistent track index in SQLite with schema migrations (state, starred, rating; real album/artist IDs).
+- Disk cache for tracks with TTL-based sweeper and background caching on stream miss.
+- Disk cover-art cache with LRU eviction.
+- Promotion of cached tracks tmp -> persistent folder on star/rating.
+- Tag writing into audio files via mutagen (tagging.enabled, embed_cover).
+- Path template engine (placeholders, date formatting, sanitization).
+- Flat SUBSHIM_* environment variables for quick setup (storage_mode, cache_ttl and others).
+- CLI entry point.
+
+### Changed
+- Split api/routes.py into router modules by feature.
+- Strict mypy across the project (per-module overrides removed).
+
+### Fixed
+- getIndexes no longer returns an empty list for yandex (get_all_artists via search_tracks).
+- Upstream errors in artist album lookup are reported to the client instead of appearing as an empty album list; the degraded state is only raised when no list type answered successfully.
+- Batch starred lookup in album and directory listings (one SQL query per response instead of N+1).
+- upsert() now persists state; cache sweeper honours SUBSHIM_CACHE_TTL.
+- Stream and download of promoted tracks from persisted_dir.
+- Token auth (t/s) is rejected explicitly instead of being partially validated.
+- Docker image builds and passes size/healthcheck gates.
+
+### Removed
+- Dead LocalProvider stub.
+
+### Documentation
+- README, AGENTS.md, CONTRIBUTING.md, docs/architecture.md, docs/configuration.md, docs/subsonic-api.md, docs/migration.md, docs/tag-mapping.md, docs/provider-template.md; ADRs 0001-0008.
+- Documentation translated to English; roadmap markdown escapes and README relative links fixed.
+
+### Tests & CI
+- Container smoke script running the real API in CI.
+- End-to-end API smoke test with a fake provider.
+- Ruff and format gates, strict mypy, pytest suite (286 tests at release).
