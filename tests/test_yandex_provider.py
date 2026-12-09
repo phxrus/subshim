@@ -274,3 +274,80 @@ async def test_get_artist_none() -> None:
         assert await provider.get_artist("yandex:a1") is None
     finally:
         await provider.close()
+
+
+def _artist_tracks(
+    names: list[str], *, unavailable: set[int] | None = None
+) -> list[dict[str, Any]]:
+    skip = unavailable or set()
+    return [
+        {
+            "id": str(i + 1),
+            "title": f"Track {i + 1}",
+            "artists": [{"id": f"a{i + 1}", "name": name}],
+            "albums": [],
+            "unavailable": i in skip,
+        }
+        for i, name in enumerate(names)
+    ]
+
+
+def _make_artists_provider(
+    raw_tracks: list[dict[str, Any]], *, include_unavailable: bool
+) -> YandexProvider:
+    transport = _make_transport({"result": {"tracks": {"items": raw_tracks}}})
+    client = httpx.AsyncClient(transport=transport)
+    provider = YandexProvider(
+        {"token": "t", "extra": {"include_unavailable": include_unavailable}},
+        api_client=client,
+    )
+    provider._api = __import__(
+        "subshim.providers.yandex.api", fromlist=["YandexAPI"]
+    ).YandexAPI("t", client=client)
+    return provider
+
+
+@pytest.mark.asyncio
+async def test_get_all_artists_unique_in_order() -> None:
+    names = [f"Artist {i:02d}" for i in range(1, 21)]
+    names += ["Artist 05", "artist 10", "  Artist 12  "]
+    provider = _make_artists_provider(_artist_tracks(names), include_unavailable=False)
+
+    try:
+        artists = await provider.get_all_artists()
+    finally:
+        await provider.close()
+
+    assert [a.name for a in artists] == [f"Artist {i:02d}" for i in range(1, 21)]
+    assert all(a.provider == "yandex" for a in artists)
+    assert artists[0].id == "yandex:Artist 01"
+
+
+@pytest.mark.asyncio
+async def test_get_all_artists_skips_unavailable() -> None:
+    names = ["Artist One", "Artist Two", "Artist Three"]
+    provider = _make_artists_provider(
+        _artist_tracks(names, unavailable={1}), include_unavailable=False
+    )
+
+    try:
+        artists = await provider.get_all_artists()
+    finally:
+        await provider.close()
+
+    assert [a.name for a in artists] == ["Artist One", "Artist Three"]
+
+
+@pytest.mark.asyncio
+async def test_get_all_artists_includes_unavailable() -> None:
+    names = ["Artist One", "Artist Two", "Artist Three"]
+    provider = _make_artists_provider(
+        _artist_tracks(names, unavailable={1}), include_unavailable=True
+    )
+
+    try:
+        artists = await provider.get_all_artists()
+    finally:
+        await provider.close()
+
+    assert [a.name for a in artists] == names

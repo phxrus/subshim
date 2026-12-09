@@ -15,6 +15,9 @@ __all__ = ["YandexProvider"]
 
 DEFAULT_QUALITY = "MP3_320"
 
+# Лимит артистов для getIndexes (одна страница search_tracks).
+_ALL_ARTISTS_LIMIT = 10_000
+
 
 class YandexProvider(MusicProvider):
     """Провайдер для Yandex Music.
@@ -173,6 +176,48 @@ class YandexProvider(MusicProvider):
             artists=artists[:artist_count],
             albums=albums[:album_count],
         )
+
+    async def get_all_artists(self) -> list[Artist]:
+        """Все артисты для getIndexes из трендов Yandex (без пустого поиска).
+
+        Пустой ``text`` в ``/search`` у Yandex даёт пустой результат, поэтому
+        базовая реализация через ``search_all("")`` не годится. Здесь берём
+        тренды/поиск через ``search_tracks("")``: уникальные первые артисты
+        треков (как в ``search_all``), нормализация по ``casefold + strip``.
+        """
+        raw_items = await self._api.search_tracks("", page=0, limit=_ALL_ARTISTS_LIMIT)
+
+        seen: set[str] = set()
+        artists: list[Artist] = []
+        for raw in raw_items:
+            if not self._include_unavailable and raw.get("unavailable"):
+                continue
+            artists_raw = raw.get("artists", [])
+            if not artists_raw:
+                continue
+            first_artist = artists_raw[0]
+            artist_name = (
+                first_artist.get("name") if isinstance(first_artist, dict) else None
+            )
+            if not artist_name:
+                continue
+            key = artist_name.casefold().strip()
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            artists.append(
+                Artist(
+                    id=f"yandex:{artist_name}",
+                    provider=self.id,
+                    name=artist_name,
+                    cover_url=None,
+                    album_count=0,
+                    track_count=0,
+                )
+            )
+            if len(artists) >= _ALL_ARTISTS_LIMIT:
+                break
+        return artists
 
     async def get_track(self, track_id: str) -> Track | None:
         """Получить трек по external_id."""
