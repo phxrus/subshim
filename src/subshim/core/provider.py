@@ -164,14 +164,41 @@ class ProviderRegistry:
     def __init__(self) -> None:
         self._providers: dict[str, MusicProvider] = {}
         self._default_id: str | None = None
+        self._search_targets: dict[str, bool] = {}
+        self._timeouts: dict[str, float | None] = {}
 
-    def register(self, provider: MusicProvider, *, default: bool = False) -> None:
-        """Зарегистрировать провайдер."""
+    def register(
+        self,
+        provider: MusicProvider,
+        *,
+        default: bool = False,
+        search_target: bool = True,
+        timeout: float | None = None,
+    ) -> None:
+        """Зарегистрировать провайдер.
+
+        search_target — участвует ли провайдер в fan-out поиска;
+        timeout — per-provider таймаут поиска в секундах (None — без таймаута).
+        """
         if provider.id in self._providers:
             raise ValueError(f"Provider already registered: {provider.id}")
         self._providers[provider.id] = provider
+        self._search_targets[provider.id] = search_target
+        self._timeouts[provider.id] = timeout
         if default or self._default_id is None:
             self._default_id = provider.id
+
+    def search_targets(self) -> list[MusicProvider]:
+        """Провайдеры-таргеты поиска в порядке регистрации (= приоритет)."""
+        return [
+            provider
+            for provider_id, provider in self._providers.items()
+            if self._search_targets.get(provider_id, True)
+        ]
+
+    def timeout_for(self, provider_id: str) -> float | None:
+        """Per-provider таймаут поиска в секундах, если задан."""
+        return self._timeouts.get(provider_id)
 
     def get(self, provider_id: str) -> MusicProvider | None:
         """Получить провайдер по ID."""
@@ -192,3 +219,6 @@ class ProviderRegistry:
         for p in self._providers.values():
             await p.close()
         self._providers.clear()
+        self._search_targets.clear()
+        self._timeouts.clear()
+        self._default_id = None

@@ -31,6 +31,7 @@ class UpstreamConfig(BaseSettings):
     priority: int = 10
     timeout: int = 15
     max_connections: int = 20
+    search_target: bool = True
     # Дополнительные параметры (type-specific)
     extra: dict[str, Any] = Field(default_factory=dict)
 
