@@ -1,157 +1,163 @@
 ---
 modified: 2026-12-06T20:00:00+05:00
 ---
-# AGENTS.md — Правила для coding-агентов
 
-Этот файл задаёт обязательные правила работы для всех AI-агентов (Claude, Codex, Copilot, Cursor, OpenCode и др.), вносящих изменения в Subshim.
+# AGENTS.md - Rules for coding agents
 
-**Нарушение = отклонение PR.** Никаких исключений.
+This file sets mandatory operating rules for every AI agent (Claude, Codex,
+Copilot, Cursor, OpenCode and others) that makes changes to Subshim.
+
+**A violation means the PR is rejected.** No exceptions.
 
 ---
 
-## 1. Архитектурные границы (Hard Rules)
+## 1. Architectural boundaries (hard rules)
 
-| Слой | Может импортировать | НЕ может импортировать |
+| Layer | May import | Must NOT import |
 |---|---|---|
-| `HTTP` (`api/`) | `Service`, `core.models`, `core.config` | `Provider`, `Storage`, `Tagger`, `PathTemplate`, `httpx` (кроме тестов) |
-| `Service` (`services/`) | `Provider` (ABC), `Storage` (ABC), `PathTemplate`, `core.models`, `core.config` | `fastapi`, `starlette`, `pydantic_settings`, `structlog`, конкр. провайдеры |
-| `Provider` (`providers/<name>/`) | `core.provider.MusicProvider`, `core.models`, `httpx`, внешние SDK | `fastapi`, `Service`, `Storage`, `core.config` |
-| `Storage` (`storage/`) | `core.storage.TrackIndex`, `sqlite3`, `core.models` | `fastapi`, `Service`, `Provider`, `httpx` |
-| `Core` (`core/`) | stdlib, `pydantic`, `pydantic-settings` (только в `config.py`) | всё остальное |
+| HTTP (`api/`) | Service, `core.models`, `core.config` | Provider, Storage, Tagger, PathTemplate, `httpx` (except in tests) |
+| Service (`services/`) | Provider (ABC), Storage (ABC), PathTemplate, `core.models`, `core.config` | `fastapi`, `starlette`, `pydantic_settings`, `structlog`, concrete providers |
+| Provider (`providers/<name>/`) | `core.provider.MusicProvider`, `core.models`, `httpx`, external SDKs | `fastapi`, Service, Storage, `core.config` |
+| Storage (`storage/`) | `core.storage.TrackIndex`, `sqlite3`, `core.models` | `fastapi`, Service, Provider, `httpx` |
+| Core (`core/`) | stdlib, `pydantic`, `pydantic-settings` (only in `config.py`) | everything else |
 
-**Проверка:** `make arch-check` (запускается в CI).
+**Enforced by:** `make arch-check` (runs in CI).
 
 ---
 
-## 2. Контракты (нельзя менять без ADR)
+## 2. Contracts (cannot change without an ADR)
 
-- `MusicProvider` ABC (`core/provider.py`) — сигнатуры методов
-- `Track` / `Album` / `Artist` (`core/models.py`) — поля (добавлять можно, удалять/переименовывать — только через ADR)
+- `MusicProvider` ABC (`core/provider.py`) - method signatures
+- `Track` / `Album` / `Artist` (`core/models.py`) - fields (adding is fine; removing or renaming only via ADR)
 - `TrackIndex` ABC (`core/storage.py`)
-- Формат `config.yaml` (добавлять поля — да, ломать — только с миграцией)
-- Формат Subsonic-ответов (внешний контракт с клиентами)
-- API эндпоинты `/rest/*`
+- `config.yaml` format (adding fields is fine; breaking fields only with a migration)
+- Subsonic response format (external contract with clients)
+- `/rest/*` endpoints
 
-**Процесс изменения контракта:**
-1. Создай ADR в `docs/adr/XXXX-title.md`
-2. Получи согласие (human review или Architect-агент)
-3. Реализуй с миграцией (если нужно)
+**Process for changing a contract:**
 
----
-
-## 3. Стиль кода
-
-- **Python 3.12+** (type hints обязательны везде)
-- **Ruff** (lint + format) — `ruff check . && ruff format .`
-- **mypy** — строгий режим (`strict = true`)
-- **Именование**: `snake_case` (функции/переменные), `PascalCase` (классы), `UPPER_SNAKE` (константы)
-- **Импорты**: `from __future__ import annotations` в каждом файле
-- **Async**: везде `async/await`, никаких блокирующих вызовов в async-функциях
-- **Docstrings**: Google style для публичных API, остальное — type hints говорят сами за себя
+1. Write an ADR in `docs/adr/XXXX-title.md`.
+2. Get agreement (human review or Architect agent).
+3. Implement, with a migration if needed.
 
 ---
 
-## 4. Тестирование
+## 3. Code style
 
-| Уровень | Что тестируем | Инструменты |
+- **Python 3.12+** (type hints required everywhere)
+- **Ruff** (lint + format) - `ruff check . && ruff format .`
+- **mypy** - strict mode (`strict = true`)
+- **Naming:** `snake_case` (functions, variables), `PascalCase` (classes), `UPPER_SNAKE` (constants)
+- **Imports:** `from __future__ import annotations` in every file
+- **Async:** `async`/`await` everywhere; no blocking calls inside async functions
+- **Docstrings:** Google style for public APIs; elsewhere type hints carry the meaning
+
+---
+
+## 4. Testing
+
+| Level | What is tested | Tooling |
 |---|---|---|
-| Unit | Service методы, модели, утилиты, Tagger, PathTemplate | `pytest`, моки (`unittest.mock` / `pytest-mock`) |
-| Integration | HTTP эндпоинты (через `TestClient`), Storage (SQLite in-memory), Provider (mock API) | `pytest`, `httpx.AsyncClient`, `sqlite3 :memory:` |
+| Unit | Service methods, models, utilities, Tagger, PathTemplate | `pytest`, mocks (`unittest.mock` / `pytest-mock`) |
+| Integration | HTTP endpoints (via `TestClient`), Storage (in-memory SQLite), Provider (mock API) | `pytest`, `httpx.AsyncClient`, `sqlite3 :memory:` |
 | Contract | `MusicProvider` ABC compliance, Subsonic response schema | `pytest`, `jsonschema` |
 
-**Правила:**
-- Unit-тесты — быстрые (< 100 мс), без сети/БД/ФС
-- Integration — могут использовать in-memory SQLite, TestClient
-- Покрытие: `make coverage` → минимум 80% для `core/` и `services/`
-- Фикстуры — в `tests/fixtures/`, не в тестах
+**Rules:**
+
+- Unit tests are fast (< 100 ms), no network, no DB, no filesystem.
+- Integration tests may use in-memory SQLite and `TestClient`.
+- Coverage: `make coverage` must reach at least 80% for `core/` and `services/`.
+- Fixtures live in `tests/fixtures/`, not inside test files.
 
 ---
 
-## 5. Работа с провайдерами
+## 5. Working with providers
 
-**Добавление нового провайдера:**
-1. Следуй `docs/provider-template.md` (структура, manifest, entry_point)
-2. Реализуй `MusicProvider` ABC полностью
-3. Тесты: `search`, `get_track`, `open_stream` на моках
-4. Добавь в `requirements-docker.txt` (для образа)
-5. Не трогай ядро (`core/`, `services/`, `api/`)
+**Adding a new provider:**
 
-**Обновление провайдера:**
-- Минорная версия в `manifest.json`
-- Не ломай `config_schema` без миграции
+1. Follow `docs/provider-template.md` (structure, manifest, entry point).
+2. Implement the `MusicProvider` ABC fully.
+3. Tests: `search`, `get_track`, `open_stream` against mocks.
+4. Add to `requirements-docker.txt` (for the image).
+5. Do not touch the core (`core/`, `services/`, `api/`).
 
----
+**Updating a provider:**
 
-## 6. Конфигурация
-
-- Все настройки — через `pydantic-settings` v2 (`core/config.py`)
-- Секреты **только** через `${ENV_VAR}` в YAML
-- Валидация на старте — падение с понятным сообщением
-- Неизвестные поля в YAML — warning, не ошибка
+- Bump the minor version in `manifest.json`.
+- Do not break `config_schema` without a migration.
 
 ---
 
-## 7. База данных (SQLite)
+## 6. Configuration
 
-- Схема — `docs/storage-schema.sql`
-- Миграции — через таблицу `schema_version` (при старте)
-- WAL mode, `synchronous=NORMAL`, `busy_timeout=5000`
-- Никаких raw SQL в бизнес-логике — только через `TrackIndex` ABC
-- Индексы — только по полям, по которым реально фильтруем
-
----
-
-## 8. Логирование и наблюдаемость
-
-- `structlog` → JSON → stdout
-- Обязательные поля: `timestamp`, `level`, `event`, `trace_id`, `provider`, `duration_ms`
-- `/health` — статус upstream'ов, версия
-- `/metrics` — Prometheus (опционально)
-- **Никаких print(), logging.basicConfig, цветных логов**
+- All settings go through `pydantic-settings` v2 (`core/config.py`).
+- Secrets come **only** via `${ENV_VAR}` in YAML.
+- Validate at startup: crash with a clear message.
+- Unknown fields in YAML: warning, not an error.
 
 ---
 
-## 9. Git / PR Workflow
+## 7. Database (SQLite)
 
-| Правило | Детали |
+- Schema is `docs/storage-schema.sql`.
+- Migrations go through the `schema_version` table (applied on startup).
+- WAL mode, `synchronous=NORMAL`, `busy_timeout=5000`.
+- No raw SQL in business logic - only through the `TrackIndex` ABC.
+- Indexes only on columns that are actually filtered on.
+
+---
+
+## 8. Logging and observability
+
+- `structlog` -> JSON -> stdout.
+- Required fields: `timestamp`, `level`, `event`, `trace_id`, `provider`, `duration_ms`.
+- `/health` - upstream status, version.
+- `/metrics` - Prometheus (optional).
+- **No `print()`, no `logging.basicConfig`, no colorized logs.**
+
+---
+
+## 9. Git / PR workflow
+
+| Rule | Detail |
 |---|---|
-| Ветки | `feature/<short-desc>`, `fix/<short-desc>`, `docs/<short-desc>` |
-| Коммиты | Conventional Commits: `feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:` |
-| PR | Один логический изменение. Description: что, зачем, как тестировал. |
-| Review | Минимум 1 approve (human или Architect-агент). CI зелёный. |
-| Merge | Squash & merge. История чистая. |
+| Branches | `feature/<short-desc>`, `fix/<short-desc>`, `docs/<short-desc>` |
+| Commits | Conventional Commits: `feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:` |
+| PR | One logical change. Description: what, why, how it was tested. |
+| Review | At least 1 approval (human or Architect agent). CI green. |
+| Merge | Squash and merge. History stays clean. |
 
 ---
 
-## 10. Запрещено (Hard No)
+## 10. Forbidden (hard no)
 
-- `except: pass` / `except Exception: pass` — всегда логируй или поднимай
-- `sync` вызовы в `async` функциях (requests, time.sleep, file I/O без aiofiles)
-- Глобальное состояние (singletons, module-level mutable) — только через DI
-- Прямые импорты `fastapi` в `core/`, `services/`, `providers/`, `storage/`
-- Хардкод путей (`/data`, `/config`) — только через `config.settings`
-- Коммиты в `main` напрямую — только через PR
-- Удаление/переименование полей `Track`/`Album`/`Artist` без ADR
+- `except: pass` / `except Exception: pass` - always log or re-raise.
+- Sync calls inside async functions (`requests`, `time.sleep`, file I/O without `aiofiles`).
+- Global state (singletons, module-level mutables) - go through DI only.
+- Direct `fastapi` imports in `core/`, `services/`, `providers/`, `storage/`.
+- Hardcoded paths (`/data`, `/config`) - go through `config.settings`.
+- Commits straight to `main` - PR only.
+- Removing or renaming `Track` / `Album` / `Artist` fields without an ADR.
 
 ---
 
-## 11. Команды разработки
+## 11. Development commands
 
 ```bash
-# Установка
+# Install
 uv sync --all-extras
 
-# Линт + формат + типы
+# Lint + format + types
 make check          # ruff check + ruff format --check + mypy
 
-# Тесты
+# Tests
 make test           # pytest -xvs
 make coverage       # pytest --cov=subshim --cov-report=term-missing
 
-# Архитектурная проверка
+# Architecture check
 make arch-check     # python -m tests.arch_check
 
-# Локальный запуск
+# Local run
 uv run subshim serve --config ./config.yaml
 
 # Docker build
@@ -159,47 +165,46 @@ docker build -t subshim:local .
 ```
 
 ---
+## 12. Agent roles
 
-## 12. Роли агентов
-
-| Роль | Ответственность |
+|Role|Responsibility|
 |---|---|
-| **Architect** | ADR, архитектура, контракты, code review на соответствие архитектуре |
-| **Coder** | Реализация задач по ADR/шаблонам, тесты, фиксы |
-| **Reviewer** | Проверка: архитектура, стиль, тесты, безопасность, производительность |
+|Architect|ADRs, architecture, contracts, code review for architectural fit|
+|Coder|Implement tasks per ADRs and templates, write tests, fix bugs|
+|Reviewer|Check architecture, style, tests, security, performance|
 
-**Агент не может:** создавать ADR, менять контракты, пропускать `make check`.
-
----
-
-## 13. Шаблоны задач (для агентов)
-
-### Новый эндпоинт
-1. Добавить метод в `Service` + unit-тесты
-2. Добавить route в `api/` + integration-тест
-3. Обновить `docs/subsonic-api.md`
-
-### Новый провайдер
-1. Следовать `docs/provider-template.md`
-2. Добавить в `requirements-docker.txt`
-3. Интеграционный тест (мок upstream API)
-
-### Новое поле в Track
-1. ADR (если breaking) или просто добавить
-2. `core/models.py` + миграция БД (`storage-schema.sql` + версия)
-3. `docs/tag-mapping.md` (если пишется в теги)
-4. `docs/configuration.md` (если настраивается)
+**An agent may not:** create ADRs on its own, change contracts, or skip  
+`make check`.
 
 ---
 
-## 14. Полезные ссылки
+## 13. Task templates (for agents)
 
-- `docs/architecture.md` — карта системы
-- `docs/adr/` — архитектурные решения
-- `docs/configuration.md` — справочник конфига
-- `docs/provider-template.md` — шаблон провайдера
-- `docs/tag-mapping.md` — маппинг тегов
-- `docs/storage-schema.sql` — схема БД
-- `docs/subsonic-api.md` — API спецификация
+### New endpoint
+1. Add a method to Service with unit tests.
+2. Add a route in `api/` with an integration test.
+3. Update `docs/subsonic-api.md`.
+
+### New provider
+1. Follow `docs/provider-template.md`.
+2. Add to `requirements-docker.txt`.
+3. Integration test (mock upstream API).
+
+### New field on Track
+1. ADR (if breaking) or simply add it.
+2. `core/models.py` plus DB migration (`storage-schema.sql` and a version bump).
+3. `docs/tag-mapping.md` (if it is written to tags).
+4. `docs/configuration.md` (if it is configurable).
+
+---
+
+## 14. Useful references
+- `docs/architecture.md` - system map
+- `docs/adr/` - architecture decisions
+- `docs/configuration.md` - config reference
+- `docs/provider-template.md` - provider template
+- `docs/tag-mapping.md` - tag mapping
+- `docs/storage-schema.sql` - DB schema
+- `docs/subsonic-api.md` - API specification
 - [OpenSubsonic spec](https://opensubsonic.netlify.app/)
-- [Music Assistant](https://github.com/music-assistant/server) — референс провайдеров
+- [Music Assistant](https://github.com/music-assistant/server) - reference for providers
