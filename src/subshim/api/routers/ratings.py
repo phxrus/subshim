@@ -109,27 +109,26 @@ async def get_starred2(
     """Список избранных треков (OpenSubsonic starred2)."""
     storage = routes.get_storage()
     starred_records = await storage.list_starred()
-    song_records = [m for m in starred_records if m.starred]
     album_records = await storage.list_starred_albums()
     artist_records = await storage.list_starred_artists()
     return routes.render_response(
         Starred2Response(
             starred2=Starred2(
-                song=[_child_from_mapping(m) for m in song_records],
+                song=[_child_from_mapping(m) for m in starred_records],
                 artist=[
                     ArtistEntry(
-                        id=m.external_id,
+                        id=f"{m.provider}:artist:{m.name}",
                         name=m.name,
                     )
                     for m in artist_records
                 ],
                 album=[
                     AlbumEntry(
-                        id=m.external_id,
+                        id=f"{m.provider}:album:{m.title}",
                         name=m.title,
                         coverArt=m.cover_url or "",
                         artist=m.artist or "",
-                        artistId=f"{m.provider}:{m.artist}" if m.artist else "",
+                        artistId=f"{m.provider}:artist:{m.artist}" if m.artist else "",
                         songCount=m.track_count,
                         duration=m.duration_seconds or 0,
                         year=m.year,
@@ -152,10 +151,33 @@ async def get_starred(
     musicFolderId: str | None = Query(None),
 ) -> Response:
     """Список избранных треков (legacy getStarred)."""
-    records = await routes.get_storage().list_starred()
+    storage = routes.get_storage()
+    starred_records = await storage.list_starred()
+    album_records = await storage.list_starred_albums()
+    artist_records = await storage.list_starred_artists()
     return routes.render_response(
         StarredResponse(
-            starred=Starred(song=[_child_from_mapping(m) for m in records])
+            starred=Starred(
+                song=[_child_from_mapping(m) for m in starred_records],
+                artist=[
+                    ArtistEntry(id=f"{m.provider}:artist:{m.name}", name=m.name)
+                    for m in artist_records
+                ],
+                album=[
+                    AlbumEntry(
+                        id=f"{m.provider}:album:{m.title}",
+                        name=m.title,
+                        coverArt=m.cover_url or "",
+                        artist=m.artist or "",
+                        artistId=f"{m.provider}:artist:{m.artist}" if m.artist else "",
+                        songCount=m.track_count,
+                        duration=m.duration_seconds or 0,
+                        year=m.year,
+                        genre=m.genre,
+                    )
+                    for m in album_records
+                ],
+            )
         ),
         f,
     )

@@ -538,7 +538,13 @@ class SQLiteTrackIndex(TrackIndex):
     async def list_starred_albums(
         self, limit: int = 100, offset: int = 0
     ) -> list[AlbumMapping]:
-        """Избранные альбомы (по трекам со starred=1), новые сверху."""
+        """Избранные альбомы (по трекам со starred=1), новые сверху.
+
+        Известное ограничение: external_idアルバム строится как {provider}:{title}
+        (исполнитель резолвится по имени, альбом — нет), клик по альбому из
+        getStarred2 через getMusicDirectory вернёт 'Album not found'. Реальный
+        external_id альбома требует колонки в tracks (миграция) — отдельный item.
+        """
         assert self._conn is not None
         cursor = self._conn.execute(
             "SELECT t.provider as provider, t.album as title, t.artist as artist,"

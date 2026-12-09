@@ -5,12 +5,15 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Generator
 from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from subshim.api.main import get_app
+from subshim.core.models import Artist
+from subshim.core.provider import MusicProvider
 from subshim.core.storage import TrackMapping
 from subshim.storage.sqlite import SQLiteTrackIndex
 
@@ -156,3 +159,95 @@ def test_star_existing_track_keeps_path(
     assert record.state == "tmp"
     assert record.local_path == "Artist/Album/2.flac"
     assert record.starred is True
+
+
+def test_starred2_artist_id_format(
+    client: TestClient,
+    storage: SQLiteTrackIndex,
+    app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """getStarred2 отдаёт artistId в формате provider:artist:name."""
+    _seed(storage)
+
+    import subshim.api.main as main_module
+    from subshim.api.auth import get_current_client
+
+    # Настраиваем мок-провайдера, который резолвит артиста по имени
+    provider = MagicMock(spec=MusicProvider)
+    provider.id = "mock"
+    provider.name = "Mock Provider"
+    provider.get_artist = AsyncMock(
+        return_value=Artist(
+            id="mock:artist:Test Artist", provider="mock", name="Test Artist"
+        )
+    )
+
+    registry = main_module.get_provider_registry()
+    registry.register(provider, default=True)
+
+    app.dependency_overrides[get_current_client] = lambda: "testuser"
+
+    response = client.get("/rest/getStarred2")
+    assert response.status_code == 200
+    data = response.json()["subsonic-response"]
+    artists = data["starred2"]["artist"]
+    assert len(artists) == 1
+    assert artists[0]["id"] == "mock:artist:Test Artist"
+    assert artists[0]["name"] == "Test Artist"
+
+
+def test_starred2_artist_navigates_via_get_music_directory(
+    client: TestClient,
+    storage: SQLiteTrackIndex,
+    app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """artistId из getStarred2 проходит через getMusicDirectory (не None)."""
+    _seed(storage)
+
+    import subshim.api.main as main_module
+    from subshim.api.auth import get_current_client
+
+    provider = MagicMock(spec=MusicProvider)
+    provider.id = "mock"
+    provider.name = "Mock Provider"
+    provider.get_artist = AsyncMock(
+        return_value=Artist(
+            id="mock:artist:Test Artist", provider="mock", name="Test Artist"
+        )
+    )
+    provider.get_album_list = AsyncMock(return_value=[])
+
+    registry = main_module.get_provider_registry()
+    registry.register(provider, default=True)
+
+    app.dependency_overrides[get_current_client] = lambda: "testuser"
+
+    response = client.get("/rest/getStarred2")
+    assert response.status_code == 200
+    data = response.json()["subsonic-response"]
+    artist_id = data["starred2"]["artist"][0]["id"]
+
+    dir_response = client.get(f"/rest/getMusicDirectory?id={artist_id}")
+    assert dir_response.status_code == 200
+    dir_data = dir_response.json()["subsonic-response"]
+    assert dir_data["status"] == "ok"
+    assert dir_data["directory"]["id"] == artist_id
+
+
+def test_legacy_starred_has_artist_and_album_lists(
+    client: TestClient, storage: SQLiteTrackIndex
+) -> None:
+    """Legacy getStarred тоже отдаёт artist[] и album[]."""
+    _seed(storage)
+
+    response = client.get("/rest/getStarred")
+
+    assert response.status_code == 200
+    data = response.json()["subsonic-response"]
+    assert data["status"] == "ok"
+    assert "artist" in data["starred"]
+    assert "album" in data["starred"]
+    assert "song" in data["starred"]
+    assert [s["id"] for s in data["starred"]["song"]] == ["mock:1"]
