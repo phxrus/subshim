@@ -7,7 +7,7 @@ Subshim implements the Subsonic API v1.16.1 (OpenSubsonic compatible). This docu
 
 **Base path**: `/rest`
 **Formats**: JSON (default), XML (via `f=xml` query param)
-**Auth**: HTTP Basic Auth или query params `u`/`p`/`t`/`s`/`v` (Subsonic legacy)
+**Auth**: HTTP Basic Auth или query params `u`/`p` (+ `v`); token-auth `t`/`s` не поддерживается (см. [Аутентификация](#аутентификация))
 
 ---
 
@@ -17,8 +17,8 @@ Subshim implements the Subsonic API v1.16.1 (OpenSubsonic compatible). This docu
 |---|---|---|
 | `u` / `username` | string | Логин клиента |
 | `p` / `password` | string | Пароль (plaintext, legacy) |
-| `t` / `token` | string | Токен (MD5(password + salt)) |
-| `s` / `salt` | string | Соль для токена |
+| `t` / `token` | string | Токен (MD5(password + salt)) — **не поддерживается**, запрос отклоняется с 401 |
+| `s` / `salt` | string | Соль для токена — **не поддерживается**, запрос отклоняется с 401 |
 | `v` / `version` | string | Версия API клиента (например, `1.16.1`) |
 | `c` / `client` | string | Идентификатор клиента |
 | `f` / `format` | `json` \| `xml` | Формат ответа (default: `json`) |
@@ -268,6 +268,25 @@ Subshim implements the Subsonic API v1.16.1 (OpenSubsonic compatible). This docu
 
 ---
 
+## Аутентификация
+
+Поддерживается **только plaintext-аутентификация**: HTTP Basic Auth (`Authorization: Basic ...`) или query params `u` + `p`.
+
+| Способ | Статус |
+|---|---|
+| HTTP Basic Auth | ✅ |
+| `u` + `p` (query) | ✅ |
+| `t` + `s` (token = MD5(password + salt)) | ❌ отклоняется с HTTP 401 |
+
+**Token-auth (`t`/`s`) намеренно отклоняется, а не игнорируется.** Если запрос содержит `t` и/или `s`, сервер возвращает 401 с сообщением `Token authentication (t/s) is not supported; use plaintext password (p)`. Причины:
+
+- Молчаливое игнорирование токена выглядело бы как «токен принят», хотя проверяется не он: это замаскировало бы неправильно сконфигурированный клиент и усложнило диагностику.
+- Частичная проверка токена без сравнения MD5 давала бы ложноположительный доступ, то есть ослабляла бы проверку креденшелов.
+
+**Следствие для клиентов:** клиент, настроенный только на token-auth (например, некоторые плееры по умолчанию), получит 401 до тех пор, пока не будет переключён на plaintext-пароль (`p`) или Basic Auth. Включение token-auth — planned, потребует хранения salt и постоянного сравнения MD5.
+
+---
+
 ## Отклонения от спецификации
 
 | Особенность | Статус | Комментарий |
@@ -276,6 +295,7 @@ Subshim implements the Subsonic API v1.16.1 (OpenSubsonic compatible). This docu
 | `getLicense` | ✅ | Возвращает валидную лицензию (trial/valid) |
 | `stream` с `format`/`bitRate` | 🚧 | Проксирует запрос к upstream, транскодинг — planned |
 | `hls` | ❌ | Не реализован |
+| token-auth (`t`/`s`) | ❌ | Только plaintext (`u`+`p`/Basic); `t`/`s` отклоняются с 401 |
 | `jukeboxControl` | ❌ | Не поддерживается |
 | `chat` / `share` | ❌ | Не поддерживается |
 | `getVideos` / `stream` для видео | ❌ | Аудио only |
