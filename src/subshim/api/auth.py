@@ -25,7 +25,7 @@ class ClientCredentials(BaseModel):
 
 
 def extract_credentials(request: Request) -> ClientCredentials | None:
-    """Extract and decode Basic auth credentials from request."""
+    """Extract credentials from Basic auth header or Subsonic query params."""
     auth = request.headers.get("Authorization")
     if auth and auth.startswith("Basic "):
         try:
@@ -34,6 +34,17 @@ def extract_credentials(request: Request) -> ClientCredentials | None:
             return ClientCredentials(username=user, password=pwd)
         except (binascii.Error, UnicodeDecodeError, ValueError):
             logger.warning("Failed to decode auth credentials")
+
+    params = request.query_params
+    username = params.get("u")
+    password = params.get("p")
+    if username and password:
+        return ClientCredentials(
+            username=username,
+            password=password,
+            token=params.get("t"),
+            salt=params.get("s"),
+        )
     return None
 
 
@@ -47,8 +58,14 @@ def verify_credentials(creds: ClientCredentials) -> str:
     raise HTTPException(status_code=401, detail="Invalid credentials")
 
 
-def get_current_client(creds: ClientCredentials) -> str:
-    """Dependency to get the current authenticated client."""
+def get_current_client(request: Request, creds: ClientCredentials | None = None) -> str:
+    """Dependency to get the current authenticated client.
+
+    Credentials come from the Subsonic query params (u/p) or a Basic auth
+    header. Tests override this dependency directly.
+    """
+    if creds is None:
+        creds = extract_credentials(request)
     if creds is None:
         raise HTTPException(status_code=401, detail="Authentication required")
     return verify_credentials(creds)

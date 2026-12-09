@@ -251,7 +251,9 @@ class LocalProvider(MusicProvider):
         for name in names:
             try:
                 value = tags.get(name)
-            except (AttributeError, KeyError, TypeError):
+            except (AttributeError, KeyError, TypeError, ValueError):
+                # mutagen's Vorbis comment raises ValueError for keys that are
+                # not valid UTF-8 (e.g. the "©gen" MP4 alias) — treat as absent.
                 continue
             if value is None:
                 continue
