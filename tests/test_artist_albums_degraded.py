@@ -19,7 +19,7 @@ from subshim.storage.sqlite import SQLiteTrackIndex
 
 
 @pytest.fixture
-def app() -> FastAPI:
+def app(monkeypatch: pytest.MonkeyPatch) -> Generator[FastAPI, None, None]:
     import subshim.api.main as main_module
 
     main_module._provider_registry = None
@@ -32,7 +32,12 @@ def app() -> FastAPI:
     from subshim.api.auth import get_current_client
 
     app.dependency_overrides[get_current_client] = lambda: "testuser"
-    return app
+    yield app
+    app.dependency_overrides.pop(get_current_client, None)
+    main_module._provider_registry = None
+    main_module._storage = None
+    main_module._library_service = None
+    main_module._stream_service = None
 
 
 @pytest.fixture
@@ -79,7 +84,7 @@ def provider(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
 
     import subshim.api.main as main_module
 
-    monkeypatch.setattr(main_module, "get_provider_registry", lambda: registry)
+    main_module._provider_registry = registry
     return p
 
 
@@ -93,7 +98,7 @@ def test_provider_error_returns_api_error(
 
     import subshim.api.main as main_module
 
-    monkeypatch.setattr(main_module, "get_provider_registry", lambda: registry)
+    main_module._provider_registry = registry
 
     resp = client.get("/rest/getMusicDirectory.view?id=mock:artist:artist:1&f=json")
     assert resp.status_code == 200
@@ -137,7 +142,7 @@ def test_albums_returned_healthy(
 
     import subshim.api.main as main_module
 
-    monkeypatch.setattr(main_module, "get_provider_registry", lambda: registry)
+    main_module._provider_registry = registry
 
     resp = client.get("/rest/getMusicDirectory.view?id=mock:artist:artist:1&f=json")
     assert resp.status_code == 200
@@ -182,7 +187,7 @@ def test_first_type_fails_second_succeeds(
 
     import subshim.api.main as main_module
 
-    monkeypatch.setattr(main_module, "get_provider_registry", lambda: registry)
+    main_module._provider_registry = registry
 
     resp = client.get("/rest/getMusicDirectory.view?id=mock:artist:artist:1&f=json")
     assert resp.status_code == 200
