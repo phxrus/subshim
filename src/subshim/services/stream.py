@@ -143,9 +143,16 @@ class StreamService:
         # Нет в кэше — просим у провайдера
         cover_bytes = await provider.get_cover(external_id)
 
-        await self._store_cover(
-            url_hash, cover_id, cover_bytes, Path(cache_dir), settings
-        )
+        try:
+            await self._store_cover(
+                url_hash, cover_id, cover_bytes, Path(cache_dir), settings
+            )
+        except Exception as exc:  # noqa: BLE001 — кэш не критичен: отдаём байты как есть
+            logger.warning(
+                "cover_cache_write_failed",
+                url_hash=url_hash,
+                error=str(exc),
+            )
         return cover_bytes
 
     async def _tag_downloaded_file(
