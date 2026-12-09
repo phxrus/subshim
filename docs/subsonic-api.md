@@ -75,7 +75,7 @@ Subshim implements the Subsonic API v1.16.1 (OpenSubsonic compatible). This docu
 | Метод | Параметры | Описание |
 |---|---|---|
 | `GET /rest/getMusicFolders` | — | Список "музыкальных папок" (в Subshim — список upstream'ов). |
-| `GET /rest/getIndexes` | `ifModifiedSince` (optional) | Индекс исполнителей (плоский список). |
+| `GET /rest/getIndexes` | `ifModifiedSince` (optional) | Индекс исполнителей, сгруппированный по первой букве (`A`–`Z`, не-латинские и цифры — `#`). |
 | `GET /rest/getMusicDirectory` | `id` (required) | Содержимое папки/альбома/исполнителя по ID. |
 | `GET /rest/getAlbum` | `id` (required) | Информация об альбоме + список треков. |
 | `GET /rest/getArtist` | `id` (required) | Информация об исполнителе + альбомы. |
@@ -181,6 +181,12 @@ Subshim implements the Subsonic API v1.16.1 (OpenSubsonic compatible). This docu
   }
 }
 ```
+
+Группировка:
+- `name` группы — первая буква имени артиста в верхнем регистре; не-латинские буквы и цифры попадают в группу `#`.
+- Группы отсортированы по алфавиту (`#` идёт первой), артисты внутри группы — по имени без учёта регистра.
+- Дубликаты артистов (одинаковое имя) схлопываются.
+- Пустая библиотека или ошибка провайдера → пустой `index`, а не ошибка.
 
 ### getMusicDirectory
 ```json
