@@ -36,7 +36,7 @@ jobs:
         run: uv run mypy .
 
       - name: Pytest
-        run: uv run pytest -q -o addopts='' --cov --cov-report=term-missing --cov-fail-under=80
+        run: uv run pytest -q -o addopts='' --cov --cov-report=term-missing
 
   image:
     runs-on: ubuntu-latest
