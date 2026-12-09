@@ -535,6 +535,25 @@ class SQLiteTrackIndex(TrackIndex):
         )
         return [self._row_to_mapping(row) for row in cursor.fetchall()]
 
+    async def get_starred_map(
+        self, keys: list[tuple[str, str]]
+    ) -> dict[tuple[str, str], str | None]:
+        """Вернуть обновлённые даты только для ключей с starred=1."""
+        assert self._conn is not None
+        if not keys:
+            return {}
+        placeholders = ", ".join("(?, ?)" for _ in keys)
+        flat = [item for pair in keys for item in pair]
+        cursor = self._conn.execute(
+            f"SELECT provider, external_id, updated_at FROM tracks "
+            f"WHERE starred = 1 AND (provider, external_id) IN ({placeholders})",
+            flat,
+        )
+        return {
+            (row["provider"], row["external_id"]): row["updated_at"]
+            for row in cursor.fetchall()
+        }
+
     async def list_starred_albums(
         self, limit: int = 100, offset: int = 0
     ) -> list[AlbumMapping]:

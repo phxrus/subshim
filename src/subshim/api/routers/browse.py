@@ -21,22 +21,25 @@ from subshim.api.models import (
     SubsonicError,
     SubsonicErrorResponse,
 )
+from subshim.core.models import Track
 
 router: APIRouter = APIRouter()
 
 
-async def _starred_flag(track_id: str) -> str | None:
-    """Вернуть дату добавления в избранное (updated_at) или None.
+async def _starred_map(tracks: list[Track]) -> dict[str, str | None]:
+    """Одна батч-проверка starred для всех треков списка.
 
-    Это N+1 запрос к SQLite на каждый трек списка — допустимо для MVP,
-    отдельный батч-метод хранилища появится позже.
+    Возвращает dict track_id -> updated_at | None. Незвёздные треки — None.
     """
     storage = routes.get_storage()
-    provider, external_id = routes._resolve_track_id(track_id, storage)
-    mapping = await storage.get(provider, external_id)
-    if mapping is not None and mapping.starred:
-        return mapping.updated_at
-    return None
+    keys: list[tuple[str, str]] = []
+    track_keys: list[tuple[str, tuple[str, str]]] = []
+    for t in tracks:
+        key = routes._resolve_track_id(t.id, storage)
+        keys.append(key)
+        track_keys.append((t.id, key))
+    starred_map = await storage.get_starred_map(keys)
+    return {track_id: starred_map.get(key) for track_id, key in track_keys}
 
 
 # --- Indexes (Artists) ---
@@ -102,6 +105,7 @@ async def get_music_directory(
             )
         )
 
+    starred = await _starred_map(directory.children)
     for track in directory.children:
         children.append(
             ChildEntry(
@@ -121,7 +125,7 @@ async def get_music_directory(
                 path=track.local_path,
                 isDir=False,
                 parent=directory.id,
-                starred=await _starred_flag(track.id),
+                starred=starred.get(track.id),
             )
         )
 
@@ -158,6 +162,7 @@ async def get_album(
         )
 
     songs = []
+    starred = await _starred_map(album.tracks)
     for track in album.tracks:
         songs.append(
             ChildEntry(
@@ -175,7 +180,7 @@ async def get_album(
                 suffix=track.codec,
                 bitRate=track.bitrate,
                 path=track.local_path,
-                starred=await _starred_flag(track.id),
+                starred=starred.get(track.id),
             )
         )
 
