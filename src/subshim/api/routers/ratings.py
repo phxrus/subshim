@@ -9,6 +9,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from subshim.api import routes
 from subshim.api.auth import get_current_client
 from subshim.api.models import (
+    AlbumEntry,
+    ArtistEntry,
     ChildEntry,
     Starred,
     Starred2,
@@ -105,10 +107,37 @@ async def get_starred2(
     musicFolderId: str | None = Query(None),
 ) -> Response:
     """Список избранных треков (OpenSubsonic starred2)."""
-    records = await routes.get_storage().list_starred()
+    storage = routes.get_storage()
+    starred_records = await storage.list_starred()
+    song_records = [m for m in starred_records if m.starred]
+    album_records = await storage.list_starred_albums()
+    artist_records = await storage.list_starred_artists()
     return routes.render_response(
         Starred2Response(
-            starred2=Starred2(song=[_child_from_mapping(m) for m in records])
+            starred2=Starred2(
+                song=[_child_from_mapping(m) for m in song_records],
+                artist=[
+                    ArtistEntry(
+                        id=m.external_id,
+                        name=m.name,
+                    )
+                    for m in artist_records
+                ],
+                album=[
+                    AlbumEntry(
+                        id=m.external_id,
+                        name=m.title,
+                        coverArt=m.cover_url or "",
+                        artist=m.artist or "",
+                        artistId=f"{m.provider}:{m.artist}" if m.artist else "",
+                        songCount=m.track_count,
+                        duration=m.duration_seconds or 0,
+                        year=m.year,
+                        genre=m.genre,
+                    )
+                    for m in album_records
+                ],
+            )
         ),
         f,
     )

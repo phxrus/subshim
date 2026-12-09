@@ -4,7 +4,7 @@ import sqlite3
 import time
 from datetime import UTC, datetime
 
-from subshim.core.storage import TrackIndex, TrackMapping
+from subshim.core.storage import AlbumMapping, ArtistMapping, TrackIndex, TrackMapping
 
 
 def _now_iso() -> str:
@@ -525,7 +525,7 @@ class SQLiteTrackIndex(TrackIndex):
         return [self._row_to_mapping(row) for row in cursor.fetchall()]
 
     async def list_starred(
-        self, *, limit: int = 100, offset: int = 0
+        self, limit: int = 100, offset: int = 0
     ) -> list[TrackMapping]:
         assert self._conn is not None
         cursor = self._conn.execute(
@@ -534,6 +534,75 @@ class SQLiteTrackIndex(TrackIndex):
             (limit, offset),
         )
         return [self._row_to_mapping(row) for row in cursor.fetchall()]
+
+    async def list_starred_albums(
+        self, limit: int = 100, offset: int = 0
+    ) -> list[AlbumMapping]:
+        """Избранные альбомы (по трекам со starred=1), новые сверху."""
+        assert self._conn is not None
+        cursor = self._conn.execute(
+            "SELECT t.provider as provider, t.album as title, t.artist as artist,"
+            " MIN(t.year) as year, MAX(t.genre) as genre,"
+            " MAX(t.cover_url) as cover_url, COUNT(*) as track_count,"
+            " MAX(t.duration_seconds) as duration_seconds,"
+            " MAX(t.created_at) as created_at, MAX(t.updated_at) as updated_at"
+            " FROM tracks t"
+            " WHERE t.starred = 1 AND t.album IS NOT NULL AND t.album <> ''"
+            " GROUP BY t.provider, t.album"
+            " ORDER BY MAX(t.updated_at) DESC, t.album"
+            " LIMIT ? OFFSET ?",
+            (limit, offset),
+        )
+        rows = cursor.fetchall()
+        return [
+            AlbumMapping(
+                provider=t["provider"],
+                external_id=f"{t['provider']}:{t['title']}",
+                title=t["title"],
+                artist=t["artist"],
+                year=t["year"],
+                genre=t["genre"],
+                cover_url=t["cover_url"],
+                track_count=t["track_count"],
+                duration_seconds=t["duration_seconds"],
+                created_at=t["created_at"],
+                updated_at=t["updated_at"],
+            )
+            for t in rows
+        ]
+
+    async def list_starred_artists(
+        self, limit: int = 100, offset: int = 0
+    ) -> list[ArtistMapping]:
+        """Избранные исполнители (по трекам со starred=1), новые сверху."""
+        assert self._conn is not None
+        cursor = self._conn.execute(
+            "SELECT t.provider as provider, t.artist as name,"
+            " MAX(t.genre) as genres, MAX(t.cover_url) as cover_url,"
+            " COUNT(DISTINCT t.album) as album_count, COUNT(*) as track_count,"
+            " MAX(t.created_at) as created_at, MAX(t.updated_at) as updated_at"
+            " FROM tracks t"
+            " WHERE t.starred = 1 AND t.artist IS NOT NULL AND t.artist <> ''"
+            " GROUP BY t.provider, t.artist"
+            " ORDER BY MAX(t.updated_at) DESC, t.artist"
+            " LIMIT ? OFFSET ?",
+            (limit, offset),
+        )
+        rows = cursor.fetchall()
+        return [
+            ArtistMapping(
+                provider=t["provider"],
+                external_id=f"{t['provider']}:{t['name']}",
+                name=t["name"],
+                genres=t["genres"],
+                cover_url=t["cover_url"],
+                album_count=t["album_count"],
+                track_count=t["track_count"],
+                created_at=t["created_at"],
+                updated_at=t["updated_at"],
+            )
+            for t in rows
+        ]
 
     async def list_expired_tmp(self, before_iso: str) -> list[TrackMapping]:
         """Вернуть tmp-треки, скачанные раньше before_iso."""
