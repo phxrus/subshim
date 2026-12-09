@@ -1,0 +1,130 @@
+"""Dedupe треков после fan-out поиска (ADR 0007 §4, item 53)."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+
+import pytest
+from test_search_fanout import FakeProvider, _registry
+
+from subshim.core.models import Track
+from subshim.core.provider import ProviderRegistry
+from subshim.services.dedupe import dedupe_tracks
+from subshim.services.library import LibraryService
+from subshim.storage.sqlite import SQLiteTrackIndex
+
+
+def _track(
+    provider_id: str,
+    *,
+    title: str = "Song",
+    artist: str = "Artist",
+    album: str | None = "Album",
+    duration: int | None = 200,
+    isrc: str | None = None,
+) -> Track:
+    return Track(
+        id=f"{provider_id}:1",
+        provider=provider_id,
+        title=title,
+        artist=artist,
+        album=album,
+        duration_seconds=duration,
+        isrc=isrc,
+    )
+
+
+def test_isrc_match_collapses_despite_metadata() -> None:
+    high = _track("high", title="Different", isrc="USABC1234567")
+    low = _track("low", title="Other", duration=None, isrc="USABC1234567")
+
+    assert [t.id for t in dedupe_tracks([high, low])] == ["high:1"]
+
+
+def test_isrc_conflict_keeps_both() -> None:
+    high = _track("high", isrc="USABC1234567")
+    low = _track("low", isrc="USABC7654321")
+
+    assert [t.id for t in dedupe_tracks([high, low])] == ["high:1", "low:1"]
+
+
+def test_metadata_match_within_two_seconds() -> None:
+    high = _track("high", duration=200)
+    low = _track("low", duration=202)
+
+    assert [t.id for t in dedupe_tracks([high, low])] == ["high:1"]
+
+
+def test_metadata_three_seconds_apart_is_distinct() -> None:
+    high = _track("high", duration=200)
+    low = _track("low", duration=203)
+
+    assert [t.id for t in dedupe_tracks([high, low])] == ["high:1", "low:1"]
+
+
+def test_case_and_whitespace_are_ignored() -> None:
+    high = _track("high", title="  Song  ", artist="ARTIST", album="Album")
+    low = _track("low", title="song", artist=" artist ", album="ALBUM ")
+
+    assert [t.id for t in dedupe_tracks([high, low])] == ["high:1"]
+
+
+def test_missing_album_on_one_side_matches_on_title_artist_duration() -> None:
+    high = _track("high", album="Album")
+    low = _track("low", album=None)
+
+    assert [t.id for t in dedupe_tracks([high, low])] == ["high:1"]
+
+
+def test_missing_album_and_different_other_album_is_distinct() -> None:
+    high = _track("high", album="Album A")
+    low = _track("low", album="Album B")
+
+    assert [t.id for t in dedupe_tracks([high, low])] == ["high:1", "low:1"]
+
+
+def test_missing_duration_on_one_side_is_not_a_match() -> None:
+    high = _track("high", duration=200)
+    low = _track("low", duration=None)
+
+    assert [t.id for t in dedupe_tracks([high, low])] == ["high:1", "low:1"]
+
+
+def test_transitive_chain_keeps_first_member() -> None:
+    first = _track("first", duration=200)
+    middle = _track("middle", duration=202)
+    last = _track("last", duration=204)
+
+    assert [t.id for t in dedupe_tracks([first, middle, last])] == ["first:1"]
+
+
+@pytest.fixture
+async def library() -> AsyncIterator[LibraryService]:
+    storage = SQLiteTrackIndex(":memory:")
+    await storage.initialize()
+    yield LibraryService(ProviderRegistry(), storage)
+    await storage.close()
+
+
+async def test_search_dedupes_and_keeps_priority_id(library: LibraryService) -> None:
+    library._registry = _registry(
+        (FakeProvider("high", tracks=[_track("high")]), True, None),
+        (FakeProvider("low", tracks=[_track("low")]), True, None),
+    )
+
+    tracks = await library.search("q")
+
+    assert [t.id for t in tracks] == ["high:1"]
+
+
+async def test_search_all_dedupes_tracks_only(library: LibraryService) -> None:
+    library._registry = _registry(
+        (FakeProvider("high", tracks=[_track("high")]), True, None),
+        (FakeProvider("low", tracks=[_track("low")]), True, None),
+    )
+
+    result = await library.search_all("q")
+
+    assert [t.id for t in result.tracks] == ["high:1"]
+    assert [a.id for a in result.artists] == ["high:artist", "low:artist"]
+    assert [a.id for a in result.albums] == ["high:album", "low:album"]
