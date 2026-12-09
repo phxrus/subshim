@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 import tempfile
 from collections.abc import AsyncGenerator
+from pathlib import Path
 
 import pytest
 
@@ -310,3 +312,107 @@ async def test_cover_cache(storage: SQLiteTrackIndex) -> None:
 
     # Update accessed time
     await storage.cover_update_accessed("abc123")
+
+
+@pytest.mark.asyncio
+async def test_external_ids_round_trip(storage: SQLiteTrackIndex) -> None:
+    """album_id/artist_id survive upsert -> get (migration 004)."""
+    mapping = TrackMapping(
+        provider="upstream",
+        external_id="ext-001",
+        local_path="Artist/Album/01 - Track.flac",
+        title="Track",
+        artist="Artist",
+        album="Album",
+        album_id="album-42",
+        artist_id="artist-7",
+        downloaded_quality="lossless",
+        downloaded_at="2026-01-01T00:00:00Z",
+    )
+    await storage.upsert(mapping)
+
+    retrieved = await storage.get("upstream", "ext-001")
+    assert retrieved is not None
+    assert retrieved.album_id == "album-42"
+    assert retrieved.artist_id == "artist-7"
+
+    # Re-upsert overwrites the IDs
+    mapping.album_id = "album-99"
+    mapping.artist_id = "artist-1"
+    await storage.upsert(mapping)
+    updated = await storage.get("upstream", "ext-001")
+    assert updated is not None
+    assert updated.album_id == "album-99"
+    assert updated.artist_id == "artist-1"
+
+
+@pytest.mark.asyncio
+async def test_migration_004_adds_columns_keeps_rows(tmp_path: Path) -> None:
+    """A DB created before migration 004 gains the columns without losing rows."""
+    db_path = tmp_path / "legacy.db"
+    conn = sqlite3.connect(db_path)
+    conn.executescript(
+        """
+        CREATE TABLE schema_version (
+            version INTEGER PRIMARY KEY,
+            applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+        );
+        INSERT INTO schema_version (version) VALUES (1), (2), (3);
+        CREATE TABLE tracks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            provider TEXT NOT NULL,
+            external_id TEXT NOT NULL,
+            local_path TEXT NOT NULL,
+            content_hash TEXT,
+            file_size INTEGER,
+            title TEXT NOT NULL,
+            artist TEXT NOT NULL,
+            album TEXT,
+            album_artist TEXT,
+            duration_seconds INTEGER,
+            track_number INTEGER,
+            disc_number INTEGER,
+            year INTEGER,
+            genre TEXT,
+            artist_genres TEXT,
+            isrc TEXT,
+            explicit INTEGER,
+            cover_url TEXT,
+            downloaded_quality TEXT NOT NULL,
+            bitrate INTEGER,
+            codec TEXT,
+            downloaded_at TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            state TEXT NOT NULL DEFAULT 'tmp',
+            starred INTEGER NOT NULL DEFAULT 0,
+            rating INTEGER NOT NULL DEFAULT 0,
+            play_count INTEGER NOT NULL DEFAULT 0,
+            last_played TEXT,
+            UNIQUE (provider, external_id)
+        );
+        INSERT INTO tracks (provider, external_id, local_path, title, artist,
+                            downloaded_quality, downloaded_at)
+        VALUES ('yandex', 'legacy-1', 'legacy.flac', 'Legacy', 'Artist',
+                'lossless', '2025-01-01T00:00:00Z');
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    index = SQLiteTrackIndex(str(db_path))
+    await index.initialize()
+    try:
+        legacy = await index.get("yandex", "legacy-1")
+        assert legacy is not None
+        assert legacy.title == "Legacy"
+        assert legacy.album_id is None
+        assert legacy.artist_id is None
+
+        columns = {
+            row[1]
+            for row in index._conn.execute("PRAGMA table_info(tracks)").fetchall()  # type: ignore[union-attr]
+        }
+        assert {"album_id", "artist_id"} <= columns
+    finally:
+        await index.close()

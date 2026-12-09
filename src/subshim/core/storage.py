@@ -17,6 +17,8 @@ class TrackMapping:
     artist: str = ""
     album: str | None = None
     album_artist: str | None = None
+    album_id: str | None = None  # external ID альбома у провайдера, без префикса
+    artist_id: str | None = None  # external ID артиста у провайдера, без префикса
     duration_seconds: int | None = None
     track_number: int | None = None
     disc_number: int | None = None

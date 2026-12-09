@@ -47,6 +47,8 @@ def to_track(data: dict[str, Any], provider_id: str) -> Track:
         artist=data.get("artist", ""),
         album=data.get("album"),
         album_artist=data.get("albumArtist"),
+        album_id=data.get("albumId"),
+        artist_id=data.get("artistId"),
         duration_seconds=duration,
         track_number=track_number,
         year=year,

@@ -27,6 +27,8 @@ CREATE TABLE IF NOT EXISTS tracks (
     artist              TEXT NOT NULL,
     album               TEXT,
     album_artist        TEXT,                       -- album artist (отличается от artist для VA)
+    album_id            TEXT,                       -- external ID альбома у провайдера, без префикса
+    artist_id           TEXT,                       -- external ID артиста у провайдера, без префикса
     duration_seconds    INTEGER,
     track_number        INTEGER,
     disc_number         INTEGER,

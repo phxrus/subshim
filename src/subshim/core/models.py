@@ -58,6 +58,9 @@ class Track(TrackMetadata):
 
     id: str  # "<provider>:<external_id>"
     provider: str
+    # External ID альбома/артиста у провайдера (без префикса), для навигации getStarred2
+    album_id: str | None = None
+    artist_id: str | None = None
     # Качество и кодек (для скачанных/проксированных)
     bitrate: int | None = None
     codec: str | None = None
