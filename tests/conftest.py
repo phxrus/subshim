@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from collections.abc import Generator
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
@@ -59,6 +60,17 @@ def event_loop() -> Generator[asyncio.AbstractEventLoop, None, None]:
     loop = asyncio.get_event_loop_policy().new_event_loop()
     yield loop
     loop.close()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_subshim_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Снять SUBSHIM_* из окружения, чтобы тесты не зависели от машины.
+
+    Настройки, нужные конкретному тесту, он ставит сам через monkeypatch.setenv.
+    """
+    for key in list(os.environ):
+        if key.startswith("SUBSHIM_"):
+            monkeypatch.delenv(key, raising=False)
 
 
 @pytest.fixture
