@@ -121,6 +121,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         cache_sweep_task.cancel()
         with suppress(asyncio.CancelledError):
             await cache_sweep_task
+    if _stream_service is not None:
+        await _stream_service.aclose()
     if _provider_registry:
         await _provider_registry.close_all()
     if _storage:

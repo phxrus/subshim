@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import os
 from collections.abc import AsyncIterator
@@ -30,6 +31,8 @@ class StreamService:
     ) -> None:
         self._registry = provider_registry
         self._storage = storage
+        self._background_tasks: set[asyncio.Task[TrackMapping | None]] = set()
+        self._downloads_in_flight: set[str] = set()
 
     def _resolve_provider(self, track_id: str) -> tuple[MusicProvider, str]:
         if ":" not in track_id:
@@ -44,15 +47,15 @@ class StreamService:
         return provider, external_id
 
     async def open_stream(
-        self, track_id: str, *, quality: Quality | None = None
+        self, track_id: str, *, quality: Quality | None = None, cache: bool = True
     ) -> StreamHandle:
         """Открыть поток для воспроизведения.
 
         Поведение:
         1. Проверяем, есть ли файл локально (в storage)
         2. Если есть — отдаём из файла (Range requests поддерживаются)
-        3. Если нет — проксируем от провайдера (MVP)
-        4. В будущем: фоновое скачивание + отдача из файла
+        3. Если нет — проксируем от провайдера и, при ``cache=True``,
+           ставим загрузку трека в фон (не ждём её окончания)
         """
         provider, external_id = self._resolve_provider(track_id)
 
@@ -63,7 +66,59 @@ class StreamService:
             return await self._open_local_file(mapping.local_path)
 
         # Файла нет — проксируем от провайдера
-        return await provider.open_stream(external_id, quality=quality)
+        handle = await provider.open_stream(external_id, quality=quality)
+        if cache:
+            self._schedule_download(provider.id, external_id, quality)
+        return handle
+
+    def _schedule_download(
+        self, provider_id: str, external_id: str, quality: Quality | None
+    ) -> None:
+        """Поставить загрузку трека в фон, если она включена и ещё не идёт."""
+        if not get_settings().download.enabled:
+            return
+
+        key = f"{provider_id}:{external_id}"
+        if key in self._downloads_in_flight:
+            return
+        self._downloads_in_flight.add(key)
+
+        task: asyncio.Task[TrackMapping | None] = asyncio.create_task(
+            self._run_background_download(key, quality=quality),
+            name=f"download-{key}",
+        )
+        # Держим ссылку: иначе задача может быть собрана GC до завершения.
+        self._background_tasks.add(task)
+
+        def _cleanup(done: asyncio.Task[TrackMapping | None]) -> None:
+            self._background_tasks.discard(done)
+            self._downloads_in_flight.discard(key)
+
+        task.add_done_callback(_cleanup)
+
+    async def _run_background_download(
+        self, track_id: str, *, quality: Quality | None
+    ) -> TrackMapping | None:
+        """Обёртка над download_track: логирует ошибки вместо unhandled-исключений."""
+        try:
+            return await self.download_track(track_id, quality=quality)
+        except Exception as exc:  # noqa: BLE001 — фоновая задача не должна ронять сервис
+            logger.warning(
+                "background_download_failed",
+                track_id=track_id,
+                error=str(exc),
+            )
+            return None
+
+    async def aclose(self) -> None:
+        """Отменить все фоновые загрузки и дождаться их завершения."""
+        tasks = list(self._background_tasks)
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self._background_tasks.clear()
+        self._downloads_in_flight.clear()
 
     async def _resolve_local_file(self, local_path: str) -> Path | None:
         """Resolve local file path checking persisted_dir first, then downloads_dir."""
