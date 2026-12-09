@@ -159,7 +159,8 @@ promote_min_rating: 5   # 0–5: порог рейтинга для перено
 | `SUBSHIM_CLIENT_USER` | clients[0].username | логин для плеера |
 | `SUBSHIM_CLIENT_PASS` | clients[0].password | пароль для плеера |
 | `SUBSHIM_DATA_DIR` | data_dir | каталог данных: `library.db`, `covers/`, `downloads/` |
-| `SUBSHIM_UPSTREAM_SEARCH_TARGET` | upstreams[0].search_target | участвует ли upstream в fan-out поиска || `SUBSHIM_PATH_TEMPLATE` | path_templates.default | шаблон пути скачанного файла |
+| `SUBSHIM_UPSTREAM_SEARCH_TARGET` | upstreams[0].search_target | участвует ли upstream в fan-out поиска (по умолчанию `true`) |
+| `SUBSHIM_PATH_TEMPLATE` | path_templates.default | шаблон пути скачанного файла |
 | `SUBSHIM_STORAGE_MODE` | storage_mode | `cache` или `persist` |
 | `SUBSHIM_CACHE_TTL` | cache_ttl | минуты хранения кэша в режиме `cache` |
 | `SUBSHIM_PROMOTE_MIN_RATING` | promote_min_rating | порог рейтинга 0–5 для переноса в постоянную папку |
