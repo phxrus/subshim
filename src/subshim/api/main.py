@@ -161,7 +161,7 @@ async def _load_providers() -> None:
             )
             if upstream_config:
                 provider = provider_class(upstream_config.model_dump())
-                registry.register(provider)
+                registry.register(provider, default=upstream_config.default)
                 logger.info("provider_loaded", provider=entry_point.name)
             else:
                 logger.warning(

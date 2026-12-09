@@ -44,6 +44,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
       - name: Build image
         run: docker build -t subshim:ci .
 
@@ -54,24 +60,43 @@ jobs:
           echo "image size: $((size / 1024 / 1024)) MiB"
           test "$size" -lt 209715200   # 200 MiB
 
-      - name: Docker healthcheck smoke
+      # Generate a one-track FLAC fixture and mount it as the local provider
+      # library, so search3/stream return real data inside the container.
+      - name: Prepare smoke media fixture
         run: |
-          docker run -d --name subshim-ci -p 18080:8080 subshim:ci
+          uv run python tests/smoke/make_fixture.py build/music
+          ls -R build/music
+
+      - name: Docker healthcheck + Subsonic API smoke
+        env:
+          BASE_URL: http://localhost:18080
+          U: admin
+          P: smokepass
+        run: |
+          docker run -d --name subshim-ci -p 18080:8080 \
+            -e SUBSHIM_CLIENT_USER=admin -e SUBSHIM_CLIENT_PASS=smokepass \
+            -e SUBSHIM_UPSTREAM_TYPE=local -e SUBSHIM_UPSTREAM_URL=/music \
+            -v "$GITHUB_WORKSPACE/build/music:/music:ro" \
+            subshim:ci
           # wait for /health up to 60s
           healthy=false
           for i in $(seq 1 30); do
-            if curl -fsS -o /dev/null http://localhost:18080/health; then
+            if curl -fsS -o /dev/null "${BASE_URL}/health"; then
               healthy=true
               break
             fi
             sleep 2
           done
-          echo "--- docker logs ---"
-          docker logs subshim-ci
-          echo "--- /health ---"
-          curl -fsS http://localhost:18080/health || true
-          docker rm -f subshim-ci
           if [ "$healthy" != true ]; then
             echo "container did not become healthy in 60s"
+            docker logs subshim-ci || true
+            docker rm -f subshim-ci
             exit 1
           fi
+          echo "--- /health ---"
+          curl -fsS "${BASE_URL}/health"
+          echo "--- Subsonic API smoke ---"
+          rc=0
+          bash tests/smoke/container_smoke.sh || rc=$?
+          docker rm -f subshim-ci
+          exit "$rc"
