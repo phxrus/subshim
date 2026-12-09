@@ -9,7 +9,8 @@ from pathlib import Path
 import aiofiles
 import structlog
 
-from subshim.core.config import TaggingConfig, get_settings
+from subshim.core.config import Settings, TaggingConfig, get_settings
+from subshim.core.media import guess_image_content_type
 from subshim.core.models import Quality, StreamHandle, Track
 from subshim.core.path_template import PathTemplate
 from subshim.core.provider import MusicProvider, ProviderRegistry
@@ -112,21 +113,46 @@ class StreamService:
         return StreamHandle(file_iterator(), content_type, content_length)
 
     async def get_cover(self, cover_id: str) -> bytes:
-        """Получить обложку по ID."""
+        """Получить обложку по ID, кэшируя её на диске.
+
+        Поведение:
+        1. Попадание в кэш (запись + файл на диске) — отдаём байты из файла.
+        2. Запись есть, но файла нет — удаляем запись и идём в провайдер.
+        3. Промах — запрашиваем провайдера, пишем файл и запись (с LRU-вытеснением).
+        4. `cover_cache_dir` пустой — проксируем без кэша.
+        """
         provider, external_id = self._resolve_provider(cover_id)
+
+        settings = get_settings()
+        cache_dir = settings.storage.cover_cache_dir
+        if not cache_dir:
+            return await provider.get_cover(external_id)
+
+        url_hash = hashlib.sha256(cover_id.encode()).hexdigest()[:32]
+
         # Проверяем кэш обложек
-        url_hash = hashlib.sha256(external_id.encode()).hexdigest()[:32]
         cached_path = await self._storage.cover_get(url_hash)
         if cached_path:
-            async with aiofiles.open(cached_path, "rb") as f:
-                return await f.read()
+            path = Path(cached_path)
+            if path.is_file():
+                async with aiofiles.open(path, "rb") as f:
+                    return await f.read()
+            # Файла нет — запись протухла
+            await self._storage.cover_delete(url_hash)
 
         # Нет в кэше — просим у провайдера
         cover_bytes = await provider.get_cover(external_id)
 
-        # Сохраняем в кэш (planned)
-        # await self._storage.cover_set(...)
-
+        try:
+            await self._store_cover(
+                url_hash, cover_id, cover_bytes, Path(cache_dir), settings
+            )
+        except Exception as exc:  # noqa: BLE001 — кэш не критичен: отдаём байты как есть
+            logger.warning(
+                "cover_cache_write_failed",
+                url_hash=url_hash,
+                error=str(exc),
+            )
         return cover_bytes
 
     async def _tag_downloaded_file(
@@ -172,6 +198,44 @@ class StreamService:
                 path=str(final_path),
                 error=str(exc),
             )
+
+    async def _store_cover(
+        self,
+        url_hash: str,
+        url: str,
+        data: bytes,
+        cache_dir: Path,
+        settings: Settings,
+    ) -> None:
+        """Записать обложку на диск, вытеснив LRU-записи при превышении лимита."""
+        new_size = len(data)
+        max_size = settings.storage.cover_cache_max_size
+        # Одна обложка больше лимита — не кэшируем вовсе
+        if new_size > max_size:
+            return
+
+        target = cache_dir / url_hash[:2] / url_hash
+
+        total = await self._storage.cover_total_size()
+        while total + new_size > max_size:
+            evicted_paths = await self._storage.cover_evict_lru(1)
+            if not evicted_paths:
+                break
+            for old_path in evicted_paths:
+                Path(old_path).unlink(missing_ok=True)
+            total = await self._storage.cover_total_size()
+
+        target.parent.mkdir(parents=True, exist_ok=True)
+        async with aiofiles.open(target, "wb") as f:
+            await f.write(data)
+
+        await self._storage.cover_set(
+            url_hash,
+            url=url,
+            local_path=str(target.resolve()),
+            content_type=guess_image_content_type(data),
+            size=new_size,
+        )
 
     async def download_track(
         self, track_id: str, *, quality: Quality | None = None

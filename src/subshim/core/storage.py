@@ -170,6 +170,22 @@ class TrackIndex(ABC):
         """Обновить время последнего доступа (для LRU cleanup)."""
 
     @abstractmethod
+    async def cover_delete(self, url_hash: str) -> bool:
+        """Удалить запись из кэша обложек. Вернуть True, если была удалена."""
+
+    @abstractmethod
+    async def cover_total_size(self) -> int:
+        """Суммарный размер обложек в кэше (SUM(file_size))."""
+
+    @abstractmethod
+    async def cover_evict_lru(self, limit: int) -> list[str]:
+        """Удалить до `limit` записей с наименьшим accessed_at.
+
+        Returns:
+            Локальные пути удалённых записей.
+        """
+
+    @abstractmethod
     async def update_flags(
         self,
         provider: str,

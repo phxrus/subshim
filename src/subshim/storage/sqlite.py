@@ -1,8 +1,15 @@
 from __future__ import annotations
 
 import sqlite3
+import time
+from datetime import UTC, datetime
 
 from subshim.core.storage import TrackIndex, TrackMapping
+
+
+def _now_iso() -> str:
+    """Монотонно возрастающий ISO-таймстамп (наносекунды) для LRU-порядка."""
+    return datetime.fromtimestamp(time.time_ns() / 1e9, UTC).isoformat()
 
 
 class SQLiteTrackIndex(TrackIndex):
@@ -645,25 +652,70 @@ class SQLiteTrackIndex(TrackIndex):
         self, url_hash: str, url: str, local_path: str, content_type: str, size: int
     ) -> None:
         assert self._conn is not None
+        now = _now_iso()
         self._conn.execute(
             """
-            INSERT INTO cover_cache (url_hash, url, local_path, content_type, file_size)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO cover_cache (url_hash, url, local_path, content_type, file_size, accessed_at, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(url_hash) DO UPDATE SET
                 url = excluded.url,
                 local_path = excluded.local_path,
                 content_type = excluded.content_type,
                 file_size = excluded.file_size,
-                accessed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                accessed_at = excluded.accessed_at,
+                created_at = excluded.created_at,
+                id = excluded.id
         """,
-            (url_hash, url, local_path, content_type, size),
+            (url_hash, url, local_path, content_type, size, now, now),
         )
         self._conn.commit()
 
     async def cover_update_accessed(self, url_hash: str) -> None:
         assert self._conn is not None
+        accessed_at = _now_iso()
         self._conn.execute(
-            "UPDATE cover_cache SET accessed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE url_hash = ?",
-            (url_hash,),
+            "UPDATE cover_cache SET accessed_at = ?, "
+            "id = (SELECT MAX(id) + 1 FROM cover_cache) WHERE url_hash = ?",
+            (accessed_at, url_hash),
         )
         self._conn.commit()
+
+    async def cover_delete(self, url_hash: str) -> bool:
+        assert self._conn is not None
+        cursor = self._conn.execute(
+            "DELETE FROM cover_cache WHERE url_hash = ?", (url_hash,)
+        )
+        self._conn.commit()
+        return cursor.rowcount > 0
+
+    async def cover_total_size(self) -> int:
+        assert self._conn is not None
+        cursor = self._conn.execute(
+            "SELECT COALESCE(SUM(file_size), 0) FROM cover_cache"
+        )
+        row = cursor.fetchone()
+        return int(row[0]) if row else 0
+
+    async def cover_evict_lru(self, limit: int) -> list[str]:
+        """Удалить до `limit` записей с наименьшим accessed_at.
+
+        Returns:
+            Локальные пути удалённых записей (для удаления файлов с диска).
+        """
+        assert self._conn is not None
+        if limit <= 0:
+            return []
+        cursor = self._conn.execute(
+            "SELECT url_hash, local_path FROM cover_cache "
+            "ORDER BY accessed_at ASC, id ASC LIMIT ?",
+            (limit,),
+        )
+        rows = cursor.fetchall()
+        if not rows:
+            return []
+        self._conn.executemany(
+            "DELETE FROM cover_cache WHERE url_hash = ?",
+            [(str(row["url_hash"]),) for row in rows],
+        )
+        self._conn.commit()
+        return [str(row["local_path"]) for row in rows]
