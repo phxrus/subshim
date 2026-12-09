@@ -12,7 +12,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from subshim.api.main import get_app
-from subshim.core.models import Artist
+from subshim.core.models import Album, Artist, Track
 from subshim.core.provider import MusicProvider
 from subshim.core.storage import TrackMapping
 from subshim.storage.sqlite import SQLiteTrackIndex
@@ -257,6 +257,53 @@ def test_starred2_album_id_format(
     assert len(albums) == 1
     assert albums[0]["id"] == "mock:album:album:1"
     assert albums[0]["name"] == "Test Album"
+
+
+def test_starred2_album_navigates_via_get_music_directory(
+    client: TestClient, storage: SQLiteTrackIndex, app: FastAPI
+) -> None:
+    """albumId из getStarred2 проходит через getMusicDirectory (не None)."""
+    _seed(storage)
+
+    import subshim.api.main as main_module
+    from subshim.api.auth import get_current_client
+
+    # Мок-провайдер резолвит альбом по реальному ID
+    provider = MagicMock(spec=MusicProvider)
+    provider.id = "mock"
+    provider.name = "Mock Provider"
+    provider.get_album = AsyncMock(
+        return_value=Album(
+            id="mock:album:album:1",
+            provider="mock",
+            title="Test Album",
+            artist_id="mock:artist:artist:1",
+            tracks=[
+                Track(
+                    id="mock:1",
+                    provider="mock",
+                    title="Track 1",
+                    artist="Test Artist",
+                )
+            ],
+        )
+    )
+
+    registry = main_module.get_provider_registry()
+    registry.register(provider, default=True)
+
+    app.dependency_overrides[get_current_client] = lambda: "testuser"
+
+    response = client.get("/rest/getStarred2")
+    assert response.status_code == 200
+    data = response.json()["subsonic-response"]
+    album_id = data["starred2"]["album"][0]["id"]
+
+    dir_response = client.get(f"/rest/getMusicDirectory?id={album_id}")
+    assert dir_response.status_code == 200
+    dir_data = dir_response.json()["subsonic-response"]
+    assert dir_data["status"] == "ok"
+    assert dir_data["directory"]["id"] == album_id
 
 
 def test_starred2_fallback_when_ids_null(
