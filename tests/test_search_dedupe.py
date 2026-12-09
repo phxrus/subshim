@@ -83,11 +83,37 @@ def test_missing_album_and_different_other_album_is_distinct() -> None:
     assert [t.id for t in dedupe_tracks([high, low])] == ["high:1", "low:1"]
 
 
+def test_missing_duration_on_both_sides_is_not_a_match() -> None:
+    # By design: without a duration, identical metadata is not enough to merge.
+    high = _track("high", duration=None)
+    low = _track("low", duration=None)
+
+    assert [t.id for t in dedupe_tracks([high, low])] == ["high:1", "low:1"]
+
+
 def test_missing_duration_on_one_side_is_not_a_match() -> None:
     high = _track("high", duration=200)
     low = _track("low", duration=None)
 
     assert [t.id for t in dedupe_tracks([high, low])] == ["high:1", "low:1"]
+
+
+def test_isrc_bridge_does_not_merge_conflicting_isrcs() -> None:
+    # B has no ISRC and matches both A and C on metadata; the distinct ISRCs
+    # of A and C must still veto a common group.
+    a = _track("a", isrc="USABC1234567")
+    bridge = _track("bridge", isrc=None)
+    c = _track("c", isrc="USABC7654321")
+
+    assert [t.id for t in dedupe_tracks([a, bridge, c])] == ["a:1", "c:1"]
+
+
+def test_isrc_bridge_merges_tracks_with_equal_isrc() -> None:
+    a = _track("a", isrc="USABC1234567")
+    bridge = _track("bridge", isrc=None)
+    c = _track("c", isrc="USABC1234567")
+
+    assert [t.id for t in dedupe_tracks([a, bridge, c])] == ["a:1"]
 
 
 def test_transitive_chain_keeps_first_member() -> None:

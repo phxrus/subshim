@@ -19,8 +19,16 @@ def dedupe_tracks(tracks: list[Track]) -> list[Track]:
     Matching is transitive: the result of a pairwise duplicate test is merged
     into groups, so the earliest member of a group always wins even when the
     members are only chained through each other.
+
+    Transitivity is constrained by ISRC: a group holds at most one distinct
+    non-empty ISRC. A track without an ISRC can bridge two tracks only when
+    their ISRCs are equal; with distinct ISRCs the bridge stays with the first
+    and the later track survives as a separate entry.
     """
     parents = list(range(len(tracks)))
+    # Non-empty ISRC per root. A group may hold at most one distinct ISRC, so a
+    # track without an ISRC can bridge two tracks only when their ISRCs agree.
+    root_isrc: dict[int, str] = {}
 
     def find(index: int) -> int:
         while parents[index] != index:
@@ -30,8 +38,23 @@ def dedupe_tracks(tracks: list[Track]) -> list[Track]:
 
     def union(left: int, right: int) -> None:
         root_left, root_right = find(left), find(right)
-        if root_left != root_right:
-            parents[max(root_left, root_right)] = min(root_left, root_right)
+        if root_left == root_right:
+            return
+        # The bridge track's own ISRC matters: it is not in either root's dict
+        # yet when the pair is merged for the first time.
+        isrcs = {root_isrc.get(root_left), root_isrc.get(root_right)}
+        isrcs.add(_isrc(tracks[left]))
+        isrcs.add(_isrc(tracks[right]))
+        known: set[str] = {isrc for isrc in isrcs if isrc}
+        if len(known) > 1:
+            return
+        # Keep the lower index as root so the earliest track wins the group.
+        kept, dropped = min(root_left, root_right), max(root_left, root_right)
+        parents[dropped] = kept
+        root_isrc.pop(root_left, None)
+        root_isrc.pop(root_right, None)
+        if known:
+            root_isrc[kept] = next(iter(known))
 
     for i in range(len(tracks)):
         for j in range(i + 1, len(tracks)):
@@ -62,6 +85,7 @@ def is_duplicate(left: Track, right: Track) -> bool:
         return left_isrc == right_isrc
     if not _metadata_matches(left, right):
         return False
+    # No duration on one side is not a match (see _durations_match).
     return _durations_match(left.duration_seconds, right.duration_seconds)
 
 
@@ -86,6 +110,11 @@ def _metadata_matches(left: Track, right: Track) -> bool:
 
 
 def _durations_match(left: int | None, right: int | None) -> bool:
+    """Duration window, when both sides have one.
+
+    A missing duration on either side is deliberately *not* a match: without a
+    duration the metadata comparison is too unreliable to collapse tracks.
+    """
     if left is None or right is None:
         return False
     return abs(left - right) <= DURATION_TOLERANCE_SECONDS
