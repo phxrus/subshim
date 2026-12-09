@@ -111,7 +111,7 @@ flowchart TB
 
 ## 4. Layers (Component View)
 
-### 4.1 HTTP layer (FastAPI) — (decided) [ADR-0003](https://adr/0003-fastapi-http-layer.md)
+### 4.1 HTTP layer (FastAPI) — (decided) [ADR-0003](adr/0003-fastapi-http-layer.md)
 
 **What it does:**
 - Parses Subsonic requests (`/rest/{method}` plus query params).
@@ -133,10 +133,10 @@ flowchart TB
 - OpenAPI is generated automatically (`/docs` in dev, disabled in prod).
 - Authentication runs as a dependency, before calling into Service.
 
-**Why FastAPI:** (decided) [ADR-0003](https://adr/0003-fastapi-http-layer.md).  
+**Why FastAPI:** (decided) [ADR-0003](adr/0003-fastapi-http-layer.md).  
 Briefly: async out of the box, pydantic validation, OpenAPI, minimal boilerplate.
 
-### 4.2 Service layer — (decided) [ADR-0002](https://adr/0002-service-layer-separation.md)
+### 4.2 Service layer — (decided) [ADR-0002](adr/0002-service-layer-separation.md)
 
 **What it does:**
 - Accepts an intent from the HTTP layer: "get track by ID", "search  
@@ -165,7 +165,7 @@ class StreamService:
     ) -> StreamHandle: ...
 ```
 
-**Why a separate layer:** (decided) [ADR-0002](https://adr/0002-service-layer-separation.md).
+**Why a separate layer:** (decided) [ADR-0002](adr/0002-service-layer-separation.md).
 - Makes it possible to add a CLI (`subshim search "..."`) or an MCP  
     adapter without rewriting logic.
 - Simplifies testing: Service is testable without HTTP.
@@ -174,7 +174,7 @@ class StreamService:
 **Rule:** every new operation is added to Service first, then wrapped in  
 an HTTP route. Never the other way around.
 
-### 4.3 Provider layer — (decided) [ADR-0008](https://adr/0008-provider-plugins.md)
+### 4.3 Provider layer — (decided) [ADR-0008](adr/0008-provider-plugins.md)
 **What it does:**
 - Implements the `MusicProvider` protocol for a specific source.
 - Isolates API specifics (Yandex, Subsonic, local folder).
@@ -184,8 +184,8 @@ an HTTP route. Never the other way around.
 **Contract (`core/provider.py`):**
 ```python
 class MusicProvider(ABC):
-    id: ClassVar[str]     # "yandex", "subsonic_upstream", ...
-    name: ClassVar[str]   # human-readable
+    id: ClassVar[str]  # "yandex", "subsonic_upstream", ...
+    name: ClassVar[str]  # human-readable
 
     @abstractmethod
     async def search(self, query: str, *, limit: int) -> list[Track]: ...
@@ -219,7 +219,7 @@ and initialize providers. Three providers are currently registered:
 `local` (`src/subshim/providers/local/provider.py`), and `yandex`  
 (`src/subshim/providers/yandex/provider.py`).
 
-**Why entry_points:** (decided) [ADR-0008](https://adr/0008-provider-plugins.md).  
+**Why entry_points:** (decided) [ADR-0008](adr/0008-provider-plugins.md).  
 Briefly: ecosystem standard (Music Assistant does the same), no core  
 code changes needed for a new provider, works in Docker without  
 rebuilding the image.
@@ -228,7 +228,7 @@ rebuilding the image.
 (`subshim-provider-<name>`) installed into the container via a  
 `requirements` manifest and registered automatically.
 
-### 4.4 Storage layer — (decided) [ADR-0004](https://adr/0004-sqlite-storage.md)
+### 4.4 Storage layer — (decided) [ADR-0004](adr/0004-sqlite-storage.md)
 **What it does:**
 - SQLite index: what was downloaded, where, when, at what quality.
 - Metadata cache (optional): avoids hitting the provider twice.
@@ -246,7 +246,7 @@ class TrackIndex(ABC):
 **DB schema:** see `docs/storage-schema.sql`. Migrations use a  
 `schema_version` table and are applied on startup.
 
-**Why SQLite:** (decided) [ADR-0004](https://adr/0004-sqlite-storage.md).  
+**Why SQLite:** (decided) [ADR-0004](adr/0004-sqlite-storage.md).  
 Briefly: transactions, indexes, WAL mode for concurrent reads,  
 zero-ops (single file, backup is `cp`). No separate DB server inside  
 the container.
@@ -256,7 +256,7 @@ the container.
 - Settings (that is config).
 - Logs (that is structlog -> stdout).
 
-### 4.5 Path Template Engine — (decided) [ADR-0005](https://adr/0005-path-template-engine.md)
+### 4.5 Path Template Engine — (decided) [ADR-0005](adr/0005-path-template-engine.md)
 **What it does:**
 - Takes a template (`"{artist}/{album}/{track} - {title}"`) and track  
     metadata.
@@ -415,7 +415,7 @@ logged and the client still receives the bytes.
 **Main types (`core/models.py`):**
 ```python
 class Track(BaseModel):
-    id: str                # "yandex:123", "subsonic:456"
+    id: str  # "yandex:123", "subsonic:456"
     provider: str
     title: str
     artist: str
@@ -553,7 +553,7 @@ services:
 
 **Image size:** target is **< 200 MB** (multi-stage build,  
 `python:3.12-slim`, `uv sync --no-dev`). See  
-[`docs/adr/0006-image-size.md`](https://adr/0006-image-size.md).
+[`docs/adr/0006-image-size.md`](adr/0006-image-size.md).
 
 **Where it runs:** a VPS alongside your main Subsonic server, or  
 locally (NAS), or behind a reverse proxy (Caddy/Traefik) for TLS.
