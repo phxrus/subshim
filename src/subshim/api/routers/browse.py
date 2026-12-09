@@ -87,6 +87,15 @@ async def get_music_directory(
             ),
             f,
         )
+    if directory.degraded:
+        return routes.render_response(
+            SubsonicErrorResponse(
+                error=SubsonicError(
+                    code=0, message="Upstream provider error: album list unavailable"
+                )
+            ),
+            f,
+        )
 
     children: list[ChildEntry] = []
     for subdir in directory.subdirectories:

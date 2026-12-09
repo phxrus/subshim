@@ -145,6 +145,8 @@ class Directory(BaseModel):
     year: int | None = None
     children: list[Track] = []
     subdirectories: list[Directory] = []
+    degraded: bool = False
+    """True, если провайдер не ответил и часть данных потеряна (деградация)."""
 
 
 class ArtistIndex(BaseModel):

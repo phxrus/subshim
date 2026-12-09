@@ -1,0 +1,230 @@
+"""Tests for degraded upstream handling in get_artist_albums."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Generator
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from subshim.api.main import get_app
+from subshim.core.models import Album, Artist
+from subshim.core.provider import MusicProvider, ProviderRegistry
+from subshim.services.library import LibraryService
+from subshim.storage.sqlite import SQLiteTrackIndex
+
+
+@pytest.fixture
+def app() -> FastAPI:
+    import subshim.api.main as main_module
+
+    main_module._provider_registry = None
+    main_module._storage = None
+    main_module._library_service = None
+    main_module._stream_service = None
+
+    app = get_app()
+
+    from subshim.api.auth import get_current_client
+
+    app.dependency_overrides[get_current_client] = lambda: "testuser"
+    return app
+
+
+@pytest.fixture
+def client(app: FastAPI) -> TestClient:
+    return TestClient(app)
+
+
+@pytest.fixture
+def storage(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> Generator[SQLiteTrackIndex, None, None]:
+    index = SQLiteTrackIndex(str(tmp_path / "library.db"))
+    asyncio.run(index.initialize())
+
+    import subshim.api.main as main_module
+
+    monkeypatch.setattr(main_module, "get_storage", lambda: index)
+    yield index
+    asyncio.run(index.close())
+
+
+def _make_provider(
+    get_album_list_side_effect: AsyncMock | None = None,
+) -> MagicMock:
+    """Создать мок-провайдера с заданным поведением get_album_list."""
+    provider = MagicMock(spec=MusicProvider)
+    provider.id = "mock"
+    provider.get_artist = AsyncMock(
+        return_value=Artist(id="mock:artist:1", provider="mock", name="Test Artist")
+    )
+    if get_album_list_side_effect is not None:
+        provider.get_album_list = AsyncMock(side_effect=get_album_list_side_effect)
+    else:
+        provider.get_album_list = AsyncMock(return_value=[])
+    return provider
+
+
+@pytest.fixture
+def provider(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    """Мок-провайдер без альбомов (успешный пустой ответ)."""
+    p = _make_provider()
+    registry = ProviderRegistry()
+    registry.register(p)
+
+    import subshim.api.main as main_module
+
+    monkeypatch.setattr(main_module, "get_provider_registry", lambda: registry)
+    return p
+
+
+def test_provider_error_returns_api_error(
+    client: TestClient, storage: SQLiteTrackIndex, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Тест A: провайдер бросает RuntimeError -> API возвращает ошибку, не пустой список."""
+    p = _make_provider(AsyncMock(side_effect=RuntimeError("upstream down")))
+    registry = ProviderRegistry()
+    registry.register(p)
+
+    import subshim.api.main as main_module
+
+    monkeypatch.setattr(main_module, "get_provider_registry", lambda: registry)
+
+    resp = client.get("/rest/getMusicDirectory.view?id=mock:artist:artist:1&f=json")
+    assert resp.status_code == 200
+    data = resp.json()["subsonic-response"]
+    assert data["status"] == "failed"
+    assert "error" in data
+    assert data["error"]["code"] == 0
+    assert "Upstream provider error" in data["error"]["message"]
+
+
+def test_empty_list_is_not_degraded(
+    client: TestClient, storage: SQLiteTrackIndex, provider: MagicMock
+) -> None:
+    """Тест B: провайдер возвращает [] без исключения -> degraded=False, успешный ответ."""
+    resp = client.get("/rest/getMusicDirectory.view?id=mock:artist:artist:1&f=json")
+    assert resp.status_code == 200
+    data = resp.json()["subsonic-response"]
+    assert data["status"] == "ok"
+    directory = data["directory"]
+    assert directory["child"] == []
+
+
+def test_albums_returned_healthy(
+    client: TestClient, storage: SQLiteTrackIndex, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Тест C: провайдер отдаёт альбомы -> degraded=False, альбомы на месте."""
+    album = Album(
+        id="mock:album:1",
+        provider="mock",
+        title="Test Album",
+        artist="Test Artist",
+        artist_id="mock:artist:1",
+        year=2020,
+        cover_url="cover.jpg",
+        track_count=1,
+        duration_seconds=180,
+    )
+    p = _make_provider(AsyncMock(return_value=[album]))
+    registry = ProviderRegistry()
+    registry.register(p)
+
+    import subshim.api.main as main_module
+
+    monkeypatch.setattr(main_module, "get_provider_registry", lambda: registry)
+
+    resp = client.get("/rest/getMusicDirectory.view?id=mock:artist:artist:1&f=json")
+    assert resp.status_code == 200
+    data = resp.json()["subsonic-response"]
+    assert data["status"] == "ok"
+    directory = data["directory"]
+    subs = directory["child"]
+    assert len(subs) == 1
+    assert subs[0]["id"] == "mock:album:1"
+    assert subs[0]["title"] == "Test Album"
+
+
+def test_first_type_fails_second_succeeds(
+    client: TestClient, storage: SQLiteTrackIndex, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Тест D: исключение на первом типе, успех на втором -> degraded=True, альбомы есть."""
+    album = Album(
+        id="mock:album:1",
+        provider="mock",
+        title="Test Album",
+        artist="Test Artist",
+        artist_id="mock:artist:1",
+        year=2020,
+        cover_url="cover.jpg",
+        track_count=1,
+        duration_seconds=180,
+    )
+
+    call_count = {"n": 0}
+
+    async def flaky_album_list(
+        list_type: str, *, size: int = 10, offset: int = 0
+    ) -> list[Album]:
+        call_count["n"] += 1
+        if list_type == "alphabeticalByName":
+            raise RuntimeError("first type fails")
+        return [album]
+
+    p = _make_provider(AsyncMock(side_effect=flaky_album_list))
+    registry = ProviderRegistry()
+    registry.register(p)
+
+    import subshim.api.main as main_module
+
+    monkeypatch.setattr(main_module, "get_provider_registry", lambda: registry)
+
+    resp = client.get("/rest/getMusicDirectory.view?id=mock:artist:artist:1&f=json")
+    assert resp.status_code == 200
+    data = resp.json()["subsonic-response"]
+    assert data["status"] == "failed"
+    assert "error" in data
+    assert data["error"]["code"] == 0
+
+
+def test_service_level_degraded_flag() -> None:
+    """Прямая проверка LibraryService: degraded=True при отказе провайдера."""
+    provider = MagicMock(spec=MusicProvider)
+    provider.id = "mock"
+    provider.get_artist = AsyncMock(
+        return_value=Artist(id="mock:artist:1", provider="mock", name="Test Artist")
+    )
+    provider.get_album_list = AsyncMock(side_effect=RuntimeError("boom"))
+
+    registry = ProviderRegistry()
+    registry.register(provider)
+
+    service = LibraryService(registry, storage=MagicMock())
+    directory = asyncio.run(service.get_music_directory("mock:artist:1"))
+    assert directory is not None
+    assert directory.degraded is True
+    assert directory.subdirectories == []
+
+
+def test_service_level_healthy_no_degradation() -> None:
+    """Прямая проверка LibraryService: degraded=False при успешном ответе."""
+    provider = MagicMock(spec=MusicProvider)
+    provider.id = "mock"
+    provider.get_artist = AsyncMock(
+        return_value=Artist(id="mock:artist:1", provider="mock", name="Test Artist")
+    )
+    provider.get_album_list = AsyncMock(return_value=[])
+
+    registry = ProviderRegistry()
+    registry.register(provider)
+
+    service = LibraryService(registry, storage=MagicMock())
+    directory = asyncio.run(service.get_music_directory("mock:artist:1"))
+    assert directory is not None
+    assert directory.degraded is False
+    assert directory.subdirectories == []
