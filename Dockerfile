@@ -13,8 +13,15 @@ WORKDIR /app
 # Copy dependency files first (cache layer)
 COPY pyproject.toml uv.lock* ./
 
-# Install dependencies (no dev, compile bytecode)
-RUN uv sync --no-dev --compile-bytecode
+# Install dependencies (no dev, compile bytecode).
+# --no-install-project: the project itself is installed below, after src/ is
+# copied. Without it uv tries to build the editable install while src/ is
+# still missing and the build fails ("src does not exist or is not a directory").
+# --no-managed-python + --no-python-downloads: use the image's /usr/local/bin
+# python3.12 and disable managed-python downloads. The runtime stage shares the
+# same base image, so the venv's interpreter path stays valid after COPY.
+RUN uv sync --no-dev --compile-bytecode --no-install-project \
+    --no-managed-python --no-python-downloads
 
 # Copy source
 COPY src/ ./src/
@@ -29,11 +36,11 @@ FROM python:3.12-slim AS runtime
 RUN useradd --no-create-home --uid 10000 appuser
 
 # Install runtime system dependencies only
-# - libssl3, ca-certificates for HTTPS
-# - libmagic1 for python-magic (file type detection)
-# - ffmpeg (optional, for future transcoding)
+# - ca-certificates for HTTPS (openssl/libssl3t64 already ship in the base image)
+# - libmagic1 is intentionally NOT installed: the project does not depend on
+#   python-magic, MIME types are detected from magic bytes in core/media.py
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libssl3 ca-certificates libmagic1 \
+    ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -48,13 +55,19 @@ ENV PATH="/app/.venv/bin:$PATH"
 COPY --from=builder /app/src ./src
 
 # Data directories
-RUN mkdir -p /data /downloads /config && chown -R appuser:appuser /data /downloads /config
+RUN mkdir -p /data /downloads /config /music && chown -R appuser:appuser /data /downloads /config
+
+# Default config so the container starts without a mounted config file.
+# Replace it at run time (mount your own /config/config.yaml or use the
+# SUBSHIM_* env vars, which take precedence over these values).
+COPY docker/config.default.yaml /config/config.yaml
+RUN chown appuser:appuser /config/config.yaml
 
 USER appuser
 
-# Healthcheck
+# Healthcheck. python:3.12-slim has no curl, so use urllib from the stdlib.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD curl -f http://localhost:8080/health || exit 1
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8080/health', timeout=4)" || exit 1
 
 # Entry point
 ENTRYPOINT ["subshim", "serve", "--config", "/config/config.yaml"]

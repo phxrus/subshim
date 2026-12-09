@@ -44,8 +44,12 @@ WORKDIR /app
 # Copy dependency files first (cache layer)
 COPY pyproject.toml uv.lock* ./
 
-# Install deps (no dev, compile bytecode)
-RUN uv sync --no-dev --compile-bytecode
+# Install deps (no dev, compile bytecode).
+# --no-install-project: the project is installed after src/ is copied.
+# --no-managed-python --no-python-downloads: use the image's /usr/local/bin
+# python3.12, so the venv interpreter path stays valid in the runtime stage.
+RUN uv sync --no-dev --compile-bytecode --no-install-project \
+    --no-managed-python --no-python-downloads
 
 # Copy source
 COPY src/ ./src/
@@ -60,11 +64,10 @@ FROM python:3.12-slim AS runtime
 RUN useradd --no-create-home --uid 10000 appuser
 
 # Install runtime system deps only
-# - libssl3, ca-certificates for HTTPS
-# - libmagic1 for python-magic (file type detection)
-# - ffmpeg (optional, for tagging/transcoding future)
+# - ca-certificates for HTTPS (openssl/libssl3t64 ship in the base image)
+# - no libmagic1: the project does not use python-magic
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libssl3 ca-certificates libmagic1 \
+    ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -79,13 +82,17 @@ ENV PATH="/app/.venv/bin:$PATH"
 COPY --from=builder /app/src ./src
 
 # Data directories
-RUN mkdir -p /data /downloads /config && chown -R appuser:appuser /data /downloads /config
+RUN mkdir -p /data /downloads /config /music && chown -R appuser:appuser /data /downloads /config
+
+# Default config so the container starts without a mounted config file
+COPY docker/config.default.yaml /config/config.yaml
+RUN chown appuser:appuser /config/config.yaml
 
 USER appuser
 
-# Healthcheck
+# Healthcheck. python:3.12-slim has no curl, so use urllib from the stdlib.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD curl -f http://localhost:8080/health || exit 1
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8080/health', timeout=4)" || exit 1
 
 # Entry point
 ENTRYPOINT ["subshim", "serve", "--config", "/config/config.yaml"]
@@ -108,13 +115,17 @@ ENTRYPOINT ["subshim", "serve", "--config", "/config/config.yaml"]
 
 | Component | Est. Size |
 |---|---|
-| Base `python:3.12-slim` | ~70 MB |
-| System deps (ssl, ca-cert, libmagic) | ~15 MB |
-| Python deps (fastapi, pydantic, httpx, mutagen, structlog, etc.) | ~60 MB |
-| Application code | ~5 MB |
-| **Total** | **~150 MB** |
+| Base `python:3.12-slim` | ~114 MB |
+| System deps (ca-certificates) | ~1 MB |
+| Python deps (incl. bytecode) | ~57 MB |
+| Application code | ~1 MB |
+| **Total** | **~175 MB** |
 
-Target: **< 200 MB** (comfortably under with margin).
+Target: **< 200 MiB** (comfortably under with margin).
+
+The limit is enforced in CI: the `image` job of `.github/workflows/ci.yml`
+builds the image and fails if `docker image inspect --format '{{.Size}}'`
+is not below `209715200` bytes (200 MiB).
 
 ## Consequences
 
@@ -124,15 +135,23 @@ Target: **< 200 MB** (comfortably under with margin).
 
 ## Verification
 
-Add to CI pipeline:
+The `image` job in `.github/workflows/ci.yml` runs on every PR:
+
 ```bash
 # Build
-docker build -t subshim:test .
+docker build -t subshim:ci .
 
-# Check size
-docker image inspect subshim:test --format '{{.Size}}' | awk '{print $1/1024/1024 " MB"}'
+# Check size (fails the job above 200 MiB)
+size=$(docker image inspect subshim:ci --format '{{.Size}}')
+echo "image size: $size bytes"
+test "$size" -lt 209715200   # 200 MiB
 
-# Fail if > 200 MB
+# Smoke test: the image ships a default /config/config.yaml, so the
+# container starts without a mounted config and answers /health.
+docker run -d --name subshim-ci -p 18080:8080 subshim:ci
+for i in $(seq 1 30); do curl -fsS http://localhost:18080/health && break || sleep 2; done
+docker logs subshim-ci
+docker rm -f subshim-ci
 ```
 
-Run on every PR.
+The image size and the healthcheck output are printed in the job log.

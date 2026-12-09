@@ -1,0 +1,33 @@
+# Subshim default config baked into the Docker image.
+#
+# REPLACE IT AT RUN TIME:
+#   - mount your own file over /config/config.yaml, or
+#   - pass SUBSHIM_* environment variables (they take precedence over the
+#     values below).
+#
+# The defaults point at the "local" provider, which scans the folder given in
+# `upstreams[0].url`. Mount your music library there (e.g. -v /srv/music:/music).
+server:
+  host: "0.0.0.0"
+  port: 8080
+
+upstreams:
+  - name: "local"
+    type: "local"  # provider entry point; scans the folder below
+    url: "/music"  # mount point for the music library
+    default: true
+    priority: 10
+
+clients:
+  # Placeholder client. Replace the credentials before exposing the service.
+  - username: "admin"
+    password: "changeme"
+
+storage:
+  backend: "sqlite"
+  sqlite_path: "/data/library.db"
+  wal_mode: true
+
+logging:
+  level: "info"
+  format: "json"
