@@ -225,22 +225,21 @@ def test_get_artist(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None
     assert "artist" in data["subsonic-response"]
 
 
-def test_get_cover_art_not_found(client: TestClient) -> None:
+def test_get_cover_art_not_found(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Test /rest/getCoverArt returns 404 when cover not available."""
     import subshim.api.routes as routes_module
 
     # Override get_stream to return mock that raises NotImplementedError
     mock_stream = MagicMock()
     mock_stream.get_cover = AsyncMock(side_effect=NotImplementedError)
-    routes_module.get_stream = lambda: mock_stream
+    monkeypatch.setattr(routes_module, "get_stream", lambda: mock_stream)
 
-    try:
-        response = client.get("/rest/getCoverArt?id=mock:123")
-        assert response.status_code == 404
-        data = response.json()
-        assert data["status"] == "failed"
-    finally:
-        routes_module.get_stream = MagicMock
+    response = client.get("/rest/getCoverArt?id=mock:123")
+    assert response.status_code == 404
+    data = response.json()
+    assert data["status"] == "failed"
 
 
 def test_get_album_list(client: TestClient) -> None:
