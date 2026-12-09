@@ -242,13 +242,14 @@ class LibraryService:
             artist = await provider.get_artist(artist_external_id)
             if not artist:
                 return None
-            albums = await self._get_artist_albums(
+            albums, degraded = await self._get_artist_albums(
                 provider, artist_external_id, artist.name
             )
             return Directory(
                 id=dir_id,
                 name=artist.name,
                 parent=f"{provider.id}:root",
+                degraded=degraded,
                 subdirectories=[
                     Directory(
                         id=album.id,
@@ -292,7 +293,7 @@ class LibraryService:
 
     async def _get_artist_albums(
         self, provider: MusicProvider, artist_external_id: str, artist_name: str
-    ) -> list[Album]:
+    ) -> tuple[list[Album], bool]:
         """Получить альбомы артиста через провайдер.
 
         Использует get_album_list (без N+1 get_album на каждый альбом) и фильтрует
@@ -300,6 +301,9 @@ class LibraryService:
         сортировки (например, local не умеет "alphabeticalByName"), перебираем
         остальные типы. Не поддерживающие get_album_list провайдеры дают пустой
         список — это безопасный fallback.
+
+        Деградация = ни один list_type не ответил успешно, а хотя бы один упал
+        с исключением. Если хотя бы один тип вернул ответ (даже пустой), degraded=False.
         """
         seen: dict[str, Album] = {}
         list_types = (
@@ -309,14 +313,25 @@ class LibraryService:
             "recent",
             "alphabeticalByArtist",
         )
+        any_failed = False
+        any_ok = False
         for list_type in list_types:
-            await self._collect_artist_albums(
+            ok = await self._collect_artist_albums(
                 provider, list_type, artist_external_id, artist_name, seen
             )
+            if not ok:
+                any_failed = True
+            else:
+                any_ok = True
             if seen:
                 break
 
-        return sorted(seen.values(), key=lambda a: ((a.year or 0), a.title.casefold()))
+        degraded = any_failed and not any_ok
+
+        return (
+            sorted(seen.values(), key=lambda a: ((a.year or 0), a.title.casefold())),
+            degraded,
+        )
 
     async def _collect_artist_albums(
         self,
@@ -325,8 +340,11 @@ class LibraryService:
         artist_external_id: str,
         artist_name: str,
         seen: dict[str, Album],
-    ) -> None:
-        """Собрать альбомы артиста из постраничного get_album_list."""
+    ) -> bool:
+        """Собрать альбомы артиста из постраничного get_album_list.
+
+        Возвращает True, если данные получены без ошибок, False если провайдер упал.
+        """
         offset = 0
         size = 500
         # Ограничиваем число страниц, чтобы не делать бесконечный обход.
@@ -340,11 +358,12 @@ class LibraryService:
                     "get_artist_albums_list_failed",
                     provider=provider.id,
                     list_type=list_type,
+                    artist_id=artist_external_id,
                     error=str(exc),
                 )
-                return
+                return False
             if not batch:
-                return
+                return True
             for album in batch:
                 if self._album_belongs_to_artist(
                     album, artist_external_id, artist_name
@@ -352,7 +371,8 @@ class LibraryService:
                     seen.setdefault(album.id, album)
             offset += len(batch)
             if len(batch) < size:
-                return
+                return True
+        return True
 
     @staticmethod
     def _album_belongs_to_artist(
