@@ -85,7 +85,23 @@ async def get_music_directory(
             f,
         )
 
-    children = []
+    children: list[ChildEntry] = []
+    for subdir in directory.subdirectories:
+        children.append(
+            ChildEntry(
+                id=subdir.id,
+                title=subdir.name,
+                artist=subdir.artist,
+                album=subdir.name if ":album:" in subdir.id else None,
+                year=subdir.year,
+                coverArt=subdir.cover_url,
+                isDir=True,
+                parent=directory.id,
+                albumId=subdir.id if ":album:" in subdir.id else None,
+                artistId=subdir.id if ":artist:" in subdir.id else None,
+            )
+        )
+
     for track in directory.children:
         children.append(
             ChildEntry(
@@ -103,6 +119,8 @@ async def get_music_directory(
                 suffix=track.codec,
                 bitRate=track.bitrate,
                 path=track.local_path,
+                isDir=False,
+                parent=directory.id,
                 starred=await _starred_flag(track.id),
             )
         )

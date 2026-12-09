@@ -98,7 +98,7 @@ class Directory(BaseModel):
 class ChildEntry(BaseModel):
     id: str
     title: str
-    artist: str
+    artist: str | None = None
     album: str | None = None
     duration: int | None = None
     track: int | None = None
