@@ -174,7 +174,7 @@ class StreamService:
 **Rule:** every new operation is added to Service first, then wrapped in  
 an HTTP route. Never the other way around.
 
-### 4.3 Provider layer — (decided) [ADR-0008](adr/0008-provider-plugins.md)
+### 4.3 Provider layer — (decided) [ADR-0008](adr/0008-provider-plugins.md), [ADR-0011](adr/0011-plugin-system-contract.md)
 **What it does:**
 - Implements the `MusicProvider` protocol for a specific source.
 - Isolates API specifics (Yandex, Subsonic, local folder).
@@ -200,10 +200,30 @@ class MusicProvider(ABC):
     async def close(self) -> None: ...  # optional cleanup
 ```
 
-**What is NOT part of the provider contract:**
-- Subsonic client authentication (HTTP layer).
-- State storage (Storage).
-- Path rendering (Path Template Engine).
+**Plugin API versioning:**  
+The core declares `PLUGIN_API_VERSION = "1"` in `core/provider.py` alongside the `MusicProvider` ABC. This constant is the single source of truth for the expected plugin API version.
+
+**Discovery:**  
+Providers are discovered via `importlib.metadata.entry_points(group="subshim.providers")` in `core/plugin_discovery.py`, which runs **before** any provider code is imported:
+- **Built-in providers** (package name `subshim`) are considered compatible by definition — no version check is applied.
+- **Community providers** (separate `subshim-provider-<name>` packages) must declare exactly one `Provides-Extra` extra named `subshim-plugin-api-<PLUGIN_API_VERSION>`. Zero such extras, more than one, or a version mismatch all result in the provider being skipped with a warning — its code is never imported and startup is not affected.
+
+**Candidate registry (`core/provider_registry.py`):**  
+Each discovered entry point becomes a `ProviderCandidate` with fields:
+- `name` — entry point name
+- `id` — provider.id after successful instantiation (None until loaded)
+- `source` — `<package name>#<entry point name>`
+- `declared_plugin_api` — declared version from Provides-Extra (None for built-in)
+- `status` — `pending` / `loaded` / `failed` / `skipped`
+- `reason` — skip or failure reason (None on success)
+- `error` — exception text when status is `failed` (None otherwise)
+
+**Load isolation:**  
+`ProviderCandidateRegistry.load_discovered()` loads each candidate in isolation.  
+If importing or instantiating a provider raises, that candidate gets status  
+`failed` with the exception text — startup continues and other providers  
+are still registered. The CLI command `subshim plugins list` reports all  
+candidates and their statuses.
 
 **Registration:** via `entry_points`, group `subshim.providers`:
 ```toml
@@ -211,22 +231,20 @@ class MusicProvider(ABC):
 yandex = "subshim_provider_yandex:YandexProvider"
 ```
 
-**Loading at startup:** `src/subshim/api/main.py`, function  
-`_load_providers()`, uses  
-`importlib.metadata.entry_points(group="subshim.providers")` to discover  
-and initialize providers. Three providers are currently registered:  
-`subsonic_upstream` (`src/subshim/providers/subsonic/provider.py`),  
-`local` (`src/subshim/providers/local/provider.py`), and `yandex`  
-(`src/subshim/providers/yandex/provider.py`).
+**Loading at startup:** `src/subshim/api/main.py`, function `_load_providers()` —
+discovers entry points, classifies them, loads them into the core
+`ProviderRegistry`, skipping incompatible or failed providers without crashing.
 
-**Why entry_points:** (decided) [ADR-0008](adr/0008-provider-plugins.md).  
-Briefly: ecosystem standard (Music Assistant does the same), no core  
-code changes needed for a new provider, works in Docker without  
-rebuilding the image.
+Three providers are currently registered: `subsonic_upstream`, `local`, `yandex`.
 
-**Community providers:** separate pip packages  
-(`subshim-provider-<name>`) installed into the container via a  
-`requirements` manifest and registered automatically.
+**Why entry_points:** (decided) [ADR-0008](adr/0008-provider-plugins.md).
+Briefly: ecosystem standard (Music Assistant does the same), no core code
+changes needed for a new provider, works in Docker without rebuilding
+the image.
+
+**Community providers:** separate pip packages (`subshim-provider-<name>`)
+installed into the container via a `requirements` manifest and registered
+automatically.
 
 ### 4.4 Storage layer — (decided) [ADR-0004](adr/0004-sqlite-storage.md)
 **What it does:**
