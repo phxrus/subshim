@@ -31,21 +31,24 @@ Two cases are distinguished:
 name = "subshim-provider-yandex"
 version = "1.2.0"
 
-[project.extra]
-subshim-plugin-api = "1"
+[project.optional-dependencies]
+"subshim-plugin-api-1" = []
 ```
 
-The core reads `subshim-plugin-api` from the provider's package metadata via
-`importlib.metadata` at discovery time. If the value does not match the core's
-expected plugin-api version, the provider is **skipped**: a warning is logged
-(`Plugin <name> skipped: plugin-api <X> != core <Y>`) and the provider is not
-registered. The process does **not** fail.
+The core reads `Provides-Extra` from the provider's package metadata via
+`importlib.metadata` at discovery time. It selects extras whose name starts with
+the prefix `subshim-plugin-api-`; the remainder of the name is the provider's
+declared plugin-api version. Exactly one such extra must be declared and its
+version must equal the core's `PLUGIN_API_VERSION`. Zero declared version-extra
+or more than one results in the same skip/warning — the provider is **skipped**
+(`Plugin <name> skipped: plugin-api <X> != core <Y>`) and not registered. The
+process does **not** fail. The provider's code is never imported.
 
 **Built-in provider** — `local` and `subsonic_upstream` ship with the core
-package itself. They have no separate package and no `[project.extra]`
-declaration. They are considered compatible **by definition**, because they are
-built and released with the same core version. A built-in provider is never
-skipped due to plugin-api mismatch.
+package itself. They have no separate package and no `Provides-Extra`
+declaration for `subshim-plugin-api-*`. They are considered compatible
+**by definition**, because they are built and released with the same core
+version. A built-in provider is never skipped due to plugin-api mismatch.
 
 ### Where the core's expected plugin-api version lives
 
@@ -60,10 +63,10 @@ PLUGIN_API_VERSION = "1"
 compares it against each community package's declared value. For built-in
 providers, no comparison is made — they are registered directly.
 
-The core `pyproject.toml` has **no** `[project.extra]` section (only
-`[project.optional-dependencies]`), so the core cannot declare its own
-plugin-api via package metadata; the constant in code is the single source of
-truth.
+The core does not declare any `subshim-plugin-api-*` extra (no
+`Provides-Extra` for plugin-api appears in its package metadata); the constant
+`PLUGIN_API_VERSION` is the single source of truth. A community provider's
+declared extra must be named `subshim-plugin-api-<PLUGIN_API_VERSION>` to match.
 
 ### 2) CLI: `subshim plugins list`
 
@@ -128,3 +131,35 @@ uv run pytest tests/test_providers.py -q -o addopts=''
 ```
 exercises provider discovery, version mismatch skip, and broken-provider
 isolation.
+
+## Revision 2026-12-10
+
+The original version of this ADR declared plugin-api compatibility via
+`[project.extra] subshim-plugin-api = "1"` in the provider's package metadata.
+That key does not exist in PEP 621: setuptools rejects it with
+`project must not contain {extra} properties`, so a provider built strictly
+per the original instruction would not build.
+
+The mechanism is replaced with `Provides-Extra` via an empty optional
+dependency:
+
+```toml
+[project.optional-dependencies]
+"subshim-plugin-api-1" = []
+```
+
+setuptools emits `Provides-Extra: subshim-plugin-api-1` in the package METADATA,
+which core reads via `importlib.metadata` without importing the provider's code
+(isolation preserved). The declared version lives in the extra name, read by
+stripping the `subshim-plugin-api-` prefix.
+
+Rejected alternatives:
+
+- **B — entry-point group `subshim.plugin_api`**: works, but the entry-point
+  name carries the version and is read non-obviously.
+- **C — module attribute on the provider**: requires importing the provider's
+  code at discovery, breaking the isolation this ADR exists to preserve.
+
+Verified by building a real wheel and reading its METADATA
+(`Provides-Extra: subshim-plugin-api-1`), plus reading METADATA back via
+`importlib.metadata`.
