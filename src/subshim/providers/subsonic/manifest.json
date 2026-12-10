@@ -8,16 +8,6 @@
   "requirements": [
     "httpx>=0.27.0"
   ],
-  "capabilities": {
-    "search": true,
-    "get_track": true,
-    "get_album": true,
-    "get_artist": true,
-    "stream": true,
-    "download": false,
-    "cover_art": true,
-    "playlists": false
-  },
   "config_schema": {
     "type": "object",
     "properties": {
