@@ -404,8 +404,6 @@ def test_migrate_mappings_track_error(tmp_path: Path) -> None:
     assert "Успешно: 0" in result.output
 
 
-
-
 # ---------------------------------------------------------------------------
 # plugins list
 # ---------------------------------------------------------------------------
@@ -511,7 +509,13 @@ def test_plugins_list_community_loaded(monkeypatch: pytest.MonkeyPatch) -> None:
 
     _patch_settings(
         monkeypatch,
-        [UpstreamConfig(name="community_provider", type="community_provider", url="http://example.com")],
+        [
+            UpstreamConfig(
+                name="community_provider",
+                type="community_provider",
+                url="http://example.com",
+            )
+        ],
     )
     _patch_entry_points(
         monkeypatch,
@@ -539,7 +543,11 @@ def test_plugins_list_failed_with_error(monkeypatch: pytest.MonkeyPatch) -> None
 
     _patch_settings(
         monkeypatch,
-        [UpstreamConfig(name="bad_provider", type="bad_provider", url="http://example.com")],
+        [
+            UpstreamConfig(
+                name="bad_provider", type="bad_provider", url="http://example.com"
+            )
+        ],
     )
     _patch_entry_points(
         monkeypatch,
