@@ -14,8 +14,8 @@ Does not write code. Does not review diffs.
 task specs, assigns tasks to Developer, Junior, and Assistant, requests  
 review from Reviewer, tracks milestone status, escalates to the human.  
 Works in two modes (Manager, Architect), both defined in its SOUL.md. Does  
-not read `src/` or `tests/`. Does not write code. Does not merge without
-the Reviewer's approve and green CI (see Who merges).
+not read `src/` or `tests/`. Does not write code. Merges only when the
+gates are green and the Reviewer has approved (see Who merges).
 
 **Developer** — Implements task specs. Writes code and tests. Returns a  
 completion summary to Orchestrator. Does not merge. Does not dispatch.
