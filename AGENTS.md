@@ -200,6 +200,7 @@ docker build -t subshim:local .
 ---
 
 ## 14. Useful references
+- `docs/team.md` - team structure and communication flow
 - `docs/architecture.md` - system map
 - `docs/adr/` - architecture decisions
 - `docs/configuration.md` - config reference
