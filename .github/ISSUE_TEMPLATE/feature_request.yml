@@ -1,0 +1,40 @@
+name: Feature Request
+description: Suggest an idea for subshim
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: what-do-you-want
+    attributes:
+      label: What do you want?
+      description: Clear and concise description of the feature you'd like.
+      placeholder: I'd like to be able to ...
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why?
+      description: Clear and concise description of why this is needed.
+      placeholder: It would help because ...
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: A clear and concise description of any alternative solutions you've considered.
+      placeholder: I considered using ...
+    validations:
+      required: false
+  - type: dropdown
+    id: willing-to-pr
+    attributes:
+      label: Are you willing to make a PR?
+      description: Would you like to implement this feature yourself?
+      options:
+        - Да
+        - Нет
+        - Возможно
+    validations:
+      required: true
