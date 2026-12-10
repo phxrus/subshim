@@ -55,6 +55,7 @@ dev = [
     "mypy>=1.10.0",
     "types-pyyaml>=6.0.12",
     "types-aiofiles>=24.1.0",
+    "diff-cover>=7.5.0",
 ]
 test = [
     "pytest>=8.2.0",
@@ -113,6 +114,14 @@ exclude_lines = [
 # Единственное место, где задан порог покрытия. CI не передаёт --cov-fail-under.
 fail_under = 80
 
+[tool.ruff.lint]
+select = ["S"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101", "S104", "S105", "S106", "S603"]
+"src/subshim/storage/sqlite.py" = ["S101", "S608"]
+"src/subshim/core/config.py" = ["S104"]
+
 [dependency-groups]
 dev = [
     "pytest>=8.2.0",
@@ -122,4 +131,5 @@ dev = [
     "mypy>=1.10.0",
     "types-pyyaml>=6.0.12",
     "types-aiofiles>=24.1.0",
+    "diff-cover>=7.5.0",
 ]
