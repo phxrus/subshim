@@ -141,42 +141,14 @@ def canonical_provider_type(value: str) -> str:
 
 
 async def _load_providers() -> None:
-    """Загрузить провайдеров через entry_points с проверкой версии плагина."""
-    from subshim.core.plugin_discovery import discover_entry_points
+    """Загрузить провайдеров через реестр кандидатов с изоляцией загрузки."""
+    from subshim.core.provider_registry import ProviderCandidateRegistry
 
     registry = get_provider_registry()
     settings = get_settings()
 
-    for entry_point in discover_entry_points():
-        try:
-            provider_class = entry_point.load()
-            # Находим конфиг для этого провайдера
-            upstream_config = next(
-                (
-                    u
-                    for u in settings.upstreams
-                    if canonical_provider_type(u.type) == entry_point.name
-                ),
-                None,
-            )
-            if upstream_config:
-                provider = provider_class(upstream_config.model_dump())
-                registry.register(
-                    provider,
-                    default=upstream_config.default,
-                    search_target=upstream_config.search_target,
-                    timeout=upstream_config.timeout,
-                )
-                logger.info("provider_loaded", provider=entry_point.name)
-            else:
-                logger.warning(
-                    "provider_no_config",
-                    provider=entry_point.name,
-                    configured_types=[u.type for u in settings.upstreams],
-                )
-        except Exception as _:
-            logger.error("provider_load_failed", provider=entry_point.name)
-            # ruff: noqa: BLE001
+    candidate_registry = ProviderCandidateRegistry()
+    await candidate_registry.load_discovered(registry, settings)
 
 
 async def _check_upstreams() -> None:
