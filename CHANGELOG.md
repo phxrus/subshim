@@ -4,6 +4,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [0.1.0] - 2026-12-10
 
+
 ### Added
 - Subsonic-compatible REST API (version 1.16.1): ping, getLicense, getIndexes, getMusicDirectory, getAlbumList, getAlbumList2, getRandomSongs, getSongsByGenre, search3, getStarred2, star/unstar/setRating, stream, download, getCoverArt, getPlaylists/getPlaylist/createPlaylist/updatePlaylist/deletePlaylist, scrobble, getMusicDirectory tree artist -> albums -> tracks.
 - Provider abstraction with plugin entry points: local (folder scan + streaming), subsonic upstream, yandex (search, track, stream, cover).
@@ -42,3 +43,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Container smoke script running the real API in CI.
 - End-to-end API smoke test with a fake provider.
 - Ruff and format gates, strict mypy, pytest suite (286 tests at release).
+
+## [Unreleased]
+
+### Added
+- Subsonic API compatibility matrix (client x feature): docs/compatibility.md.
+- Tests for migrate-mappings CLI (cli/main.py at 100% coverage).
+- CI gate for diff coverage of new code (diff-cover, --fail-under=90).
+- ruff SAST rules (S) enabled in CI.
+- GitHub Actions workflow publishing the Docker image to GHCR on release tags (v*.*.* only).
+
+### Changed
+- AGENTS.md: rules for CI changes (workflow_dispatch before merge, check main within 5 minutes after merge) and for reviewers (run new tools locally before approve).
+
+### Fixed
+- CI checkout used a shallow clone (fetch-depth: 1), so the diff-cover step could not resolve origin/main and failed after merge.
