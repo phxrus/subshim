@@ -22,7 +22,7 @@ _CORE_DIST_NAME = "subshim"
 _PLUGIN_API_PREFIX = "subshim-plugin-api-"
 
 
-def _is_builtin(entry_point: importlib.metadata.EntryPoint) -> bool:
+def is_builtin(entry_point: importlib.metadata.EntryPoint) -> bool:
     """True, если провайдер встроен в core-пакет (не требует проверки версии)."""
     dist = entry_point.dist
     if dist is None:
@@ -30,7 +30,7 @@ def _is_builtin(entry_point: importlib.metadata.EntryPoint) -> bool:
     return dist.metadata.get("Name", "") == _CORE_DIST_NAME
 
 
-def _declared_plugin_api(
+def declared_plugin_api(
     entry_point: importlib.metadata.EntryPoint,
 ) -> str | None:
     """Читает заявленную версию плагина из ``Provides-Extra`` пакета, не импортируя код.
@@ -51,6 +51,36 @@ def _declared_plugin_api(
     return None
 
 
+def classify_entry_point(
+    entry_point: importlib.metadata.EntryPoint,
+) -> tuple[bool, str | None, str | None]:
+    """Классифицировать entry point провайдера.
+
+    Возвращает ``(is_builtin, declared_plugin_api, skip_reason)``.
+    ``skip_reason`` равен ``None``, когда провайдер проходит проверку;
+    иначе — одна из ``no_plugin_api_extra``, ``multiple_plugin_api_extra``,
+    ``version_mismatch``.
+    """
+    if is_builtin(entry_point):
+        return True, None, None
+    declared = declared_plugin_api(entry_point)
+    if declared is None:
+        dist = entry_point.dist
+        extras = (
+            dist.metadata.get_all("Provides-Extra") or [] if dist is not None else []
+        )
+        version_extras = [e for e in extras if e.startswith(_PLUGIN_API_PREFIX)]
+        reason: str
+        if len(version_extras) == 0:
+            reason = "no_plugin_api_extra"
+        else:
+            reason = "multiple_plugin_api_extra"
+        return False, None, reason
+    if declared != PLUGIN_API_VERSION:
+        return False, declared, "version_mismatch"
+    return False, declared, None
+
+
 def discover_entry_points() -> list[importlib.metadata.EntryPoint]:
     """Возвращает entry points провайдеров, прошедшие проверку совместимости.
 
@@ -60,36 +90,12 @@ def discover_entry_points() -> list[importlib.metadata.EntryPoint]:
     """
     discovered: list[importlib.metadata.EntryPoint] = []
     for entry_point in importlib.metadata.entry_points(group="subshim.providers"):
-        if _is_builtin(entry_point):
-            discovered.append(entry_point)
-            continue
-        declared = _declared_plugin_api(entry_point)
-        if declared is None:
-            dist = entry_point.dist
-            extras = (
-                dist.metadata.get_all("Provides-Extra") or []
-                if dist is not None
-                else []
-            )
-            version_extras = [e for e in extras if e.startswith(_PLUGIN_API_PREFIX)]
-            reason: str
-            if len(version_extras) == 0:
-                reason = "no_plugin_api_extra"
-            else:
-                reason = "multiple_plugin_api_extra"
+        _builtin, declared, reason = classify_entry_point(entry_point)
+        if reason is not None:
             logger.warning(
                 "plugin_api_skipped",
                 provider=entry_point.name,
                 reason=reason,
-                declared=None,
-                expected=PLUGIN_API_VERSION,
-            )
-            continue
-        if declared != PLUGIN_API_VERSION:
-            logger.warning(
-                "plugin_api_skipped",
-                provider=entry_point.name,
-                reason="version_mismatch",
                 declared=declared,
                 expected=PLUGIN_API_VERSION,
             )
