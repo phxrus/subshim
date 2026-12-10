@@ -6,10 +6,21 @@ from typing import ClassVar
 
 from subshim.core.models import Album, Artist, Playlist, Quality, StreamHandle, Track
 
-__all__ = ["MusicProvider", "ProviderRegistry", "SearchResult", "StreamHandle"]
+__all__ = [
+    "MusicProvider",
+    "PLUGIN_API_VERSION",
+    "ProviderRegistry",
+    "SearchResult",
+    "StreamHandle",
+]
 
 # Лимит артистов для дефолтной реализации get_all_artists.
 _ALL_ARTISTS_LIMIT = 10_000
+
+# Версия API плагинов (Provides-Extra). Community-провайдер должен объявить
+# extra с именем ``subshim-plugin-api-<PLUGIN_API_VERSION>`` в своих
+# [project.optional-dependencies], иначе он пропускается при discovery.
+PLUGIN_API_VERSION = "1"
 
 
 @dataclass

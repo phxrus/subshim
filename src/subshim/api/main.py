@@ -141,13 +141,13 @@ def canonical_provider_type(value: str) -> str:
 
 
 async def _load_providers() -> None:
-    """Загрузить провайдеров через entry_points."""
-    import importlib.metadata
+    """Загрузить провайдеров через entry_points с проверкой версии плагина."""
+    from subshim.core.plugin_discovery import discover_entry_points
 
     registry = get_provider_registry()
     settings = get_settings()
 
-    for entry_point in importlib.metadata.entry_points(group="subshim.providers"):
+    for entry_point in discover_entry_points():
         try:
             provider_class = entry_point.load()
             # Находим конфиг для этого провайдера
