@@ -34,13 +34,23 @@ Goal: adding a provider becomes trivial.
 
 Epics:
 
-- 2.1 Plugin System: entry_points, registry loader, providers extracted
-
-&#x20; into separate packages, CLI plugins list.
-
+- 2.1 Plugin System: entry_points, registry loader, providers extracted into
+  separate packages, CLI plugins list.
+  - `ProviderFeature` enum: SEARCH, GET_TRACK, GET_ALBUM, GET_ARTIST, STREAM,
+    COVER_ART, LIBRARY_TRACKS, PLAYLISTS, STARRED, RATINGS.
+  - `capabilities` in `manifest.json`; the registry validates them at load
+    time: a declared capability must have an implemented method; an unknown
+    capability is a load error, not a silent skip.
+  - Capability manifest (follow-up): 2.1.1 and 2.1.2 are already merged and
+    2.1.3 is in progress without this, so the capability work lands as a
+    follow-up PR in 0.2.0.
 - 2.2 Community Provider Template: standalone template repo,
-
-&#x20; docs/writing-a-provider.md.
+  docs/writing-a-provider.md.
+  - `subshim-plugin-testkit`: a pytest plugin with `--conformance` that
+    checks declared capabilities are implemented, `search` returns `Track`
+    with required fields, `get_track` is idempotent, `stream` returns an
+    async iterator, `cover_art` returns `bytes | None`.
+  - CI workflow in the template repository running conformance.
 
 - 2.3 Path Template Engine v2: conditional blocks, new placeholders, CLI preview.
 - 2.4 Tag Writing v2: r128, isrc, explicit, artist_genres, per-format tests.
@@ -63,6 +73,15 @@ Epics:
 
 - 3.3 Duplicate Detection: find by isrc and content_hash, keep-best strategy.
 - 3.4 Backup/Restore: export jsonl, restore, nightly backup.
+- 3.5 Provider Contract Calibration: calibrate the provider contract against
+  two real providers before it is frozen.
+  - Yandex as first pilot: implement, run through conformance, record every
+    place the contract had to be exceeded (missing field, ambiguous rule,
+    `type: ignore`).
+  - Second pilot (Zvuk or a local folder) as cross-check.
+  - Exit: both providers pass conformance with no changes in core and no
+    `type: ignore` in provider code. Deviations become a candidate list for
+    an ADR in 0.4.0.
 
 Exit criteria: scan, upgrade, dedupe, backup work; tag v0.3.0.
 
@@ -76,6 +95,19 @@ Epics:
 - 4.2 Lyrics: LRCLIB client, .lrc files, optional embedding into tags.
 - 4.3 CLI Adapter: search, download, status, diagnose via the Service layer.
 - 4.4 MCP Server (optional): tools from OpenAPI, audit log.
+- 4.5 Plugin API v1.0: freeze the provider contract as a versioned public
+  API.
+  - Freeze `MusicProvider` ABC as plugin_api v1.0;
+    `docs/plugin-api/CHANGELOG.md` with migration notes.
+  - Deprecation policy: deprecated methods live at least one minor with a
+    shim, removed in the next minor.
+  - Stage labels in manifest: stable, beta, experimental, deprecated,
+    unmaintained, internal; each label defines the support promise (who
+    fixes, how fast).
+  - `docs/plugin-governance.md`: who owns the ABC, how changes are proposed
+    and approved, deprecation SLA.
+  - Contract test in core CI: an ABC change without an ADR and without a
+    version bump fails the build.
 
 Exit criteria: playlist sync, lyrics, CLI work; tag v0.4.0.
 
@@ -85,7 +117,8 @@ Goal: readiness for community.
 
 Epics:
 
-- 5.1 Stability Freeze: public API frozen, deprecation policy.
+- 5.1 Stability Freeze: plugin_api v1.0 frozen under semver; breaking changes
+  only with a major.
 - 5.2 Security Audit: threat model, secret handling, pip-audit, rate limiting.
 - 5.3 Performance Benchmarks: latency, throughput, memory, load test.
 - 5.4 End-User Docs: getting-started, FAQ, migration guide, provider catalog.
