@@ -36,8 +36,7 @@ Epics:
 
 - 2.1 Plugin System: entry_points, registry loader, providers extracted into
   separate packages, CLI plugins list.
-  - Sub-tasks: 2.1.1 plugin discovery (done), 2.1.2 registry isolation
-    (done), 2.1.3 capabilities + ProviderFeature (follow-up in 0.2.0).
+  - Sub-tasks: 2.1.1 plugin discovery (done), 2.1.2 registry isolation (done), 2.1.3 capabilities + ProviderFeature (follow-up in 0.2.0).
   - `ProviderFeature` enum: SEARCH, GET_TRACK, GET_ALBUM, GET_ARTIST, STREAM,
     COVER_ART, LIBRARY_TRACKS, PLAYLISTS, STARRED, RATINGS.
   - `capabilities` in `manifest.json`; the registry validates them at load
@@ -54,7 +53,7 @@ Epics:
     async iterator, `cover_art` returns `bytes | None`.
   - CI workflow in the template repository running conformance.
   - Ownership: the testkit and its CI workflow are Developer work, dispatched
-    when 2.2 starts, not docs.
+    when 2.2 starts, not docs work.
 
 - 2.3 Path Template Engine v2: conditional blocks, new placeholders, CLI preview.
 - 2.4 Tag Writing v2: r128, isrc, explicit, artist_genres, per-format tests.
