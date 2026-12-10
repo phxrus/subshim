@@ -11,12 +11,11 @@ Built-in провайдеры (поставляются вместе с core) н
 from __future__ import annotations
 
 import importlib.metadata
-
-import structlog
+import logging
 
 from subshim.core.provider import PLUGIN_API_VERSION
 
-logger = structlog.get_logger()
+logger = logging.getLogger(__name__)
 
 _CORE_DIST_NAME = "subshim"
 _PLUGIN_API_PREFIX = "subshim-plugin-api-"
@@ -67,17 +66,23 @@ def discover_entry_points() -> list[importlib.metadata.EntryPoint]:
         if declared is None:
             logger.warning(
                 "plugin_api_skipped",
-                provider=entry_point.name,
-                reason="no_or_multiple_plugin_api_extra",
-                expected=PLUGIN_API_VERSION,
+                extra={
+                    "provider": entry_point.name,
+                    "reason": "no_or_multiple_plugin_api_extra",
+                    "declared": None,
+                    "expected": PLUGIN_API_VERSION,
+                },
             )
             continue
         if declared != PLUGIN_API_VERSION:
             logger.warning(
                 "plugin_api_skipped",
-                provider=entry_point.name,
-                declared=declared,
-                expected=PLUGIN_API_VERSION,
+                extra={
+                    "provider": entry_point.name,
+                    "reason": "version_mismatch",
+                    "declared": declared,
+                    "expected": PLUGIN_API_VERSION,
+                },
             )
             continue
         discovered.append(entry_point)
