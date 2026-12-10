@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import logging
 import sys
 from typing import Any
 from unittest.mock import MagicMock
 
 import importlib.metadata
 import pytest
-from _pytest.logging import LogCaptureFixture
+from structlog.testing import capture_logs
 
 from subshim.core.plugin_discovery import discover_entry_points
 
@@ -52,22 +51,21 @@ def _make_entry_point(
 
 def _assert_skipped(
     ep: MagicMock,
-    caplog: LogCaptureFixture,
+    events: list[Any],
     before_modules: set[str],
     *,
     reason: str,
     declared: str | None,
     expected: str,
 ) -> None:
-    """Проверить, что провайдер пропущен: нет загрузки кода, есть warning."""
-    assert caplog.records
-    skipped = [r for r in caplog.records if r.getMessage() == "plugin_api_skipped"]
-    assert skipped, "ожидался warning plugin_api_skipped"
+    """Проверить, что провайдер пропущен: нет загрузки кода, есть событие."""
+    skipped = [e for e in events if e.get("event") == "plugin_api_skipped"]
+    assert skipped, "ожидалось событие plugin_api_skipped"
     rec = skipped[0]
-    assert getattr(rec, "provider", None) == ep.name
-    assert getattr(rec, "reason", None) == reason
-    assert getattr(rec, "declared", None) == declared
-    assert getattr(rec, "expected", None) == expected
+    assert rec.get("provider") == ep.name
+    assert rec.get("reason") == reason
+    assert rec.get("declared") == declared
+    assert rec.get("expected") == expected
     ep.load.assert_not_called()
     # Наш код не должен импортировать модуль провайдера (isolation).
     new_modules = set(sys.modules) - before_modules
@@ -116,12 +114,10 @@ class TestCommunityProviderSkipped:
     Для каждого пропуска проверяется:
     - результат пустой;
     - код провайдера не загружался (ep.load не вызывался, модуль не добавлен в sys.modules);
-    - зафиксирован warning plugin_api_skipped с причиной и версиями.
+    - зафиксировано событие plugin_api_skipped с конкретной причиной и версиями.
     """
 
-    def test_mismatched_version_skipped(
-        self, mocker: Any, caplog: LogCaptureFixture
-    ) -> None:
+    def test_mismatched_version_skipped(self, mocker: Any) -> None:
         """Provides-Extra: subshim-plugin-api-2 != PLUGIN_API_VERSION → skip."""
         before_modules = set(sys.modules)
         ep = _make_entry_point(
@@ -133,21 +129,19 @@ class TestCommunityProviderSkipped:
             "subshim.core.plugin_discovery.importlib.metadata.entry_points",
             return_value=[ep],
         )
-        with caplog.at_level(logging.WARNING):
+        with capture_logs() as events:
             result = discover_entry_points()
         assert result == []
         _assert_skipped(
             ep,
-            caplog,
+            events,
             before_modules,
             reason="version_mismatch",
             declared="2",
             expected="1",
         )
 
-    def test_no_version_extra_skipped(
-        self, mocker: Any, caplog: LogCaptureFixture
-    ) -> None:
+    def test_no_version_extra_skipped(self, mocker: Any) -> None:
         """Нет extra subshim-plugin-api-* → skip."""
         before_modules = set(sys.modules)
         ep = _make_entry_point(
@@ -159,21 +153,19 @@ class TestCommunityProviderSkipped:
             "subshim.core.plugin_discovery.importlib.metadata.entry_points",
             return_value=[ep],
         )
-        with caplog.at_level(logging.WARNING):
+        with capture_logs() as events:
             result = discover_entry_points()
         assert result == []
         _assert_skipped(
             ep,
-            caplog,
+            events,
             before_modules,
-            reason="no_or_multiple_plugin_api_extra",
+            reason="no_plugin_api_extra",
             declared=None,
             expected="1",
         )
 
-    def test_multiple_version_extras_skipped(
-        self, mocker: Any, caplog: LogCaptureFixture
-    ) -> None:
+    def test_multiple_version_extras_skipped(self, mocker: Any) -> None:
         """Более одного subshim-plugin-api-* → skip."""
         before_modules = set(sys.modules)
         ep = _make_entry_point(
@@ -185,19 +177,19 @@ class TestCommunityProviderSkipped:
             "subshim.core.plugin_discovery.importlib.metadata.entry_points",
             return_value=[ep],
         )
-        with caplog.at_level(logging.WARNING):
+        with capture_logs() as events:
             result = discover_entry_points()
         assert result == []
         _assert_skipped(
             ep,
-            caplog,
+            events,
             before_modules,
-            reason="no_or_multiple_plugin_api_extra",
+            reason="multiple_plugin_api_extra",
             declared=None,
             expected="1",
         )
 
-    def test_dist_is_none_skipped(self, mocker: Any, caplog: LogCaptureFixture) -> None:
+    def test_dist_is_none_skipped(self, mocker: Any) -> None:
         """dist is None (неизвестный источник) — без метаданных версии → skip."""
         before_modules = set(sys.modules)
         ep = _make_entry_point("yandex", dist_name=None)
@@ -205,14 +197,14 @@ class TestCommunityProviderSkipped:
             "subshim.core.plugin_discovery.importlib.metadata.entry_points",
             return_value=[ep],
         )
-        with caplog.at_level(logging.WARNING):
+        with capture_logs() as events:
             result = discover_entry_points()
         assert result == []
         _assert_skipped(
             ep,
-            caplog,
+            events,
             before_modules,
-            reason="no_or_multiple_plugin_api_extra",
+            reason="no_plugin_api_extra",
             declared=None,
             expected="1",
         )
@@ -221,9 +213,7 @@ class TestCommunityProviderSkipped:
 class TestMixedProviders:
     """Смешанный набор встроенных и community-провайдеров."""
 
-    def test_builtin_pass_community_skipped(
-        self, mocker: Any, caplog: LogCaptureFixture
-    ) -> None:
+    def test_builtin_pass_community_skipped(self, mocker: Any) -> None:
         """Встроенные проходят, community с несовпадением — нет."""
         before_modules = set(sys.modules)
         ep_builtin = _make_entry_point("local", dist_name="subshim")
@@ -236,12 +226,12 @@ class TestMixedProviders:
             "subshim.core.plugin_discovery.importlib.metadata.entry_points",
             return_value=[ep_builtin, ep_community],
         )
-        with caplog.at_level(logging.WARNING):
+        with capture_logs() as events:
             result = discover_entry_points()
         assert [ep.name for ep in result] == ["local"]
         _assert_skipped(
             ep_community,
-            caplog,
+            events,
             before_modules,
             reason="version_mismatch",
             declared="9",

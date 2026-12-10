@@ -11,11 +11,12 @@ Built-in провайдеры (поставляются вместе с core) н
 from __future__ import annotations
 
 import importlib.metadata
-import logging
+
+import structlog
 
 from subshim.core.provider import PLUGIN_API_VERSION
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger()
 
 _CORE_DIST_NAME = "subshim"
 _PLUGIN_API_PREFIX = "subshim-plugin-api-"
@@ -64,25 +65,33 @@ def discover_entry_points() -> list[importlib.metadata.EntryPoint]:
             continue
         declared = _declared_plugin_api(entry_point)
         if declared is None:
+            dist = entry_point.dist
+            extras = (
+                dist.metadata.get_all("Provides-Extra") or []
+                if dist is not None
+                else []
+            )
+            version_extras = [e for e in extras if e.startswith(_PLUGIN_API_PREFIX)]
+            reason: str
+            if len(version_extras) == 0:
+                reason = "no_plugin_api_extra"
+            else:
+                reason = "multiple_plugin_api_extra"
             logger.warning(
                 "plugin_api_skipped",
-                extra={
-                    "provider": entry_point.name,
-                    "reason": "no_or_multiple_plugin_api_extra",
-                    "declared": None,
-                    "expected": PLUGIN_API_VERSION,
-                },
+                provider=entry_point.name,
+                reason=reason,
+                declared=None,
+                expected=PLUGIN_API_VERSION,
             )
             continue
         if declared != PLUGIN_API_VERSION:
             logger.warning(
                 "plugin_api_skipped",
-                extra={
-                    "provider": entry_point.name,
-                    "reason": "version_mismatch",
-                    "declared": declared,
-                    "expected": PLUGIN_API_VERSION,
-                },
+                provider=entry_point.name,
+                reason="version_mismatch",
+                declared=declared,
+                expected=PLUGIN_API_VERSION,
             )
             continue
         discovered.append(entry_point)
