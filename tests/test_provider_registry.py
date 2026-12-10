@@ -13,6 +13,7 @@ from subshim.core.provider_registry import (
     ProviderCandidateRegistry,
     ProviderCandidateStatus,
 )
+from subshim.core.provider import ProviderFeature
 
 
 def _make_entry_point(
@@ -376,3 +377,221 @@ class TestProviderCandidateRegistry:
         assert c_yandex.status == ProviderCandidateStatus.SKIPPED
         assert c_yandex.reason == "version_mismatch"
         core_registry.register.assert_called_once()
+
+
+class TestProviderFeature:
+    """Перечисление ProviderFeature."""
+
+    def test_enum_members(self) -> None:
+        from subshim.core.provider import ProviderFeature
+
+        assert ProviderFeature.SEARCH.value == "search"
+        assert ProviderFeature.GET_TRACK.value == "get_track"
+        assert ProviderFeature.GET_ALBUM.value == "get_album"
+        assert ProviderFeature.GET_ARTIST.value == "get_artist"
+        assert ProviderFeature.STREAM.value == "stream"
+        assert ProviderFeature.COVER_ART.value == "cover_art"
+        assert ProviderFeature.LIBRARY_TRACKS.value == "library_tracks"
+        assert ProviderFeature.PLAYLISTS.value == "playlists"
+        assert ProviderFeature.STARRED.value == "starred"
+        assert ProviderFeature.RATINGS.value == "ratings"
+
+
+class TestCapabilityValidation:
+    """Валидация декларированных возможностей при загрузке."""
+
+    def _make_provider_class(
+        self,
+        *,
+        capabilities: set[ProviderFeature] | None = None,
+        has_methods: bool = True,
+    ) -> type:
+        """Создать класс провайдера с заданными возможностями и методами."""
+        declared_caps = capabilities
+
+        class _Provider:
+            id = "test_provider"
+            name = "Test Provider"
+            capabilities = declared_caps
+
+            def __init__(self, config: dict[str, Any]) -> None:
+                self.config = config
+
+            if has_methods:
+
+                async def search(self, query: str, *, limit: int = 20) -> list[Any]:
+                    return []
+
+                async def get_track(self, track_id: str) -> Any:
+                    return None
+
+                async def get_album(self, album_id: str) -> Any:
+                    return None
+
+                async def get_artist(self, artist_id: str) -> Any:
+                    return None
+
+                async def open_stream(
+                    self, track_id: str, *, quality: Any = None
+                ) -> Any:
+                    return None
+
+                async def get_cover(self, cover_id: str) -> Any:
+                    return b""
+
+                async def get_all_artists(self) -> list[Any]:
+                    return []
+
+                async def get_playlists(self) -> list[Any]:
+                    return []
+
+        return _Provider
+
+    async def test_capability_with_method_loads(self, mocker: Any) -> None:
+        """Декларированная возможность с соответствующим методом — загружается."""
+        from subshim.core.provider import ProviderFeature
+
+        provider_class = self._make_provider_class(
+            capabilities={
+                ProviderFeature.SEARCH,
+                ProviderFeature.GET_TRACK,
+                ProviderFeature.GET_ALBUM,
+                ProviderFeature.GET_ARTIST,
+                ProviderFeature.STREAM,
+                ProviderFeature.COVER_ART,
+                ProviderFeature.LIBRARY_TRACKS,
+            }
+        )
+
+        ep = _make_entry_point("test_provider", load_return=provider_class)
+
+        mocker.patch(
+            "importlib.metadata.entry_points",
+            return_value=[ep],
+        )
+
+        settings = _make_settings(
+            [
+                MagicMock(
+                    type="test_provider", default=True, search_target=None, timeout=30
+                )
+            ]
+        )
+
+        registry = ProviderCandidateRegistry()
+        core_registry = MagicMock()
+        await registry.load_discovered(core_registry, settings)
+
+        c = registry.get("test_provider")
+        assert c is not None
+        assert c.status == ProviderCandidateStatus.LOADED
+        assert set(c.declared_capabilities or []) == {
+            ProviderFeature.SEARCH,
+            ProviderFeature.GET_TRACK,
+            ProviderFeature.GET_ALBUM,
+            ProviderFeature.GET_ARTIST,
+            ProviderFeature.STREAM,
+            ProviderFeature.COVER_ART,
+            ProviderFeature.LIBRARY_TRACKS,
+        }
+
+    async def test_capability_without_method_fails(self, mocker: Any) -> None:
+        """Декларированная возможность без метода — загрузка не удаётся."""
+        from subshim.core.provider import ProviderFeature
+
+        provider_class = self._make_provider_class(
+            capabilities={ProviderFeature.SEARCH},
+            has_methods=False,
+        )
+
+        ep = _make_entry_point("test_provider", load_return=provider_class)
+
+        mocker.patch(
+            "importlib.metadata.entry_points",
+            return_value=[ep],
+        )
+
+        settings = _make_settings(
+            [
+                MagicMock(
+                    type="test_provider", default=True, search_target=None, timeout=30
+                )
+            ]
+        )
+
+        registry = ProviderCandidateRegistry()
+        core_registry = MagicMock()
+        await registry.load_discovered(core_registry, settings)
+
+        c = registry.get("test_provider")
+        assert c is not None
+        assert c.status == ProviderCandidateStatus.FAILED
+        assert c.reason == "missing_method:search"
+        assert c.declared_capabilities is None
+
+    async def test_unknown_capability_fails(self, mocker: Any) -> None:
+        """Неизвестная возможность — загрузка не удаётся, не пропуск."""
+        from subshim.core.provider import ProviderFeature
+
+        class _BadProvider:
+            id = "bad_provider"
+            name = "Bad Provider"
+            capabilities = {"not_a_real_feature"}
+
+            def __init__(self, config: dict[str, Any]) -> None:
+                self.config = config
+
+        ep = _make_entry_point("bad_provider", load_return=_BadProvider)
+
+        mocker.patch(
+            "importlib.metadata.entry_points",
+            return_value=[ep],
+        )
+
+        settings = _make_settings(
+            [
+                MagicMock(
+                    type="bad_provider", default=True, search_target=None, timeout=30
+                )
+            ]
+        )
+
+        registry = ProviderCandidateRegistry()
+        core_registry = MagicMock()
+        await registry.load_discovered(core_registry, settings)
+
+        c = registry.get("bad_provider")
+        assert c is not None
+        assert c.status == ProviderCandidateStatus.FAILED
+        assert c.reason == "unknown_capability:not_a_real_feature"
+        assert c.declared_capabilities is None
+
+    async def test_no_capabilities_declared_loads(self, mocker: Any) -> None:
+        """Провайдер без декларированных возможностей загружается без них."""
+        from subshim.core.provider import ProviderFeature
+
+        provider_class = self._make_provider_class(capabilities=None)
+
+        ep = _make_entry_point("test_provider", load_return=provider_class)
+
+        mocker.patch(
+            "importlib.metadata.entry_points",
+            return_value=[ep],
+        )
+
+        settings = _make_settings(
+            [
+                MagicMock(
+                    type="test_provider", default=True, search_target=None, timeout=30
+                )
+            ]
+        )
+
+        registry = ProviderCandidateRegistry()
+        core_registry = MagicMock()
+        await registry.load_discovered(core_registry, settings)
+
+        c = registry.get("test_provider")
+        assert c is not None
+        assert c.status == ProviderCandidateStatus.LOADED
+        assert c.declared_capabilities is None

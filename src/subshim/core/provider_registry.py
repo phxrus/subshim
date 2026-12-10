@@ -17,7 +17,9 @@ import structlog
 
 from subshim.core.plugin_discovery import classify_entry_point
 from subshim.core.provider import (
+    CAPABILITY_METHOD_MAP,
     PLUGIN_API_VERSION,
+    ProviderFeature,
     ProviderRegistry as CoreProviderRegistry,
 )
 
@@ -48,6 +50,7 @@ class ProviderCandidate:
     id: str | None = None
     source: str | None = None
     declared_plugin_api: str | None = None
+    declared_capabilities: list[ProviderFeature] | None = None
     status: ProviderCandidateStatus = ProviderCandidateStatus.PENDING
     reason: str | None = None
     error: str | None = None
@@ -134,15 +137,54 @@ class ProviderCandidateRegistry:
                     continue
 
                 provider = provider_class(upstream_config.model_dump())
-                candidate.id = provider.id
-                candidate.status = ProviderCandidateStatus.LOADED
-                core_registry.register(
-                    provider,
-                    default=upstream_config.default,
-                    search_target=upstream_config.search_target,
-                    timeout=upstream_config.timeout,
-                )
-                logger.info("provider_loaded", provider=entry_point.name)
+
+                # Валидация декларированных возможностей провайдера.
+                declared_caps = getattr(provider_class, "capabilities", None) or set()
+                declared_list: list[ProviderFeature] = []
+                for cap in declared_caps:
+                    if cap not in ProviderFeature:
+                        candidate.status = ProviderCandidateStatus.FAILED
+                        candidate.reason = f"unknown_capability:{cap}"
+                        candidate.error = f"Provider {entry_point.name} declares unknown capability {cap!r}"
+                        logger.error(
+                            "provider_unknown_capability",
+                            provider=entry_point.name,
+                            capability=cap,
+                        )
+                        break
+                    method_name = CAPABILITY_METHOD_MAP.get(cap)
+                    if method_name is None or not hasattr(provider, method_name):
+                        candidate.status = ProviderCandidateStatus.FAILED
+                        candidate.reason = f"missing_method:{cap.value}"
+                        candidate.error = (
+                            f"Provider {entry_point.name} declares capability {cap.value}"
+                            f" but has no method {method_name!r}"
+                        )
+                        logger.error(
+                            "provider_missing_capability_method",
+                            provider=entry_point.name,
+                            capability=cap.value,
+                            method=method_name,
+                        )
+                        break
+                    declared_list.append(cap)
+                else:
+                    # Все возможности валидны — регистрируем провайдера.
+                    candidate.id = provider.id
+                    candidate.declared_capabilities = declared_list or None
+                    candidate.status = ProviderCandidateStatus.LOADED
+                    core_registry.register(
+                        provider,
+                        default=upstream_config.default,
+                        search_target=upstream_config.search_target,
+                        timeout=upstream_config.timeout,
+                    )
+                    logger.info("provider_loaded", provider=entry_point.name)
+                    continue
+
+                # Если вышли через break — способность невалидна, не регистрируем.
+                continue
+
             except Exception as exc:  # noqa: BLE001 — изоляция загрузки, не роняем старт
                 candidate.status = ProviderCandidateStatus.FAILED
                 candidate.reason = "load_failed"

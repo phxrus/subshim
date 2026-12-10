@@ -271,12 +271,18 @@ def plugins_list(
     table.add_column("Источник", style="magenta", overflow="fold")
     table.add_column("Версия пакета")
     table.add_column("Plugin API (объявлен / ожидается)")
-    table.add_column("Статус")
-    table.add_column("Причина пропуска")
-    table.add_column("Ошибка")
+    table.add_column("Статус", style="green", overflow="fold", min_width=8)
+    table.add_column("Причина пропуска", overflow="fold")
+    table.add_column("Ошибка", overflow="fold")
+    table.add_column("Возможности", overflow="fold", min_width=20)
 
     for c in candidate_registry.candidates():
         declared = c.declared_plugin_api or "—"
+        caps = (
+            ", ".join(cap.value for cap in (c.declared_capabilities or []))
+            if c.declared_capabilities
+            else "—"
+        )
         table.add_row(
             c.name,
             c.id or "—",
@@ -286,6 +292,7 @@ def plugins_list(
             c.status.value,
             c.reason or "—",
             c.error or "—",
+            caps,
         )
 
     console.print(table)
