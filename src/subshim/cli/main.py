@@ -10,6 +10,7 @@ from typing import Annotated
 import aiofiles
 import typer
 from rich.console import Console
+from rich.table import Table
 
 app = typer.Typer(
     name="subshim",
@@ -17,6 +18,12 @@ app = typer.Typer(
     add_completion=False,
 )
 console = Console()
+
+plugins_app = typer.Typer(
+    name="plugins",
+    help="Управление провайдерами",
+)
+app.add_typer(plugins_app, name="plugins")
 
 
 @app.command()
@@ -212,6 +219,76 @@ def version() -> None:
     from subshim import __version__
 
     console.print(f"Subshim {__version__}")
+
+
+@plugins_app.command(name="list")
+def plugins_list(
+    config: Annotated[
+        Path | None,
+        typer.Option(
+            "--config",
+            "-c",
+            help="Путь к файлу конфигурации",
+        ),
+    ] = None,
+) -> None:
+    """Список провайдеров и их статусов.
+
+    Читает реестр кандидатов (эпик 2.1.2) и выводит всех кандидатов
+    в человекочитаемой таблице. Код возврата 0 даже если часть
+    провайдеров пропущена или упала; ненулевой — только при реальной
+    ошибке самого CLI.
+    """
+    import asyncio
+    import importlib.metadata
+
+    from subshim.core.config import get_settings, load_config
+    from subshim.core.provider import (
+        PLUGIN_API_VERSION,
+        ProviderRegistry as CoreProviderRegistry,
+    )
+    from subshim.core.provider_registry import (
+        ProviderCandidateRegistry,
+    )
+
+    load_config(config)
+    settings = get_settings()
+
+    core_registry = CoreProviderRegistry()
+    candidate_registry = ProviderCandidateRegistry()
+    asyncio.run(candidate_registry.load_discovered(core_registry, settings))
+
+    # Версии пакетов по имени entry point
+    versions: dict[str, str | None] = {}
+    for ep in importlib.metadata.entry_points(group="subshim.providers"):
+        versions[ep.name] = (
+            ep.dist.metadata.get("Version") if ep.dist is not None else None
+        )
+
+    table = Table(title="Провайдеры")
+    table.add_column("Имя", style="cyan", overflow="fold")
+    table.add_column("ID", style="green", overflow="fold")
+    table.add_column("Источник", style="magenta", overflow="fold")
+    table.add_column("Версия пакета")
+    table.add_column("Plugin API (объявлен / ожидается)")
+    table.add_column("Статус")
+    table.add_column("Причина пропуска")
+    table.add_column("Ошибка")
+
+    for c in candidate_registry.candidates():
+        declared = c.declared_plugin_api or "—"
+        table.add_row(
+            c.name,
+            c.id or "—",
+            c.source or "—",
+            versions.get(c.name) or "—",
+            f"{declared} / {PLUGIN_API_VERSION}",
+            c.status.value,
+            c.reason or "—",
+            c.error or "—",
+        )
+
+    console.print(table)
 
 
 def main() -> None:
