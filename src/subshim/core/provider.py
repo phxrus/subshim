@@ -60,14 +60,6 @@ CAPABILITY_METHOD_MAP: dict[ProviderFeature, str | None] = {
     ProviderFeature.RATINGS: None,
 }
 
-# Лимит артистов для дефолтной реализации get_all_artists.
-_ALL_ARTISTS_LIMIT = 10_000
-
-# Версия API плагинов (Provides-Extra). Community-провайдер должен объявить
-# extra с именем ``subshim-plugin-api-<PLUGIN_API_VERSION>`` в своих
-# [project.optional-dependencies], иначе он пропускается при discovery.
-PLUGIN_API_VERSION = "1"
-
 
 @dataclass
 class SearchResult:
