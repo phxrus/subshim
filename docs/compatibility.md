@@ -50,3 +50,41 @@ Client support is marked `unknown` where the repository does not contain data on
 | HTTP Basic Auth (`Authorization: Basic …`) | supported |
 | Query params `u` + `p` | supported |
 | Token `t` + salt `s` | not supported (rejected with HTTP 401) |
+
+## Plugin API compatibility
+
+Core declares `PLUGIN_API_VERSION = "1"` in `src/subshim/core/provider.py`.
+Community providers declare compatibility in their package metadata via a
+`Provides-Extra` extra named `subshim-plugin-api-<N>`, where `<N>` is the
+declared plugin API version. Core reads this at discovery time without
+importing the provider's code (isolation preserved).
+
+| Declared `Provides-Extra` | Result |
+|---|---|
+| Exactly one `subshim-plugin-api-<PLUGIN_API_VERSION>` | Provider is loaded |
+| Zero `subshim-plugin-api-*` extras | Provider is skipped (`no_plugin_api_extra`) |
+| More than one `subshim-plugin-api-*` extra | Provider is skipped (`multiple_plugin_api_extra`) |
+| `subshim-plugin-api-<N>` where `<N> != PLUGIN_API_VERSION` | Provider is skipped (`version_mismatch`) |
+| Built-in provider (package `subshim`) | Loaded — compatible by definition, no version check |
+
+A skipped provider is never imported, its code never runs, and startup
+continues. The failure is reported as a warning, not a crash.
+
+### `subshim plugins list` output
+
+The `subshim plugins list` command reports all discovered providers:
+
+| Name | Version | Plugin API | Status | Reason |
+|------|---------|------------|--------|--------|
+| local | <core-version> | built-in | loaded | — |
+| subsonic_upstream | <core-version> | built-in | loaded | — |
+| yandex | 1.2.0 | 1 | loaded | — |
+| broken_provider | 0.1.0 | 1 | failed | import error: No module named ... |
+| unknown_provider | 0.1.0 | — | skipped | no_plugin_api_extra |
+
+For built-in providers the `Plugin API` column shows `built-in` because
+they have no separate package metadata. Status values: `loaded`,
+`failed`, `skipped`. `Reason` is populated for `failed` and `skipped`
+providers.
+
+Contract source: [ADR 0011](adr/0011-plugin-system-contract.md).
