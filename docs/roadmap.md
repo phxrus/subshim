@@ -36,15 +36,18 @@ Epics:
 
 - 2.1 Plugin System: entry_points, registry loader, providers extracted into
   separate packages, CLI plugins list.
-  - Sub-tasks: 2.1.1 plugin discovery (done), 2.1.2 registry isolation (done), 2.1.3 capabilities + ProviderFeature (follow-up in 0.2.0).
+  - Sub-tasks: 2.1.1 plugin discovery (done), 2.1.2 registry isolation (done), 2.1.3 capabilities + ProviderFeature (follow-up in 0.2.0, merged as #85).
   - `ProviderFeature` enum: SEARCH, GET_TRACK, GET_ALBUM, GET_ARTIST, STREAM,
     COVER_ART, LIBRARY_TRACKS, PLAYLISTS, STARRED, RATINGS.
-  - `capabilities` in `manifest.json`; the registry validates them at load
+  - CAPABILITIES: `ClassVar[frozenset[ProviderFeature]]` on `MusicProvider`; the
+    registry validates declared capabilities against implemented methods at load
     time: a declared capability must have an implemented method; an unknown
-    capability is a load error, not a silent skip.
-  - Capability manifest (follow-up): 2.1.1 and 2.1.2 are already merged and
-    2.1.3 is in progress without this, so the capability work lands as a
-    follow-up PR in 0.2.0.
+    capability is a load error, not a silent skip. `manifest.json` holds static
+    metadata only. See
+    [ADR-0012](adr/0012-provider-capabilities-as-class-attribute.md).
+  - Capabilities (follow-up, merged): 2.1.1 and 2.1.2 were merged without
+    capabilities, so the capability work landed separately in 0.2.0 as PR #85
+    (d63bb3c), not as part of the already-merged work.
 - 2.2 Community Provider Template: standalone template repo,
   docs/writing-a-provider.md.
   - `subshim-plugin-testkit`: a pytest plugin with `--conformance` that
