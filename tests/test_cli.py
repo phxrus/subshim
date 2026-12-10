@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -199,3 +200,203 @@ def test_migrate_mappings_missing_input_fails(tmp_path: Path) -> None:
     output_lower = result.output.lower()
     assert "не найден" in output_lower or "not found" in output_lower
     assert "Traceback" not in result.output
+
+
+def test_migrate_mappings_unsupported_version(tmp_path: Path) -> None:
+    """migrate: version != 1 -> exit 1, version message, DB not created."""
+    mappings = tmp_path / "mappings.json"
+    mappings.write_text(json.dumps({"version": 2, "tracks": []}))
+    db_path = tmp_path / "library.db"
+
+    result = runner.invoke(
+        app,
+        ["migrate-mappings", "--input", str(mappings), "--db", str(db_path)],
+    )
+    assert result.exit_code == 1
+    assert "Неподдерживаемая версия" in result.output
+    assert not db_path.exists()
+
+
+def test_migrate_mappings_skip_existing_without_force(tmp_path: Path) -> None:
+    """migrate без --force на заполненной БД -> пропускает существующие записи."""
+    mappings = tmp_path / "mappings.json"
+    mappings.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "tracks": [
+                    {
+                        "provider": "mock",
+                        "externalId": "ext-1",
+                        "localPath": "/music/1.mp3",
+                        "title": "Track One",
+                        "artist": "Artist One",
+                    }
+                ],
+            }
+        )
+    )
+    db_path = tmp_path / "library.db"
+
+    # First run without --force to populate DB
+    result1 = runner.invoke(
+        app,
+        ["migrate-mappings", "--input", str(mappings), "--db", str(db_path)],
+    )
+    assert result1.exit_code == 0
+    assert "Успешно: 1" in result1.output
+
+    # Second run without --force -> existing record skipped, success=0, skipped=1
+    result2 = runner.invoke(
+        app,
+        ["migrate-mappings", "--input", str(mappings), "--db", str(db_path)],
+    )
+    assert result2.exit_code == 0
+    assert "Успешно: 0" in result2.output
+    assert "Пропущено: 1" in result2.output
+
+
+def test_migrate_mappings_force_overwrites(tmp_path: Path) -> None:
+    """migrate --force on filled DB -> records overwritten, skipped=0."""
+    mappings = tmp_path / "mappings.json"
+    mappings.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "tracks": [
+                    {
+                        "provider": "mock",
+                        "externalId": "ext-1",
+                        "localPath": "/music/1.mp3",
+                        "title": "Track One",
+                        "artist": "Artist One",
+                    }
+                ],
+            }
+        )
+    )
+    db_path = tmp_path / "library.db"
+
+    # First run without --force to populate DB
+    result1 = runner.invoke(
+        app,
+        ["migrate-mappings", "--input", str(mappings), "--db", str(db_path)],
+    )
+    assert result1.exit_code == 0
+    assert "Успешно: 1" in result1.output
+
+    # Second run with --force -> existing records overwritten, skipped=0
+    result2 = runner.invoke(
+        app,
+        [
+            "migrate-mappings",
+            "--input",
+            str(mappings),
+            "--db",
+            str(db_path),
+            "--force",
+        ],
+    )
+    assert result2.exit_code == 0
+    assert "Успешно: 1" in result2.output
+    assert "Пропущено: 0" in result2.output
+
+
+def test_migrate_mappings_batch_progress(tmp_path: Path) -> None:
+    """migrate batch_size=1 on multiple tracks -> batch progress printed."""
+    mappings = tmp_path / "mappings.json"
+    mappings.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "tracks": [
+                    {
+                        "provider": "mock",
+                        "externalId": f"ext-{i}",
+                        "localPath": f"/music/{i}.mp3",
+                        "title": f"Track {i}",
+                        "artist": "Artist",
+                    }
+                    for i in range(3)
+                ],
+            }
+        )
+    )
+    db_path = tmp_path / "library.db"
+
+    result = runner.invoke(
+        app,
+        [
+            "migrate-mappings",
+            "--input",
+            str(mappings),
+            "--db",
+            str(db_path),
+            "--batch-size",
+            "1",
+        ],
+    )
+    assert result.exit_code == 0
+    assert "Обработано 1/3..." in result.output
+    assert "Обработано 2/3..." in result.output
+    assert "Обработано 3/3..." in result.output
+
+
+def test_migrate_mappings_summary(tmp_path: Path) -> None:
+    """migrate without --dry-run -> final summary printed."""
+    mappings = tmp_path / "mappings.json"
+    mappings.write_text(json.dumps({"version": 1, "tracks": []}))
+    db_path = tmp_path / "library.db"
+
+    result = runner.invoke(
+        app,
+        ["migrate-mappings", "--input", str(mappings), "--db", str(db_path)],
+    )
+    assert result.exit_code == 0
+    assert "Успешно: 0" in result.output
+    assert "Пропущено: 0" in result.output
+    assert "Ошибок: 0" in result.output
+
+
+def test_main_entry_point() -> None:
+    """main() -> вызывает app(), exit_code 0 с --help."""
+    from subshim.cli.main import main
+
+    old_argv = sys.argv
+    sys.argv = ["subshim", "--help"]
+    try:
+        with pytest.raises(SystemExit) as exc_info:
+            main()
+        assert exc_info.value.code == 0
+    finally:
+        sys.argv = old_argv
+
+
+def test_migrate_mappings_track_error(tmp_path: Path) -> None:
+    """migrate: трек с ошибкой -> ошибка подсчитывается, migrate продолжается."""
+    mappings = tmp_path / "mappings.json"
+    mappings.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "tracks": [
+                    {
+                        # Missing required "provider" -> KeyError -> caught by except
+                        "externalId": "ext-bad",
+                        "localPath": "/music/bad.mp3",
+                        "title": "Bad Track",
+                        "artist": "Artist",
+                    }
+                ],
+            }
+        )
+    )
+    db_path = tmp_path / "library.db"
+
+    result = runner.invoke(
+        app,
+        ["migrate-mappings", "--input", str(mappings), "--db", str(db_path)],
+    )
+    assert result.exit_code == 0
+    assert "Ошибок: 1" in result.output
+    assert "Успешно: 0" in result.output
