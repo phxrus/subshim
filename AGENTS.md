@@ -126,6 +126,7 @@ Copilot, Cursor, OpenCode and others) that makes changes to Subshim.
 | PR | One logical change. Description: what, why, how it was tested. |
 | Review | At least 1 approval (human or Architect agent). CI green. |
 | Merge | Squash and merge. History stays clean. |
+| CI-изменения | PR, меняющий `.github/workflows/*.yml`: добавить `on: workflow_dispatch` в workflow; до мержa запустить `workflow_dispatch` вручную на ветке PR и убедиться, что все шаги проходят. Reviewer не принимает "CI check pass" на PR как доказательство работоспособности нового шага CI. После мержa любого CI-изменения проверить `main` в течение 5 минут; если упал — `revert` до починки, не оставлять `main` красным. |
 
 ---
 
@@ -171,7 +172,7 @@ docker build -t subshim:local .
 |---|---|
 |Architect|ADRs, architecture, contracts, code review for architectural fit|
 |Coder|Implement tasks per ADRs and templates, write tests, fix bugs|
-|Reviewer|Check architecture, style, tests, security, performance|
+|Reviewer|Check architecture, style, tests, security, performance. Before approve on a PR that adds a new tool (linter, scanner, test runner), run it locally (`uv run --with <pkg> <command>`) even if it is not installed in the local environment; without a local run, approve is not given. |
 
 **An agent may not:** create ADRs on its own, change contracts, or skip  
 `make check`.
