@@ -57,6 +57,8 @@ Epics:
   - CI workflow in the template repository running conformance.
   - Ownership: the testkit and its CI workflow are Developer work, dispatched
     when 2.2 starts, not docs work.
+  - Exit criteria: the template repository is public, contains a working
+    example provider, and its CI is green on that example.
 
 - 2.3 Path Template Engine v2: conditional blocks, new placeholders, CLI preview.
 - 2.4 Tag Writing v2: r128, isrc, explicit, artist_genres, per-format tests.
@@ -130,6 +132,9 @@ Epics:
 - 5.4 End-User Docs: getting-started, FAQ, migration guide, provider catalog.
 - 5.5 Community Infrastructure: CONTRIBUTING, CODE_OF_CONDUCT, issue/PR templates.
 - 5.6 Docker Polish: multi-arch, image < 200MB, Trivy scan, healthcheck.
+- 5.7 PyPI Template Dependency: the community provider template must install
+  `subshim` from PyPI, not from a git URL, because a public template pointing
+  at git breaks for an external user; required for 1.0.0, not a 0.2.0 blocker.
 
 Exit criteria: tag v1.0.0, semver freeze, security audit passed, multi-arch image.
 
