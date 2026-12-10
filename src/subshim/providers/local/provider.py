@@ -17,7 +17,7 @@ from typing import Any, ClassVar
 import mutagen
 
 from subshim.core.models import Album, Artist, Quality, StreamHandle, Track
-from subshim.core.provider import MusicProvider
+from subshim.core.provider import MusicProvider, ProviderFeature
 
 __all__ = ["LocalProvider"]
 
@@ -54,6 +54,15 @@ class LocalProvider(MusicProvider):
 
     id: ClassVar[str] = "local"
     name: ClassVar[str] = "Local Folder"
+    capabilities: ClassVar[set[ProviderFeature]] = {
+        ProviderFeature.SEARCH,
+        ProviderFeature.GET_TRACK,
+        ProviderFeature.GET_ALBUM,
+        ProviderFeature.GET_ARTIST,
+        ProviderFeature.STREAM,
+        ProviderFeature.COVER_ART,
+        ProviderFeature.LIBRARY_TRACKS,
+    }
 
     def __init__(self, config: dict[str, Any]) -> None:
         """Создать провайдер.

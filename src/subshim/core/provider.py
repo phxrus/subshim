@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from enum import Enum
 from typing import ClassVar
 
 from subshim.core.models import Album, Artist, Playlist, Quality, StreamHandle, Track
@@ -9,10 +10,55 @@ from subshim.core.models import Album, Artist, Playlist, Quality, StreamHandle, 
 __all__ = [
     "MusicProvider",
     "PLUGIN_API_VERSION",
+    "ProviderFeature",
+    "CAPABILITY_METHOD_MAP",
     "ProviderRegistry",
     "SearchResult",
     "StreamHandle",
 ]
+
+# Лимит артистов для дефолтной реализации get_all_artists.
+_ALL_ARTISTS_LIMIT = 10_000
+
+# Версия API плагинов (Provides-Extra). Community-провайдер должен объявить
+# extra с именем ``subshim-plugin-api-<PLUGIN_API_VERSION>`` в своих
+# [project.optional-dependencies], иначе он пропускается при discovery.
+PLUGIN_API_VERSION = "1"
+
+
+class ProviderFeature(str, Enum):
+    """Возможности, которые провайдер может declaring (объявлять).
+
+    Каждое значение — имя метода, который должен быть реализован на
+    экземпляре провайдера, если возможность объявлена.
+    """
+
+    SEARCH = "search"
+    GET_TRACK = "get_track"
+    GET_ALBUM = "get_album"
+    GET_ARTIST = "get_artist"
+    STREAM = "stream"
+    COVER_ART = "cover_art"
+    LIBRARY_TRACKS = "library_tracks"
+    PLAYLISTS = "playlists"
+    STARRED = "starred"
+    RATINGS = "ratings"
+
+
+# Соответствие возможности → имя метода на экземпляре провайдера.
+# None означает, что пока ни один метод не реализует эту возможность.
+CAPABILITY_METHOD_MAP: dict[ProviderFeature, str | None] = {
+    ProviderFeature.SEARCH: "search",
+    ProviderFeature.GET_TRACK: "get_track",
+    ProviderFeature.GET_ALBUM: "get_album",
+    ProviderFeature.GET_ARTIST: "get_artist",
+    ProviderFeature.STREAM: "open_stream",
+    ProviderFeature.COVER_ART: "get_cover",
+    ProviderFeature.LIBRARY_TRACKS: "get_all_artists",
+    ProviderFeature.PLAYLISTS: "get_playlists",
+    ProviderFeature.STARRED: None,
+    ProviderFeature.RATINGS: None,
+}
 
 # Лимит артистов для дефолтной реализации get_all_artists.
 _ALL_ARTISTS_LIMIT = 10_000

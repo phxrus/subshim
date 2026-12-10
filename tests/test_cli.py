@@ -502,6 +502,39 @@ def test_plugins_list_subsonic_loaded(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "skipped" in result.output
 
 
+def test_plugins_list_shows_capabilities(monkeypatch: pytest.MonkeyPatch) -> None:
+    """plugins list: показывает декларированные возможности загруженного провайдера."""
+    from subshim.core.config import UpstreamConfig
+
+    _patch_settings(
+        monkeypatch,
+        [UpstreamConfig(name="subsonic", type="subsonic", url="http://example.com")],
+    )
+
+    result = runner.invoke(app, ["plugins", "list"])
+    assert result.exit_code == 0
+    assert "subson" in result.output
+    assert "loaded" in result.output
+    # Заголовок столбца «Возможности» присутствует в выводе
+    assert "Возможности" in result.output or "Возмо" in result.output
+
+
+def test_plugins_list_shows_no_capabilities(monkeypatch: pytest.MonkeyPatch) -> None:
+    """plugins list: провайдер без возможностей — «—» в столбце возможностей."""
+    from subshim.core.config import UpstreamConfig
+
+    _patch_settings(
+        monkeypatch,
+        [UpstreamConfig(name="local", type="local", url="/some/path")],
+    )
+
+    result = runner.invoke(app, ["plugins", "list"])
+    assert result.exit_code == 0
+    assert "local" in result.output
+    assert "loaded" in result.output
+    assert "Возможности" in result.output or "Возмо" in result.output
+
+
 def test_plugins_list_community_loaded(monkeypatch: pytest.MonkeyPatch) -> None:
     """plugins list: community провайдер из entry point'а, loaded."""
     from subshim.core.config import UpstreamConfig

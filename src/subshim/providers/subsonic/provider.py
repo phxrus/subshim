@@ -3,7 +3,12 @@ from __future__ import annotations
 from typing import Any, ClassVar
 
 from subshim.core.models import Album, Artist, Playlist, Quality, Track
-from subshim.core.provider import MusicProvider, SearchResult, StreamHandle
+from subshim.core.provider import (
+    MusicProvider,
+    ProviderFeature,
+    SearchResult,
+    StreamHandle,
+)
 from subshim.providers.subsonic.api import SubsonicAPI
 from subshim.providers.subsonic.models import (
     to_album,
@@ -18,6 +23,15 @@ class SubsonicUpstreamProvider(MusicProvider):
 
     id: ClassVar[str] = "subsonic_upstream"
     name: ClassVar[str] = "Subsonic Upstream"
+    capabilities: ClassVar[set[ProviderFeature]] = {
+        ProviderFeature.SEARCH,
+        ProviderFeature.GET_TRACK,
+        ProviderFeature.GET_ALBUM,
+        ProviderFeature.GET_ARTIST,
+        ProviderFeature.STREAM,
+        ProviderFeature.COVER_ART,
+        ProviderFeature.PLAYLISTS,
+    }
 
     def __init__(self, config: dict[str, Any]) -> None:
         self._api = SubsonicAPI(
