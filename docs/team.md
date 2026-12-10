@@ -14,7 +14,8 @@ Does not write code. Does not review diffs.
 task specs, assigns tasks to Developer, Junior, and Assistant, requests  
 review from Reviewer, tracks milestone status, escalates to the human.  
 Works in two modes (Manager, Architect), both defined in its SOUL.md. Does  
-not read `src/` or `tests/`. Does not write code. Does not merge.
+not read `src/` or `tests/`. Does not write code. Does not merge without
+the Reviewer's approve and green CI (see Who merges).
 
 **Developer** — Implements task specs. Writes code and tests. Returns a  
 completion summary to Orchestrator. Does not merge. Does not dispatch.
@@ -23,10 +24,10 @@ completion summary to Orchestrator. Does not merge. Does not dispatch.
 Returns a verdict (approve / request changes) to Orchestrator. Does not  
 merge. Does not write code. Does not dispatch.
 
-**Junior** — Handles mechanical tasks by template: tests copied from an  
-existing pattern, docstrings, fixtures, `manifest.json` files, README  
-checkbox updates. Never writes logic. Returns a completion summary to  
-Orchestrator.
+**Junior** — Gathers facts, no decisions: PR/CI status, excerpts from
+failed-run logs, running acceptance commands, raw command output. Never
+writes code or tests, never fixes what fails, never interprets results.
+Returns a completion summary to the Orchestrator.
 
 **Assistant** — Research and data gathering for Orchestrator. Collects,  
 compares, summarizes: provider docs, upstream API behavior, existing  
@@ -38,7 +39,7 @@ to Orchestrator.
 - Human -> Orchestrator: goals, milestone decisions, ADR proposals to  
     accept, escalations from Orchestrator.
 - Orchestrator -> Developer: task spec.
-- Orchestrator -> Junior: mechanical task spec.
+- Orchestrator -> Junior: fact-gathering task spec.
 - Orchestrator -> Assistant: research spec.
 - Orchestrator -> Reviewer: review request (PR link plus task spec).
 - Developer -> Orchestrator: completion summary.
