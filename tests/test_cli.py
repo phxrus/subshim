@@ -6,6 +6,8 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 from typer.testing import CliRunner
@@ -400,3 +402,199 @@ def test_migrate_mappings_track_error(tmp_path: Path) -> None:
     assert result.exit_code == 0
     assert "Ошибок: 1" in result.output
     assert "Успешно: 0" in result.output
+
+
+
+
+# ---------------------------------------------------------------------------
+# plugins list
+# ---------------------------------------------------------------------------
+
+
+def _make_ep_mock(
+    name: str,
+    *,
+    dist_name: str = "subshim",
+    version: str = "0.1.0",
+    load_side_effect: BaseException | None = None,
+    load_return: Any = None,
+    provides_extra: str | None = None,
+) -> object:
+    """Фейковый entry point с dist и версией пакета."""
+    dist = MagicMock()
+    metadata = MagicMock()
+    metadata.get.side_effect = lambda key, default=None: {
+        "Name": dist_name,
+        "Version": version,
+    }.get(key, default)
+    if provides_extra is not None:
+        metadata.get_all.return_value = [f"subshim-plugin-api-{provides_extra}"]
+    else:
+        metadata.get_all.return_value = []
+    dist.metadata = metadata
+
+    ep = MagicMock()
+    ep.name = name
+    ep.group = "subshim.providers"
+    ep.dist = dist
+    ep.load = MagicMock()
+    if load_side_effect is not None:
+        ep.load.side_effect = load_side_effect
+    else:
+        ep.load.return_value = (
+            load_return if load_return is not None else MagicMock(id=name)
+        )
+    return ep
+
+
+def _patch_entry_points(
+    monkeypatch: pytest.MonkeyPatch, entry_points: list[object]
+) -> None:
+    """Подменить importlib.metadata.entry_points для группы subshim.providers."""
+    import importlib.metadata
+
+    monkeypatch.setattr(
+        importlib.metadata,
+        "entry_points",
+        lambda group=None: entry_points if group == "subshim.providers" else [],
+    )
+
+
+def _patch_settings(
+    monkeypatch: pytest.MonkeyPatch, upstreams: list[Any] | None = None
+) -> None:
+    """Подменить subshim.core.config.load_config и get_settings."""
+    import subshim.core.config as cfg_mod
+
+    monkeypatch.setattr(cfg_mod, "load_config", lambda config_path=None: None)
+    monkeypatch.setattr(
+        cfg_mod,
+        "get_settings",
+        lambda: MagicMock(upstreams=upstreams or []),
+    )
+
+
+def test_plugins_list_all_skipped_no_config(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """plugins list: без upstream'ов все built-in провайдеры skipped с no_config."""
+    _patch_settings(monkeypatch)
+
+    result = runner.invoke(app, ["plugins", "list"])
+    assert result.exit_code == 0
+    for n in ("local", "subson", "yandex"):
+        assert n in result.output
+    assert "skipped" in result.output
+    assert "no_conf" in result.output
+
+
+def test_plugins_list_subsonic_loaded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """plugins list: с subsonic upstream'ом — subsonic_upstream loaded."""
+    from subshim.core.config import UpstreamConfig
+
+    _patch_settings(
+        monkeypatch,
+        [UpstreamConfig(name="subsonic", type="subsonic", url="http://example.com")],
+    )
+
+    result = runner.invoke(app, ["plugins", "list"])
+    assert result.exit_code == 0
+    assert "subson" in result.output
+    assert "loaded" in result.output
+    assert "skipped" in result.output
+
+
+def test_plugins_list_community_loaded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """plugins list: community провайдер из entry point'а, loaded."""
+    from subshim.core.config import UpstreamConfig
+    from subshim.providers.local.provider import LocalProvider
+
+    _patch_settings(
+        monkeypatch,
+        [UpstreamConfig(name="community_provider", type="community_provider", url="http://example.com")],
+    )
+    _patch_entry_points(
+        monkeypatch,
+        [
+            _make_ep_mock(
+                "community_provider",
+                dist_name="subshim-provider-community",
+                version="2.3.1",
+                provides_extra="1",
+                load_return=LocalProvider,
+            ),
+        ],
+    )
+
+    result = runner.invoke(app, ["plugins", "list"])
+    assert result.exit_code == 0
+    assert "communi" in result.output
+    assert "2.3.1" in result.output
+    assert "loaded" in result.output
+
+
+def test_plugins_list_failed_with_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    """plugins list: провайдер с ошибкой загрузки, failed с текстом ошибки."""
+    from subshim.core.config import UpstreamConfig
+
+    _patch_settings(
+        monkeypatch,
+        [UpstreamConfig(name="bad_provider", type="bad_provider", url="http://example.com")],
+    )
+    _patch_entry_points(
+        monkeypatch,
+        [
+            _make_ep_mock(
+                "bad_provider",
+                dist_name="subshim-provider-bad",
+                provides_extra="1",
+                load_side_effect=ImportError("No module named 'httpx'"),
+            ),
+        ],
+    )
+
+    result = runner.invoke(app, ["plugins", "list"])
+    assert result.exit_code == 0
+    assert "bad" in result.output
+    assert "failed" in result.output
+    assert "No module named 'httpx'" in result.output
+
+
+def test_plugins_list_mixed_statuses_exit_zero(monkeypatch: pytest.MonkeyPatch) -> None:
+    """plugins list: смесь loaded/skipped/failed — exit_code 0."""
+    from subshim.core.config import UpstreamConfig
+    from subshim.providers.local.provider import LocalProvider
+    from subshim.providers.subsonic.provider import SubsonicUpstreamProvider
+
+    _patch_settings(
+        monkeypatch,
+        [UpstreamConfig(name="subsonic", type="subsonic", url="http://example.com")],
+    )
+    _patch_entry_points(
+        monkeypatch,
+        [
+            _make_ep_mock(
+                "subsonic_upstream",
+                dist_name="subshim",
+                load_return=SubsonicUpstreamProvider,
+            ),
+            _make_ep_mock(
+                "bad_provider",
+                dist_name="subshim-provider-bad",
+                provides_extra="1",
+                load_side_effect=ImportError("boom"),
+            ),
+            _make_ep_mock(
+                "broken_provider",
+                dist_name="subshim-provider-broken",
+                load_return=LocalProvider,
+            ),
+        ],
+    )
+
+    result = runner.invoke(app, ["plugins", "list"])
+    assert result.exit_code == 0
+    assert "loaded" in result.output
+    assert "failed" in result.output
+    assert "skipped" in result.output
+    assert "boom" in result.output
