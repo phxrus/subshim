@@ -57,16 +57,22 @@ Epics:
   - CI workflow in the template repository running conformance.
   - Ownership: the testkit and its CI workflow are Developer work, dispatched
     when 2.2 starts, not docs work.
+  - Dependency: the template repository cannot go public until subshim is
+    installable from PyPI (epic 2.6), and both repositories become public
+    after 2.2.2 is done.
   - Exit criteria: the template repository is public, contains a working
     example provider, and its CI is green on that example.
 
 - 2.3 Path Template Engine v2: conditional blocks, new placeholders, CLI preview.
 - 2.4 Tag Writing v2: r128, isrc, explicit, artist_genres, per-format tests.
 - 2.5 Metadata Enrichment: MusicBrainz enricher, cache, feature flag.
+- 2.6 PyPI Publishing: trusted publishing (OIDC), uv publish step in the
+  release workflow.
 
 Exit criteria: pip install subshim subshim-provider-yandex works;
 
-third-party provider can be installed and registered; tag v0.2.0.
+third-party provider can be installed and registered; `pip install subshim`
+works from PyPI; tag v0.2.0.
 
 ## Milestone 0.3.0 - Library Management (2-3 weeks)
 
