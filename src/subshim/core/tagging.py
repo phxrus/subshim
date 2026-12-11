@@ -87,7 +87,7 @@ def _write_id3(
     cover_max_size: int,
     r128: float | None = None,
 ) -> None:
-    """ID3v2.4 теги для .mp3."""
+    """ID3v2.4 tags for .mp3."""
     tags = ID3(path)
 
     title = _text(metadata.title)
@@ -169,7 +169,7 @@ def _write_vorbis(
     cover_max_size: int,
     r128: float | None = None,
 ) -> None:
-    """Vorbis comment теги для .ogg/.opus."""
+    """Vorbis comment tags for .ogg/.opus."""
     if path.suffix.lower() == ".opus":
         tags: OggVorbis | OggOpus = OggOpus(path)
     else:
@@ -196,7 +196,7 @@ def _write_flac(
     cover_max_size: int,
     r128: float | None = None,
 ) -> None:
-    """Vorbis comment + Picture теги для .flac."""
+    """Vorbis comment + Picture tags for .flac."""
     tags = FLAC(path)
     _vorbis_fields(tags, metadata, r128)
 
@@ -214,7 +214,7 @@ def _vorbis_fields(
     metadata: TrackMetadata,
     r128: float | None = None,
 ) -> None:
-    """Общие Vorbis comment поля (для ogg/opus/flac)."""
+    """Common Vorbis comment fields (for ogg/opus/flac)."""
     title = _text(metadata.title)
     if title:
         tags["TITLE"] = [title]
