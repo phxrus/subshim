@@ -1,309 +1,373 @@
 ---
-modified: 2026-12-09T23:32:02+05:00
+modified: 2026-12-11T17:42:10+05:00
 ---
 
-# New provider template
+# Writing a provider
 
-Use this checklist when creating a provider. Do not invent the structure -
-follow the template.
+This is the single guide for writing a provider package for Subshim. It covers
+the package layout, the plugin API version handshake, the metadata and
+capability declarations, the methods you must implement, conformance testing,
+and how to confirm that the provider is registered.
 
----
-
-## 1. Package structure
-
-```text
-subshim_provider_<name>/  
-├── pyproject.toml  
-├── src/  
-│ └── subshim_provider_<name>/  
-│ ├── **init**.py  
-│ ├── provider.py # <Name>Provider class  
-│ ├── models.py # mapping from external models to Track/Album/Artist  
-│ ├── api.py # external API client (httpx)  
-│ └── manifest.json # provider metadata  
-├── tests/  
-│ ├── test_provider.py  
-│ └── fixtures/  
-└── README.md
-```
-
-## 2. `manifest.json` (required)
-```json
-{
-  "id": "yandex",
-  "name": "Yandex Music",
-  "version": "0.1.0",
-  "description": "Provider for Yandex Music",
-  "author": "Subshim Team",
-  "license": "MIT",
-  "requirements": [
-    "yandex-music-api>=0.5.0"
-  ],
-  "capabilities": {
-    "search": true,
-    "get_track": true,
-    "get_album": true,
-    "get_artist": true,
-    "stream": true,
-    "download": false,
-    "cover_art": true,
-    "playlists": true
-  },
-  "config_schema": {
-    "type": "object",
-    "properties": {
-      "token": { "type": "string", "description": "Yandex Music OAuth token" },
-      "country": { "type": "string", "default": "ru", "description": "Country code" }
-    },
-    "required": ["token"]
-  }
-}
-```
-
-The `capabilities` fields are for future feature detection. `config_schema`  
-is a JSON Schema used to validate the upstream config.
+The provider contract itself is defined in `src/subshim/core/provider.py`;
+architecture background is in [architecture.md](architecture.md) and
+[ADR 0008](adr/0008-provider-plugins.md).
 
 ---
 
-## 3. `provider.py` - implementing `MusicProvider`
+## 1. What a provider package is
 
-```python
-from __future__ import annotations
-from typing import ClassVar
-from subshim.core.provider import (
-    MusicProvider,
-    Track,
-    Album,
-    Artist,
-    StreamHandle,
-    Quality,
-)
-from subshim_provider_yandex.api import YandexAPI
-from subshim_provider_yandex.models import to_track, to_album, to_artist
-
-
-class YandexProvider(MusicProvider):
-    id: ClassVar[str] = "yandex"
-    name: ClassVar[str] = "Yandex Music"
-
-    def __init__(self, config: dict) -> None:
-        # config comes from the validated upstream config
-        # (see manifest.json config_schema)
-        self._api = YandexAPI(
-            token=config["token"], country=config.get("country", "ru")
-        )
-
-    async def search(self, query: str, *, limit: int = 20) -> list[Track]:
-        raw = await self._api.search(query, limit=limit)
-        return [to_track(t) for t in raw.tracks]
-
-    async def get_track(self, track_id: str) -> Track | None:
-        raw = await self._api.get_track(track_id)
-        return to_track(raw) if raw else None
-
-    async def get_album(self, album_id: str) -> Album | None:
-        raw = await self._api.get_album(album_id)
-        return to_album(raw) if raw else None
-
-    async def get_artist(self, artist_id: str) -> Artist | None:
-        raw = await self._api.get_artist(artist_id)
-        return to_artist(raw) if raw else None
-
-    async def open_stream(
-        self, track_id: str, *, quality: Quality | None = None
-    ) -> StreamHandle:
-        # Returns an async iterator over bytes
-        return await self._api.open_stream(track_id, quality=quality)
-
-    async def get_cover(self, cover_id: str) -> bytes:
-        return await self._api.get_cover(cover_id)
-
-    async def close(self) -> None:
-        await self._api.close()
-```
-
----
-
-## 4. `models.py` - normalizing into internal models
-
-```python
-from subshim.core.models import Track, Album, Artist, Quality
-from yandex_music import Track as YTrack, Album as YAlbum, Artist as YArtist
-
-
-def to_track(t: YTrack) -> Track:
-    return Track(
-        id=f"yandex:{t.id}",
-        provider="yandex",
-        title=t.title,
-        artist=", ".join(a.name for a in t.artists),
-        album=t.albums[0].title if t.albums else None,
-        duration_seconds=t.duration_ms // 1000 if t.duration_ms else None,
-        track_number=t.track_number,
-        disc_number=None,
-        year=t.albums[0].year if t.albums else None,
-        genre=t.genre,
-        artist_genres=[g.name for g in t.artists[0].genres] if t.artists else None,
-        isrc=t.isrc,
-        explicit=t.explicit,
-        cover_url=t.get_cover_url() if t.cover_uri else None,
-        # Additional fields (Task 3):
-        album_artist=t.albums[0].artists[0].name
-        if t.albums and t.albums[0].artists
-        else None,
-        bitrate=320000,  # Yandex always serves 320 kbps for premium
-        codec="mp3",
-    )
-
-
-def to_album(a: YAlbum) -> Album:
-    return Album(
-        id=f"yandex:{a.id}",
-        provider="yandex",
-        title=a.title,
-        artist=", ".join(ar.name for ar in a.artists),
-        year=a.year,
-        genre=a.genre,
-        cover_url=a.get_cover_url() if a.cover_uri else None,
-        track_count=a.track_count,
-    )
-
-
-def to_artist(a: YArtist) -> Artist:
-    return Artist(
-        id=f"yandex:{a.id}",
-        provider="yandex",
-        name=a.name,
-        genres=[g.name for g in a.genres] if a.genres else None,
-        cover_url=a.cover.url if a.cover else None,
-    )
-```
-
-**Rule:** `id` is always in the form `"<provider>:<external_id>"`. This  
-is a contract (see architecture.md).
-
----
-
-## 5. `api.py` - external API client
-
-```python
-import httpx
-from typing import AsyncIterator
-from subshim.core.provider import StreamHandle, Quality
-
-
-class YandexAPI:
-    def __init__(self, token: str, country: str = "ru") -> None:
-        self._client = httpx.AsyncClient(
-            base_url="https://api.music.yandex.net",
-            headers={"Authorization": f"OAuth {token}"},
-            timeout=30.0,
-        )
-        self._country = country
-
-    async def search(self, query: str, limit: int = 20):
-        # Yandex API search implementation
-        ...
-
-    async def get_track(self, track_id: str): ...
-    async def open_stream(
-        self, track_id: str, *, quality: Quality | None = None
-    ) -> StreamHandle:
-        # Returns an async iterator that streams bytes
-        async def stream() -> AsyncIterator[bytes]:
-            async with self._client.stream(
-                "GET", f"/tracks/{track_id}/download"
-            ) as resp:
-                async for chunk in resp.aiter_bytes(8192):
-                    yield chunk
-
-        return stream()
-
-    async def get_cover(self, cover_id: str) -> bytes: ...
-    async def close(self) -> None:
-        await self._client.aclose()
-```
-
----
-
-## 6. `pyproject.toml` - entry point
+A provider is a separate, installable Python distribution that supplies a
+subclass of `MusicProvider` and registers it in the `subshim.providers`
+entry-point group:
 
 ```toml
 [project]
-name = "subshim-provider-yandex"
+name = "subshim-provider-myprovider"
 version = "0.1.0"
-description = "Yandex Music provider for Subshim"
-dependencies = [
-    "subshim-core>=0.1.0",
-    "yandex-music-api>=0.5.0",
-    "httpx>=0.27.0",
-]
+requires-python = ">=3.12"
+dependencies = ["subshim", "httpx>=0.27.0"]
+
+[project.optional-dependencies]
+"subshim-plugin-api-1" = []
+
 [project.entry-points."subshim.providers"]
-yandex = "subshim_provider_yandex.provider:YandexProvider"
+myprovider = "subshim_provider_myprovider.provider:MyProvider"
 ```
 
----
+Core discovers the entry point with `importlib.metadata` at startup and loads
+the class. Adding a provider does not change `core/`, `services/`, or `api/`.
 
-## 7. Tests (minimum set)
+Keep three names identical unless you have a reason not to:
+
+- the entry-point name (`myprovider`);
+- the provider class's `id` attribute;
+- the `type` of the provider's entry under `upstreams` in `config.yaml`.
+
+### Plugin API compatibility
+
+Core declares the expected provider API version in
+`src/subshim/core/provider.py`:
 
 ```python
-# tests/test_provider.py
-import pytest
-from subshim_provider_yandex.provider import YandexProvider
-
-
-@pytest.fixture
-def provider(config):
-    return YandexProvider(config)
-
-
-@pytest.mark.asyncio
-async def test_search(provider):
-    results = await provider.search("Daft Punk", limit=5)
-    assert len(results) <= 5
-    assert all(r.provider == "yandex" for r in results)
-    assert all(r.id.startswith("yandex:") for r in results)
-
-
-@pytest.mark.asyncio
-async def test_get_track(provider):
-    track = await provider.get_track("12345")
-    assert track is not None
-    assert track.id == "yandex:12345"
-
-
-@pytest.mark.asyncio
-async def test_open_stream(provider):
-    handle = await provider.open_stream("12345")
-    chunk = await handle.__anext__()
-    assert isinstance(chunk, bytes)
-    assert len(chunk) > 0
+PLUGIN_API_VERSION = "1"
 ```
 
+A community provider declares compatibility with exactly one empty optional
+dependency named after that version:
+
+```toml
+[project.optional-dependencies]
+"subshim-plugin-api-1" = []
+```
+
+This produces a `Provides-Extra: subshim-plugin-api-1` line in the package
+metadata, which core reads without importing the provider's code.
+
+| Declared version extras | Result |
+|---|---|
+| Exactly `subshim-plugin-api-1` | Provider is loaded. |
+| None, more than one, or a version other than `1` | Provider is skipped with a warning before its code is imported; startup continues. |
+
+Built-in providers (`local`, `subsonic_upstream`) ship in the `subshim`
+package and are compatible by definition. They do not declare a version
+extra.
+
+### Package layout
+
+```text
+subshim-provider-<name>/
+├── pyproject.toml
+├── src/
+│   └── subshim_provider_<name>/
+│       ├── __init__.py
+│       ├── provider.py      # the MusicProvider subclass
+│       ├── api.py           # external API client (optional)
+│       └── manifest.json
+└── tests/
+```
+
+A provider that wraps an HTTP API typically uses `httpx.AsyncClient` in
+`api.py`; keep provider-specific dependencies out of core.
+
+Core instantiates the provider with the matching upstream entry from
+`settings.upstreams`, converted with `model_dump()`. The constructor receives
+a plain dictionary:
+
+```python
+def __init__(self, config: dict[str, Any]) -> None:
+    self._token = config["token"]
+    self._extra = config.get("extra", {})
+```
+
+The matching configuration entry looks like this:
+
+```yaml
+upstreams:
+  - name: "my-music"
+    type: "myprovider"
+    default: true
+```
+
+Per-provider settings that are not part of the common upstream fields go under
+`extra`. See [configuration.md](configuration.md) for the full upstream
+schema and the environment-variable rules for secrets.
+
 ---
 
-## 8. Provider-add ritual (for agents)
+## 2. `manifest.json`
 
-1. Create a package following the structure above.
-2. Implement `provider.py` + `models.py` + `api.py`.
-3. Add `manifest.json` with `config_schema`.
-4. Configure `pyproject.toml` with `entry_points`.
-5. Write tests: `search`, `get_track`, `open_stream` (against fixtures or mocks).
-6. Add the package to the Docker image's requirements manifest.
-7. Run `make check` (lint + types + tests).
+`manifest.json` is static metadata only. Per
+[ADR 0012](adr/0012-provider-capabilities-as-class-attribute.md), it is not
+the source of truth for what the provider implements:
 
-**Not needed:** editing the core, rebuilding the image by hand, changing  
-Service/HTTP.
+```json
+{
+  "id": "myprovider",
+  "name": "My Provider",
+  "version": "0.1.0",
+  "requirements": ["httpx>=0.27.0"]
+}
+```
+
+Do not add a `capabilities` key. It is not read; capabilities belong on the
+provider class (section 3). The conformance check for the manifest fails if
+the key is present. Place `manifest.json` next to `provider.py` in the
+installed package.
 
 ---
 
-## 9. PR checklist
+## 3. Declaring capabilities
 
-- [ ] `manifest.json` is valid (JSON Schema)
-- [ ] `config_schema` covers every `__init__` parameter
-- [ ]  All `MusicProvider` methods are implemented (may `raise NotImplementedError` for unsupported ones, but a stub is preferred)
-- [ ] `id` is returned in the form `"<provider>:<external_id>"`
-- [ ] Tests pass against mocks (no real API)
-- [ ] No direct imports of FastAPI, pydantic-settings, or structlog in  
-    the provider code
-- [ ] Dependencies are minimal and pinned in `pyproject.toml`
+Capabilities are a class attribute on the provider:
+
+```python
+from typing import ClassVar
+
+from subshim.core.provider import MusicProvider, ProviderFeature
+
+
+class MyProvider(MusicProvider):
+    id: ClassVar[str] = "myprovider"
+    name: ClassVar[str] = "My Provider"
+    capabilities: ClassVar[frozenset[ProviderFeature]] = frozenset(
+        {
+            ProviderFeature.SEARCH,
+            ProviderFeature.GET_TRACK,
+            ProviderFeature.STREAM,
+            ProviderFeature.COVER_ART,
+        }
+    )
+```
+
+Declaration rules:
+
+- Use `frozenset[ProviderFeature]`. Every member must be a real
+  `ProviderFeature`.
+- Declare only capabilities you implement. The registry checks each declared
+  capability against `CAPABILITY_METHOD_MAP` at load time.
+- A declared capability with no implemented method, or an unknown capability,
+  makes the provider fail to load. It is not a silent skip.
+- The manifest is never consulted for capabilities.
+
+`ProviderFeature` defines `SEARCH`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`,
+`STREAM`, `COVER_ART`, `LIBRARY_TRACKS`, `PLAYLISTS`, `STARRED`, and `RATINGS`.
+Declare only the ones your provider actually serves. `STARRED` and `RATINGS`
+have no mapped method in `CAPABILITY_METHOD_MAP` yet, so declaring either one
+fails the load check; leave them out until core maps them.
+
+---
+
+## 4. The required provider surface
+
+`MusicProvider` is an ABC. `search`, `get_track`, `get_album`, `get_artist`,
+and `open_stream` are abstract and must be implemented. `get_cover` has a
+default implementation that raises `NotImplementedError`; implement it when
+you declare `COVER_ART`.
+
+| Capability | Method | Returns |
+|---|---|---|
+| `SEARCH` | `async search(self, query: str, *, limit: int = 20)` | `list[Track]` |
+| `GET_TRACK` | `async get_track(self, track_id: str)` | `Track \| None` |
+| `GET_ALBUM` | `async get_album(self, album_id: str)` | `Album \| None` |
+| `GET_ARTIST` | `async get_artist(self, artist_id: str)` | `Artist \| None` |
+| `STREAM` | `async open_stream(self, track_id: str, *, quality: Quality \| None = None)` | `StreamHandle` |
+| `COVER_ART` | `async get_cover(self, cover_id: str)` | `bytes \| None` |
+
+The capability names and the method names differ for streaming and cover art:
+`ProviderFeature.STREAM` maps to `open_stream`, and `ProviderFeature.COVER_ART`
+maps to `get_cover`. Implement those method names.
+
+### `search`
+
+Return a `list[Track]` containing at most `limit` results. Every returned
+track must have a non-empty `id` and `provider`. `Track` also requires
+`title` and `artist` because the model does not default them.
+
+```python
+async def search(self, query: str, *, limit: int = 20) -> list[Track]:
+    payload = await self._api.search(query, limit=limit)
+    return [self._to_track(item) for item in payload["tracks"]]
+```
+
+### `get_track`
+
+`track_id` is the external ID without a provider prefix. Return a `Track`, or
+`None` when the upstream has no such track.
+
+The call must be idempotent: two calls with the same `track_id` return equal
+results. Returning a freshly built but equal `Track` object is fine; returning
+different data for the same ID is not.
+
+### Track identity
+
+Every `Track`, `Album`, and `Artist` ID uses the provider prefix:
+
+```python
+Track(
+    id=f"{self.id}:{external_id}",
+    provider=self.id,
+    title=title,
+    artist=artist,
+)
+```
+
+The `id` contract is `"<provider>:<external_id>"`, where `<provider>` is the
+class's `id` attribute. Do not return bare upstream IDs.
+
+### `open_stream`
+
+Return a `StreamHandle`, which wraps an async iterator over `bytes`:
+
+```python
+from collections.abc import AsyncIterator
+
+from subshim.core.models import Quality, StreamHandle
+
+
+async def open_stream(
+    self, track_id: str, *, quality: Quality | None = None
+) -> StreamHandle:
+    async def chunks() -> AsyncIterator[bytes]:
+        async with self._api.stream(track_id) as response:
+            async for chunk in response.aiter_bytes():
+                yield chunk
+
+    return StreamHandle(chunks(), content_type="audio/mpeg")
+```
+
+`StreamHandle(iterator, content_type, content_length=None)` carries the
+iterator plus the response metadata the HTTP layer needs. `quality` is a
+request; the provider may ignore it if the upstream has only one quality.
+
+### `get_cover`
+
+`cover_id` is the external cover ID. Return the image bytes, or `None` when
+there is no cover. Raising `NotImplementedError` means the capability is not
+supported; declaring `COVER_ART` while raising that error fails conformance.
+
+### Optional methods
+
+`search_all`, `get_all_artists`, `get_album_list`, `get_random_songs`,
+`get_songs_by_genre`, and the playlist methods have default implementations.
+Override them only when the upstream supports them; override `close` to
+release an HTTP client or other resource.
+
+---
+
+## 5. Conformance testing with `subshim-plugin-testkit`
+
+The conformance suite ships as the `subshim-plugin-testkit` pytest plugin
+inside the `subshim` package. Install it with the `testkit` extra:
+
+```bash
+pip install "subshim[testkit]"
+```
+
+For a uv-managed provider project:
+
+```bash
+uv add --dev "subshim[testkit]"
+```
+
+The plugin registers the `--conformance` option. Conformance tests are
+ordinary pytest tests marked with `pytest.mark.conformance`; without the flag
+they are skipped, so a provider's normal unit-test run stays fast. Run them
+with:
+
+```bash
+pytest --conformance
+```
+
+The testkit exposes a `provider_class` fixture that resolves a provider class
+from the installed `subshim.providers` entry points. If more than one provider
+is installed, pass the entry-point name indirectly:
+
+```python
+pytestmark = pytest.mark.parametrize("provider_class", ["myprovider"], indirect=True)
+```
+
+The checks and what they actually verify:
+
+- **Capabilities** — `capabilities` is a `frozenset[ProviderFeature]`; every
+  declared capability has a mapped, implemented method.
+- **Manifest** — `manifest.json` is valid JSON object without a `capabilities`
+  key. If the file is absent, this check has nothing to verify.
+- **`search`** — returns `list[Track]`, and every item has a non-empty `id`
+  and `provider`.
+- **`get_track`** — two calls with the same ID return equal results.
+- **`open_stream`** — returns an object with `__aiter__` and `__anext__`, i.e.
+  an async iterator.
+- **`get_cover`** — returns `bytes` (or `bytearray`/`memoryview`) or `None`.
+
+The method checks call the provider methods with sentinel arguments on a bare
+class instance created with `object.__new__`; they validate method shape and
+return values, not a live upstream response. The reference template repository
+contains the conformance test module that wires these checks to
+`--conformance`.
+
+---
+
+## 6. Confirming the provider is registered
+
+After installing the package and adding a matching `upstreams` entry, list
+discovered providers:
+
+```bash
+subshim plugins list
+```
+
+Find the row named after your entry point. A working provider shows status
+`loaded` and its declared capabilities. A provider with no matching
+`upstreams` entry is skipped with reason `no_config`; a failed import or an
+invalid capability shows `failed` with the error.
+
+The command exits with status 0 even when some providers are skipped or failed,
+so read the status column rather than relying on the exit code. Contract
+source: [ADR 0011](adr/0011-plugin-system-contract.md).
+
+---
+
+## 7. Starting from the reference template
+
+The reference starting point is the `phxrus/subshim-provider-template`
+repository: the copy-me package layout, conformance wiring, and CI for a
+provider package. It is private today, so there is no public link; when you
+have access, use it rather than recreating the scaffolding.
+
+---
+
+## 8. Checklist
+
+- [ ] Package name is `subshim-provider-<name>`, import package is
+      `subshim_provider_<name>`.
+- [ ] `subshim.providers` entry point points at the provider class.
+- [ ] Package metadata declares exactly `subshim-plugin-api-1`.
+- [ ] `manifest.json` has static metadata and no `capabilities` key.
+- [ ] `capabilities` is a `frozenset[ProviderFeature]` on the class.
+- [ ] All abstract methods are implemented, including `get_album` and
+      `get_artist`.
+- [ ] Track, album, and artist IDs use `"<provider>:<external_id>"`.
+- [ ] Provider-specific dependencies are in the provider package, not core.
+- [ ] `pytest --conformance` passes.
+- [ ] `subshim plugins list` shows the provider as `loaded`.
