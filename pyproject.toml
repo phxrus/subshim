@@ -82,7 +82,7 @@ local = "subshim.providers.local.provider:LocalProvider"
 yandex = "subshim.providers.yandex.provider:YandexProvider"
 
 [project.entry-points."pytest11"]
-subshim-testkit = "subshim.testkit.plugin"
+subshim-testkit = "subshim.testkit.conformance_plugin"
 
 [tool.mypy]
 python_version = "3.12"

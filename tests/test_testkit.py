@@ -9,16 +9,20 @@ fails; a stub whose get_track is not idempotent fails.
 from __future__ import annotations
 
 import asyncio
+import builtins
+import importlib.metadata
 import json
 import pathlib
 from collections.abc import AsyncIterator
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 from pydantic import BaseModel
 
+import subshim.testkit.plugin as plugin
 from subshim.core.models import StreamHandle, Track
-from subshim.core.provider import MusicProvider, ProviderFeature
+from subshim.core.provider import CAPABILITY_METHOD_MAP, MusicProvider, ProviderFeature
 from subshim.testkit.plugin import (
     check_capabilities,
     check_cover_art,
@@ -214,3 +218,857 @@ def test_stream_returns_async_iterator() -> None:
 def test_cover_art_returns_bytes_or_none() -> None:
     """check_cover_art validates that get_cover returns bytes | None."""
     check_cover_art(ConformingStub)
+
+
+# ---------------------------------------------------------------------------
+# pytest hook tests (cover pytest_addoption / pytest_collection_modifyitems)
+# ---------------------------------------------------------------------------
+
+
+def test_pytest_addoption_registers_conformance_option() -> None:
+    """--conformance option is registered on the parser."""
+    parser = MagicMock()
+    plugin.pytest_addoption(parser)  # type: ignore[attr-defined]
+    parser.addoption.assert_called_once_with(
+        "--conformance",
+        action="store_true",
+        default=False,
+        help="Run conformance tests for providers (skipped otherwise)",
+    )
+
+
+def test_pytest_collection_modifyitems_skips_conformance_items_without_flag() -> None:
+    """Items tagged 'conformance' get a skip marker when --conformance is absent."""
+    config = MagicMock()
+    config.getoption.return_value = False
+    item = MagicMock()
+    item.keywords = {"conformance": True}
+    plugin.pytest_collection_modifyitems(config, [item])  # type: ignore[attr-defined]
+    item.add_marker.assert_called_once()
+
+
+def test_pytest_collection_modifyitems_keeps_conformance_items_with_flag() -> None:
+    """Items tagged 'conformance' are NOT skipped when --conformance is present."""
+    config = MagicMock()
+    config.getoption.return_value = True
+    item = MagicMock()
+    item.keywords = {"conformance": True}
+    plugin.pytest_collection_modifyitems(config, [item])  # type: ignore[attr-defined]
+    item.add_marker.assert_not_called()
+
+
+def test_pytest_collection_modifyitems_ignores_non_conformance_items() -> None:
+    """Items without 'conformance' keyword are left untouched."""
+    config = MagicMock()
+    config.getoption.return_value = False
+    item = MagicMock()
+    item.keywords = {}
+    plugin.pytest_collection_modifyitems(config, [item])  # type: ignore[attr-defined]
+    item.add_marker.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# check_capabilities error branches
+# ---------------------------------------------------------------------------
+
+
+class NoCapabilitiesStub(MusicProvider):
+    """Provider that does not declare 'capabilities' at all."""
+
+    id = "test-no-caps"
+    name = "Test NoCapabilities"
+
+    async def search(self, query: str, *, limit: int = 20) -> list[Track]:
+        return []
+
+    async def get_track(self, track_id: str) -> Track | None:
+        return None
+
+    async def get_album(self, album_id: str) -> Any:
+        return None
+
+    async def get_artist(self, artist_id: str) -> Any:
+        return None
+
+    async def open_stream(self, track_id: str, *, quality: Any = None) -> StreamHandle:
+        async def _aiter() -> AsyncIterator[bytes]:
+            yield b"x"
+
+        return StreamHandle(_aiter(), "audio/mpeg")
+
+
+def test_check_capabilities_no_capabilities_fails() -> None:
+    """Fails when provider does not declare 'capabilities' class attribute."""
+    with pytest.raises(AssertionError, match="does not declare"):
+        check_capabilities(NoCapabilitiesStub)
+
+
+class SetCapabilitiesStub(MusicProvider):
+    """Provider whose 'capabilities' is a set, not a frozenset."""
+
+    id = "test-set-caps"
+    name = "Test SetCapabilities"
+    capabilities = {ProviderFeature.SEARCH}
+
+    async def search(self, query: str, *, limit: int = 20) -> list[Track]:
+        return []
+
+    async def get_track(self, track_id: str) -> Track | None:
+        return None
+
+    async def get_album(self, album_id: str) -> Any:
+        return None
+
+    async def get_artist(self, artist_id: str) -> Any:
+        return None
+
+    async def open_stream(self, track_id: str, *, quality: Any = None) -> StreamHandle:
+        async def _aiter() -> AsyncIterator[bytes]:
+            yield b"x"
+
+        return StreamHandle(_aiter(), "audio/mpeg")
+
+
+def test_check_capabilities_non_frozenset_fails() -> None:
+    """Fails when 'capabilities' is not a frozenset."""
+    with pytest.raises(AssertionError, match="must be frozenset"):
+        check_capabilities(SetCapabilitiesStub)
+
+
+class UnknownCapabilityStub(MusicProvider):
+    """Provider declaring a capability with no mapped method in CAPABILITY_METHOD_MAP."""
+
+    id = "test-unknown-cap"
+    name = "Test UnknownCapability"
+    capabilities: frozenset[ProviderFeature] = frozenset({ProviderFeature.STARRED})
+
+    async def search(self, query: str, *, limit: int = 20) -> list[Track]:
+        return []
+
+    async def get_track(self, track_id: str) -> Track | None:
+        return None
+
+    async def get_album(self, album_id: str) -> Any:
+        return None
+
+    async def get_artist(self, artist_id: str) -> Any:
+        return None
+
+    async def open_stream(self, track_id: str, *, quality: Any = None) -> StreamHandle:
+        async def _aiter() -> AsyncIterator[bytes]:
+            yield b"x"
+
+        return StreamHandle(_aiter(), "audio/mpeg")
+
+
+def test_check_capabilities_unknown_capability_fails() -> None:
+    """Fails when a capability has no mapped method."""
+    with pytest.raises(AssertionError, match="has no mapped method"):
+        check_capabilities(UnknownCapabilityStub)
+
+
+class NonFeatureCapabilityStub(MusicProvider):
+    """Provider whose 'capabilities' contains a non-ProviderFeature member."""
+
+    id = "test-non-feature"
+    name = "Test NonFeature"
+    capabilities = frozenset({"not-a-feature"})
+
+    async def search(self, query: str, *, limit: int = 20) -> list[Track]:
+        return []
+
+    async def get_track(self, track_id: str) -> Track | None:
+        return None
+
+    async def get_album(self, album_id: str) -> Any:
+        return None
+
+    async def get_artist(self, artist_id: str) -> Any:
+        return None
+
+    async def open_stream(self, track_id: str, *, quality: Any = None) -> StreamHandle:
+        async def _aiter() -> AsyncIterator[bytes]:
+            yield b"x"
+
+        return StreamHandle(_aiter(), "audio/mpeg")
+
+
+def test_check_capabilities_non_feature_member_fails() -> None:
+    """Fails when a capability is not a ProviderFeature member."""
+    with pytest.raises(AssertionError, match="is not a ProviderFeature"):
+        check_capabilities(NonFeatureCapabilityStub)
+
+
+# ---------------------------------------------------------------------------
+# check_search error branches
+# ---------------------------------------------------------------------------
+
+
+class SearchRaisesStub(MusicProvider):
+    """search() raises an exception."""
+
+    id = "test-search-raises"
+    name = "Test SearchRaises"
+
+    async def search(self, query: str, *, limit: int = 20) -> list[Track]:
+        raise RuntimeError("search boom")
+
+    async def get_track(self, track_id: str) -> Track | None:
+        return None
+
+    async def get_album(self, album_id: str) -> Any:
+        return None
+
+    async def get_artist(self, artist_id: str) -> Any:
+        return None
+
+    async def open_stream(self, track_id: str, *, quality: Any = None) -> StreamHandle:
+        async def _aiter() -> AsyncIterator[bytes]:
+            yield b"x"
+
+        return StreamHandle(_aiter(), "audio/mpeg")
+
+
+def test_check_search_raises_fails() -> None:
+    """Fails when search() raises an exception."""
+    with pytest.raises(AssertionError, match="search\\(\\) raised"):
+        check_search(SearchRaisesStub)
+
+
+class SearchReturnsNonListStub(MusicProvider):
+    """search() returns a non-list value."""
+
+    id = "test-search-nonlist"
+    name = "Test SearchNonList"
+
+    async def search(self, query: str, *, limit: int = 20) -> list[Track]:
+        return "not a list"  # type: ignore[return-value]
+
+    async def get_track(self, track_id: str) -> Track | None:
+        return None
+
+    async def get_album(self, album_id: str) -> Any:
+        return None
+
+    async def get_artist(self, artist_id: str) -> Any:
+        return None
+
+    async def open_stream(self, track_id: str, *, quality: Any = None) -> StreamHandle:
+        async def _aiter() -> AsyncIterator[bytes]:
+            yield b"x"
+
+        return StreamHandle(_aiter(), "audio/mpeg")
+
+
+def test_check_search_non_list_fails() -> None:
+    """Fails when search() does not return a list."""
+    with pytest.raises(AssertionError, match="must return a list"):
+        check_search(SearchReturnsNonListStub)
+
+
+class SearchReturnsNonTrackStub(MusicProvider):
+    """search() returns a list containing non-Track items."""
+
+    id = "test-search-nontrack"
+    name = "Test SearchNonTrack"
+
+    async def search(self, query: str, *, limit: int = 20) -> list[Track]:
+        return ["not a track"]  # type: ignore[list-item]
+
+    async def get_track(self, track_id: str) -> Track | None:
+        return None
+
+    async def get_album(self, album_id: str) -> Any:
+        return None
+
+    async def get_artist(self, artist_id: str) -> Any:
+        return None
+
+    async def open_stream(self, track_id: str, *, quality: Any = None) -> StreamHandle:
+        async def _aiter() -> AsyncIterator[bytes]:
+            yield b"x"
+
+        return StreamHandle(_aiter(), "audio/mpeg")
+
+
+def test_check_search_non_track_fails() -> None:
+    """Fails when search() result items are not Track instances."""
+    with pytest.raises(AssertionError, match="is not a Track"):
+        check_search(SearchReturnsNonTrackStub)
+
+
+class SearchMissingFieldsStub(MusicProvider):
+    """search() returns Tracks missing required id/provider fields."""
+
+    id = "test-search-missing"
+    name = "Test SearchMissing"
+
+    async def search(self, query: str, *, limit: int = 20) -> list[Track]:
+        return [
+            Track(
+                id="",
+                provider="",
+                title="No ID",
+                artist="A",
+            )
+        ]
+
+    async def get_track(self, track_id: str) -> Track | None:
+        return None
+
+    async def get_album(self, album_id: str) -> Any:
+        return None
+
+    async def get_artist(self, artist_id: str) -> Any:
+        return None
+
+    async def open_stream(self, track_id: str, *, quality: Any = None) -> StreamHandle:
+        async def _aiter() -> AsyncIterator[bytes]:
+            yield b"x"
+
+        return StreamHandle(_aiter(), "audio/mpeg")
+
+
+def test_check_search_missing_fields_fails() -> None:
+    """Fails when search() Tracks lack required id/provider fields."""
+    with pytest.raises(AssertionError, match="is empty or missing"):
+        check_search(SearchMissingFieldsStub)
+
+
+# ---------------------------------------------------------------------------
+# check_get_track_idempotent error branches
+# ---------------------------------------------------------------------------
+
+
+class GetTrackRaisesStub(MusicProvider):
+    """get_track() raises an exception."""
+
+    id = "test-get-track-raises"
+    name = "Test GetTrackRaises"
+
+    async def search(self, query: str, *, limit: int = 20) -> list[Track]:
+        return []
+
+    async def get_track(self, track_id: str) -> Track | None:
+        raise RuntimeError("get_track boom")
+
+    async def get_album(self, album_id: str) -> Any:
+        return None
+
+    async def get_artist(self, artist_id: str) -> Any:
+        return None
+
+    async def open_stream(self, track_id: str, *, quality: Any = None) -> StreamHandle:
+        async def _aiter() -> AsyncIterator[bytes]:
+            yield b"x"
+
+        return StreamHandle(_aiter(), "audio/mpeg")
+
+
+def test_check_get_track_raises_fails() -> None:
+    """Fails when get_track() raises an exception."""
+    with pytest.raises(AssertionError, match="get_track\\(\\) raised"):
+        check_get_track_idempotent(GetTrackRaisesStub)
+
+
+# ---------------------------------------------------------------------------
+# check_stream error branches
+# ---------------------------------------------------------------------------
+
+
+class OpenStreamRaisesStub(MusicProvider):
+    """open_stream() raises an exception."""
+
+    id = "test-stream-raises"
+    name = "Test StreamRaises"
+
+    async def search(self, query: str, *, limit: int = 20) -> list[Track]:
+        return []
+
+    async def get_track(self, track_id: str) -> Track | None:
+        return None
+
+    async def get_album(self, album_id: str) -> Any:
+        return None
+
+    async def get_artist(self, artist_id: str) -> Any:
+        return None
+
+    async def open_stream(self, track_id: str, *, quality: Any = None) -> Any:
+        raise RuntimeError("stream boom")
+
+
+def test_check_stream_raises_fails() -> None:
+    """Fails when open_stream() raises an exception."""
+    with pytest.raises(AssertionError, match="open_stream\\(\\) raised"):
+        check_stream(OpenStreamRaisesStub)
+
+
+class OpenStreamNotIteratorStub(MusicProvider):
+    """open_stream() returns something that is not an async iterator."""
+
+    id = "test-stream-not-iter"
+    name = "Test StreamNotIterator"
+
+    async def search(self, query: str, *, limit: int = 20) -> list[Track]:
+        return []
+
+    async def get_track(self, track_id: str) -> Track | None:
+        return None
+
+    async def get_album(self, album_id: str) -> Any:
+        return None
+
+    async def get_artist(self, artist_id: str) -> Any:
+        return None
+
+    async def open_stream(self, track_id: str, *, quality: Any = None) -> Any:
+        return "not an iterator"
+
+
+def test_check_stream_not_async_iterator_fails() -> None:
+    """Fails when open_stream() does not return an async iterator."""
+    with pytest.raises(AssertionError, match="async iterator"):
+        check_stream(OpenStreamNotIteratorStub)
+
+
+# ---------------------------------------------------------------------------
+# check_cover_art error branches
+# ---------------------------------------------------------------------------
+
+
+class NoGetCoverStub(MusicProvider):
+    """Provider that does not override get_cover (MusicProvider defines it)."""
+
+    id = "test-no-cover"
+    name = "Test NoGetCover"
+
+    async def search(self, query: str, *, limit: int = 20) -> list[Track]:
+        return []
+
+    async def get_track(self, track_id: str) -> Track | None:
+        return None
+
+    async def get_album(self, album_id: str) -> Any:
+        return None
+
+    async def get_artist(self, artist_id: str) -> Any:
+        return None
+
+    async def open_stream(self, track_id: str, *, quality: Any = None) -> StreamHandle:
+        async def _aiter() -> AsyncIterator[bytes]:
+            yield b"x"
+
+        return StreamHandle(_aiter(), "audio/mpeg")
+
+
+def test_check_cover_art_no_method_fails() -> None:
+    """Fails when provider does not override get_cover (base raises NotImplementedError)."""
+    # get_cover is defined on MusicProvider (raises NotImplementedError),
+    # so hasattr() is True; the 'not hasattr' branch is unreachable for
+    # MusicProvider subclasses. This test exercises the exception path instead.
+    with pytest.raises(AssertionError, match="get_cover\\(\\) raised"):
+        check_cover_art(NoGetCoverStub)
+
+
+class GetCoverRaisesStub(MusicProvider):
+    """get_cover() raises an exception."""
+
+    id = "test-cover-raises"
+    name = "Test CoverRaises"
+
+    async def search(self, query: str, *, limit: int = 20) -> list[Track]:
+        return []
+
+    async def get_track(self, track_id: str) -> Track | None:
+        return None
+
+    async def get_album(self, album_id: str) -> Any:
+        return None
+
+    async def get_artist(self, artist_id: str) -> Any:
+        return None
+
+    async def open_stream(self, track_id: str, *, quality: Any = None) -> StreamHandle:
+        async def _aiter() -> AsyncIterator[bytes]:
+            yield b"x"
+
+        return StreamHandle(_aiter(), "audio/mpeg")
+
+    async def get_cover(self, cover_id: str) -> bytes:
+        raise RuntimeError("cover boom")
+
+
+def test_check_cover_art_raises_fails() -> None:
+    """Fails when get_cover() raises an exception."""
+    with pytest.raises(AssertionError, match="get_cover\\(\\) raised"):
+        check_cover_art(GetCoverRaisesStub)
+
+
+class GetCoverNotBytesStub(MusicProvider):
+    """get_cover() returns a non-bytes value."""
+
+    id = "test-cover-not-bytes"
+    name = "Test CoverNotBytes"
+
+    async def search(self, query: str, *, limit: int = 20) -> list[Track]:
+        return []
+
+    async def get_track(self, track_id: str) -> Track | None:
+        return None
+
+    async def get_album(self, album_id: str) -> Any:
+        return None
+
+    async def get_artist(self, artist_id: str) -> Any:
+        return None
+
+    async def open_stream(self, track_id: str, *, quality: Any = None) -> StreamHandle:
+        async def _aiter() -> AsyncIterator[bytes]:
+            yield b"x"
+
+        return StreamHandle(_aiter(), "audio/mpeg")
+
+    async def get_cover(self, cover_id: str) -> bytes:
+        return "not bytes"  # type: ignore[return-value]
+
+
+def test_check_cover_art_not_bytes_fails() -> None:
+    """Fails when get_cover() does not return bytes | None."""
+    with pytest.raises(AssertionError, match="must return bytes"):
+        check_cover_art(GetCoverNotBytesStub)
+
+
+# ---------------------------------------------------------------------------
+# check_manifest edge cases
+# ---------------------------------------------------------------------------
+
+
+def test_check_manifest_no_file(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """check_manifest returns early when manifest.json does not exist."""
+    missing = tmp_path / "does-not-exist.json"
+    monkeypatch.setattr("subshim.testkit.plugin._manifest_path", lambda cls: missing)
+    check_manifest(ConformingStub)  # should not raise
+
+
+def test_check_manifest_invalid_json(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """check_manifest fails on invalid JSON in manifest.json."""
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text("{invalid json", encoding="utf-8")
+    monkeypatch.setattr("subshim.testkit.plugin._manifest_path", lambda cls: manifest)
+    with pytest.raises(AssertionError, match="manifest"):
+        check_manifest(ConformingStub)
+
+
+def test_check_manifest_not_dict(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """check_manifest fails when manifest.json is not a JSON object."""
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text("[1, 2, 3]", encoding="utf-8")
+    monkeypatch.setattr("subshim.testkit.plugin._manifest_path", lambda cls: manifest)
+    with pytest.raises(AssertionError, match="manifest"):
+        check_manifest(ConformingStub)
+
+
+# ---------------------------------------------------------------------------
+# _resolve_provider_class tests
+# ---------------------------------------------------------------------------
+
+
+def test_resolve_provider_class_returns_class_directly() -> None:
+    """_resolve_provider_class returns the class as-is when given a type."""
+    result = plugin._resolve_provider_class(ConformingStub)
+    assert result is ConformingStub
+
+
+def test_resolve_provider_class_via_entry_point(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """_resolve_provider_class loads a provider from a subshim.providers entry point."""
+    mock_ep = MagicMock()
+    mock_ep.name = "test-conforming"
+    mock_ep.load.return_value = ConformingStub
+    monkeypatch.setattr(
+        importlib.metadata,
+        "entry_points",
+        lambda group=None: [mock_ep] if group == "subshim.providers" else [],
+    )
+    result = plugin._resolve_provider_class("test-conforming")
+    assert result is ConformingStub
+    mock_ep.load.assert_called_once()
+
+
+def test_resolve_provider_class_unknown_entry_point(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """_resolve_provider_class calls pytest.fail when no matching entry point."""
+    monkeypatch.setattr(importlib.metadata, "entry_points", lambda group=None: [])
+    with pytest.raises(pytest.fail.Exception, match="no entry point"):
+        plugin._resolve_provider_class("nonexistent-provider")
+
+
+# ---------------------------------------------------------------------------
+# provider_class fixture tests
+# ---------------------------------------------------------------------------
+
+
+def test_provider_class_parametrized_with_class() -> None:
+    """provider_class fixture returns the class when parametrized with a type."""
+    request = MagicMock()
+    request.param = ConformingStub
+    result = plugin.provider_class.__wrapped__(request)  # type: ignore[attr-defined]
+    assert result is ConformingStub
+
+
+def test_provider_class_parametrized_with_entry_point(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """provider_class fixture resolves entry point name when parametrized with a str."""
+    mock_ep = MagicMock()
+    mock_ep.name = "test-conforming"
+    mock_ep.load.return_value = ConformingStub
+    monkeypatch.setattr(
+        importlib.metadata,
+        "entry_points",
+        lambda group=None: [mock_ep] if group == "subshim.providers" else [],
+    )
+    request = MagicMock()
+    request.param = "test-conforming"
+    result = plugin.provider_class.__wrapped__(request)  # type: ignore[attr-defined]
+    assert result is ConformingStub
+
+
+def test_provider_class_no_param_single_entry_point(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """provider_class fixture uses the single installed provider when not parametrized."""
+    mock_ep = MagicMock()
+    mock_ep.name = "test-conforming"
+    mock_ep.load.return_value = ConformingStub
+    monkeypatch.setattr(
+        importlib.metadata,
+        "entry_points",
+        lambda group=None: [mock_ep] if group == "subshim.providers" else [],
+    )
+    request = MagicMock(spec=["param"])
+    del request.param
+    result = plugin.provider_class.__wrapped__(request)  # type: ignore[attr-defined]
+    assert result is ConformingStub
+
+
+def test_provider_class_no_param_multiple_entry_points(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """provider_class fixture calls pytest.fail when multiple providers installed."""
+    monkeypatch.setattr(
+        importlib.metadata,
+        "entry_points",
+        lambda group=None: (
+            [MagicMock(), MagicMock()] if group == "subshim.providers" else []
+        ),
+    )
+    request = MagicMock(spec=["param"])
+    del request.param
+    with pytest.raises(pytest.fail.Exception, match="no provider name specified"):
+        plugin.provider_class.__wrapped__(request)  # type: ignore[attr-defined]
+
+
+# ---------------------------------------------------------------------------
+# _manifest_path tests
+# ---------------------------------------------------------------------------
+
+
+def test_manifest_path_import_error(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """_manifest_path returns None when the module cannot be imported."""
+
+    class BadModuleStub(MusicProvider):
+        __module__ = "nonexistent.module.xyz"
+        id = "test-bad-module"
+
+    assert plugin._manifest_path(BadModuleStub) is None  # type: ignore[type-abstract]
+
+
+def test_manifest_path_no_file_attribute(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """_manifest_path returns None when the module has no __file__ attribute."""
+
+    class NoFileStub(MusicProvider):
+        __module__ = "subshim.testkit.plugin"
+        id = "test-no-file"
+
+    # The real module has __file__, so mock builtins.__import__ to return a module without it
+    fake_module = MagicMock()
+    fake_module.__file__ = None
+    monkeypatch.setattr(
+        builtins,
+        "__import__",
+        lambda name, *args, **kwargs: fake_module,
+    )
+    assert plugin._manifest_path(NoFileStub) is None  # type: ignore[type-abstract]
+
+
+def test_manifest_path_happy_path(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """_manifest_path returns the manifest.json path next to the module file."""
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text("{}", encoding="utf-8")
+
+    # Create a temp module file next to the manifest
+    module_file = tmp_path / "mymodule.py"
+    module_file.write_text("x = 1\n", encoding="utf-8")
+
+    class TempModuleStub(MusicProvider):
+        __module__ = "mymodule"
+        id = "test-temp-module"
+
+    monkeypatch.setattr(
+        builtins,
+        "__import__",
+        lambda name, *args, **kwargs: type("M", (), {"__file__": str(module_file)})(),
+    )
+    result = plugin._manifest_path(TempModuleStub)  # type: ignore[type-abstract]
+    assert result == module_file.parent / "manifest.json"
+
+
+# ---------------------------------------------------------------------------
+# check_capabilities happy path details
+# ---------------------------------------------------------------------------
+
+
+class EmptyCapabilitiesStub(MusicProvider):
+    """Provider declaring an empty capabilities frozenset."""
+
+    id = "test-empty-caps"
+    name = "Test EmptyCapabilities"
+    capabilities: frozenset[ProviderFeature] = frozenset()
+
+    async def search(self, query: str, *, limit: int = 20) -> list[Track]:
+        return []
+
+    async def get_track(self, track_id: str) -> Track | None:
+        return None
+
+    async def get_album(self, album_id: str) -> Any:
+        return None
+
+    async def get_artist(self, artist_id: str) -> Any:
+        return None
+
+    async def open_stream(self, track_id: str, *, quality: Any = None) -> StreamHandle:
+        async def _aiter() -> AsyncIterator[bytes]:
+            yield b"x"
+
+        return StreamHandle(_aiter(), "audio/mpeg")
+
+
+def test_check_capabilities_empty_frozenset_passes() -> None:
+    """check_capabilities passes with an empty capabilities frozenset."""
+    check_capabilities(EmptyCapabilitiesStub)
+
+
+# ---------------------------------------------------------------------------
+# check_search: missing method branch
+# ---------------------------------------------------------------------------
+
+
+class NoSearchStub:
+    """Provider that does not implement search at all."""
+
+    id = "test-no-search"
+    name = "Test NoSearch"
+
+    async def get_track(self, track_id: str) -> Track | None:
+        return None
+
+    async def get_album(self, album_id: str) -> Any:
+        return None
+
+    async def get_artist(self, artist_id: str) -> Any:
+        return None
+
+    async def open_stream(self, track_id: str, *, quality: Any = None) -> StreamHandle:
+        async def _aiter() -> AsyncIterator[bytes]:
+            yield b"x"
+
+        return StreamHandle(_aiter(), "audio/mpeg")
+
+
+def test_check_search_missing_method_fails() -> None:
+    """check_search fails when provider does not implement 'search'."""
+    with pytest.raises(AssertionError, match="does not implement 'search'"):
+        check_search(NoSearchStub)  # type: ignore[arg-type]
+
+
+# ---------------------------------------------------------------------------
+# check_get_track_idempotent: missing method branch
+# ---------------------------------------------------------------------------
+
+
+class NoGetTrackStub:
+    """Provider that does not implement get_track at all."""
+
+    id = "test-no-get-track"
+    name = "Test NoGetTrack"
+
+    async def search(self, query: str, *, limit: int = 20) -> list[Track]:
+        return []
+
+    async def get_album(self, album_id: str) -> Any:
+        return None
+
+    async def get_artist(self, artist_id: str) -> Any:
+        return None
+
+    async def open_stream(self, track_id: str, *, quality: Any = None) -> StreamHandle:
+        async def _aiter() -> AsyncIterator[bytes]:
+            yield b"x"
+
+        return StreamHandle(_aiter(), "audio/mpeg")
+
+
+def test_check_get_track_missing_method_fails() -> None:
+    """check_get_track_idempotent fails when provider does not implement 'get_track'."""
+    with pytest.raises(AssertionError, match="does not implement 'get_track'"):
+        check_get_track_idempotent(NoGetTrackStub)  # type: ignore[arg-type]
+
+
+# ---------------------------------------------------------------------------
+# check_stream: missing method branch
+# ---------------------------------------------------------------------------
+
+
+class NoOpenStreamStub:
+    """Provider that does not implement open_stream at all."""
+
+    id = "test-no-open-stream"
+    name = "Test NoOpenStream"
+
+    async def search(self, query: str, *, limit: int = 20) -> list[Track]:
+        return []
+
+    async def get_track(self, track_id: str) -> Track | None:
+        return None
+
+    async def get_album(self, album_id: str) -> Any:
+        return None
+
+    async def get_artist(self, artist_id: str) -> Any:
+        return None
+
+    async def get_cover(self, cover_id: str) -> bytes:
+        return b""
+
+
+def test_check_stream_missing_method_fails() -> None:
+    """check_stream fails when provider does not implement 'open_stream'."""
+    with pytest.raises(AssertionError, match="does not implement 'open_stream'"):
+        check_stream(NoOpenStreamStub)  # type: ignore[arg-type]

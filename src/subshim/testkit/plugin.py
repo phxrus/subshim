@@ -29,6 +29,11 @@ import pytest
 from subshim.core.provider import CAPABILITY_METHOD_MAP, MusicProvider, ProviderFeature
 from subshim.core.models import Track
 
+from subshim.testkit.conformance_plugin import (  # noqa: E402
+    pytest_addoption,
+    pytest_collection_modifyitems,
+)
+
 __all__ = [
     "check_capabilities",
     "check_cover_art",
@@ -38,28 +43,6 @@ __all__ = [
     "check_stream",
     "provider_class",
 ]
-
-
-def pytest_addoption(parser: pytest.Parser) -> None:
-    parser.addoption(
-        "--conformance",
-        action="store_true",
-        default=False,
-        help="Run conformance tests for providers (skipped otherwise)",
-    )
-
-
-def pytest_collection_modifyitems(
-    config: pytest.Config, items: list[pytest.Item]
-) -> None:
-    if config.getoption("--conformance"):
-        return
-    skip_conformance = pytest.mark.skip(
-        reason="need --conformance option to run conformance tests"
-    )
-    for item in items:
-        if "conformance" in item.keywords:
-            item.add_marker(skip_conformance)
 
 
 def _resolve_provider_class(name: str | type[MusicProvider]) -> type[MusicProvider]:
