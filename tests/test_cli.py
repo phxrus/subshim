@@ -639,3 +639,70 @@ def test_plugins_list_mixed_statuses_exit_zero(monkeypatch: pytest.MonkeyPatch) 
     assert "failed" in result.output
     assert "skipped" in result.output
     assert "boom" in result.output
+
+
+def test_preview_path_renders_default_template() -> None:
+    """preview-path: рендерит путь по шаблону по умолчанию."""
+    result = runner.invoke(
+        app,
+        [
+            "preview-path",
+            "--artist",
+            "Artist Name",
+            "--album",
+            "Album Name",
+            "--title",
+            "Song Title",
+            "--track",
+            "3",
+        ],
+    )
+    assert result.exit_code == 0
+    assert "Artist Name/Album Name/03 - Song Title" in result.output
+
+
+def test_preview_path_skips_missing_album() -> None:
+    """preview-path: без альбома сегмент пропускается."""
+    result = runner.invoke(
+        app,
+        [
+            "preview-path",
+            "--artist",
+            "Artist Name",
+            "--title",
+            "Song Title",
+            "--track",
+            "3",
+            "--album",
+            "",
+        ],
+    )
+    assert result.exit_code == 0
+    assert "Artist Name/03 - Song Title" in result.output
+
+
+def test_preview_path_conditional_block() -> None:
+    """preview-path: условный блок рендерится только при наличии значения."""
+    result = runner.invoke(
+        app,
+        [
+            "preview-path",
+            "--artist",
+            "Artist",
+            "--title",
+            "Song",
+            "--album",
+            "",
+            "--template",
+            "{artist}/{if:album}{album}{/if}/{title}",
+        ],
+    )
+    assert result.exit_code == 0
+    assert "Artist/Song" in result.output
+
+
+def test_preview_path_help_lists_command() -> None:
+    """preview-path: команда видна в --help."""
+    result = runner.invoke(app, ["--help"])
+    assert result.exit_code == 0
+    assert "preview-path" in result.output
