@@ -248,6 +248,36 @@ def test_numbering_explicit_isrc(audio_files: dict[str, Path], fmt: str) -> None
 
 
 @pytest.mark.parametrize("fmt", ["mp3", "ogg", "opus", "flac", "m4a"])
+def test_r128_written_when_supplied(audio_files: dict[str, Path], fmt: str) -> None:
+    """r128 (not on TrackMetadata) is written when passed explicitly."""
+    path = audio_files[fmt]
+    apply_tags(path, _metadata(), cover_bytes=COVER, r128=-14.5)
+
+    tags = _load(path)
+    if fmt == "mp3":
+        assert _read_id3_txxx(tags, "R128") == ["-14.5"]
+    elif fmt == "m4a":
+        assert _read_mp4_freeform(tags, "----:com.apple.iTunes:R128") == ["-14.5"]
+    else:
+        assert _read(tags, "R128") == "-14.5"
+
+
+@pytest.mark.parametrize("fmt", ["mp3", "ogg", "opus", "flac", "m4a"])
+def test_r128_not_written_when_none(audio_files: dict[str, Path], fmt: str) -> None:
+    """r128=None -> no R128 tag written."""
+    path = audio_files[fmt]
+    apply_tags(path, _metadata(), cover_bytes=COVER, r128=None)
+
+    tags = _load(path)
+    if fmt == "mp3":
+        assert _read_id3_txxx(tags, "R128") is None
+    elif fmt == "m4a":
+        assert _read_mp4_freeform(tags, "----:com.apple.iTunes:R128") is None
+    else:
+        assert tags.get("R128") is None
+
+
+@pytest.mark.parametrize("fmt", ["mp3", "ogg", "opus", "flac", "m4a"])
 def test_cover_embed_false(audio_files: dict[str, Path], fmt: str) -> None:
     path = audio_files[fmt]
     apply_tags(path, _metadata(), embed_cover=False, cover_bytes=COVER)

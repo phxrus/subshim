@@ -53,20 +53,26 @@ def apply_tags(
     embed_cover: bool = True,
     cover_bytes: bytes | None = None,
     cover_max_size: int = 1048576,
+    r128: float | None = None,
 ) -> None:
-    """Записать/дополнить теги файла по метаданным (формат по расширению)."""
+    """Write/append tags to a file from metadata (format by extension).
+
+    r128 is the integrated loudness (LUFS). TrackMetadata does not store
+    r128, so the value is passed in explicitly (epic 2.5 / the MusicBrainz
+    enricher will supply it); when None, no tag is written.
+    """
     suffix = path.suffix.lower()
     if suffix not in SUPPORTED_SUFFIXES:
         raise ValueError(f"unsupported format: {suffix}")
 
     if suffix == ".mp3":
-        _write_id3(path, metadata, embed_cover, cover_bytes, cover_max_size)
+        _write_id3(path, metadata, embed_cover, cover_bytes, cover_max_size, r128)
     elif suffix in {".ogg", ".opus"}:
-        _write_vorbis(path, metadata, embed_cover, cover_bytes, cover_max_size)
+        _write_vorbis(path, metadata, embed_cover, cover_bytes, cover_max_size, r128)
     elif suffix == ".flac":
-        _write_flac(path, metadata, embed_cover, cover_bytes, cover_max_size)
+        _write_flac(path, metadata, embed_cover, cover_bytes, cover_max_size, r128)
     else:
-        _write_mp4(path, metadata, embed_cover, cover_bytes, cover_max_size)
+        _write_mp4(path, metadata, embed_cover, cover_bytes, cover_max_size, r128)
 
 
 def _text(value: str | None) -> str | None:
@@ -79,8 +85,9 @@ def _write_id3(
     embed_cover: bool,
     cover_bytes: bytes | None,
     cover_max_size: int,
+    r128: float | None = None,
 ) -> None:
-    """ID3v2.4 теги для .mp3."""
+    """ID3v2.4 tags for .mp3."""
     tags = ID3(path)
 
     title = _text(metadata.title)
@@ -142,6 +149,9 @@ def _write_id3(
                 text=[str(g) for g in metadata.artist_genres],
             )
         )
+    if r128 is not None:
+        tags.delall("TXXX:R128")
+        tags.add(TXXX(encoding=3, desc="R128", text=[str(r128)]))
 
     if embed_cover and cover_bytes and len(cover_bytes) <= cover_max_size:
         data = cover_bytes
@@ -157,14 +167,15 @@ def _write_vorbis(
     embed_cover: bool,
     cover_bytes: bytes | None,
     cover_max_size: int,
+    r128: float | None = None,
 ) -> None:
-    """Vorbis comment теги для .ogg/.opus."""
+    """Vorbis comment tags for .ogg/.opus."""
     if path.suffix.lower() == ".opus":
         tags: OggVorbis | OggOpus = OggOpus(path)
     else:
         tags = OggVorbis(path)
 
-    _vorbis_fields(tags, metadata)
+    _vorbis_fields(tags, metadata, r128)
 
     if embed_cover and cover_bytes and len(cover_bytes) <= cover_max_size:
         picture = Picture()
@@ -183,10 +194,11 @@ def _write_flac(
     embed_cover: bool,
     cover_bytes: bytes | None,
     cover_max_size: int,
+    r128: float | None = None,
 ) -> None:
-    """Vorbis comment + Picture теги для .flac."""
+    """Vorbis comment + Picture tags for .flac."""
     tags = FLAC(path)
-    _vorbis_fields(tags, metadata)
+    _vorbis_fields(tags, metadata, r128)
 
     if embed_cover and cover_bytes and len(cover_bytes) <= cover_max_size:
         picture = Picture()
@@ -197,8 +209,12 @@ def _write_flac(
     tags.save()
 
 
-def _vorbis_fields(tags: OggVorbis | OggOpus | FLAC, metadata: TrackMetadata) -> None:
-    """Общие Vorbis comment поля (для ogg/opus/flac)."""
+def _vorbis_fields(
+    tags: OggVorbis | OggOpus | FLAC,
+    metadata: TrackMetadata,
+    r128: float | None = None,
+) -> None:
+    """Common Vorbis comment fields (for ogg/opus/flac)."""
     title = _text(metadata.title)
     if title:
         tags["TITLE"] = [title]
@@ -231,6 +247,8 @@ def _vorbis_fields(tags: OggVorbis | OggOpus | FLAC, metadata: TrackMetadata) ->
         tags["EXPLICIT"] = ["1" if metadata.explicit else "0"]
     if metadata.artist_genres:
         tags["ARTIST_GENRES"] = [str(g) for g in metadata.artist_genres]
+    if r128 is not None:
+        tags["R128"] = [str(r128)]
 
 
 def _write_mp4(
@@ -239,8 +257,9 @@ def _write_mp4(
     embed_cover: bool,
     cover_bytes: bytes | None,
     cover_max_size: int,
+    r128: float | None = None,
 ) -> None:
-    """MP4 атомы для .m4a/.m4b/.mp4 (ISRC не пишется, см. докстринг модуля)."""
+    """MP4 atoms for .m4a/.m4b/.mp4."""
     tags = MP4(path)
 
     title = _text(metadata.title)
@@ -274,6 +293,8 @@ def _write_mp4(
         tags["----:com.apple.iTunes:ARTIST_GENRES"] = [
             str(g).encode("utf-8") for g in metadata.artist_genres
         ]
+    if r128 is not None:
+        tags["----:com.apple.iTunes:R128"] = [str(r128).encode("utf-8")]
 
     if embed_cover and cover_bytes and len(cover_bytes) <= cover_max_size:
         tags["covr"] = [MP4Cover(cover_bytes, imageformat=MP4Cover.FORMAT_JPEG)]
