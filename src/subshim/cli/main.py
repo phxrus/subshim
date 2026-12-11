@@ -331,7 +331,10 @@ def preview_path(
         year=year,
         genre=genre or None,
     )
-    rendered = PathTemplate(template).render(metadata)
+    try:
+        rendered = PathTemplate(template).render(metadata)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc))
     console.print(str(rendered))
 
 

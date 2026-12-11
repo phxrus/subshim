@@ -701,6 +701,42 @@ def test_preview_path_conditional_block() -> None:
     assert "Artist/Song" in result.output
 
 
+def test_preview_path_malformed_template_unbalanced_braces_exits_2() -> None:
+    """preview-path: несбалансированные скобки — exit_code 2, сообщение о скобках."""
+    result = runner.invoke(
+        app,
+        [
+            "preview-path",
+            "--artist",
+            "Artist",
+            "--title",
+            "Song",
+            "--template",
+            "{artist",
+        ],
+    )
+    assert result.exit_code == 2
+    assert "Unbalanced braces" in result.output
+
+
+def test_preview_path_malformed_template_unclosed_if_block_exits_2() -> None:
+    """preview-path: незакрытый блок {if:...} — exit_code 2, сообщение о блоке."""
+    result = runner.invoke(
+        app,
+        [
+            "preview-path",
+            "--artist",
+            "Artist",
+            "--title",
+            "Song",
+            "--template",
+            "{if:album}x",
+        ],
+    )
+    assert result.exit_code == 2
+    assert "Unclosed" in result.output
+
+
 def test_preview_path_help_lists_command() -> None:
     """preview-path: команда видна в --help."""
     result = runner.invoke(app, ["--help"])
