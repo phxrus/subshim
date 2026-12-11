@@ -1,14 +1,13 @@
 ---
-modified: 2026-12-11T18:00:00+05:00
+modified: 2026-12-11T17:42:10+05:00
 ---
 
 # Writing a provider
 
-This is the single guide for writing a provider package for Subshim. The
-reference starting point is the `phxrus/subshim-provider-template` repository.
-It is private today, so there is no public link; when you have access, use it
-as the copy-me reference template for the package layout, conformance wiring,
-and CI.
+This is the single guide for writing a provider package for Subshim. It covers
+the package layout, the plugin API version handshake, the metadata and
+capability declarations, the methods you must implement, conformance testing,
+and how to confirm that the provider is registered.
 
 The provider contract itself is defined in `src/subshim/core/provider.py`;
 architecture background is in [architecture.md](architecture.md) and
@@ -171,15 +170,20 @@ Declaration rules:
   makes the provider fail to load. It is not a silent skip.
 - The manifest is never consulted for capabilities.
 
-The available capabilities are `SEARCH`, `GET_TRACK`, `GET_ALBUM`,
-`GET_ARTIST`, `STREAM`, `COVER_ART`, `LIBRARY_TRACKS`, `PLAYLISTS`, `STARRED`,
-and `RATINGS`. Declare the ones your provider actually serves.
+`ProviderFeature` defines `SEARCH`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`,
+`STREAM`, `COVER_ART`, `LIBRARY_TRACKS`, `PLAYLISTS`, `STARRED`, and `RATINGS`.
+Declare only the ones your provider actually serves. `STARRED` and `RATINGS`
+have no mapped method in `CAPABILITY_METHOD_MAP` yet, so declaring either one
+fails the load check; leave them out until core maps them.
 
 ---
 
 ## 4. The required provider surface
 
-`MusicProvider` is an ABC. These methods are abstract and must be implemented:
+`MusicProvider` is an ABC. `search`, `get_track`, `get_album`, `get_artist`,
+and `open_stream` are abstract and must be implemented. `get_cover` has a
+default implementation that raises `NotImplementedError`; implement it when
+you declare `COVER_ART`.
 
 | Capability | Method | Returns |
 |---|---|---|
@@ -344,7 +348,16 @@ source: [ADR 0011](adr/0011-plugin-system-contract.md).
 
 ---
 
-## 7. Checklist
+## 7. Starting from the reference template
+
+The reference starting point is the `phxrus/subshim-provider-template`
+repository: the copy-me package layout, conformance wiring, and CI for a
+provider package. It is private today, so there is no public link; when you
+have access, use it rather than recreating the scaffolding.
+
+---
+
+## 8. Checklist
 
 - [ ] Package name is `subshim-provider-<name>`, import package is
       `subshim_provider_<name>`.
