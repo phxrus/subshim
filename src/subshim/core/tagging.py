@@ -1,18 +1,18 @@
-"""Запись тегов в аудиофайлы через mutagen.
+"""Write tags to audio files via mutagen.
 
-Поддерживаемые форматы: .mp3 (ID3v2.4), .ogg/.opus (Vorbis comment),
+Supported formats: .mp3 (ID3v2.4), .ogg/.opus (Vorbis comment),
 .flac (Vorbis comment + Picture), .m4a/.m4b/.mp4 (MP4 atoms).
 
-Функция apply_tags() дописывает теги по метаданным TrackMetadata, не
-затирая существующие. Обложка встраивается только при embed_cover=True
-и не пишется, если обложка больше cover_max_size байт (не обрезается,
-чтобы не сохранять битые изображения). Для MP4 ISRC пишется в
-нестандартном атоме ``----:com.apple.iTunes:ISRC`` (читатели без
-поддержки free-form атомов его не увидят — задокументировано как
-осознанное ограничение, не как молчаливый пропуск).
+Function apply_tags() appends tags from TrackMetadata without
+overwriting existing ones. Cover art is embedded only when
+embed_cover=True and is not written if the cover exceeds
+cover_max_size bytes (not truncated, to avoid saving corrupted images).
+For MP4, ISRC is written in the non-standard atom
+``----:com.apple.iTunes:ISRC`` (readers without free-form atom support
+won't see it — documented as a conscious limitation, not a silent skip).
 
-Ошибки (нет файла, нечитаемый файл, неизвестный формат) пробрасываются
-наверх — вызывающий логирует.
+Errors (no file, unreadable file, unknown format) propagate upwards —
+the caller logs them.
 """
 
 from __future__ import annotations
@@ -272,7 +272,7 @@ def _write_mp4(
         tags["----:com.apple.iTunes:ISRC"] = [metadata.isrc.encode("utf-8")]
     if metadata.artist_genres:
         tags["----:com.apple.iTunes:ARTIST_GENRES"] = [
-            ", ".join(str(g) for g in metadata.artist_genres).encode("utf-8")
+            str(g).encode("utf-8") for g in metadata.artist_genres
         ]
 
     if embed_cover and cover_bytes and len(cover_bytes) <= cover_max_size:
