@@ -1,17 +1,18 @@
-"""Запись тегов в аудиофайлы через mutagen.
+"""Write tags to audio files via mutagen.
 
-Поддерживаемые форматы: .mp3 (ID3v2.4), .ogg/.opus (Vorbis comment),
+Supported formats: .mp3 (ID3v2.4), .ogg/.opus (Vorbis comment),
 .flac (Vorbis comment + Picture), .m4a/.m4b/.mp4 (MP4 atoms).
 
-Функция apply_tags() дописывает теги по метаданным TrackMetadata, не
-затирая существующие. Обложка встраивается только при embed_cover=True
-и не пишется, если обложка больше cover_max_size байт (не обрезается,
-чтобы не сохранять битые изображения). Для MP4 тег ISRC не пишется
-(нестандартный атом для многих читателей) — задокументировано как
-осознанный пропуск.
+Function apply_tags() appends tags from TrackMetadata without
+overwriting existing ones. Cover art is embedded only when
+embed_cover=True and is not written if the cover exceeds
+cover_max_size bytes (not truncated, to avoid saving corrupted images).
+For MP4, ISRC is written in the non-standard atom
+``----:com.apple.iTunes:ISRC`` (readers without free-form atom support
+won't see it — documented as a conscious limitation, not a silent skip).
 
-Ошибки (нет файла, нечитаемый файл, неизвестный формат) пробрасываются
-наверх — вызывающий логирует.
+Errors (no file, unreadable file, unknown format) propagate upwards —
+the caller logs them.
 """
 
 from __future__ import annotations
@@ -132,6 +133,15 @@ def _write_id3(
         tags.add(
             TXXX(encoding=3, desc="EXPLICIT", text=["1" if metadata.explicit else "0"])
         )
+    if metadata.artist_genres:
+        tags.delall("TXXX:ARTIST_GENRES")
+        tags.add(
+            TXXX(
+                encoding=3,
+                desc="ARTIST_GENRES",
+                text=[str(g) for g in metadata.artist_genres],
+            )
+        )
 
     if embed_cover and cover_bytes and len(cover_bytes) <= cover_max_size:
         data = cover_bytes
@@ -219,6 +229,8 @@ def _vorbis_fields(tags: OggVorbis | OggOpus | FLAC, metadata: TrackMetadata) ->
         tags["ISRC"] = [isrc]
     if metadata.explicit is not None:
         tags["EXPLICIT"] = ["1" if metadata.explicit else "0"]
+    if metadata.artist_genres:
+        tags["ARTIST_GENRES"] = [str(g) for g in metadata.artist_genres]
 
 
 def _write_mp4(
@@ -256,6 +268,12 @@ def _write_mp4(
         tags[f"{_MP4_COPYRIGHT}gen"] = [genre]
     if metadata.explicit is not None:
         tags["rtng"] = [1 if metadata.explicit else 0]
+    if metadata.isrc:
+        tags["----:com.apple.iTunes:ISRC"] = [metadata.isrc.encode("utf-8")]
+    if metadata.artist_genres:
+        tags["----:com.apple.iTunes:ARTIST_GENRES"] = [
+            str(g).encode("utf-8") for g in metadata.artist_genres
+        ]
 
     if embed_cover and cover_bytes and len(cover_bytes) <= cover_max_size:
         tags["covr"] = [MP4Cover(cover_bytes, imageformat=MP4Cover.FORMAT_JPEG)]

@@ -11,13 +11,15 @@ from __future__ import annotations
 import struct
 import zlib
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from mutagen import MutagenError
 from mutagen.flac import FLAC
 from mutagen.id3 import ID3, TCON
 from mutagen.mp4 import MP4
+from mutagen.ogg import OggPage
+from mutagen.oggopus import OggOpus
 from mutagen.oggvorbis import OggVorbis
 
 from subshim.core.models import TrackMetadata
@@ -90,16 +92,38 @@ def _ogg_data() -> bytes:
     return _ogg_page(ident, 1, 0, htype=0x02) + _ogg_page(comment, 1, 1)
 
 
+def _opus_data() -> bytes:
+    """Minimal valid Ogg Opus file (OpusHead + one OpusTags comment page)."""
+
+    def page(packet: bytes, serial: int, seq: int, first: bool) -> bytes:
+        pg = OggPage()
+        pg.packets = [packet]
+        pg.complete = True
+        pg.serial = serial
+        pg.sequence = seq
+        pg.first = first
+        return cast(bytes, pg.write())
+
+    head = b"OpusHead" + struct.pack("<BBHIhB", 1, 2, 8000, 48000, 0, 0)
+    vendor = b"subshim-test"
+    tags = b"OpusTags" + struct.pack("<I", len(vendor)) + vendor
+    tags += struct.pack("<I", 0)  # no user comment fields
+    tags += b"\x01"  # framing bit
+    return page(head, 1, 0, first=True) + page(tags, 1, 1, first=False)
+
+
 @pytest.fixture
 def audio_files(tmp_path: Path) -> dict[str, Path]:
     files = {
         "mp3": tmp_path / "track.mp3",
         "ogg": tmp_path / "track.ogg",
+        "opus": tmp_path / "track.opus",
         "flac": tmp_path / "track.flac",
         "m4a": tmp_path / "track.m4a",
     }
     files["mp3"].write_bytes(_mp3_data())
     files["ogg"].write_bytes(_ogg_data())
+    files["opus"].write_bytes(_opus_data())
     files["flac"].write_bytes(_flac_data())
     files["m4a"].write_bytes(_m4a_data())
     return files
@@ -119,6 +143,7 @@ def _metadata() -> TrackMetadata:
         genre="Rock",
         isrc="USRC12345678",
         explicit=True,
+        artist_genres=["Rock", "Alternative"],
     )
 
 
@@ -126,7 +151,9 @@ def _load(path: Path) -> Any:
     suffix = path.suffix.lower()
     if suffix == ".mp3":
         return ID3(path)
-    if suffix in {".ogg", ".opus"}:
+    if suffix == ".opus":
+        return OggOpus(path)
+    if suffix == ".ogg":
         return OggVorbis(path)
     if suffix == ".flac":
         return FLAC(path)
@@ -155,7 +182,23 @@ def _read(tags: Any, key: str) -> Any:
     return value
 
 
-@pytest.mark.parametrize("fmt", ["mp3", "ogg", "flac", "m4a"])
+def _read_mp4_freeform(tags: MP4, key: str) -> list[str] | None:
+    value = tags.get(key)
+    if isinstance(value, list) and value:
+        return [
+            raw.decode("utf-8") if isinstance(raw, bytes) else str(raw) for raw in value
+        ]
+    return None
+
+
+def _read_id3_txxx(tags: ID3, desc: str) -> list[str] | None:
+    frame = tags.get(f"TXXX:{desc}")
+    if frame is None:
+        return None
+    return list(frame.text)
+
+
+@pytest.mark.parametrize("fmt", ["mp3", "ogg", "opus", "flac", "m4a"])
 def test_basic_tags(audio_files: dict[str, Path], fmt: str) -> None:
     path = audio_files[fmt]
     apply_tags(path, _metadata(), cover_bytes=COVER)
@@ -171,7 +214,7 @@ def test_basic_tags(audio_files: dict[str, Path], fmt: str) -> None:
     assert _read(tags, year_key) == "2020"
 
 
-@pytest.mark.parametrize("fmt", ["mp3", "ogg", "flac", "m4a"])
+@pytest.mark.parametrize("fmt", ["mp3", "ogg", "opus", "flac", "m4a"])
 def test_numbering_explicit_isrc(audio_files: dict[str, Path], fmt: str) -> None:
     path = audio_files[fmt]
     apply_tags(path, _metadata(), cover_bytes=COVER)
@@ -182,10 +225,18 @@ def test_numbering_explicit_isrc(audio_files: dict[str, Path], fmt: str) -> None
         assert _read(tags, "TPOS") == "1/2"
         assert _read(tags, "TSRC") == "USRC12345678"
         assert _read(tags, "TXXX:EXPLICIT") == "1"
+        assert _read_id3_txxx(tags, "ARTIST_GENRES") == ["Rock", "Alternative"]
     elif fmt == "m4a":
         assert tags["trkn"][0] == (3, 12)
         assert tags["disk"][0] == (1, 2)
         assert tags["rtng"][0] == 1
+        assert _read_mp4_freeform(tags, "----:com.apple.iTunes:ISRC") == [
+            "USRC12345678"
+        ]
+        assert _read_mp4_freeform(tags, "----:com.apple.iTunes:ARTIST_GENRES") == [
+            "Rock",
+            "Alternative",
+        ]
     else:
         assert _read(tags, "TRACKNUMBER") == "3"
         assert _read(tags, "TOTALTRACKS") == "12"
@@ -193,9 +244,10 @@ def test_numbering_explicit_isrc(audio_files: dict[str, Path], fmt: str) -> None
         assert _read(tags, "TOTALDISCS") == "2"
         assert _read(tags, "ISRC") == "USRC12345678"
         assert _read(tags, "EXPLICIT") == "1"
+        assert _read(tags, "ARTIST_GENRES") == ["Rock", "Alternative"]
 
 
-@pytest.mark.parametrize("fmt", ["mp3", "ogg", "flac", "m4a"])
+@pytest.mark.parametrize("fmt", ["mp3", "ogg", "opus", "flac", "m4a"])
 def test_cover_embed_false(audio_files: dict[str, Path], fmt: str) -> None:
     path = audio_files[fmt]
     apply_tags(path, _metadata(), embed_cover=False, cover_bytes=COVER)
@@ -212,7 +264,7 @@ def test_cover_embed_false(audio_files: dict[str, Path], fmt: str) -> None:
     assert _read(tags, "TIT2" if fmt == "mp3" else "TITLE") == "Test Title"
 
 
-@pytest.mark.parametrize("fmt", ["mp3", "ogg", "flac", "m4a"])
+@pytest.mark.parametrize("fmt", ["mp3", "ogg", "opus", "flac", "m4a"])
 def test_cover_without_bytes(audio_files: dict[str, Path], fmt: str) -> None:
     path = audio_files[fmt]
     apply_tags(path, _metadata(), cover_bytes=None)
@@ -228,7 +280,7 @@ def test_cover_without_bytes(audio_files: dict[str, Path], fmt: str) -> None:
         assert "METADATA_BLOCK_PICTURE" not in tags
 
 
-@pytest.mark.parametrize("fmt", ["mp3", "ogg", "flac", "m4a"])
+@pytest.mark.parametrize("fmt", ["mp3", "ogg", "opus", "flac", "m4a"])
 def test_cover_over_max_size(audio_files: dict[str, Path], fmt: str) -> None:
     path = audio_files[fmt]
     apply_tags(path, _metadata(), cover_bytes=COVER_BIG, cover_max_size=1024)
@@ -245,7 +297,7 @@ def test_cover_over_max_size(audio_files: dict[str, Path], fmt: str) -> None:
     assert _read(tags, "TIT2" if fmt == "mp3" else "TITLE") == "Test Title"
 
 
-@pytest.mark.parametrize("fmt", ["mp3", "ogg", "flac", "m4a"])
+@pytest.mark.parametrize("fmt", ["mp3", "ogg", "opus", "flac", "m4a"])
 def test_existing_tags_preserved(audio_files: dict[str, Path], fmt: str) -> None:
     path = audio_files[fmt]
     tags = _load(path)
