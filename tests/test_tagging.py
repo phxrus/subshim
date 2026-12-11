@@ -119,6 +119,7 @@ def _metadata() -> TrackMetadata:
         genre="Rock",
         isrc="USRC12345678",
         explicit=True,
+        artist_genres=["Rock", "Alternative"],
     )
 
 
@@ -155,6 +156,23 @@ def _read(tags: Any, key: str) -> Any:
     return value
 
 
+def _read_mp4_freeform(tags: MP4, key: str) -> str | None:
+    value = tags.get(key)
+    if isinstance(value, list) and value:
+        raw = value[0]
+        if isinstance(raw, bytes):
+            return raw.decode("utf-8")
+        return str(raw)
+    return None
+
+
+def _read_id3_txxx(tags: ID3, desc: str) -> list[str] | None:
+    frame = tags.get(f"TXXX:{desc}")
+    if frame is None:
+        return None
+    return list(frame.text)
+
+
 @pytest.mark.parametrize("fmt", ["mp3", "ogg", "flac", "m4a"])
 def test_basic_tags(audio_files: dict[str, Path], fmt: str) -> None:
     path = audio_files[fmt]
@@ -182,10 +200,16 @@ def test_numbering_explicit_isrc(audio_files: dict[str, Path], fmt: str) -> None
         assert _read(tags, "TPOS") == "1/2"
         assert _read(tags, "TSRC") == "USRC12345678"
         assert _read(tags, "TXXX:EXPLICIT") == "1"
+        assert _read_id3_txxx(tags, "ARTIST_GENRES") == ["Rock", "Alternative"]
     elif fmt == "m4a":
         assert tags["trkn"][0] == (3, 12)
         assert tags["disk"][0] == (1, 2)
         assert tags["rtng"][0] == 1
+        assert _read_mp4_freeform(tags, "----:com.apple.iTunes:ISRC") == "USRC12345678"
+        assert (
+            _read_mp4_freeform(tags, "----:com.apple.iTunes:ARTIST_GENRES")
+            == "Rock, Alternative"
+        )
     else:
         assert _read(tags, "TRACKNUMBER") == "3"
         assert _read(tags, "TOTALTRACKS") == "12"
@@ -193,6 +217,7 @@ def test_numbering_explicit_isrc(audio_files: dict[str, Path], fmt: str) -> None
         assert _read(tags, "TOTALDISCS") == "2"
         assert _read(tags, "ISRC") == "USRC12345678"
         assert _read(tags, "EXPLICIT") == "1"
+        assert _read(tags, "ARTIST_GENRES") == ["Rock", "Alternative"]
 
 
 @pytest.mark.parametrize("fmt", ["mp3", "ogg", "flac", "m4a"])

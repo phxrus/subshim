@@ -6,9 +6,10 @@
 Функция apply_tags() дописывает теги по метаданным TrackMetadata, не
 затирая существующие. Обложка встраивается только при embed_cover=True
 и не пишется, если обложка больше cover_max_size байт (не обрезается,
-чтобы не сохранять битые изображения). Для MP4 тег ISRC не пишется
-(нестандартный атом для многих читателей) — задокументировано как
-осознанный пропуск.
+чтобы не сохранять битые изображения). Для MP4 ISRC пишется в
+нестандартном атоме ``----:com.apple.iTunes:ISRC`` (читатели без
+поддержки free-form атомов его не увидят — задокументировано как
+осознанное ограничение, не как молчаливый пропуск).
 
 Ошибки (нет файла, нечитаемый файл, неизвестный формат) пробрасываются
 наверх — вызывающий логирует.
@@ -132,6 +133,15 @@ def _write_id3(
         tags.add(
             TXXX(encoding=3, desc="EXPLICIT", text=["1" if metadata.explicit else "0"])
         )
+    if metadata.artist_genres:
+        tags.delall("TXXX:ARTIST_GENRES")
+        tags.add(
+            TXXX(
+                encoding=3,
+                desc="ARTIST_GENRES",
+                text=[str(g) for g in metadata.artist_genres],
+            )
+        )
 
     if embed_cover and cover_bytes and len(cover_bytes) <= cover_max_size:
         data = cover_bytes
@@ -219,6 +229,8 @@ def _vorbis_fields(tags: OggVorbis | OggOpus | FLAC, metadata: TrackMetadata) ->
         tags["ISRC"] = [isrc]
     if metadata.explicit is not None:
         tags["EXPLICIT"] = ["1" if metadata.explicit else "0"]
+    if metadata.artist_genres:
+        tags["ARTIST_GENRES"] = [str(g) for g in metadata.artist_genres]
 
 
 def _write_mp4(
@@ -256,6 +268,12 @@ def _write_mp4(
         tags[f"{_MP4_COPYRIGHT}gen"] = [genre]
     if metadata.explicit is not None:
         tags["rtng"] = [1 if metadata.explicit else 0]
+    if metadata.isrc:
+        tags["----:com.apple.iTunes:ISRC"] = [metadata.isrc.encode("utf-8")]
+    if metadata.artist_genres:
+        tags["----:com.apple.iTunes:ARTIST_GENRES"] = [
+            ", ".join(str(g) for g in metadata.artist_genres).encode("utf-8")
+        ]
 
     if embed_cover and cover_bytes and len(cover_bytes) <= cover_max_size:
         tags["covr"] = [MP4Cover(cover_bytes, imageformat=MP4Cover.FORMAT_JPEG)]
