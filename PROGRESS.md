@@ -84,5 +84,5 @@ ADR-0012 and the manifest cleanup. Epic 2.2 has its first deliverable
 
 ### Process notes
 
-- The conveyor automation that advanced this work ("0.2.0: шаг конвейера")
+- The conveyor automation that advanced this work ("0.2.0: conveyor step")
   is removed; no automation resumes this work on its own.
