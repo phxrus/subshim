@@ -91,6 +91,7 @@ See docs/provider-template.md. Minimum steps:
 - PR title: `<type>: <short summary> (for example:`  
     `docs: align README with reality and add CONTRIBUTING)`.
 - PR body: `what changed, why, and how it was verified (command output)`.
+- Language: English only in everything committed or posted - see AGENTS.md section 15 (Language).
 ## References
 - AGENTS.md — rules for agents.
 - docs/adr/ — Architecture Decision Records.

@@ -210,3 +210,13 @@ docker build -t subshim:local .
 - `docs/subsonic-api.md` - API specification
 - [OpenSubsonic spec](https://opensubsonic.netlify.app/)
 - [Music Assistant](https://github.com/music-assistant/server) - reference for providers
+
+---
+
+## 15. Language (English only)
+
+Everything that lands in this repository is written in English: code and
+identifiers, comments and docstrings, commit messages, PR titles and bodies,
+review comments, issue text, documentation (README, `docs/`, ADRs) and CI
+output. Russian is allowed only in conversation with the owner outside the
+repository (chat) - never in anything committed or posted on GitHub.
