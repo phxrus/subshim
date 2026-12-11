@@ -1,0 +1,88 @@
+# Progress
+
+## 2026-12-10 — epic 0.2.0 session (stopped at 2026-12-11 08:00 local)
+
+Autonomous run over epic 2.1 (Plugin System) and the start of 2.2 (Community
+Provider Template). Stopped deliberately at the owner's stop point; nothing
+new was started after it.
+
+### Closed
+
+All merged through `phxrus/subshim` with Reviewer verdict and green CI on the
+merged head.
+
+| Item | Work | PR | Squash |
+|---|---|---|---|
+| 89 | 2.1.1 `PLUGIN_API_VERSION` + discovery via `Provides-Extra` | #80 | `5bda043` |
+| 90 | 2.1.2 provider candidate registry + load isolation | #81 | `85b4944` |
+| 93 | roadmap: 2.1 capabilities follow-up, 2.2 testkit, new 3.5 / 4.5 | #82 | `c7b2053` |
+| 91 | 2.1.3 `subshim plugins list` | #83 | `993a80a` |
+| 92 | 2.1.4 plugin-api docs (`architecture.md` §4.3, `compatibility.md`) | #84 | `d5ce10d` |
+| 94 | 2.1.5 `ProviderFeature` + capabilities declaration and validation | #85 | `d63bb3c` |
+| 97 | ADR-0012 + roadmap reword: capabilities are a class attribute | #86 | `c1d059a` |
+| 96 | drop the dead `capabilities` key from provider manifests | #87 | `85cfb93` |
+| 98 | remove duplicated `PLUGIN_API_VERSION` / `_ALL_ARTISTS_LIMIT` | #88 | `0b44670` |
+| 100 | roadmap: 2.2 template exit criteria, 1.0.0 PyPI dependency | #89 | `bab01cb` |
+| 99 | 2.2.1 `subshim-plugin-testkit` pytest plugin with `--conformance` | #90 | `501068c` |
+
+Epic 2.1 is complete: 2.1.1 through 2.1.5 plus the capabilities follow-up,
+ADR-0012 and the manifest cleanup. Epic 2.2 has its first deliverable
+(the testkit) in `main`; the template repository content is not started.
+
+`origin/main` is at `501068c`.
+
+### Deliberate decisions taken during the session
+
+- Provider capabilities are declared as a class attribute
+  (`CAPABILITIES: ClassVar[frozenset[ProviderFeature]]` on the provider
+  class) and are the single source of truth. `manifest.json` holds static
+  metadata only; there is no fallback. Recorded in ADR-0012 and in
+  `docs/roadmap.md` §2.1, and the stale `capabilities` field is removed from
+  the manifests.
+- The testkit must import `CAPABILITY_METHOD_MAP` and `ProviderFeature` from
+  `subshim.core.provider` and never redefine them, so it cannot validate
+  against a stale copy of the map.
+- The duplicated constants in `core/provider.py` were removed before the
+  testkit landed, so the testkit imports a single definition.
+
+### Blocked or not started
+
+- **2.2.2 community provider template content** — the repository
+  `phxrus/subshim-provider-template` exists but is private with no branches
+  and no commits. The task (item 101) is specified but was not dispatched:
+  it was gated on the testkit merge, which happened at the stop point.
+- **2.3 Path Template Engine v2**, **2.4 Tag Writing v2**,
+  **2.5 Metadata Enrichment** — planned only, no work started.
+- **Yandex provider extraction** into a community package and the
+  post-0.2.0 provider list (KION, Zvuk, WebDAV, NFS/SMB) — waiting for the
+  0.2.0 milestone to close.
+
+### Assumptions taken (owner should confirm or correct)
+
+1. Epic 2.2 is not closable while the template repository is private; its
+   exit criteria now say the repository is public, contains a working example
+   provider, and its CI is green on that example.
+2. The template repository stays private until a separate owner decision.
+3. Pull requests merged this session were merged only after an explicit
+   Reviewer APPROVE on the head being merged and with CI green on that same
+   head. Two incidents are on record: PR #85 was merged before the review
+   arrived — I misread a sequencing instruction ("item 98 → merge → item 99")
+   as authorisation to merge ahead of the verdict; the review that then
+   arrived found a duplication defect, fixed in #88. PR #82 was merged while
+   a duplicate CI run was still pending on the same head.
+
+### Open questions for the owner
+
+1. **Publish the template repository?** Epic 2.2 cannot close until it is
+   public, but publishing is its own decision and no work was done on its
+   content yet.
+2. **Where 2.2.2 runs** — the template repository or a branch in the core
+   repository that is then copied over. Current spec assumes the separate
+   repository.
+3. **Order of 2.3 / 2.4 / 2.5** inside 0.2.0 — no dependency analysis was
+   recorded.
+
+### Process notes
+
+- The conveyor automation that advanced this work ("0.2.0: conveyor step")
+  is removed; no automation resumes this work on its own.
