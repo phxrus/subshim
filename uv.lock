@@ -1613,6 +1613,10 @@ test = [
     { name = "pytest-cov" },
     { name = "pytest-mock" },
 ]
+testkit = [
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+]
 
 [package.dev-dependencies]
 dev = [
@@ -1643,8 +1647,10 @@ requires-dist = [
     { name = "pydantic-settings", specifier = ">=2.3.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.2.0" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8.2.0" },
+    { name = "pytest", marker = "extra == 'testkit'", specifier = ">=8.2.0" },
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.23.0" },
     { name = "pytest-asyncio", marker = "extra == 'test'", specifier = ">=0.23.0" },
+    { name = "pytest-asyncio", marker = "extra == 'testkit'", specifier = ">=0.23.0" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=5.0.0" },
     { name = "pytest-cov", marker = "extra == 'test'", specifier = ">=5.0.0" },
     { name = "pytest-mock", marker = "extra == 'dev'", specifier = ">=3.14.0" },
@@ -1659,7 +1665,7 @@ requires-dist = [
     { name = "types-pyyaml", marker = "extra == 'dev'", specifier = ">=6.0.12" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.29.0" },
 ]
-provides-extras = ["dev", "test", "docs"]
+provides-extras = ["dev", "test", "testkit", "docs"]
 
 [package.metadata.requires-dev]
 dev = [
