@@ -350,6 +350,51 @@ def test_existing_tags_preserved(audio_files: dict[str, Path], fmt: str) -> None
         assert _read(tags, "TITLE") == "Test Title"
 
 
+@pytest.mark.parametrize("fmt", ["mp3", "ogg", "flac", "m4a"])
+def test_all_written_fields_round_trip(audio_files: dict[str, Path], fmt: str) -> None:
+    """Round-trip: write r128/isrc/explicit/artist_genres together, read back together.
+
+    Validates each field survives a full write -> read cycle per format.
+    """
+    path = audio_files[fmt]
+    meta = _metadata()
+    apply_tags(
+        path,
+        meta,
+        cover_bytes=COVER,
+        r128=-14.5,
+    )
+
+    tags = _load(path)
+    expected = {
+        "isrc": "USRC12345678",
+        "explicit": "1",
+        "r128": "-14.5",
+        "artist_genres": ["Rock", "Alternative"],
+    }
+    if fmt == "mp3":
+        assert _read(tags, "TSRC") == expected["isrc"]
+        assert _read(tags, "TXXX:EXPLICIT") == expected["explicit"]
+        assert _read_id3_txxx(tags, "R128") == [expected["r128"]]
+        assert _read_id3_txxx(tags, "ARTIST_GENRES") == expected["artist_genres"]
+    elif fmt == "m4a":
+        assert (
+            _read_mp4_freeform(tags, "----:com.apple.iTunes:ISRC") == expected["isrc"]
+        )
+        assert tags["rtng"][0] == int(expected["explicit"])
+        assert (
+            _read_mp4_freeform(tags, "----:com.apple.iTunes:R128") == expected["r128"]
+        )
+        assert _read_mp4_freeform(
+            tags, "----:com.apple.iTunes:ARTIST_GENRES"
+        ) == ", ".join(expected["artist_genres"])
+    else:
+        assert _read(tags, "ISRC") == expected["isrc"]
+        assert _read(tags, "EXPLICIT") == expected["explicit"]
+        assert _read(tags, "R128") == expected["r128"]
+        assert _read(tags, "ARTIST_GENRES") == expected["artist_genres"]
+
+
 def test_unsupported_suffix(tmp_path: Path) -> None:
     path = tmp_path / "track.wav"
     path.write_bytes(b"RIFF" + b"\x00" * 16)
