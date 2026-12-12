@@ -43,6 +43,15 @@ jobs:
       - name: Diff coverage
         run: uv run diff-cover coverage.xml --compare-branch=origin/main --fail-under=90
 
+      - name: Install build and twine
+        run: uv pip install build twine
+
+      - name: Build sdist and wheel
+        run: uv run python -m build --outdir dist/
+
+      - name: Check distribution
+        run: uv run twine check dist/*
+
   image:
     runs-on: ubuntu-latest
     needs: check

@@ -1,3 +1,5 @@
-"""Subshim — тонкая прослойка Subsonic → внешние источники музыки."""
+"""Subshim — a thin Subsonic to external music sources shim."""
 
-__version__ = "0.1.0"
+__all__ = ["__version__"]
+
+from ._version import __version__

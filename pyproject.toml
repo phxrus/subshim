@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=69"]
+requires = ["setuptools>=69", "setuptools-scm>=8"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
@@ -11,7 +11,7 @@ include = ["subshim*"]
 
 [project]
 name = "subshim"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Тонкая прослойка Subsonic → внешние источники музыки"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -129,6 +129,10 @@ select = ["S"]
 "src/subshim/storage/sqlite.py" = ["S101", "S608"]
 "src/subshim/core/config.py" = ["S104"]
 
+[tool.setuptools_scm]
+version_file = "src/subshim/_version.py"
+local_scheme = "no-local-version"
+
 [dependency-groups]
 dev = [
     "pytest>=8.2.0",
@@ -139,4 +143,5 @@ dev = [
     "types-pyyaml>=6.0.12",
     "types-aiofiles>=24.1.0",
     "diff-cover>=7.5.0",
+    "setuptools-scm>=8",
 ]
