@@ -8,6 +8,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from subshim import __version__
 from subshim.api.main import get_app
 
 
@@ -289,7 +290,13 @@ def test_health_endpoint(client: TestClient) -> None:
     assert response.status_code == 200
     data = response.json()
     assert data["status"] == "ok"
-    assert data["version"] == "0.1.0"
+    assert data["version"] == __version__
+
+
+def test_version_is_populated() -> None:
+    """Test __version__ is a non-empty string (not hardcoded / missing)."""
+    assert isinstance(__version__, str)
+    assert __version__
 
 
 def test_unauthorized_request(client: TestClient) -> None:

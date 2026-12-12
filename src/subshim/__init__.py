@@ -2,4 +2,6 @@
 
 __all__ = ["__version__"]
 
-from ._version import __version__
+from importlib.metadata import version
+
+__version__: str = version("subshim")

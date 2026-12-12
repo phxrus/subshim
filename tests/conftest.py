@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import importlib
 import os
 from collections.abc import Generator
 from pathlib import Path
@@ -10,11 +11,12 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import yaml
+from typing import TYPE_CHECKING
 
-from subshim.core.config import load_config
-from subshim.core.models import Album, Artist, Quality, Track
-from subshim.core.provider import MusicProvider, ProviderRegistry
-from subshim.core.storage import TrackIndex
+if TYPE_CHECKING:
+    from subshim.core.models import Album, Artist, Quality, Track
+    from subshim.core.provider import MusicProvider, ProviderRegistry
+    from subshim.core.storage import TrackIndex
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -51,7 +53,24 @@ def load_test_config(tmp_path_factory: pytest.TempPathFactory) -> None:
     with open(config_path, "w", encoding="utf-8") as f:
         yaml.safe_dump(config_data, f)
 
+    from subshim.core.config import load_config
+
     load_config(config_path)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _cover_subshim_init() -> None:
+    """Re-import subshim under coverage so __init__.py is measured.
+
+    Test modules import subshim at collection time, which runs before
+    pytest-cov starts coverage (at pytest_sessionstart). That means
+    subshim/__init__.py executes before coverage begins and is never
+    measured, so diff-cover flags its lines. Reloading here forces
+    __init__.py to run again while coverage is active.
+    """
+    import subshim
+
+    importlib.reload(subshim)
 
 
 @pytest.fixture(scope="session")
@@ -76,6 +95,8 @@ def _isolate_subshim_env(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def mock_provider() -> MagicMock:
     """Create a mock MusicProvider."""
+    from subshim.core.provider import MusicProvider
+
     provider = MagicMock(spec=MusicProvider)
     provider.id = "mock"
     provider.name = "Mock Provider"
@@ -92,6 +113,8 @@ def mock_provider() -> MagicMock:
 @pytest.fixture
 def provider_registry(mock_provider: MagicMock) -> ProviderRegistry:
     """Create a ProviderRegistry with a mock provider."""
+    from subshim.core.provider import ProviderRegistry
+
     registry = ProviderRegistry()
     registry.register(mock_provider)
     return registry
@@ -117,6 +140,8 @@ def api_storage(
 @pytest.fixture
 def sample_track() -> Track:
     """Create a sample Track for testing."""
+    from subshim.core.models import Quality, Track
+
     return Track(
         id="mock:123",
         provider="mock",
@@ -146,6 +171,8 @@ def sample_track() -> Track:
 @pytest.fixture
 def sample_album(sample_track: Track) -> Album:
     """Create a sample Album for testing."""
+    from subshim.core.models import Album
+
     return Album(
         id="mock:album:456",
         provider="mock",
@@ -163,6 +190,8 @@ def sample_album(sample_track: Track) -> Album:
 @pytest.fixture
 def sample_artist() -> Artist:
     """Create a sample Artist for testing."""
+    from subshim.core.models import Artist
+
     return Artist(
         id="mock:artist:789",
         provider="mock",

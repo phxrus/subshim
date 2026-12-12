@@ -14,6 +14,7 @@ from subshim.api.routes import router as api_router
 from subshim.core.config import get_settings
 from subshim.core.provider import ProviderRegistry
 from subshim.core.storage import TrackIndex
+from subshim import __version__
 from subshim.services.library import LibraryService
 from subshim.services.stream import StreamService
 
@@ -172,7 +173,7 @@ def create_app() -> FastAPI:
 
     app = FastAPI(
         title="Subshim",
-        version="0.1.0",
+        version=__version__,
         description="Subsonic proxy to multiple music sources",
         lifespan=lifespan,
         docs_url="/docs" if settings.server.debug else None,
@@ -208,7 +209,7 @@ def create_app() -> FastAPI:
     # Health & metrics (no auth)
     @app.get("/health")
     async def health() -> dict[str, str]:
-        return {"status": "ok", "version": "0.1.0"}
+        return {"status": "ok", "version": __version__}
 
     if settings.observability.metrics_enabled:
 
