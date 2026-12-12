@@ -80,8 +80,8 @@ uv run mypy .
 
 Mypy runs in strict mode.
 ## Adding a provider
-See docs/provider-template.md. Minimum steps:
-1. New package or module `under src/providers/<name>/`.
+See docs/provider-template.md (the single guide for writing a provider). Minimum steps:
+1. A separate package `subshim-provider-<name>`; built-in providers live under `src/subshim/providers/<name>/`.
 2. Class implementing MusicProvider.
 3. Register entry_points in pyproject.toml.
 4. Tests covering search, get_track, open_stream.
