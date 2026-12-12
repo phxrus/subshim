@@ -163,7 +163,8 @@ flowchart TB
     possible to add a CLI or an MCP adapter later without rewriting  
     the logic.
 - Providers are plugins loaded via entry_points. A third-party  
-    provider installs without rebuilding the image.
+    provider installs without rebuilding the image. To write one, follow  
+    [docs/provider-template.md](docs/provider-template.md).
 - No UI. Details: [docs/architecture.md](docs/architecture.md).
 
 ## Development

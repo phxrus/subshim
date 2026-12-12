@@ -1,17 +1,19 @@
 ---
-modified: 2026-12-11T17:42:10+05:00
+modified: 2026-12-13T01:05:00+05:00
 ---
 
 # Writing a provider
 
 This is the single guide for writing a provider package for Subshim. It covers
-the package layout, the plugin API version handshake, the metadata and
-capability declarations, the methods you must implement, conformance testing,
-and how to confirm that the provider is registered.
+the package layout, the dependencies, the plugin API version handshake, the
+metadata and capability declarations, the methods you must implement,
+conformance testing, the CI your package must run, and how to publish it.
 
 The provider contract itself is defined in `src/subshim/core/provider.py`;
 architecture background is in [architecture.md](architecture.md) and
-[ADR 0008](adr/0008-provider-plugins.md).
+[ADR 0008](adr/0008-provider-plugins.md). A copy-me scaffold lives in
+[the provider template repository](https://github.com/phxrus/subshim-provider-template)
+(section 8).
 
 ---
 
@@ -19,21 +21,48 @@ architecture background is in [architecture.md](architecture.md) and
 
 A provider is a separate, installable Python distribution that supplies a
 subclass of `MusicProvider` and registers it in the `subshim.providers`
-entry-point group:
+entry-point group.
+
+Core is a published dependency, not a checkout. Every provider package depends
+on the released `subshim` from PyPI:
 
 ```toml
 [project]
 name = "subshim-provider-myprovider"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = ["subshim", "httpx>=0.27.0"]
+dependencies = ["subshim>=0.2.0", "httpx>=0.27.0"]
 
 [project.optional-dependencies]
 "subshim-plugin-api-1" = []
+testkit = ["subshim[testkit]>=0.2.0"]
 
 [project.entry-points."subshim.providers"]
 myprovider = "subshim_provider_myprovider.provider:MyProvider"
 ```
+
+`subshim` 0.2.0 is on PyPI (`subshim-0.2.0-py3-none-any.whl`), so the version
+floor in the snippet is satisfied by a normal install. Install core from PyPI
+and your own package in editable mode:
+
+```bash
+pip install "subshim>=0.2.0"
+pip install -e ".[testkit]"
+```
+
+With uv, `uv add "subshim>=0.2.0"`, then `uv sync --all-extras` to pull the
+dev and testkit extras.
+
+Two rules about the dependency:
+
+- **Depend on a released version from PyPI.** A version specifier such as
+  `subshim>=0.2.0` is what the template uses and what a provider package must
+  ship with.
+- **Never pin a VCS revision.** A dependency entry pointing at the core
+  repository and a commit/tag/branch makes the provider uninstallable for
+  anyone who only uses PyPI, cannot be built in CI without repository access,
+  and freezes the provider against unpublished code. If you need something
+  that is not released yet, wait for the release.
 
 Core discovers the entry point with `importlib.metadata` at startup and loads
 the class. Adding a provider does not change `core/`, `services/`, or `api/`.
@@ -67,7 +96,12 @@ metadata, which core reads without importing the provider's code.
 | Declared version extras | Result |
 |---|---|
 | Exactly `subshim-plugin-api-1` | Provider is loaded. |
-| None, more than one, or a version other than `1` | Provider is skipped with a warning before its code is imported; startup continues. |
+| None (`no_plugin_api_extra`) | Skipped with a warning before its code is imported; startup continues. |
+| More than one (`multiple_plugin_api_extra`) | Skipped with a warning, as above. |
+| A version other than `1` (`version_mismatch`) | Skipped with a warning, as above. |
+
+The reason strings in brackets are what `subshim plugins list` shows in its
+skip-reason column (the CLI's table headers are Russian).
 
 Built-in providers (`local`, `subsonic_upstream`) ship in the `subshim`
 package and are compatible by definition. They do not declare a version
@@ -133,7 +167,8 @@ the source of truth for what the provider implements:
 Do not add a `capabilities` key. It is not read; capabilities belong on the
 provider class (section 3). The conformance check for the manifest fails if
 the key is present. Place `manifest.json` next to `provider.py` in the
-installed package.
+installed package — the testkit looks for it in the provider module's
+directory.
 
 ---
 
@@ -163,7 +198,8 @@ class MyProvider(MusicProvider):
 Declaration rules:
 
 - Use `frozenset[ProviderFeature]`. Every member must be a real
-  `ProviderFeature`.
+  `ProviderFeature`. The conformance check requires a `frozenset`
+  specifically — a plain `set` fails it.
 - Declare only capabilities you implement. The registry checks each declared
   capability against `CAPABILITY_METHOD_MAP` at load time.
 - A declared capability with no implemented method, or an unknown capability,
@@ -173,8 +209,10 @@ Declaration rules:
 `ProviderFeature` defines `SEARCH`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`,
 `STREAM`, `COVER_ART`, `LIBRARY_TRACKS`, `PLAYLISTS`, `STARRED`, and `RATINGS`.
 Declare only the ones your provider actually serves. `STARRED` and `RATINGS`
-have no mapped method in `CAPABILITY_METHOD_MAP` yet, so declaring either one
-fails the load check; leave them out until core maps them.
+map to `None` in `CAPABILITY_METHOD_MAP`, so declaring either one fails the
+load check; leave them out until core maps them. Note that `LIBRARY_TRACKS`
+maps to `get_all_artists` and `PLAYLISTS` to `get_playlists`, not to methods
+with those words in the name.
 
 ---
 
@@ -196,7 +234,10 @@ you declare `COVER_ART`.
 
 The capability names and the method names differ for streaming and cover art:
 `ProviderFeature.STREAM` maps to `open_stream`, and `ProviderFeature.COVER_ART`
-maps to `get_cover`. Implement those method names.
+maps to `get_cover`. Implement those method names, and define them on the
+provider class itself: the conformance check looks the method up in the
+class's own namespace, so a method inherited from an intermediate base class
+is not accepted.
 
 ### `search`
 
@@ -275,19 +316,26 @@ release an HTTP client or other resource.
 
 ---
 
-## 5. Conformance testing with `subshim-plugin-testkit`
+## 5. Conformance testing with the `testkit` extra
 
-The conformance suite ships as the `subshim-plugin-testkit` pytest plugin
-inside the `subshim` package. Install it with the `testkit` extra:
+The conformance suite is the pytest plugin `subshim-testkit`, which ships
+inside the `subshim` package (registered as a `pytest11` entry point). Install
+the `testkit` extra, which adds the pytest dependencies it needs:
 
 ```bash
-pip install "subshim[testkit]"
+pip install "subshim[testkit]>=0.2.0"
 ```
 
-For a uv-managed provider project:
+For a uv-managed provider project, declare it as a dev extra and sync
+everything:
+
+```toml
+[project.optional-dependencies]
+testkit = ["subshim[testkit]>=0.2.0"]
+```
 
 ```bash
-uv add --dev "subshim[testkit]"
+uv sync --all-extras
 ```
 
 The plugin registers the `--conformance` option. Conformance tests are
@@ -296,21 +344,29 @@ they are skipped, so a provider's normal unit-test run stays fast. Run them
 with:
 
 ```bash
-pytest --conformance
+uv run pytest --conformance
 ```
 
-The testkit exposes a `provider_class` fixture that resolves a provider class
-from the installed `subshim.providers` entry points. If more than one provider
-is installed, pass the entry-point name indirectly:
+That is the exact command your CI must run (section 6) and the command the
+reference template runs, so use it locally too.
+
+The testkit exposes a `provider_class` fixture that resolves a provider from
+the installed `subshim.providers` entry points. Parametrize it indirectly, by
+entry-point name:
 
 ```python
 pytestmark = pytest.mark.parametrize("provider_class", ["myprovider"], indirect=True)
 ```
 
+The reference template parametrizes it with the class object instead
+(`[ExampleProvider]`). Passing the entry-point name also proves that the name
+resolves at runtime, so prefer it.
+
 The checks and what they actually verify:
 
 - **Capabilities** — `capabilities` is a `frozenset[ProviderFeature]`; every
-  declared capability has a mapped, implemented method.
+  declared capability has a mapped method, and that method is defined on the
+  class.
 - **Manifest** — `manifest.json` is valid JSON object without a `capabilities`
   key. If the file is absent, this check has nothing to verify.
 - **`search`** — returns `list[Track]`, and every item has a non-empty `id`
@@ -322,13 +378,38 @@ The checks and what they actually verify:
 
 The method checks call the provider methods with sentinel arguments on a bare
 class instance created with `object.__new__`; they validate method shape and
-return values, not a live upstream response. The reference template repository
-contains the conformance test module that wires these checks to
-`--conformance`.
+return values, not a live upstream response.
 
 ---
 
-## 6. Confirming the provider is registered
+## 6. What a provider's CI must run
+
+A green pipeline is not evidence of anything until it passes `--conformance`:
+without the flag every conformance test is skipped, so a scaffold that never
+sets it proves only that the package imports. The reference template's
+`.github/workflows/ci.yml` runs a single `check` job that syncs
+`--all-extras` (which installs the testkit) and then, after the ordinary test
+run, has a separate step:
+
+```yaml
+      - name: Sync dependencies
+        run: uv sync --all-extras
+
+      - name: Pytest
+        run: uv run pytest -q -o addopts=''
+
+      - name: Pytest conformance
+        run: uv run pytest --conformance
+```
+
+Before the conformance step the same job runs `uv run ruff check .`,
+`uv run ruff format --check .` and `uv run mypy .`; after it, it builds the
+sdist and wheel and runs `uv run twine check dist/*`. Copy that job rather
+than writing your own shorter one.
+
+---
+
+## 7. Confirming the provider is registered
 
 After installing the package and adding a matching `upstreams` entry, list
 discovered providers:
@@ -348,19 +429,81 @@ source: [ADR 0011](adr/0011-plugin-system-contract.md).
 
 ---
 
-## 7. Starting from the reference template
+## 8. Starting from the reference template
 
-The reference starting point is the `phxrus/subshim-provider-template`
-repository: the copy-me package layout, conformance wiring, and CI for a
-provider package. It is private today, so there is no public link; when you
-have access, use it rather than recreating the scaffolding.
+The reference starting point is the public repository
+[`phxrus/subshim-provider-template`](https://github.com/phxrus/subshim-provider-template)
+(default branch `main`): the copy-me package layout, conformance wiring, and CI
+for a provider package. Its `pyproject.toml` depends on `subshim>=0.2.0` from
+PyPI, declares the `subshim-plugin-api-1` extra, and registers the provider in
+the `subshim.providers` entry-point group.
+
+```bash
+git clone https://github.com/phxrus/subshim-provider-template.git my-provider
+```
+
+Then rename the package and class, update `id`, `name` and `capabilities` in
+`provider.py`, the entry point in `pyproject.toml`, and `manifest.json`, and
+replace the stub methods with calls to your music service. Its
+`tests/test_conformance.py` shows the `--conformance` wiring to copy.
 
 ---
 
-## 8. Checklist
+## 9. Publishing the package to PyPI
+
+Community providers are published from a GitHub tag with PyPI
+[trusted publishing](https://docs.pypi.org/trusted-publishers/) (OIDC). No API
+token is stored in the repository.
+
+Add `.github/workflows/release.yml` with these properties, all of them load
+bearing:
+
+- it triggers on `v*` tags (`push: tags: ["v*"]`);
+- the job declares `environment: pypi` **at job level**, next to `runs-on`,
+  so the OIDC token is issued for the environment PyPI trusts;
+- the job grants `permissions: id-token: write` (plus `contents: read`);
+- it builds with `python -m build` and runs `twine check dist/*` before any
+  upload;
+- the publish step uses `pypa/gh-action-pypi-publish` and is guarded by
+  `if: startsWith(github.ref, 'refs/tags/v')`, so a manual
+  `workflow_dispatch` run builds and checks but does not publish.
+
+Do not pass the environment as an input of the publish action — an
+`environment` key under the action's `with:` is not the job-level
+environment, so PyPI sees an untrusted identity. That mistake caused a real
+release failure in a provider package.
+
+Before the first tag, the repository owner must add a
+[pending publisher](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/)
+on PyPI for this exact combination, and it must match the workflow file:
+
+| Field | Value |
+|---|---|
+| PyPI project name | your package name, e.g. `subshim-provider-myprovider` |
+| Owner / repository | your GitHub owner and repository |
+| Workflow filename | `.github/workflows/release.yml` |
+| Environment name | `pypi` |
+
+Two packaging details that block an upload rather than a test run:
+
+- `Development Status` classifiers must be exact PyPI Trove values. Write
+  `Development Status :: 2 - Pre-Alpha`; a hand-typed variant such as
+  `PreAlpha` is rejected and the upload fails after the build succeeds.
+- The package version is fixed per upload. Bump it in `pyproject.toml` before
+  tagging, because PyPI refuses to replace an existing version.
+
+Check `twine check dist/*` locally before pushing the tag; failing there is
+cheaper than failing in the release job. The core package is published with the
+same pattern; [release.md](release.md) has a worked description of the workflow
+and the pending-publisher fields.
+
+---
+
+## 10. Checklist
 
 - [ ] Package name is `subshim-provider-<name>`, import package is
       `subshim_provider_<name>`.
+- [ ] `subshim>=0.2.0` is a PyPI dependency, with no VCS revision pin.
 - [ ] `subshim.providers` entry point points at the provider class.
 - [ ] Package metadata declares exactly `subshim-plugin-api-1`.
 - [ ] `manifest.json` has static metadata and no `capabilities` key.
@@ -369,5 +512,11 @@ have access, use it rather than recreating the scaffolding.
       `get_artist`.
 - [ ] Track, album, and artist IDs use `"<provider>:<external_id>"`.
 - [ ] Provider-specific dependencies are in the provider package, not core.
-- [ ] `pytest --conformance` passes.
+- [ ] `uv run pytest --conformance` passes locally.
+- [ ] CI runs `uv sync --all-extras` and a `uv run pytest --conformance`
+      step.
 - [ ] `subshim plugins list` shows the provider as `loaded`.
+- [ ] `release.yml` has a job-level `environment: pypi`, `id-token: write`,
+      `twine check` before the upload, and a tag-guarded publish step.
+- [ ] A PyPI pending publisher exists for the repository, workflow file and
+      environment.

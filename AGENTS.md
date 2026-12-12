@@ -204,7 +204,7 @@ docker build -t subshim:local .
 - `docs/architecture.md` - system map
 - `docs/adr/` - architecture decisions
 - `docs/configuration.md` - config reference
-- `docs/provider-template.md` - provider template
+- `docs/provider-template.md` - how to write a provider
 - `docs/tag-mapping.md` - tag mapping
 - `docs/storage-schema.sql` - DB schema
 - `docs/subsonic-api.md` - API specification

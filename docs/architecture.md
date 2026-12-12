@@ -645,7 +645,7 @@ to it is considered unstable.
 - `docs/adr/` — Architecture Decision Records.
 - `docs/configuration.md` — config reference.
 - `docs/subsonic-api.md` — implemented Subsonic API methods.
-- `docs/provider-template.md` — new-provider template.
+- `docs/provider-template.md` — guide to writing a provider.
 - `docs/tag-mapping.md` — field-to-tag mapping.
 - `docs/storage-schema.sql` — DB schema.
 - `docs/migration.md` — migration from `.mappings.json`.
