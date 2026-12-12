@@ -40,10 +40,7 @@ jobs:
       - name: Mypy
         run: uv run mypy .
 
-      - name: Arch-check (advisory)
-        # Wires the `arch-check` gate into CI. tests/arch_check.py currently
-        # fails on main; making the step required is a separate owner decision.
-        continue-on-error: true
+      - name: arch-check
         run: uv run python -m tests.arch_check
 
       - name: Pytest

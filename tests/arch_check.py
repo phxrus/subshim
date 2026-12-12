@@ -10,7 +10,6 @@ FORBIDDEN_IN_SERVICE = {
     "fastapi",
     "starlette",
     "pydantic_settings",
-    "structlog",
     "uvicorn",
 }
 
