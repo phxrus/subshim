@@ -10,12 +10,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from subshim import __version__
+from subshim.adapters.lrclib import LrclibClient
 from subshim.api.models import SubsonicError, SubsonicErrorResponse, SubsonicStatus
 from subshim.api.routes import router as api_router
 from subshim.core.config import get_settings
 from subshim.core.provider import ProviderRegistry
 from subshim.core.storage import TrackIndex
 from subshim.services.library import LibraryService
+from subshim.services.lyrics import LyricsService
 from subshim.services.stream import StreamService
 
 logger = structlog.get_logger()
@@ -62,6 +64,7 @@ def get_stream_service() -> StreamService:
         _stream_service = StreamService(
             provider_registry=get_provider_registry(),
             storage=get_storage(),
+            lyrics_service=LyricsService(LrclibClient.create_default()),
         )
     return _stream_service
 
