@@ -36,18 +36,22 @@ FORBIDDEN_IN_CORE = {
     "uvicorn",
     "httpx",
     "mutagen",
+    "structlog",
 }
 
-ALLOWED_IN_CORE = {
-    "pydantic",
-    "pydantic_settings",
-    "structlog",  # only in config.py
+# Exact legacy exemptions for the follow-up item "remove-structlog-from-core".
+# Each entry is a full path relative to src/subshim; no directories or globs.
+# If an exempted file stops importing structlog, the check fails as stale so
+# the ratchet cannot rot.
+STRUCTLOG_EXEMPT_IN_CORE = {
+    # remove-structlog-from-core: move plugin discovery logging off structlog.
+    "core/plugin_discovery.py": "remove-structlog-from-core",
+    # remove-structlog-from-core: move provider registry logging off structlog.
+    "core/provider_registry.py": "remove-structlog-from-core",
 }
 
 
-def check_file(
-    filepath: Path, forbidden: set[str], allowed: set[str] | None = None
-) -> list[str]:
+def check_file(filepath: Path, forbidden: set[str]) -> list[str]:
     """Check a Python file for forbidden imports."""
     violations = []
     try:
@@ -84,13 +88,49 @@ def check_layer(layer_path: Path, forbidden: set[str], layer_name: str) -> list[
     return violations
 
 
+def imports_module(filepath: Path, module: str) -> bool:
+    """Return True when the file imports the given top-level module."""
+    try:
+        tree = ast.parse(filepath.read_text(encoding="utf-8"))
+    except SyntaxError:
+        return False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            if any(alias.name.split(".")[0] == module for alias in node.names):
+                return True
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            if node.module.split(".")[0] == module:
+                return True
+    return False
+
+
+def check_core(base: Path) -> list[str]:
+    """Check core/ with exact-file structlog exemptions and a stale guard."""
+    violations = []
+    for py_file in (base / "core").rglob("*.py"):
+        if "__pycache__" in str(py_file):
+            continue
+        relative = py_file.relative_to(base).as_posix()
+        follow_up = STRUCTLOG_EXEMPT_IN_CORE.get(relative)
+        if follow_up is None:
+            violations.extend(check_file(py_file, FORBIDDEN_IN_CORE))
+            continue
+        if not imports_module(py_file, "structlog"):
+            violations.append(
+                f"{py_file}: stale structlog exemption for '{follow_up}'; "
+                "the import is gone, delete this exemption"
+            )
+        violations.extend(check_file(py_file, FORBIDDEN_IN_CORE - {"structlog"}))
+    return violations
+
+
 def main() -> int:
     base = Path("src/subshim")
 
     all_violations = []
 
     # Check core/
-    core_violations = check_layer(base / "core", FORBIDDEN_IN_CORE, "core")
+    core_violations = check_core(base)
     all_violations.extend(core_violations)
 
     # Check services/
