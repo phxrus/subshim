@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Query, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel
 
+from subshim.api.auth import get_current_client as _auth_get_current_client
 from subshim.api.deps import (
     _resolve_track_id as _deps_resolve_track_id,
 )
@@ -29,10 +30,47 @@ from subshim.api.deps import (
 from subshim.api.deps import (
     render_response as _deps_render_response,
 )
+from subshim.api.models import (
+    SubsonicError,
+    SubsonicErrorResponse,
+    SubsonicResponseBase,
+)
 from subshim.core.provider import ProviderRegistry
 from subshim.core.storage import TrackIndex
 from subshim.services.library import LibraryService
+from subshim.services.lyrics import LyricsService
 from subshim.services.stream import StreamService
+
+
+# --- Lyrics models (OpenSubsonic structuredLyrics + legacy lyrics) ---
+class LyricLine(BaseModel):
+    value: str
+    start: int | None = None
+
+
+class StructuredLyrics(BaseModel):
+    displayArtist: str
+    displayTitle: str
+    lang: str = ""
+    synced: bool
+    line: list[LyricLine] = []
+
+
+class LyricsList(BaseModel):
+    structuredLyrics: list[StructuredLyrics] | None = None
+
+
+class LyricsBySongIdResponse(SubsonicResponseBase):
+    lyricsList: LyricsList
+
+
+class Lyrics(BaseModel):
+    artist: str | None = None
+    title: str | None = None
+
+
+class LyricsResponse(SubsonicResponseBase):
+    lyrics: Lyrics
 
 
 # Wrapper functions for backward compatibility with tests
@@ -51,6 +89,10 @@ def get_library() -> LibraryService:
 
 def get_stream() -> StreamService:
     return _deps_get_stream()
+
+
+def get_lyrics_service() -> LyricsService:
+    return LyricsService.create_default()
 
 
 def get_storage() -> TrackIndex:
@@ -75,6 +117,7 @@ __all__ = [
     "get_current_client",
     "get_format",
     "get_library",
+    "get_lyrics_service",
     "get_provider_registry",
     "get_storage",
     "get_stream",
@@ -106,3 +149,60 @@ router.include_router(media.router)
 router.include_router(albums.router)
 router.include_router(ratings.router)
 router.include_router(playlists.router)
+
+
+# --- Lyrics (LRCLIB) ---
+@router.get("/getLyricsBySongId")
+@router.get("/getLyricsBySongId.view")
+async def get_lyrics_by_song_id(
+    request: Request,
+    id: str = Query(...),
+    f: str = Depends(get_format),
+    client: str = Depends(_auth_get_current_client),
+) -> Response:
+    """Return OpenSubsonic ``lyricsList.structuredLyrics`` from LRCLIB."""
+    track = await get_library().get_track(id)
+    if track is None:
+        return render_response(
+            SubsonicErrorResponse(
+                error=SubsonicError(code=70, message="Song not found")
+            ),
+            f,
+        )
+
+    service = get_lyrics_service()
+    try:
+        result = await service.fetch(track)
+    finally:
+        await service.aclose()
+
+    structured = None
+    if result is not None:
+        structured = [
+            StructuredLyrics(
+                displayArtist=track.artist,
+                displayTitle=track.title,
+                lang="",
+                synced=result.synced,
+                line=[
+                    LyricLine(value=line.value, start=line.start)
+                    for line in result.lines
+                ],
+            )
+        ]
+    return render_response(
+        LyricsBySongIdResponse(lyricsList=LyricsList(structuredLyrics=structured)), f
+    )
+
+
+@router.get("/getLyrics")
+@router.get("/getLyrics.view")
+async def get_lyrics(
+    request: Request,
+    artist: str | None = Query(None),
+    title: str | None = Query(None),
+    f: str = Depends(get_format),
+    client: str = Depends(_auth_get_current_client),
+) -> Response:
+    """Legacy stub: always HTTP 200 with an empty ``lyrics`` element."""
+    return render_response(LyricsResponse(lyrics=Lyrics()), f)
