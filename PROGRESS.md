@@ -36,7 +36,7 @@ updating documentation. Split across two PRs:
 
 | Item | Work | PR | SHA |
 |---|---|---|---|
-| — | ADR-0013 deployment modes + passthrough + roadmap | #105 | `3e47264` |
+| — | ADR-0013 deployment modes + passthrough + roadmap | #105 | [ADR path](docs/adr/0013-deployment-modes-and-passthrough.md) · [PR #105](https://github.com/phxrus/subshim/pull/105) |
 | — | configuration.md + compatibility.md + PROGRESS.md | — | pending |
 
 ### Accepted decisions (owner, D1-D3)
