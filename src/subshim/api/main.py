@@ -203,8 +203,12 @@ def create_app() -> FastAPI:
             media_type="application/xml",
         )
 
-    # Include API routes
+    # Include API routes (relay is a catch-all, so it goes last)
     app.include_router(api_router)
+
+    from subshim.api.routers.relay import router as relay_router
+
+    app.include_router(relay_router)
 
     # Health & metrics (no auth)
     @app.get("/health")
