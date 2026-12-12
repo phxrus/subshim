@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel
 
+from subshim.adapters.lrclib import LrclibClient
 from subshim.api.auth import get_current_client as _auth_get_current_client
 from subshim.api.deps import (
     _resolve_track_id as _deps_resolve_track_id,
@@ -92,7 +93,7 @@ def get_stream() -> StreamService:
 
 
 def get_lyrics_service() -> LyricsService:
-    return LyricsService.create_default()
+    return LyricsService(LrclibClient.create_default())
 
 
 def get_storage() -> TrackIndex:

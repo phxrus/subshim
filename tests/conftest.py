@@ -12,11 +12,37 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import yaml
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 if TYPE_CHECKING:
     from subshim.core.models import Album, Artist, Track
     from subshim.core.provider import ProviderRegistry
     from subshim.core.storage import TrackIndex
+
+
+@pytest.fixture
+def app() -> FastAPI:
+    """Create FastAPI app with mocked dependencies."""
+    import subshim.api.main as main_module
+
+    main_module._provider_registry = None
+    main_module._storage = None
+    main_module._library_service = None
+    main_module._stream_service = None
+
+    from subshim.api.auth import get_current_client
+    from subshim.api.main import get_app
+
+    app = get_app()
+    app.dependency_overrides[get_current_client] = lambda: "testuser"
+    return app
+
+
+@pytest.fixture
+def client(app: FastAPI) -> TestClient:
+    """Create TestClient for the app."""
+    return TestClient(app)
 
 
 @pytest.fixture(scope="session", autouse=True)

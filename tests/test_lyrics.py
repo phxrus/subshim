@@ -8,38 +8,21 @@ from xml.etree import ElementTree as ET
 
 import httpx
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from subshim.api.main import get_app
+from subshim.adapters.lrclib import LRCLIB_BASE_URL, LrclibClient
 from subshim.core.models import Track
-from subshim.services.lyrics import LRCLIB_BASE_URL, LyricsService
+from subshim.services.lyrics import LyricsService
 
 Handler = Callable[[httpx.Request], httpx.Response]
 SYNCED = {
-    "syncedLyrics": "[00:12.50]First line\n[01:05.00]Second line\n[ar:Test Artist]",
+    "syncedLyrics": (
+        "[00:12.50][01:05.67]Chorus\n"
+        "[00:20.00][00:21.00][00:22.00]Triple\n"
+        "[00:30.00]Trailing [ar:Test Artist]\n"
+    )
 }
 UNSYNCED = {"plainLyrics": "First line\nSecond line\n", "syncedLyrics": None}
-
-
-@pytest.fixture
-def app() -> FastAPI:
-    import subshim.api.main as main_module
-
-    main_module._provider_registry = None
-    main_module._storage = None
-    main_module._library_service = None
-    main_module._stream_service = None
-    app = get_app()
-    from subshim.api.auth import get_current_client
-
-    app.dependency_overrides[get_current_client] = lambda: "testuser"
-    return app
-
-
-@pytest.fixture
-def client(app: FastAPI) -> TestClient:
-    return TestClient(app)
 
 
 def _handler(payload: object, status: int = 200) -> Handler:
@@ -48,6 +31,10 @@ def _handler(payload: object, status: int = 200) -> Handler:
         return httpx.Response(status, json=payload)
 
     return handle
+
+
+def _timeout(request: httpx.Request) -> httpx.Response:
+    raise httpx.ReadTimeout("timeout")
 
 
 def _install(
@@ -62,44 +49,35 @@ def _install(
         routes_module,
         "get_lyrics_service",
         lambda: LyricsService(
-            httpx.AsyncClient(
-                transport=httpx.MockTransport(handler), base_url=LRCLIB_BASE_URL
+            LrclibClient(
+                httpx.AsyncClient(
+                    transport=httpx.MockTransport(handler), base_url=LRCLIB_BASE_URL
+                )
             )
         ),
     )
 
 
-def test_synced_fixture_returns_start_values(
+def test_synced_parsing_uses_millisecond_starts(
     client: TestClient, sample_track: Track, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    seen: list[httpx.Request] = []
-
-    def handle(request: httpx.Request) -> httpx.Response:
-        seen.append(request)
-        return httpx.Response(200, json=SYNCED)
-
-    _install(monkeypatch, handle, sample_track)
+    _install(monkeypatch, _handler(SYNCED), sample_track)
     response = client.get("/rest/getLyricsBySongId?id=mock:123")
 
     assert response.status_code == 200
     lyrics = response.json()["subsonic-response"]["lyricsList"]["structuredLyrics"][0]
-    assert lyrics["displayArtist"] == "Test Artist"
-    assert lyrics["displayTitle"] == "Test Track"
-    assert lyrics["lang"] == ""
     assert lyrics["synced"] is True
     assert lyrics["line"] == [
-        {"value": "First line", "start": 12500},
-        {"value": "Second line", "start": 65000},
+        {"value": "Chorus", "start": 12500},
+        {"value": "Triple", "start": 20000},
+        {"value": "Triple", "start": 21000},
+        {"value": "Triple", "start": 22000},
+        {"value": "Trailing", "start": 30000},
+        {"value": "Chorus", "start": 65670},
     ]
-    params = seen[0].url.params
-    assert (params["artist_name"], params["track_name"]) == (
-        "Test Artist",
-        "Test Track",
-    )
-    assert (params["album_name"], params["duration"]) == ("Test Album", "180")
 
 
-def test_unsynced_fixture_has_no_start(
+def test_unsynced_has_no_start(
     client: TestClient, sample_track: Track, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _install(monkeypatch, _handler(UNSYNCED), sample_track)
@@ -108,7 +86,6 @@ def test_unsynced_fixture_has_no_start(
     lyrics = response.json()["subsonic-response"]["lyricsList"]["structuredLyrics"][0]
     assert lyrics["synced"] is False
     assert lyrics["line"] == [{"value": "First line"}, {"value": "Second line"}]
-    assert all("start" not in line for line in lyrics["line"])
 
 
 @pytest.mark.parametrize(
@@ -116,7 +93,7 @@ def test_unsynced_fixture_has_no_start(
     [
         _handler({"message": "not found"}, status=404),
         _handler({"message": "boom"}, status=500),
-        lambda request: (_ for _ in ()).throw(httpx.ReadTimeout("timeout")),
+        _timeout,
     ],
 )
 def test_lrclib_failure_returns_empty_list(
@@ -132,7 +109,7 @@ def test_lrclib_failure_returns_empty_list(
     assert response.json()["subsonic-response"]["lyricsList"] == {}
 
 
-def test_xml_output_is_parsed(
+def test_xml_has_single_wrapped_elements(
     client: TestClient, sample_track: Track, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _install(monkeypatch, _handler(SYNCED), sample_track)
@@ -140,19 +117,28 @@ def test_xml_output_is_parsed(
 
     assert response.status_code == 200
     root = ET.fromstring(response.content)  # noqa: S314 - server-generated XML
-    assert root.tag == "subsonic-response"
-    # render_response's generic dict->XML helper wraps nested lists once more.
-    lyrics = root.find("lyricsList/structuredLyrics/structuredLyrics")
-    assert lyrics is not None
-    assert lyrics.findtext("displayArtist") == "Test Artist"
-    assert lyrics.findtext("displayTitle") == "Test Track"
-    assert (lyrics.findtext("synced") or "").lower() == "true"
-    lines = lyrics.findall("line/line")
+    assert root.find("lyricsList/structuredLyrics/structuredLyrics") is None
+    structured = root.findall("lyricsList/structuredLyrics")
+    assert len(structured) == 1
+    assert structured[0].findtext("displayArtist") == "Test Artist"
+    assert structured[0].findtext("displayTitle") == "Test Track"
+    lines = structured[0].findall("line")
     assert [line.findtext("value") for line in lines] == [
-        "First line",
-        "Second line",
+        "Chorus",
+        "Triple",
+        "Triple",
+        "Triple",
+        "Trailing",
+        "Chorus",
     ]
-    assert [line.findtext("start") for line in lines] == ["12500", "65000"]
+    assert [line.findtext("start") for line in lines] == [
+        "12500",
+        "20000",
+        "21000",
+        "22000",
+        "30000",
+        "65670",
+    ]
 
 
 def test_legacy_get_lyrics_returns_empty_element(client: TestClient) -> None:

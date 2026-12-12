@@ -5,41 +5,9 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from subshim import __version__
-from subshim.api.main import get_app
-
-
-@pytest.fixture
-def app() -> FastAPI:
-    """Create FastAPI app with mocked dependencies."""
-    # Reset global state
-    import subshim.api.main as main_module
-
-    main_module._provider_registry = None
-    main_module._storage = None
-    main_module._library_service = None
-    main_module._stream_service = None
-
-    app = get_app()
-
-    # Override get_current_client to return testuser for all tests
-    from subshim.api.auth import get_current_client
-
-    def mock_get_current_client() -> str:
-        return "testuser"
-
-    app.dependency_overrides[get_current_client] = mock_get_current_client
-
-    return app
-
-
-@pytest.fixture
-def client(app: FastAPI) -> TestClient:
-    """Create TestClient for the app."""
-    return TestClient(app)
 
 
 def test_ping(client: TestClient) -> None:
