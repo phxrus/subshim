@@ -8,6 +8,7 @@ compared case-insensitively (clients send lowercase hex).
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import hashlib
@@ -17,7 +18,7 @@ import logging
 from fastapi import HTTPException, Request
 from pydantic import BaseModel
 
-from subshim.core.config import get_settings
+from subshim.core.config import Settings, UpstreamConfig, get_settings
 
 logger = logging.getLogger(__name__)
 
@@ -79,8 +80,46 @@ def extract_credentials(request: Request) -> ClientCredentials | None:
     return None
 
 
+def _gateway_upstream(settings: Settings) -> UpstreamConfig | None:
+    ups = [u for u in settings.upstreams if u.url and u.type.startswith("subsonic")]
+    return next((u for u in ups if u.default), ups[0] if ups else None)
+
+
+async def _upstream_accepts(upstream: UpstreamConfig, creds: ClientCredentials) -> bool:
+    from subshim.api.routers.relay import create_relay_client
+
+    base = (upstream.url or "").rstrip("/")
+    # Never log the password, token or salt carried in these params.
+    params = {"v": "1.16.1", "c": "subshim", "f": "json", "u": creds.username}
+    if creds.token is not None:
+        params |= {"t": creds.token, "s": creds.salt or ""}
+    else:
+        params["p"] = creds.password or ""
+
+    client = create_relay_client(upstream.timeout)
+    try:
+        response = await client.get(
+            f"{base}/ping" if base.endswith("/rest") else f"{base}/rest/ping",
+            params=params,
+        )
+    finally:
+        await client.aclose()
+
+    if response.status_code != 200:
+        return False
+    try:
+        subsonic = response.json().get("subsonic-response", {})
+    except (AttributeError, ValueError):
+        return False
+    return bool(subsonic.get("status") == "ok")
+
+
 def verify_credentials(creds: ClientCredentials) -> str:
     """Verify credentials and return the authenticated username.
+
+    In ``gateway`` mode authentication is delegated to the configured upstream
+    `ping`; the local ``clients`` list is not consulted. In ``standalone`` mode
+    the local list is checked.
 
     Supports plaintext (``u``+``p`` / Basic) and Subsonic token auth
     (``t`` = md5(password + ``s``), compared case-insensitively with
@@ -88,6 +127,20 @@ def verify_credentials(creds: ClientCredentials) -> str:
     authentication failures, never server errors.
     """
     settings = get_settings()
+    mode = getattr(getattr(settings, "server", None), "mode", "standalone")
+    if mode == "gateway":
+        upstream = _gateway_upstream(settings)
+        if upstream is None:
+            # Config validation rejects this combination; fail closed otherwise.
+            logger.error("gateway_mode_without_upstream")
+        else:
+            try:
+                if asyncio.run(_upstream_accepts(upstream, creds)):
+                    return creds.username
+            except Exception:
+                # Upstream unreachable or misbehaving: do not authenticate.
+                logger.warning("gateway_upstream_auth_failed")
+        raise _unauthorized("Invalid credentials")
     if settings and hasattr(settings, "clients"):
         for client in settings.clients:
             if not hmac.compare_digest(client.username, creds.username):
