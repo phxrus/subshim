@@ -80,6 +80,23 @@ def extract_credentials(request: Request) -> ClientCredentials | None:
     return None
 
 
+def upstream_credentials(upstream: UpstreamConfig) -> dict[str, str]:
+    """Return the Subsonic auth params the relay uses for ``upstream``.
+
+    ``standalone`` relay authenticates with the configured upstream account,
+    never with the client's credentials. A token from the upstream block is
+    used when no username/password pair is configured.
+    """
+    if upstream.username and upstream.password:
+        return {"u": upstream.username, "p": upstream.password}
+    if upstream.token:
+        params = {"t": upstream.token}
+        if upstream.username:
+            params["u"] = upstream.username
+        return params
+    return {}
+
+
 def _gateway_upstream(settings: Settings) -> UpstreamConfig | None:
     ups = [u for u in settings.upstreams if u.url and u.type.startswith("subsonic")]
     return next((u for u in ups if u.default), ups[0] if ups else None)

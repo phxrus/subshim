@@ -71,8 +71,12 @@ def _request(
     return Request(scope, receive)
 
 
-def _patch(monkeypatch: pytest.MonkeyPatch, handler: Any) -> None:
-    monkeypatch.setattr(relay_module, "_select_upstream", lambda: UP)
+def _patch(
+    monkeypatch: pytest.MonkeyPatch,
+    handler: Any,
+    upstream: UpstreamConfig = UP,
+) -> None:
+    monkeypatch.setattr(relay_module, "_select_upstream", lambda: upstream)
     monkeypatch.setattr(
         relay_module,
         "create_relay_client",
@@ -208,16 +212,269 @@ async def test_strips_generic_proxy_headers_in_both_directions(
     assert response.headers["x-keep"] == "yes"
 
 
-async def test_redacts_query_and_upstream_password(
+async def test_standalone_uses_upstream_credentials_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Standalone relay carries upstream credentials, never client credentials."""
+    upstream = UpstreamConfig(
+        name="up",
+        type="subsonic",
+        url=UP.url,
+        username="upstreamuser",
+        password="upstreampass",
+    )
+    settings = SimpleNamespace(
+        upstreams=[upstream],
+        clients=[SimpleNamespace(username="clientuser", password="clientpass")],
+        server=SimpleNamespace(
+            mode="standalone", max_request_size=1024, request_timeout=5
+        ),
+    )
+    monkeypatch.setattr(relay_module, "get_settings", lambda: settings)
+    state = _Stub()
+    _patch(monkeypatch, state, upstream)
+
+    await relay_module.relay(
+        _request(
+            query="id=42&u=clientuser&p=clientpass&t=clienttoken&s=clientsalt",
+            headers=[
+                (b"host", b"evil.test"),
+                (b"authorization", b"Basic Y2xpZW50OnBhc3M="),
+                (b"cookie", b"subsonic_session=clienttoken; theme=dark"),
+                (b"x-api-key", b"clientapikey"),
+                (b"x-auth-token", b"clientauthtoken"),
+                (b"x-session-id", b"clientsession"),
+                (b"x-keep", b"yes"),
+            ],
+        ),
+        "getSong",
+    )
+
+    sent = state.requests[0]
+    assert sent.url.params["id"] == "42"
+    assert sent.url.params["u"] == "upstreamuser"
+    assert sent.url.params["p"] == "upstreampass"
+    for name in ("t", "s"):
+        assert name not in sent.url.params
+    assert "authorization" not in sent.headers
+    for name in ("x-api-key", "x-auth-token", "x-session-id"):
+        assert name not in sent.headers
+    assert sent.headers["x-keep"] == "yes"
+    assert sent.headers["cookie"] == "theme=dark"
+    text = str(sent.url) + repr(list(sent.headers.items()))
+    for secret in ("clientuser", "clientpass", "clienttoken", "clientsalt"):
+        assert secret not in text
+
+
+async def test_standalone_uses_upstream_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A token-only upstream block supplies ``t`` and drops credential cookies."""
+    upstream = UpstreamConfig(
+        name="up",
+        type="subsonic",
+        url=UP.url,
+        username="upstreamuser",
+        token="upstreamtoken",
+    )
+    settings = SimpleNamespace(
+        upstreams=[upstream],
+        clients=[SimpleNamespace(username="clientuser", password="clientpass")],
+        server=SimpleNamespace(
+            mode="standalone", max_request_size=1024, request_timeout=5
+        ),
+    )
+    monkeypatch.setattr(relay_module, "get_settings", lambda: settings)
+    state = _Stub()
+    _patch(monkeypatch, state, upstream)
+
+    await relay_module.relay(
+        _request(
+            query="id=7&u=clientuser&p=clientpass",
+            headers=[(b"cookie", b"u=clientuser")],
+        ),
+        "getSong",
+    )
+
+    sent = state.requests[0]
+    assert sent.url.params["t"] == "upstreamtoken"
+    assert sent.url.params["u"] == "upstreamuser"
+    assert "p" not in sent.url.params
+    assert "cookie" not in sent.headers
+    assert "clientuser" not in str(sent.url) + repr(list(sent.headers.items()))
+
+
+async def test_gateway_forwards_client_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Gateway relay leaves the client credentials for the upstream authority."""
+    upstream = UpstreamConfig(
+        name="up",
+        type="subsonic",
+        url=UP.url,
+        username="upstreamuser",
+        password="upstreampass",
+    )
+    settings = SimpleNamespace(
+        upstreams=[upstream],
+        clients=[],
+        server=SimpleNamespace(
+            mode="gateway", max_request_size=1024, request_timeout=5
+        ),
+    )
+    monkeypatch.setattr(relay_module, "get_settings", lambda: settings)
+    state = _Stub()
+    _patch(monkeypatch, state, upstream)
+
+    await relay_module.relay(
+        _request(
+            query="id=42&u=clientuser&p=clientpass",
+            headers=[
+                (b"authorization", b"Basic Y2xpZW50OnBhc3M="),
+                (b"cookie", b"subsonic_session=clienttoken"),
+                (b"x-api-key", b"clientapikey"),
+                (b"x-auth-token", b"clientauthtoken"),
+                (b"x-session-id", b"clientsession"),
+                (b"x-keep", b"yes"),
+            ],
+        ),
+        "getSong",
+    )
+
+    sent = state.requests[0]
+    assert sent.url.params["u"] == "clientuser"
+    assert sent.url.params["p"] == "clientpass"
+    assert sent.headers["authorization"] == "Basic Y2xpZW50OnBhc3M="
+    assert sent.headers["cookie"] == "subsonic_session=clienttoken"
+    assert sent.headers["x-api-key"] == "clientapikey"
+    assert sent.headers["x-auth-token"] == "clientauthtoken"
+    assert sent.headers["x-session-id"] == "clientsession"
+    assert sent.headers["x-keep"] == "yes"
+    assert "upstreamuser" not in str(sent.url)
+
+
+async def test_standalone_rewrites_form_body_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A form body carries upstream credentials, never the client's values."""
+    upstream = UpstreamConfig(
+        name="up",
+        type="subsonic",
+        url=UP.url,
+        username="upstreamuser",
+        password="upstreampass",
+    )
+    settings = SimpleNamespace(
+        upstreams=[upstream],
+        clients=[SimpleNamespace(username="clientuser", password="clientpass")],
+        server=SimpleNamespace(
+            mode="standalone", max_request_size=1024, request_timeout=5
+        ),
+    )
+    monkeypatch.setattr(relay_module, "get_settings", lambda: settings)
+    seen: list[httpx.Request] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        await request.aread()
+        seen.append(request)
+        return httpx.Response(200, stream=_Stream(_parts(b"ok")))
+
+    _patch(monkeypatch, handler, upstream)
+    body = b"u=clientuser&p=clientpass&t=clienttoken&s=clientsalt&id=42&name=keep"
+
+    response = await relay_module.relay(
+        _request(
+            method="POST",
+            query="id=42",
+            headers=[
+                (b"content-type", b"application/x-www-form-urlencoded"),
+                (b"content-length", str(len(body)).encode()),
+            ],
+            body=[body],
+        ),
+        "getSong",
+    )
+    assert isinstance(response, StreamingResponse)
+    async for _ in response.body_iterator:
+        pass
+
+    sent = seen[0]
+    assert sent.content == b"id=42&name=keep&u=upstreamuser&p=upstreampass"
+    assert sent.headers["content-length"] == str(len(sent.content))
+    assert sent.url.params["u"] == "upstreamuser"
+    assert sent.url.params["p"] == "upstreampass"
+    text = sent.content.decode() + str(sent.url)
+    for secret in ("clientuser", "clientpass", "clienttoken", "clientsalt"):
+        assert secret not in text
+
+
+async def test_standalone_streams_non_form_body_unchanged(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Octet-stream bodies are streamed as-is, even when they look like a form."""
+    upstream = UpstreamConfig(
+        name="up",
+        type="subsonic",
+        url=UP.url,
+        username="upstreamuser",
+        password="upstreampass",
+    )
+    settings = SimpleNamespace(
+        upstreams=[upstream],
+        clients=[SimpleNamespace(username="clientuser", password="clientpass")],
+        server=SimpleNamespace(
+            mode="standalone", max_request_size=1024, request_timeout=5
+        ),
+    )
+    monkeypatch.setattr(relay_module, "get_settings", lambda: settings)
+    seen: list[httpx.Request] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        await request.aread()
+        seen.append(request)
+        return httpx.Response(200, stream=_Stream(_parts(b"ok")))
+
+    _patch(monkeypatch, handler, upstream)
+    body = b"u=clientuser&p=clientpass"
+
+    response = await relay_module.relay(
+        _request(
+            method="POST",
+            headers=[
+                (b"content-type", b"application/octet-stream"),
+                (b"content-length", str(len(body)).encode()),
+            ],
+            body=[body],
+        ),
+        "getSong",
+    )
+    assert isinstance(response, StreamingResponse)
+    async for _ in response.body_iterator:
+        pass
+
+    sent = seen[0]
+    assert sent.content == body
+    assert sent.headers["content-length"] == str(len(body))
+
+
+async def test_redacts_client_and_upstream_credentials(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     settings = SimpleNamespace(
         upstreams=[
             UpstreamConfig(
-                name="up", type="subsonic", url=UP.url, password="upstreampass"
+                name="up",
+                type="subsonic",
+                url=UP.url,
+                username="upstreamuser",
+                password="upstreampass",
+                token="upstreamtoken",
             )
         ],
-        server=SimpleNamespace(max_request_size=1024, request_timeout=5),
+        clients=[SimpleNamespace(username="clientuser", password="clientpass")],
+        server=SimpleNamespace(
+            mode="standalone", max_request_size=1024, request_timeout=5
+        ),
     )
     monkeypatch.setattr(relay_module, "get_settings", lambda: settings)
     monkeypatch.setattr(relay_module, "_select_upstream", lambda: UP)
@@ -233,7 +490,10 @@ async def test_redacts_query_and_upstream_password(
     monkeypatch.setattr(relay_module, "logger", logs)
 
     async def boom(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("down p=clientpass t=tokenval s=saltval upstreampass")
+        raise httpx.ConnectError(
+            "down u=clientuser p=clientpass t=tokenval s=saltval "
+            "upstreampass upstreamtoken upstreamuser clientpass"
+        )
 
     monkeypatch.setattr(
         relay_module,
@@ -242,13 +502,21 @@ async def test_redacts_query_and_upstream_password(
             transport=httpx.MockTransport(boom), timeout=httpx.Timeout(timeout)
         ),
     )
-    query = "p=clientpass&t=tokenval&s=saltval"
+    query = "u=clientuser&p=clientpass&t=tokenval&s=saltval"
 
     response = await relay_module.relay(_request(query=query), "getSong")
 
     assert response.status_code == 502
     text = repr(logs.events) + repr(response.body)
-    for secret in ("clientpass", "tokenval", "saltval", "upstreampass"):
+    for secret in (
+        "clientuser",
+        "clientpass",
+        "tokenval",
+        "saltval",
+        "upstreamuser",
+        "upstreampass",
+        "upstreamtoken",
+    ):
         assert secret not in text
 
 
@@ -279,3 +547,10 @@ async def test_error_and_limit_paths(monkeypatch: pytest.MonkeyPatch) -> None:
     _patch(monkeypatch, drain)
     oversized = _request(method="POST", body=[b"aaaa", b"aaaa"])
     assert (await relay_module.relay(oversized, "getSong")).status_code == 413
+
+    oversized_form = _request(
+        method="POST",
+        headers=[(b"content-type", b"application/x-www-form-urlencoded")],
+        body=[b"id=1", b"&x=2"],
+    )
+    assert (await relay_module.relay(oversized_form, "getSong")).status_code == 413
