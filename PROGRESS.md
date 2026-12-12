@@ -1,5 +1,8 @@
 # Progress
 
+Baseline: 2026-12-12, `main` at `4ddc0ed` — `ruff check`, `ruff format --check`,
+`mypy` and `pytest -q` are green (459 passed).
+
 ## 2026-12-10 — epic 0.2.0 session (stopped at 2026-12-11 08:00 local)
 
 Autonomous run over epic 2.1 (Plugin System) and the start of 2.2 (Community
