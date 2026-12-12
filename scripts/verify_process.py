@@ -11,12 +11,15 @@ single FAIL line, and the script exits with status 1.
 
 from __future__ import annotations
 
+import re
 import sys
 import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
+
+_TOP_LEVEL_KEY = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*)\s*:(?:\s+(.*))?$")
 
 _failures: list[str] = []
 
@@ -75,6 +78,88 @@ def _reaches_pytest(
     return any(_reaches_pytest(targets, item, seen) for item in prerequisites)
 
 
+def _strip_comment(value: str) -> str:
+    """Drop a YAML comment from a value, ignoring '#' inside quotes."""
+    quote = ""
+    for index, char in enumerate(value):
+        if quote:
+            if char == quote:
+                quote = ""
+        elif char in "\"'":
+            quote = char
+        elif char == "#" and (index == 0 or value[index - 1].isspace()):
+            return value[:index].rstrip()
+    return value.strip()
+
+
+def _on_block(text: str) -> tuple[str, list[str]] | None:
+    """Locate the top-level ``on:`` key and return its inline value and block.
+
+    The block is the run of indented lines that follows the key; it ends at
+    the next top-level key. Blank lines and comment lines do not end it.
+    ``None`` means the document has no top-level ``on:`` key.
+    """
+    lines = text.splitlines()
+    for index, raw in enumerate(lines):
+        line = raw.rstrip()
+        if not line or line[0] in " \t#":
+            continue
+        match = _TOP_LEVEL_KEY.match(line)
+        if match is None or match.group(1) != "on":
+            continue
+        inline = _strip_comment(match.group(2) or "")
+        block: list[str] = []
+        for following in lines[index + 1 :]:
+            stripped = following.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            if following[0] in " \t":
+                block.append(following)
+                continue
+            break
+        return inline, block
+    return None
+
+
+def _flow_triggers(value: str) -> list[str]:
+    """Split an inline ``on:`` value (scalar or flow sequence) into names."""
+    if value.startswith("[") and value.endswith("]"):
+        return [
+            item.strip().strip("'\"") for item in value[1:-1].split(",") if item.strip()
+        ]
+    return [value] if value else []
+
+
+def _block_triggers(block: list[str]) -> list[str]:
+    """Return the keys declared directly under a block-style ``on:``."""
+    if not block:
+        return []
+    base_indent = len(block[0]) - len(block[0].lstrip())
+    triggers: list[str] = []
+    for line in block:
+        if len(line) - len(line.lstrip()) != base_indent:
+            continue
+        match = _TOP_LEVEL_KEY.match(line.strip())
+        if match is not None:
+            triggers.append(match.group(1))
+    return triggers
+
+
+def workflow_triggers(text: str) -> frozenset[str]:
+    """Return the trigger names declared in a workflow's top-level ``on:``.
+
+    Only the ``on:`` block is inspected, so a ``workflow_dispatch`` that
+    survives in a comment, in ``name:``, under ``jobs:`` or anywhere else
+    outside that block does not count.
+    """
+    located = _on_block(text)
+    if located is None:
+        return frozenset()
+    inline, block = located
+    names = _flow_triggers(inline) if inline else _block_triggers(block)
+    return frozenset(names)
+
+
 def check_ruff_select() -> None:
     """Check that the ruff lint select keeps the E and F rule families."""
     data = tomllib.loads(_read(ROOT / "pyproject.toml"))
@@ -120,18 +205,20 @@ def check_ci_arch_step() -> None:
 
 
 def check_workflow_dispatch() -> None:
-    """Check that every workflow can be started manually."""
+    """Check that every workflow declares workflow_dispatch under top-level on:."""
     workflows = sorted(path for path in WORKFLOWS.iterdir() if path.is_file())
     if not workflows:
         fail(".github/workflows/ contains no workflow files")
         return
     missing = [
-        path.name for path in workflows if "workflow_dispatch" not in _read(path)
+        path.name
+        for path in workflows
+        if "workflow_dispatch" not in workflow_triggers(_read(path))
     ]
     if missing:
         fail("workflows without workflow_dispatch: " + ", ".join(missing))
         return
-    ok("every workflow in .github/workflows/ contains workflow_dispatch")
+    ok("every workflow in .github/workflows/ declares workflow_dispatch under on:")
 
 
 def check_progress_baseline() -> None:

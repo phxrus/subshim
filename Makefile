@@ -39,7 +39,7 @@ install:
 check: lint format type test
 
 verify-process:
-	python scripts/verify_process.py
+	uv run python scripts/verify_process.py
 
 lint:
 	ruff check .
