@@ -1,6 +1,6 @@
 ---
 
-modified: 2026-12-09T23:33:07+05:00
+modified: 2026-12-12T00:00:00+05:00
 
 ---
 
@@ -8,7 +8,7 @@ modified: 2026-12-09T23:33:07+05:00
 
 Project version: 0.1.0
 
-Roadmap version: 2026-12-09
+Roadmap version: 2026-12-12
 
 Milestone order is strict. Do not start the next milestone until the
 
@@ -73,6 +73,21 @@ Exit criteria: pip install subshim subshim-provider-yandex works;
 
 third-party provider can be installed and registered; `pip install subshim`
 works from PyPI; tag v0.2.0.
+
+- **2.7 Deployment modes and passthrough** (ADR-0013).
+  - 2.7.1 Passthrough: an unknown `/rest/*` is relayed to the Subsonic
+    upstream preserving method, query, body, `Range`, status and headers;
+    streamed without full buffering.
+  - 2.7.2 Without an upstream: an unknown endpoint returns the Subsonic
+    error envelope (`status: failed`, `error.code: 0`) instead of 404.
+  - 2.7.3 `server.mode: standalone | gateway`. In gateway mode client
+    authentication is delegated to the upstream `ping`; `t`/`s` is accepted
+    when the upstream accepts it.
+  - 2.7.4 Exit: a smoke test per mode in CI; configuration.md and
+    compatibility.md updated.
+- **2.8 Lyrics (LRCLIB)**: `getLyricsBySongId` (plus a legacy `getLyrics`
+  stub), `.lrc` sidecar for downloaded tracks, empty result when LRCLIB has
+  nothing or is unreachable. Tag embedding is out of scope (stays in 4.2).
 
 ## Milestone 0.3.0 - Library Management (2-3 weeks)
 
@@ -146,6 +161,8 @@ Exit criteria: tag v1.0.0, semver freeze, security audit passed, multi-arch imag
 
 ## Non-goals (do not do without an ADR)
 
+- Pure proxy architecture: standalone remains the primary mode; gateway is a
+  deployment option, not a replacement.
 - Web UI (user or admin).
 - Multi-tenant.
 - Kubernetes / Helm.
