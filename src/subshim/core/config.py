@@ -18,6 +18,7 @@ class ServerConfig(BaseSettings):
     cors_origins: list[str] = []
     request_timeout: int = 30
     max_request_size: int = 104857600  # 100 MB
+    mode: Literal["standalone", "gateway"] = "standalone"
 
 
 class UpstreamConfig(BaseSettings):
@@ -141,19 +142,23 @@ class Settings(BaseSettings):
             v[0].default = True
         return v
 
-    @field_validator("clients", mode="after")
-    @classmethod
-    def validate_clients(cls, v: list[ClientConfig]) -> list[ClientConfig]:
-        if not v:
-            raise ValueError("At least one client is required")
-        return v
-
     @field_validator("cache_ttl", mode="after")
     @classmethod
     def validate_cache_ttl(cls, v: int) -> int:
         if v < 0:
             raise ValueError("cache_ttl must be non-negative")
         return v
+
+    @model_validator(mode="after")
+    def validate_deployment_mode(self) -> Settings:
+        if self.server.mode == "gateway":
+            if not any(u.url and u.type.startswith("subsonic") for u in self.upstreams):
+                raise ValueError(
+                    "server.mode=gateway requires a subsonic upstream with a url"
+                )
+        elif not self.clients:
+            raise ValueError("At least one client is required")
+        return self
 
     @model_validator(mode="before")
     @classmethod
