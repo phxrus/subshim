@@ -11,6 +11,8 @@ import structlog
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
+from subshim.api.deps import get_format, render_response
+from subshim.api.models import SubsonicError, SubsonicErrorResponse
 from subshim.core.config import UpstreamConfig, get_settings
 
 logger = structlog.get_logger()
@@ -79,8 +81,14 @@ async def relay(request: Request, path: str) -> Response:
     """Relay an unknown `/rest/*` request to the configured Subsonic upstream."""
     upstream = _select_upstream()
     if upstream is None or not upstream.url:
-        # Task 2.7.2 replaces this with the Subsonic error envelope.
-        return JSONResponse(status_code=404, content={"detail": "Not Found"})
+        envelope = SubsonicErrorResponse(
+            error=SubsonicError(
+                code=0,
+                message="Endpoint not supported by this server",
+            )
+        )
+        response_format = get_format(request, request.query_params.get("f"))
+        return render_response(envelope, response_format)
     limit = get_settings().server.max_request_size
     too_large = {"detail": "Request body too large"}
     declared = request.headers.get("content-length")

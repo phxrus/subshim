@@ -257,7 +257,9 @@ async def test_error_and_limit_paths(monkeypatch: pytest.MonkeyPatch) -> None:
     _patch(monkeypatch, _Stub())
 
     monkeypatch.setattr(relay_module, "_select_upstream", lambda: None)
-    assert (await relay_module.relay(_request(), "getSong")).status_code == 404
+    response = await relay_module.relay(_request(), "getSong")
+    assert response.status_code == 200
+    assert b"Endpoint not supported by this server" in response.body
 
     monkeypatch.setattr(relay_module, "_select_upstream", lambda: UP)
     declared = _request(headers=[(b"content-length", b"8")])
