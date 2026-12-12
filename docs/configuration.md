@@ -228,7 +228,7 @@ When enabled, the following fields are filled from MusicBrainz:
 
 Enrichment searches recordings by title + artist (+ album when available) and only accepts a match at or above a score cutoff (75/100). It then looks up the recording by MBID, and the artist by MBID for genres.
 
-Results are cached in the metadata cache under provider `musicbrainz` with the entity type (`recording`, `release`, `artist`). Negative lookups are cached with a shorter TTL (300 seconds) so repeated unresolved lookups do not re-hit MusicBrainz.
+Results are cached in the metadata cache under provider `musicbrainz` with the entity type (`recording`, `artist`). Negative lookups are cached with a shorter TTL (300 seconds) so repeated unresolved lookups do not re-hit MusicBrainz.
 
 MusicBrainz rate-limits to 1 request per second; the enricher throttles to one request per second. Any failure (timeout, 503, rate-limit, bad JSON) leaves the track metadata untouched instead of failing the request.
 
