@@ -22,6 +22,21 @@ is stored in GitHub.
 3. The version is derived from the tag by [setuptools-scm](https://github.com/pypa/setuptools-scm)
    (`v0.2.0` -> `0.2.0`). See `pyproject.toml` `[tool.setuptools_scm]`.
 
+### Docker release image build
+
+The Docker image build does not copy `.git` into the context, so setuptools-scm
+cannot derive the version from a tag there. The `Dockerfile` builder stage sets
+`SETUPTOOLS_SCM_PRETEND_VERSION_FOR_SUBSHIM` from the build argument
+`SUBSHIM_VERSION` (default `0.0.0`) so a plain `docker build` keeps working.
+For a release image, pass the version explicitly:
+
+```bash
+docker build --build-arg SUBSHIM_VERSION=0.2.0 -t subshim:0.2.0 .
+```
+
+Without `--build-arg`, the image is tagged with the fallback version `0.0.0`,
+which must not be mistaken for a release.
+
 ## One-time PyPI trusted-publisher configuration (owner only)
 
 Before the first release, the repository owner must add a trusted publisher on
