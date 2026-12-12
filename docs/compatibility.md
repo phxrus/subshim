@@ -16,25 +16,47 @@ Client support is marked `unknown` where the repository does not contain data on
 
 ## Feature coverage
 
-| Feature | Subshim endpoints | subshim (server) | Symfonium | DSub | Feishin | substreamer |
-|---|---|---|---|---|---|---|
-| Ping | `GET /rest/ping` | supported | unknown | unknown | unknown | unknown |
-| License | `GET /rest/getLicense` | supported | unknown | unknown | unknown | unknown |
-| Music folders | `GET /rest/getMusicFolders` | supported | unknown | unknown | unknown | unknown |
-| Indexes | `GET /rest/getIndexes` | supported | unknown | unknown | unknown | unknown |
-| Music directory | `GET /rest/getMusicDirectory` | supported | unknown | unknown | unknown | unknown |
-| Album | `GET /rest/getAlbum` | supported | unknown | unknown | unknown | unknown |
-| Artist | `GET /rest/getArtist` | supported | unknown | unknown | unknown | unknown |
-| Album list | `GET /rest/getAlbumList`, `GET /rest/getAlbumList2` | supported | unknown | unknown | unknown | unknown |
-| Random songs | `GET /rest/getRandomSongs` | supported | unknown | unknown | unknown | unknown |
-| Songs by genre | `GET /rest/getSongsByGenre` | supported | unknown | unknown | unknown | unknown |
-| Search | `GET /rest/search`, `GET /rest/search2`, `GET /rest/search3` | supported | unknown | unknown | unknown | unknown |
-| Stream | `GET /rest/stream` | supported | unknown | unknown | unknown | unknown |
-| Download | `GET /rest/download` | supported | unknown | unknown | unknown | unknown |
-| Cover art | `GET /rest/getCoverArt` | supported | unknown | unknown | unknown | unknown |
-| Playlists | `GET/POST /rest/getPlaylists`, `GET /rest/getPlaylist`, `GET/POST /rest/createPlaylist`, `GET/POST /rest/updatePlaylist`, `GET /rest/deletePlaylist` | supported | unknown | unknown | unknown | unknown |
-| Starred / ratings | `GET /rest/star`, `GET /rest/unstar`, `GET /rest/setRating`, `GET /rest/getStarred2`, `GET /rest/getStarred` | supported | unknown | unknown | unknown | unknown |
-| Scrobble | `GET /rest/scrobble` | supported | unknown | unknown | unknown | unknown |
+Response source: `native` = Subshim serves the endpoint itself; `relayed` =
+Subshim does not implement it natively and relays it to the configured Subsonic
+upstream (only when an upstream exists); `unsupported` = Subshim neither
+implements nor relays it.
+
+All 28 natively implemented endpoints are marked `native`. The 12 missing
+client calls below are marked `relayed` where an upstream exists; without an
+upstream they return the Subsonic error envelope instead of 404
+([ADR-0013](adr/0013-deployment-modes-and-passthrough.md)).
+
+| Feature | Subshim endpoints | Response source | subshim (server) | Symfonium | DSub | Feishin | substreamer |
+|---|---|---|---|---|---|---|---|
+| Ping | `GET /rest/ping` | native | supported | unknown | unknown | unknown | unknown |
+| License | `GET /rest/getLicense` | native | supported | unknown | unknown | unknown | unknown |
+| Music folders | `GET /rest/getMusicFolders` | native | supported | unknown | unknown | unknown | unknown |
+| Indexes | `GET /rest/getIndexes` | native | supported | unknown | unknown | unknown | unknown |
+| Music directory | `GET /rest/getMusicDirectory` | native | supported | unknown | unknown | unknown | unknown |
+| Album | `GET /rest/getAlbum` | native | supported | unknown | unknown | unknown | unknown |
+| Artist | `GET /rest/getArtist` | native | supported | unknown | unknown | unknown | unknown |
+| Album list | `GET /rest/getAlbumList`, `GET /rest/getAlbumList2` | native | supported | unknown | unknown | unknown | unknown |
+| Random songs | `GET /rest/getRandomSongs` | native | supported | unknown | unknown | unknown | unknown |
+| Songs by genre | `GET /rest/getSongsByGenre` | native | supported | unknown | unknown | unknown | unknown |
+| Search | `GET /rest/search`, `GET /rest/search2`, `GET /rest/search3` | native | supported | unknown | unknown | unknown | unknown |
+| Stream | `GET /rest/stream` | native | supported | unknown | unknown | unknown | unknown |
+| Download | `GET /rest/download` | native | supported | unknown | unknown | unknown | unknown |
+| Cover art | `GET /rest/getCoverArt` | native | supported | unknown | unknown | unknown | unknown |
+| Playlists | `GET/POST /rest/getPlaylists`, `GET /rest/getPlaylist`, `GET/POST /rest/createPlaylist`, `GET/POST /rest/updatePlaylist`, `GET /rest/deletePlaylist` | native | supported | unknown | unknown | unknown | unknown |
+| Starred / ratings | `GET /rest/star`, `GET /rest/unstar`, `GET /rest/setRating`, `GET /rest/getStarred2`, `GET /rest/getStarred` | native | supported | unknown | unknown | unknown | unknown |
+| Scrobble | `GET /rest/scrobble` | native | supported | unknown | unknown | unknown | unknown |
+| getSong | `GET /rest/getSong` | relayed | — | unknown | unknown | unknown | unknown |
+| getAlbumInfo2 | `GET /rest/getAlbumInfo2` | relayed | — | unknown | unknown | unknown | unknown |
+| getArtistInfo2 | `GET /rest/getArtistInfo2` | relayed | — | unknown | unknown | unknown | unknown |
+| getTopSongs | `GET /rest/getTopSongs` | relayed | — | unknown | unknown | unknown | unknown |
+| getSimilarSongs2 | `GET /rest/getSimilarSongs2` | relayed | — | unknown | unknown | unknown | unknown |
+| getTranscodeDecision | `GET /rest/getTranscodeDecision` | relayed | — | unknown | unknown | unknown | unknown |
+| getOpenSubsonicExtensions | `GET /rest/getOpenSubsonicExtensions` | relayed | — | unknown | unknown | unknown | unknown |
+| getScanStatus | `GET /rest/getScanStatus` | relayed | — | unknown | unknown | unknown | unknown |
+| getShares | `GET /rest/getShares` | relayed | — | unknown | unknown | unknown | unknown |
+| getBookmarks | `GET /rest/getBookmarks` | relayed | — | unknown | unknown | unknown | unknown |
+| getPlayQueue | `GET /rest/getPlayQueue` | relayed | — | unknown | unknown | unknown | unknown |
+| getLyrics | `GET /rest/getLyrics` | relayed | — | unknown | unknown | unknown | unknown |
 
 ## Legend
 
@@ -42,6 +64,9 @@ Client support is marked `unknown` where the repository does not contain data on
 |---|---|
 | supported | Subshim implements and serves this endpoint (verified in `src/subshim/api/routers/`). |
 | unknown | The repository does not contain data on this client's support for the feature. Not claimed either way. |
+| native | Subshim serves the endpoint itself (one of the 28 natively implemented endpoints). |
+| relayed | Subshim relays the endpoint to the configured Subsonic upstream; only applies when an upstream exists. |
+| unsupported | Subshim neither implements nor relays the endpoint. |
 
 ## Authentication
 

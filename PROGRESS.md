@@ -29,6 +29,32 @@ Epic 2.1 is complete: 2.1.1 through 2.1.5 plus the capabilities follow-up,
 ADR-0012 and the manifest cleanup. Epic 2.2 has its first deliverable
 (the testkit) in `main`; the template repository content is not started.
 
+## 2026-12-12 — ADR-0013 accepted decisions (recorded)
+
+Autonomous docs-only run recording owner decisions D1-D3 as ADR-0013 and
+updating documentation. Split across two PRs:
+
+| Item | Work | PR | SHA |
+|---|---|---|---|
+| — | ADR-0013 deployment modes + passthrough + roadmap | #105 | `3e47264` |
+| — | configuration.md + compatibility.md + PROGRESS.md | — | pending |
+
+### Accepted decisions (owner, D1-D3)
+
+- **D1 Passthrough for unknown endpoints**: any `/rest/*` endpoint Subshim does
+  not implement natively is relayed to the configured Subsonic upstream. With no
+  upstream, the response is a Subsonic error envelope, not an HTTP 404.
+- **D2 Two deployment modes**: `standalone` (default, local authentication, own
+  library) and `gateway` (delegates client authentication to upstream `ping`;
+  local `clients` list ignored; token auth `t`/`s` accepted when upstream
+  accepts it). Gateway is a mode, not a replacement for standalone — a rewrite
+  into a proxy is out of scope.
+- **D3 Lyrics**: ship in 0.2.x, not in 4.2 — LRCLIB client, `getLyricsBySongId`,
+  `.lrc` sidecar next to downloaded tracks, empty result (not an error) when
+  LRCLIB has nothing or is unreachable. Tag embedding stays in 4.2.
+
+Recorded in `docs/adr/0013-deployment-modes-and-passthrough.md`.
+
 `origin/main` is at `501068c`.
 
 ### Deliberate decisions taken during the session
