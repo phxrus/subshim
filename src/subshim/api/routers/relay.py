@@ -17,8 +17,7 @@ logger = structlog.get_logger()
 
 _TYPES = {"subsonic", "subsonic_upstream"}
 _HOP_BY_HOP = {
-    "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
-    "te", "trailer", "transfer-encoding", "upgrade",
+    "connection", "keep-alive", "te", "trailer", "transfer-encoding", "upgrade",
 }  # fmt: skip
 _METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 _SECRET_PARAM = re.compile(r"(?i)\b([pts])=([^&\s]*)")
@@ -47,6 +46,7 @@ def _headers(
         (key, value.decode("latin-1"))
         for name, value in raw
         if (key := name.decode("latin-1").lower()) not in _HOP_BY_HOP
+        and not key.startswith("proxy-")
         and not (drop_host and key == "host")
     ]
 
