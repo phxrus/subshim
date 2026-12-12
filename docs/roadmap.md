@@ -42,7 +42,7 @@ Epics:
   - Sub-tasks: 2.1.1 plugin discovery (done), 2.1.2 registry isolation (done), 2.1.3 capabilities + ProviderFeature (follow-up in 0.2.0, merged as #85).
   - `ProviderFeature` enum: SEARCH, GET_TRACK, GET_ALBUM, GET_ARTIST, STREAM,
     COVER_ART, LIBRARY_TRACKS, PLAYLISTS, STARRED, RATINGS.
-  - CAPABILITIES: `ClassVar[frozenset[ProviderFeature]]` on `MusicProvider`; the
+  - capabilities: `ClassVar[frozenset[ProviderFeature]]` on `MusicProvider`; the
     registry validates declared capabilities against implemented methods at load
     time: a declared capability must have an implemented method; an unknown
     capability is a load error, not a silent skip. `manifest.json` holds static
@@ -51,8 +51,8 @@ Epics:
   - Capabilities (follow-up, merged): 2.1.1 and 2.1.2 were merged without
     capabilities, so the capability work landed separately in 0.2.0 as PR #85
     (d63bb3c), not as part of the already-merged work.
-- 2.2 Community Provider Template: standalone template repo,
-  docs/writing-a-provider.md.
+- 2.2 Community Provider Template: standalone template repo plus the provider
+  guide in this repository, [docs/provider-template.md](provider-template.md).
   - `subshim-plugin-testkit`: a pytest plugin with `--conformance` that
     checks declared capabilities are implemented, `search` returns `Track`
     with required fields, `get_track` is idempotent, `stream` returns an
@@ -60,9 +60,10 @@ Epics:
   - CI workflow in the template repository running conformance.
   - Ownership: the testkit and its CI workflow are Developer work, dispatched
     when 2.2 starts, not docs work.
-  - Dependency: the template repository cannot go public until subshim is
-    installable from PyPI (epic 2.6), and both repositories become public
-    after 2.2.2 is done.
+  - Dependency: package publishing is done — subshim 0.2.0 and
+    subshim-provider-yandex 0.1.0 are published on PyPI (epic 2.6), so the
+    template installs subshim from PyPI. Repository visibility is still open:
+    the template repository remains private pending an owner decision.
   - Exit criteria: the template repository is public, contains a working
     example provider, and its CI is green on that example.
 
