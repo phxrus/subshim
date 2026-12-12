@@ -44,17 +44,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - End-to-end API smoke test with a fake provider.
 - Ruff and format gates, strict mypy, pytest suite (286 tests at release).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-12
 
 ### Added
-- Subsonic API compatibility matrix (client x feature): docs/compatibility.md.
-- Tests for migrate-mappings CLI (cli/main.py at 100% coverage).
-- CI gate for diff coverage of new code (diff-cover, --fail-under=90).
+- Architectural layering rule enforced in docs and CI: PR #109.
+- Relays unknown `/rest/*` endpoints to the configured Subsonic upstream: PR #110.
+- Accepts Subsonic token auth (`t`/`s`): PR #107.
+- Moves mutagen tag writer into the adapters package: PR #108.
+- MusicBrainz metadata enrichment component (epic 2.5): PR #119.
+- LRCLIB getLyricsBySongId and legacy getLyrics stub: PR #117.
+- Deployment-mode smoke test to CI: PR #116.
+- Gateway deployment mode with upstream auth delegation: PR #115.
+- Subsonic error envelope for unknown endpoints without upstream: PR #114.
+- Diff-coverage gate for new code (diff-cover, --fail-under=90).
 - ruff SAST rules (S) enabled in CI.
 - GitHub Actions workflow publishing the Docker image to GHCR on release tags (v*.*.* only).
+- Subsonic API compatibility matrix (client x feature): docs/compatibility.md.
+- Tests for migrate-mappings CLI (cli/main.py at 100% coverage).
 
 ### Changed
 - AGENTS.md: rules for CI changes (workflow_dispatch before merge, check main within 5 minutes after merge) and for reviewers (run new tools locally before approve).
+- Project metadata translated to English for PyPI: project URLs and keywords added, noreply contact set, coverage comment translated: PR #122.
 
 ### Fixed
 - CI checkout used a shallow clone (fetch-depth: 1), so the diff-cover step could not resolve origin/main and failed after merge.
+
+## [Unreleased]

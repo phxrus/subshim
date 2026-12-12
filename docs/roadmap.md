@@ -6,7 +6,7 @@ modified: 2026-12-12T00:00:00+05:00
 
 # Roadmap
 
-Project version: 0.1.0
+Project version: 0.2.0
 
 Roadmap version: 2026-12-12
 
@@ -14,9 +14,10 @@ Milestone order is strict. Do not start the next milestone until the
 
 current one is closed with a tag.
 
-## Milestone 0.1.0 - Stable Alpha (1 week)
+## Milestone 0.1.0 - Stable Alpha (1 week) - DONE
 
 Goal: lock the baseline, publish the first tag.
+Tagged as `v0.1.0` on 2026-12-10.
 
 Epics:
 
@@ -28,9 +29,11 @@ Epics:
 
 Exit criteria: tag v0.1.0, docker image published, coverage >= 70%, e2e green.
 
-## Milestone 0.2.0 - Provider Ecosystem (2-3 weeks)
+## Milestone 0.2.0 - Provider Ecosystem (2-3 weeks) - DONE
 
 Goal: adding a provider becomes trivial.
+
+Released as `0.2.0` on 2026-12-12.
 
 Epics:
 
@@ -63,16 +66,12 @@ Epics:
   - Exit criteria: the template repository is public, contains a working
     example provider, and its CI is green on that example.
 
-- 2.3 Path Template Engine v2: conditional blocks, new placeholders, CLI preview.
-- 2.4 Tag Writing v2: r128, isrc, explicit, artist_genres, per-format tests.
-- 2.5 Metadata Enrichment: MusicBrainz enricher, cache, feature flag.
-- 2.6 PyPI Publishing: trusted publishing (OIDC), uv publish step in the
-  release workflow.
+- 2.3 Path Template Engine v2: conditional blocks, new placeholders, CLI preview. (done)
+- 2.4 Tag Writing v2: r128, isrc, explicit, artist_genres, per-format tests. (done)
+- 2.5 Metadata Enrichment: MusicBrainz enricher, cache, feature flag. (done, PR #119)
+- 2.6 PyPI Publishing: trusted publishing (OIDC), uv publish step in the release workflow. (done)
 
-Exit criteria: pip install subshim subshim-provider-yandex works;
-
-third-party provider can be installed and registered; `pip install subshim`
-works from PyPI; tag v0.2.0.
+Exit criteria: pip install subshim subshim-provider-yandex works; third-party provider can be installed and registered; `pip install subshim` works from PyPI; released as `0.2.0` on 2026-12-12.
 
 - **2.7 Deployment modes and passthrough** (ADR-0013).
   - 2.7.1 Passthrough: an unknown `/rest/*` is relayed to the Subsonic

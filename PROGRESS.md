@@ -32,7 +32,35 @@ Epic 2.1 is complete: 2.1.1 through 2.1.5 plus the capabilities follow-up,
 ADR-0012 and the manifest cleanup. Epic 2.2 has its first deliverable
 (the testkit) in `main`; the template repository content is not started.
 
-## 2026-12-12 — ADR-0013 accepted decisions (recorded)
+## 2026-12-12 — Release 0.2.0 (Provider Ecosystem)
+
+Baseline: `main` at `4ddc0ed`. All checks green (ruff check, ruff format --check,
+mypy, pytest -q). Merged PRs between `4ddc0ed` and `HEAD` (`adb772a`):
+
+| PR | Work | SHA |
+|----|------|-----|
+| #103 | chore: enforce full ruff lint scope (E, F, S, I, B, UP) | `4001ea9` |
+| #104 | ci: run tests in make check and add a process-gate meta-check | `0aeca1c` |
+| #105 | docs: ADR-0013 deployment modes and passthrough + roadmap | `aa4b0ea` |
+| #106 | docs: server mode, response-source table, PROGRESS entry for ADR-0013 | `74e63dc` |
+| #107 | feat: accept Subsonic token auth (t/s) | `86dd44f` |
+| #108 | refactor: move mutagen tag writer into adapters package | `4541355` |
+| #109 | fix: enforce arch layering rule in docs and CI | `49d1f4e` |
+| #110 | feat: relay unknown /rest endpoints to the configured upstream | `e4c2b51` |
+| #111 | refactor: remove built-in yandex provider from core | `686d6ca` |
+| #112 | fix: strip all Proxy-* headers and test relay guards | `5f4e586` |
+| #113 | fix: make workflow_dispatch meta-check structural | `78b2b55` |
+| #114 | feat: return Subsonic error envelope for unknown endpoints without upstream | `7eb7321` |
+| #115 | feat: add gateway deployment mode with upstream auth delegation | `38beeef` |
+| #116 | test: add deployment-mode smoke to CI | `f7847e6` |
+| #117 | feat: add LRCLIB getLyricsBySongId and legacy getLyrics stub | `9f8cefe` |
+| #118 | feat: write .lrc sidecar next to downloaded tracks | `c78b478` |
+| #119 | feat: add MusicBrainz metadata enrichment component (epic 2.5) | `1888518` |
+| #122 | fix: English package metadata for PyPI release | `adb772a` |
+
+Released as `0.2.0` on 2026-12-12.
+
+### Accepted decisions (owner, D1-D3)
 
 Autonomous docs-only run recording owner decisions D1-D3 as ADR-0013 and
 updating documentation. Split across two PRs:
