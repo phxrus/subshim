@@ -8,6 +8,7 @@ the whole file: a ``workflow_dispatch`` left behind in a comment, in
 from __future__ import annotations
 
 import importlib.util
+import tomllib
 from pathlib import Path
 from types import ModuleType
 
@@ -229,3 +230,77 @@ def test_project_metadata_fails_cyrillic_author_name() -> None:
     message = VERIFY._failures[-1]
     assert "pyproject.toml" in message
     assert "Cyrillic" in message
+
+
+def _pyproject_text(classifiers: list[str]) -> str:
+    """Build a minimal pyproject.toml [project] section with given classifiers."""
+    lines = [
+        "[project]",
+        'name = "subshim"',
+        'version = "0.2.0"',
+        "classifiers = [",
+    ]
+    for classifier in classifiers:
+        lines.append(f'    "{classifier}",')
+    lines.append("]")
+    return "\n".join(lines) + "\n"
+
+
+def _pyproject(classifiers: list[str]) -> dict[str, object]:
+    data = tomllib.loads(_pyproject_text(classifiers))
+    project = data.get("project", {})
+    if not isinstance(project, dict):
+        raise TypeError("pyproject.toml [project] is not a table")
+    return project
+
+
+def test_development_status_passes_on_real_pyproject() -> None:
+    """The real pyproject.toml Pre-Alpha classifier passes."""
+    failures_before = len(VERIFY._failures)
+    VERIFY.check_development_status_classifiers()
+    assert len(VERIFY._failures) == failures_before
+
+
+def test_development_status_fails_prealpha_without_hyphen() -> None:
+    """The misspelled '2 - PreAlpha' status fails and names pyproject.toml."""
+    failures_before = len(VERIFY._failures)
+    project = _pyproject(
+        [
+            "Development Status :: 2 - PreAlpha",
+            "Intended Audience :: Developers",
+        ]
+    )
+    VERIFY.check_development_status_classifiers(project)
+    assert len(VERIFY._failures) == failures_before + 1
+    message = VERIFY._failures[-1]
+    assert "pyproject.toml" in message
+    assert "Development Status :: 2 - PreAlpha" in message
+    assert "2 - Pre-Alpha" in message
+    assert "valid values" in message
+
+
+def test_development_status_fails_spaced_status() -> None:
+    """A spaced Development Status value such as '2 -  Pre-Alpha' fails."""
+    failures_before = len(VERIFY._failures)
+    project = _pyproject(["Development Status :: 2 -  Pre-Alpha"])
+    VERIFY.check_development_status_classifiers(project)
+    assert len(VERIFY._failures) == failures_before + 1
+    message = VERIFY._failures[-1]
+    assert "pyproject.toml" in message
+    assert "Development Status :: 2 -  Pre-Alpha" in message
+
+
+def test_development_status_passes_all_valid_values() -> None:
+    """All five valid Trove values pass."""
+    failures_before = len(VERIFY._failures)
+    project = _pyproject(
+        [
+            "Development Status :: 1 - Planning",
+            "Development Status :: 2 - Pre-Alpha",
+            "Development Status :: 3 - Alpha",
+            "Development Status :: 4 - Beta",
+            "Development Status :: 5 - Production/Stable",
+        ]
+    )
+    VERIFY.check_development_status_classifiers(project)
+    assert len(VERIFY._failures) == failures_before

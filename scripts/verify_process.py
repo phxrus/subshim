@@ -206,6 +206,43 @@ def check_ci_arch_step() -> None:
 
 _CYRILLIC = re.compile(r"[\u0400-\u04FF]")
 
+_VALID_DEVELOPMENT_STATUS = (
+    "1 - Planning",
+    "2 - Pre-Alpha",
+    "3 - Alpha",
+    "4 - Beta",
+    "5 - Production/Stable",
+)
+
+
+def check_development_status_classifiers(
+    project: dict[str, object] | None = None,
+) -> None:
+    """Check that every Development Status classifier in pyproject.toml is a
+    valid Trove value. A typo like "2 - PreAlpha" must fail here instead of
+    reaching PyPI and rejecting the upload."""
+    if project is None:
+        project = tomllib.loads(_read(ROOT / "pyproject.toml")).get("project", {})
+    classifiers = project.get("classifiers")
+    if not isinstance(classifiers, list):
+        fail("pyproject.toml has no [project] classifiers list")
+        return
+    invalid = [
+        classifier
+        for classifier in classifiers
+        if classifier.startswith("Development Status :: ")
+        and classifier[len("Development Status :: ") :] not in _VALID_DEVELOPMENT_STATUS
+    ]
+    if invalid:
+        fail(
+            "pyproject.toml has invalid Development Status classifier(s): "
+            + "; ".join(invalid)
+            + "; valid values are "
+            + ", ".join(_VALID_DEVELOPMENT_STATUS)
+        )
+        return
+    ok("pyproject.toml Development Status classifiers are valid Trove values")
+
 
 def check_release_environment(text: str | None = None) -> None:
     """Check that release.yml declares the PyPI environment at job level and
@@ -328,6 +365,7 @@ def main() -> int:
     check_ruff_select()
     check_make_check_runs_pytest()
     check_ci_arch_step()
+    check_development_status_classifiers()
     check_release_environment()
     check_project_metadata()
     check_workflow_dispatch()
