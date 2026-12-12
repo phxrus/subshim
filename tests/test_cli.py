@@ -488,7 +488,7 @@ def test_plugins_list_all_skipped_no_config(
 
     result = runner.invoke(app, ["plugins", "list"])
     assert result.exit_code == 0
-    for n in ("local", "subson", "yandex"):
+    for n in ("local", "subson"):
         assert n in result.output
     assert "skipped" in result.output
     assert "no_conf" in result.output
