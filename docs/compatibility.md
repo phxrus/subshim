@@ -49,7 +49,7 @@ Client support is marked `unknown` where the repository does not contain data on
 |---|---|
 | HTTP Basic Auth (`Authorization: Basic …`) | supported |
 | Query params `u` + `p` | supported |
-| Token `t` + salt `s` | not supported (rejected with HTTP 401) |
+| Token `t` + salt `s` | supported (``u`` + ``t`` + ``s``, ``t`` = hex MD5 of password+salt) |
 
 ## Plugin API compatibility
 

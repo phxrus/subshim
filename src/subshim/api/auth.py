@@ -1,16 +1,16 @@
 """Authentication for Subsonic API.
 
-Поддерживается только plaintext-аутентификация: HTTP Basic Auth или query
-params ``u`` + ``p``. Token-auth (``t`` = md5(password + salt), ``s`` = salt)
-не реализован — такие запросы явно отклоняются с 401, а не проверяются
-частично: молчаливое игнорирование ``t``/``s`` может создать впечатление,
-что токен принимается, и замаскировать неправильно настроенный клиент.
+Supports HTTP Basic Auth, query params ``u`` + ``p`` (plaintext), and Subsonic
+token auth: ``u`` (username), ``t`` (hex MD5 of password+salt), ``s`` (salt).
+Token auth is verified against the same password store as plaintext and is
+compared case-insensitively (clients send lowercase hex).
 """
 
 from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import hmac
 import logging
 
@@ -23,24 +23,33 @@ logger = logging.getLogger(__name__)
 
 
 class ClientCredentials(BaseModel):
-    """Credentials for client authentication."""
+    """Credentials for client authentication.
+
+    Either ``password`` (plaintext / Basic) or ``token`` + ``salt`` (Subsonic
+    token auth) is set, never both.
+    """
 
     username: str
-    password: str
+    password: str | None = None
     client: str | None = None
+    token: str | None = None
+    salt: str | None = None
 
 
 def _unauthorized(detail: str) -> HTTPException:
-    """HTTP 401 с Subsonic detail (статус-код контракта не меняется)."""
+    """HTTP 401 with Subsonic detail (status-code contract unchanged)."""
     return HTTPException(status_code=401, detail=detail)
 
 
 def extract_credentials(request: Request) -> ClientCredentials | None:
-    """Extract plaintext credentials from Basic auth header or Subsonic params.
+    """Extract credentials from Basic auth header or Subsonic query params.
+
+    Accepts Basic auth, plaintext ``u`` + ``p``, and Subsonic token auth
+    ``u`` + ``t`` + ``s``. Token auth requires both ``t`` and ``s``.
 
     Raises:
-        HTTPException: 401, если клиент прислал token-auth (``t``/``s``)
-            вместо plaintext-пароля — такой режим не поддерживается.
+        HTTPException: 401 when ``t`` or ``s`` is present without the other,
+            or when token auth is used without a username.
     """
     auth = request.headers.get("Authorization")
     if auth and auth.startswith("Basic "):
@@ -54,15 +63,14 @@ def extract_credentials(request: Request) -> ClientCredentials | None:
     params = request.query_params
     token = params.get("t")
     salt = params.get("s")
-    if token or salt:
-        logger.warning(
-            "token_auth_unsupported has_token=%s has_salt=%s",
-            token is not None,
-            salt is not None,
-        )
-        raise _unauthorized(
-            "Token authentication (t/s) is not supported; use plaintext password (p)"
-        )
+    if token is not None or salt is not None:
+        if token is None or salt is None:
+            raise _unauthorized("Token authentication requires both t and s")
+        username = params.get("u")
+        if not username:
+            raise _unauthorized("Authentication required")
+        # Never log the password, token, or salt.
+        return ClientCredentials(username=username, token=token, salt=salt)
 
     username = params.get("u")
     password = params.get("p")
@@ -72,14 +80,26 @@ def extract_credentials(request: Request) -> ClientCredentials | None:
 
 
 def verify_credentials(creds: ClientCredentials) -> str:
-    """Verify plaintext credentials and return username."""
+    """Verify credentials and return the authenticated username.
+
+    Supports plaintext (``u``+``p`` / Basic) and Subsonic token auth
+    (``t`` = md5(password + ``s``), compared case-insensitively with
+    ``hmac.compare_digest``).
+    """
     settings = get_settings()
     if settings and hasattr(settings, "clients"):
         for client in settings.clients:
-            # compare_digest: не утекает длина совпадающего префикса.
-            if hmac.compare_digest(
-                client.username, creds.username
-            ) and hmac.compare_digest(client.password, creds.password):
+            if not hmac.compare_digest(client.username, creds.username):
+                continue
+            if creds.token is not None:
+                expected = hashlib.md5(  # noqa: S324 - MD5 mandated by Subsonic token scheme
+                    (client.password + (creds.salt or "")).encode()
+                ).hexdigest()
+                if hmac.compare_digest(expected.lower(), creds.token.lower()):
+                    return creds.username
+            elif creds.password is not None and hmac.compare_digest(
+                client.password, creds.password
+            ):
                 return creds.username
     raise _unauthorized("Invalid credentials")
 

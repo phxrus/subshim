@@ -88,21 +88,40 @@ def test_extract_partial_plaintext_returns_none() -> None:
     assert extract_credentials(_request(query=b"u=testuser")) is None
 
 
+VALID_TOKEN = "eb6ad84f2269e949c4948b0f32d244fc"  # md5("testpass" + "1234")
+
+
 @pytest.mark.parametrize(
     "query",
     [
-        b"u=testuser&p=testpass&t=abcdef&s=1234",
-        b"u=testuser&t=abcdef&s=1234",
-        b"u=testuser&t=abcdef",
-        b"u=testuser&s=1234",
+        b"u=testuser&t=abcdef",  # t without s
+        b"u=testuser&s=1234",  # s without t
     ],
 )
-def test_extract_rejects_token_auth(query: bytes) -> None:
+def test_extract_rejects_partial_token_auth(query: bytes) -> None:
     with pytest.raises(HTTPException) as exc_info:
         extract_credentials(_request(query=query))
 
     assert exc_info.value.status_code == 401
-    assert "not supported" in str(exc_info.value.detail)
+
+
+def test_extract_accepts_token_auth() -> None:
+    creds = extract_credentials(
+        _request(query=b"u=testuser&t=" + VALID_TOKEN.encode() + b"&s=1234")
+    )
+
+    assert creds is not None
+    assert creds.username == "testuser"
+    assert creds.token == VALID_TOKEN
+    assert creds.salt == "1234"
+    assert creds.password is None
+
+
+def test_extract_rejects_token_auth_without_username() -> None:
+    with pytest.raises(HTTPException) as exc_info:
+        extract_credentials(_request(query=b"t=" + VALID_TOKEN.encode() + b"&s=1234"))
+
+    assert exc_info.value.status_code == 401
 
 
 # --- verify_credentials ---
@@ -147,6 +166,68 @@ def test_verify_credentials_rejects_prefix_password() -> None:
         verify_credentials(ClientCredentials(username="testuser", password="test"))
 
 
+def test_verify_credentials_accepts_valid_token() -> None:
+    with _clients(ClientCredentials(username="testuser", password="testpass")):
+        assert (
+            verify_credentials(
+                ClientCredentials(username="testuser", token=VALID_TOKEN, salt="1234")
+            )
+            == "testuser"
+        )
+
+
+def test_verify_credentials_accepts_token_case_insensitive() -> None:
+    """Clients send lowercase hex; uppercase token must still verify."""
+    with _clients(ClientCredentials(username="testuser", password="testpass")):
+        assert (
+            verify_credentials(
+                ClientCredentials(
+                    username="testuser",
+                    token=VALID_TOKEN.upper(),
+                    salt="1234",
+                )
+            )
+            == "testuser"
+        )
+
+
+def test_verify_credentials_rejects_wrong_token() -> None:
+    with (
+        _clients(ClientCredentials(username="testuser", password="testpass")),
+        pytest.raises(HTTPException) as exc_info,
+    ):
+        verify_credentials(
+            ClientCredentials(username="testuser", token="deadbeef", salt="1234")
+        )
+
+    assert exc_info.value.status_code == 401
+
+
+def test_verify_credentials_rejects_wrong_token_with_empty_salt() -> None:
+    """A wrong token is not accepted when the salt is empty or missing."""
+    with (
+        _clients(ClientCredentials(username="testuser", password="testpass")),
+        pytest.raises(HTTPException) as exc_info,
+    ):
+        verify_credentials(
+            ClientCredentials(username="testuser", token="deadbeef", salt="")
+        )
+
+    assert exc_info.value.status_code == 401
+
+
+def test_verify_credentials_rejects_unknown_user_with_token() -> None:
+    with (
+        _clients(ClientCredentials(username="testuser", password="testpass")),
+        pytest.raises(HTTPException) as exc_info,
+    ):
+        verify_credentials(
+            ClientCredentials(username="other", token=VALID_TOKEN, salt="1234")
+        )
+
+    assert exc_info.value.status_code == 401
+
+
 # --- get_current_client ---
 
 
@@ -164,12 +245,22 @@ def test_get_current_client_without_credentials() -> None:
     assert exc_info.value.status_code == 401
 
 
-def test_get_current_client_rejects_token_auth() -> None:
+def test_get_current_client_accepts_token_auth() -> None:
+    with _clients(ClientCredentials(username="testuser", password="testpass")):
+        assert (
+            get_current_client(
+                _request(query=b"u=testuser&t=" + VALID_TOKEN.encode() + b"&s=1234")
+            )
+            == "testuser"
+        )
+
+
+def test_get_current_client_rejects_wrong_token() -> None:
     with (
         _clients(ClientCredentials(username="testuser", password="testpass")),
         pytest.raises(HTTPException) as exc_info,
     ):
-        get_current_client(_request(query=b"u=testuser&t=abcdef&s=1234"))
+        get_current_client(_request(query=b"u=testuser&t=deadbeef&s=1234"))
 
     assert exc_info.value.status_code == 401
 
@@ -200,7 +291,34 @@ def test_http_token_auth_rejected(
     monkeypatch.setattr(routes_module, "get_library", lambda: library)
 
     client = TestClient(strict_app)
-    response = client.get("/rest/getAlbumList?u=testuser&t=deadbeef&s=1234")
 
+    # Wrong token -> 401 (same shape as other auth failures).
+    response = client.get("/rest/getAlbumList?u=testuser&t=deadbeef&s=1234")
     assert response.status_code == 401
-    assert "token" in response.json()["detail"].lower()
+    assert "invalid credentials" in response.json()["detail"].lower()
+
+    # Missing salt -> 401.
+    response = client.get("/rest/getAlbumList?u=testuser&t=deadbeef")
+    assert response.status_code == 401
+
+
+def test_http_token_auth_succeeds(
+    strict_app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subshim.api.routes as routes_module
+    from subshim.core.provider import MusicProvider, ProviderRegistry
+
+    provider = MagicMock(spec=MusicProvider)
+    provider.id = "mock"
+    provider.get_album_list = AsyncMock(return_value=[])
+
+    registry = ProviderRegistry()
+    registry.register(provider)
+
+    monkeypatch.setattr(routes_module, "get_provider_registry", lambda: registry)
+
+    client = TestClient(strict_app)
+
+    # Valid token -> reaches the router (200).
+    response = client.get("/rest/getAlbumList?u=testuser&t=" + VALID_TOKEN + "&s=1234")
+    assert response.status_code == 200
