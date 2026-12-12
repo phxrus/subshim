@@ -79,7 +79,6 @@ subshim = "subshim.cli.main:main"
 [project.entry-points."subshim.providers"]
 subsonic_upstream = "subshim.providers.subsonic.provider:SubsonicUpstreamProvider"
 local = "subshim.providers.local.provider:LocalProvider"
-yandex = "subshim.providers.yandex.provider:YandexProvider"
 
 [project.entry-points."pytest11"]
 subshim-testkit = "subshim.testkit.conformance_plugin"
