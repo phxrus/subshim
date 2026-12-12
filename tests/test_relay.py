@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
+from types import SimpleNamespace
 from typing import Any, cast
 
 import httpx
@@ -110,12 +111,45 @@ async def test_forwards_range_and_ignores_client_host(
     _patch(monkeypatch, state)
 
     await relay_module.relay(
-        _request(headers=[(b"range", b"bytes=0-1"), (b"host", b"evil.test")]),
+        _request(
+            headers=[
+                (b"range", b"bytes=0-1"),
+                (b"host", b"evil.test"),
+                (b"x-forwarded-host", b"evil.test"),
+            ]
+        ),
         "getSong",
     )
 
-    assert state.requests[0].headers["range"] == "bytes=0-1"
-    assert state.requests[0].headers["host"] == "upstream.example:4533"
+    sent = state.requests[0]
+    assert sent.headers["range"] == "bytes=0-1"
+    assert sent.headers["host"] == "upstream.example:4533"
+    assert sent.headers["x-forwarded-host"] == "evil.test"
+    assert sent.url.host == "upstream.example"
+    assert len(state.requests) == 1
+
+
+async def test_redirect_is_not_followed_off_the_upstream(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    state = _Stub()
+    state.status = 302
+    state.headers = {"location": "http://evil.test/steal"}
+    monkeypatch.setattr(relay_module, "_select_upstream", lambda: UP)
+    real_client = httpx.AsyncClient
+    transport = httpx.MockTransport(state)
+
+    def factory(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
+        return real_client(*args, transport=transport, **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", factory)
+
+    response = await relay_module.relay(_request(), "getSong")
+
+    assert response.status_code == 302
+    assert response.headers["location"] == "http://evil.test/steal"
+    assert len(state.requests) == 1
+    assert state.requests[0].url.host == "upstream.example"
 
 
 async def test_streams_without_buffering(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -138,6 +172,84 @@ async def test_streams_without_buffering(monkeypatch: pytest.MonkeyPatch) -> Non
     assert not gate.is_set()
     gate.set()
     assert [chunk async for chunk in iterator] == [b"second"]
+
+
+async def test_strips_generic_proxy_headers_in_both_directions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    state = _Stub()
+    state.headers = {
+        "proxy-authenticate": "Basic upstream",
+        "proxy-custom": "drop-me",
+        "x-keep": "yes",
+    }
+    _patch(monkeypatch, state)
+
+    response = await relay_module.relay(
+        _request(
+            headers=[
+                (b"proxy-authorization", b"Basic client"),
+                (b"proxy-custom", b"drop-me"),
+                (b"x-keep", b"yes"),
+            ]
+        ),
+        "getSong",
+    )
+    assert isinstance(response, StreamingResponse)
+    async for _ in response.body_iterator:
+        pass
+
+    sent = state.requests[0]
+    assert "proxy-authorization" not in sent.headers
+    assert "proxy-custom" not in sent.headers
+    assert sent.headers["x-keep"] == "yes"
+    assert "proxy-authenticate" not in response.headers
+    assert "proxy-custom" not in response.headers
+    assert response.headers["x-keep"] == "yes"
+
+
+async def test_redacts_query_and_upstream_password(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = SimpleNamespace(
+        upstreams=[
+            UpstreamConfig(
+                name="up", type="subsonic", url=UP.url, password="upstreampass"
+            )
+        ],
+        server=SimpleNamespace(max_request_size=1024, request_timeout=5),
+    )
+    monkeypatch.setattr(relay_module, "get_settings", lambda: settings)
+    monkeypatch.setattr(relay_module, "_select_upstream", lambda: UP)
+
+    class _Logs:
+        def __init__(self) -> None:
+            self.events: list[tuple[str, dict[str, Any]]] = []
+
+        def warning(self, event: str, **kwargs: Any) -> None:
+            self.events.append((event, kwargs))
+
+    logs = _Logs()
+    monkeypatch.setattr(relay_module, "logger", logs)
+
+    async def boom(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("down p=clientpass t=tokenval s=saltval upstreampass")
+
+    monkeypatch.setattr(
+        relay_module,
+        "create_relay_client",
+        lambda timeout: httpx.AsyncClient(
+            transport=httpx.MockTransport(boom), timeout=httpx.Timeout(timeout)
+        ),
+    )
+    query = "p=clientpass&t=tokenval&s=saltval"
+
+    response = await relay_module.relay(_request(query=query), "getSong")
+
+    assert response.status_code == 502
+    text = repr(logs.events) + repr(response.body)
+    for secret in ("clientpass", "tokenval", "saltval", "upstreampass"):
+        assert secret not in text
 
 
 async def test_error_and_limit_paths(monkeypatch: pytest.MonkeyPatch) -> None:
