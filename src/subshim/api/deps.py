@@ -55,8 +55,11 @@ def _dict_to_xml(parent: ET.Element, data: Any, key: str | None = None) -> None:
 
     if isinstance(data, dict):
         for k, v in data.items():
-            child = ET.SubElement(parent, k)
-            _dict_to_xml(child, v, k)
+            if isinstance(v, list):
+                _dict_to_xml(parent, v, k)
+            else:
+                child = ET.SubElement(parent, k)
+                _dict_to_xml(child, v, k)
     elif isinstance(data, list):
         for item in data:
             child = ET.SubElement(parent, key or "item")
