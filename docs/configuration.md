@@ -214,6 +214,32 @@ tagging:
 ```
 
 ---
+## Metadata enrichment (`enrichment`)
+
+The `subshim.services.enrichment.MusicBrainzEnricher` component enriches track metadata from the MusicBrainz API. It is a standalone component: it is not a provider, and provider code is untouched. No model changes are made.
+
+The feature is off by default (`enrichment.enabled: false`). When disabled, the enricher is never constructed and no HTTP calls are made.
+
+When enabled, the following fields are filled from MusicBrainz:
+- `isrc`
+- `artist_genres`
+- `year`
+- `musicbrainz_trackid`, `musicbrainz_albumid`, `musicbrainz_artistid`, `musicbrainz_albumartistid`
+
+Enrichment searches recordings by title + artist (+ album when available) and only accepts a match at or above a score cutoff (75/100). It then looks up the recording by MBID, and the artist by MBID for genres.
+
+Results are cached in the metadata cache under provider `musicbrainz` with the entity type (`recording`, `release`, `artist`). Negative lookups are cached with a shorter TTL (300 seconds) so repeated unresolved lookups do not re-hit MusicBrainz.
+
+MusicBrainz rate-limits to 1 request per second; the enricher throttles to one request per second. Any failure (timeout, 503, rate-limit, bad JSON) leaves the track metadata untouched instead of failing the request.
+
+`label` and `release_type` are not enriched.
+
+```yaml
+enrichment:
+  enabled: false
+```
+
+---
 ## Cover cache (`storage.cover_cache_*`)
 
 `storage.cover_cache_dir` and `storage.cover_cache_max_size` are read from  
