@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+from unittest.mock import MagicMock
 
 import httpx
 import pytest
@@ -185,5 +186,33 @@ async def test_non_200_raises_yandex_api_error() -> None:
         with pytest.raises(YandexAPIError) as exc:
             await api.search_tracks("Queen")
         assert exc.value.code == 500
+    finally:
+        await api.close()
+
+
+def test_cover_url_replaces_size_placeholder() -> None:
+    api = YandexAPI("token", client=MagicMock())
+
+    assert api._cover_url("avatars/{size}/cover", size="200x200") == (
+        "https://avatars.yandex.net/get-music-cover/avatars/200x200/cover"
+    )
+    assert api._cover_url("av/1/cover") == (
+        "https://avatars.yandex.net/get-music-cover/av/1/cover/1000x1000"
+    )
+
+
+@pytest.mark.asyncio
+async def test_request_invalid_json_keeps_cause() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"not json", request=request)
+
+    api = YandexAPI(
+        "token", client=httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    )
+
+    try:
+        with pytest.raises(YandexAPIError, match="Invalid JSON") as exc:
+            await api.search_tracks("Queen")
+        assert isinstance(exc.value.__cause__, ValueError)
     finally:
         await api.close()
