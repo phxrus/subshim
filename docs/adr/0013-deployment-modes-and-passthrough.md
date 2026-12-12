@@ -1,6 +1,6 @@
 # 0013 Deployment Modes and Passthrough
 
-Status: Proposed
+Status: Accepted
 
 Date: 2026-12-12
 
