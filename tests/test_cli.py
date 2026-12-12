@@ -77,7 +77,10 @@ def test_serve_uses_config_host_port(
 
     config = tmp_path / "config.yaml"
     config.write_text(
-        "server:\n  host: 1.2.3.4\n  port: 3000\nupstreams:\n  - name: local\n    type: local\nclients:\n  - username: test\n    password: test\n"
+        "server:\n  host: 1.2.3.4\n"
+        "  port: 3000\n"
+        "upstreams:\n  - name: local\n    type: local\n"
+        "clients:\n  - username: test\n    password: test\n"
     )
 
     calls: dict[str, object] = {}
@@ -101,14 +104,18 @@ def test_serve_uses_config_host_port(
 def test_serve_cli_flags_set_env_vars(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """serve: CLI --host/--port set env vars, but config values win (pydantic priority)."""
+    """serve: CLI --host/--port set env vars, but config values win
+    (pydantic priority)."""
     os.environ.pop("SUBSHIM_SERVER_HOST", None)
     os.environ.pop("SUBSHIM_SERVER_PORT", None)
     os.environ.pop("SUBSHIM_CONFIG_FILE", None)
 
     config = tmp_path / "config.yaml"
     config.write_text(
-        "server:\n  host: 0.0.0.0\n  port: 8080\nupstreams:\n  - name: local\n    type: local\nclients:\n  - username: test\n    password: test\n"
+        "server:\n  host: 0.0.0.0\n"
+        "  port: 8080\n"
+        "upstreams:\n  - name: local\n    type: local\n"
+        "clients:\n  - username: test\n    password: test\n"
     )
 
     calls: dict[str, object] = {}
@@ -186,7 +193,8 @@ def test_migrate_mappings_applies_changes(tmp_path: Path) -> None:
 
 
 def test_migrate_mappings_missing_input_fails(tmp_path: Path) -> None:
-    """migrate_mappings: missing input file -> non-zero exit, clean message, no traceback."""
+    """migrate_mappings: missing input file -> non-zero exit, clean message,
+    no traceback."""
     db_path = tmp_path / "library.db"
     result = runner.invoke(
         app,

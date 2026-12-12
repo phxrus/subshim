@@ -7,7 +7,7 @@ from typing import Any, Self
 from pydantic import BaseModel, Field
 
 
-class Quality(str, Enum):
+class Quality(str, Enum):  # noqa: UP042 - str mixin keeps Enum.__str__
     """Качество стриминга/скачивания."""
 
     LOW = "low"  # ~96 kbps

@@ -88,7 +88,7 @@ router: APIRouter = APIRouter(prefix="/rest", tags=["subsonic"])
 # Import router modules HERE (after wrapper functions are defined, before including)
 # This avoids circular imports because router modules import routes at module level
 # but only access wrapper functions at call time (inside endpoint functions)
-from subshim.api.routers import (
+from subshim.api.routers import (  # noqa: E402 - needs wrappers defined above
     albums,
     browse,
     media,

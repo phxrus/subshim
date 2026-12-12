@@ -46,9 +46,10 @@ class YandexProvider(MusicProvider):
         """Создать провайдер.
 
         token — config["token"] или переменная окружения SUBSHIM_YANDEX_OAUTH_TOKEN.
-        quality — config["extra"]["quality"] или SUBSHIM_YANDEX_QUALITY (по умолчанию MP3_320).
-        include_unavailable — config["extra"]["include_unavailable"] или SUBSHIM_YANDEX_INCLUDE_UNAVAILABLE
-        (True/"true").
+        quality — config["extra"]["quality"] или SUBSHIM_YANDEX_QUALITY
+        (по умолчанию MP3_320).
+        include_unavailable — config["extra"]["include_unavailable"] или
+        SUBSHIM_YANDEX_INCLUDE_UNAVAILABLE (True/"true").
         api_client — опциональный внешний httpx.AsyncClient для тестов.
         """
         token = config.get("token") or os.environ.get("SUBSHIM_YANDEX_OAUTH_TOKEN", "")
@@ -170,7 +171,7 @@ class YandexProvider(MusicProvider):
         artist_count: int = 10,
         album_count: int = 10,
     ) -> Any:
-        """Поиск: треки + уникальные артисты + уникальные альбомы без доп. запросов API."""
+        """Поиск: треки, уникальные артисты и альбомы без доп. запросов API."""
         from subshim.core.provider import SearchResult
 
         raw_items = await self._api.search_tracks(query, page=0, limit=limit)

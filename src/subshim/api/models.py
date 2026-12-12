@@ -6,7 +6,7 @@ from typing import Any
 from pydantic import BaseModel
 
 
-class SubsonicStatus(str, Enum):
+class SubsonicStatus(str, Enum):  # noqa: UP042 - StrEnum changes str() output
     OK = "ok"
     FAILED = "failed"
 

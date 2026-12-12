@@ -92,7 +92,9 @@ async def download(
 
     headers = {
         "Content-Type": handle.content_type,
-        "Content-Disposition": f'attachment; filename="track.{handle.content_type.split("/")[-1]}"',
+        "Content-Disposition": (
+            f'attachment; filename="track.{handle.content_type.split("/")[-1]}"'
+        ),
         "Accept-Ranges": "bytes",
     }
     if handle.content_length:

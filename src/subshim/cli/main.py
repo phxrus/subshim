@@ -245,6 +245,8 @@ def plugins_list(
     from subshim.core.config import get_settings, load_config
     from subshim.core.provider import (
         PLUGIN_API_VERSION,
+    )
+    from subshim.core.provider import (
         ProviderRegistry as CoreProviderRegistry,
     )
     from subshim.core.provider_registry import (
@@ -334,7 +336,7 @@ def preview_path(
     try:
         rendered = PathTemplate(template).render(metadata)
     except ValueError as exc:
-        raise typer.BadParameter(str(exc))
+        raise typer.BadParameter(str(exc)) from exc
     console.print(str(rendered))
 
 

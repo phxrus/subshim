@@ -20,13 +20,15 @@ from subshim.core.provider import (
     CAPABILITY_METHOD_MAP,
     PLUGIN_API_VERSION,
     ProviderFeature,
+)
+from subshim.core.provider import (
     ProviderRegistry as CoreProviderRegistry,
 )
 
 logger = structlog.get_logger()
 
 
-class ProviderCandidateStatus(str, Enum):
+class ProviderCandidateStatus(str, Enum):  # noqa: UP042 - keeps Enum.__str__
     PENDING = "pending"
     LOADED = "loaded"
     FAILED = "failed"
@@ -145,7 +147,10 @@ class ProviderCandidateRegistry:
                     if cap not in ProviderFeature:
                         candidate.status = ProviderCandidateStatus.FAILED
                         candidate.reason = f"unknown_capability:{cap}"
-                        candidate.error = f"Provider {entry_point.name} declares unknown capability {cap!r}"
+                        candidate.error = (
+                            f"Provider {entry_point.name} declares unknown "
+                            f"capability {cap!r}"
+                        )
                         logger.error(
                             "provider_unknown_capability",
                             provider=entry_point.name,
@@ -157,8 +162,8 @@ class ProviderCandidateRegistry:
                         candidate.status = ProviderCandidateStatus.FAILED
                         candidate.reason = f"missing_method:{cap.value}"
                         candidate.error = (
-                            f"Provider {entry_point.name} declares capability {cap.value}"
-                            f" but has no method {method_name!r}"
+                            f"Provider {entry_point.name} declares capability "
+                            f"{cap.value} but has no method {method_name!r}"
                         )
                         logger.error(
                             "provider_missing_capability_method",

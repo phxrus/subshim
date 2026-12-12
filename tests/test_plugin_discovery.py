@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
+import importlib.metadata
 import sys
 from typing import Any
 from unittest.mock import MagicMock
 
-import importlib.metadata
-import pytest
 from structlog.testing import capture_logs
 
 from subshim.core.plugin_discovery import discover_entry_points
@@ -71,7 +70,8 @@ def _assert_skipped(
     new_modules = set(sys.modules) - before_modules
     provider_module = f"subshim.providers.{ep.name}"
     assert provider_module not in new_modules, (
-        f"модуль {provider_module} был импортирован discovery, хотя должен быть пропущен"
+        f"модуль {provider_module} был импортирован discovery, "
+        "хотя должен быть пропущен"
     )
 
 
@@ -113,7 +113,8 @@ class TestCommunityProviderSkipped:
 
     Для каждого пропуска проверяется:
     - результат пустой;
-    - код провайдера не загружался (ep.load не вызывался, модуль не добавлен в sys.modules);
+    - код провайдера не загружался (ep.load не вызывался,
+      модуль не добавлен в sys.modules);
     - зафиксировано событие plugin_api_skipped с конкретной причиной и версиями.
     """
 

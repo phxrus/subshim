@@ -127,7 +127,8 @@ async def test_purge_error_does_not_break_service(
 
     monkeypatch.setattr(cache_module, "CacheSweeper", FailingSweeper)
 
-    # Исключение внутри purge_expired не должно выйти наружу (lifespan закрывается штатно).
+    # Исключение внутри purge_expired не должно выйти наружу
+    # (lifespan закрывается штатно).
     await _run_until(FastAPI(), failed)
 
     assert calls >= 1

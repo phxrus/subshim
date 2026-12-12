@@ -113,9 +113,9 @@ class Settings(BaseSettings):
     client_pass: str | None = None
     data_dir: str | None = None
     path_template: str | None = None
-    storage_mode: Literal["cache", "persist"] = (
-        "cache"  # "cache" — файл в temp, переносится при избранном/рейтинге, иначе удаляется по cache_ttl; "persist" — сразу в постоянную папку, не удаляется
-    )
+    # "cache" keeps the file in temp and moves it on favourite/rating, otherwise
+    # it is removed after cache_ttl; "persist" writes straight to the permanent folder.
+    storage_mode: Literal["cache", "persist"] = "cache"
     cache_ttl: int = (
         3600  # минуты, сколько хранить кэш в режиме cache (отрицательные недопустимы)
     )
@@ -176,7 +176,8 @@ class Settings(BaseSettings):
         if promote_min_rating is not None:
             data["promote_min_rating"] = promote_min_rating
 
-        # 1. data_dir — обновляет пути, только если они не заданы в YAML (т.е. дефолтные)
+        # 1. data_dir — updates paths only when they are not set in YAML
+        # (i.e. they are still defaults)
         if data_dir:
             data_dir = data_dir.rstrip("/")
             storage = data.setdefault("storage", {})

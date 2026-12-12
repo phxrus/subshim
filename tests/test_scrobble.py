@@ -84,7 +84,8 @@ async def _get_row(
     conn = index._conn
     assert conn is not None
     row = conn.execute(
-        "SELECT play_count, last_played FROM tracks WHERE provider = 'mock' AND external_id = ?",
+        "SELECT play_count, last_played FROM tracks"
+        " WHERE provider = 'mock' AND external_id = ?",
         (external_id,),
     ).fetchone()
     return {"play_count": row["play_count"], "last_played": row["last_played"]}

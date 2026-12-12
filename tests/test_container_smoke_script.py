@@ -24,7 +24,8 @@ from smoke.make_fixture import write_fixture
 
 
 def _smoke_bash() -> str | None:
-    """Bash, умеющий запускать скрипт: на Windows — только Git Bash (WSL не умеет хост-порты)."""
+    """Bash, умеющий запускать скрипт: на Windows — только Git Bash
+    (WSL не умеет хост-порты)."""
     if os.name == "nt":
         candidate = Path("C:/Program Files/Git/bin/bash.exe")
         return str(candidate) if candidate.exists() else None

@@ -91,7 +91,8 @@ def provider(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
 def test_provider_error_returns_api_error(
     client: TestClient, storage: SQLiteTrackIndex, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Тест A: провайдер бросает RuntimeError -> API возвращает ошибку, не пустой список."""
+    """Тест A: провайдер бросает RuntimeError -> API возвращает ошибку,
+    не пустой список."""
     p = _make_provider(AsyncMock(side_effect=RuntimeError("upstream down")))
     registry = ProviderRegistry()
     registry.register(p)
@@ -112,7 +113,8 @@ def test_provider_error_returns_api_error(
 def test_empty_list_is_not_degraded(
     client: TestClient, storage: SQLiteTrackIndex, provider: MagicMock
 ) -> None:
-    """Тест B: провайдер возвращает [] без исключения -> degraded=False, успешный ответ."""
+    """Тест B: провайдер возвращает [] без исключения -> degraded=False,
+    успешный ответ."""
     resp = client.get("/rest/getMusicDirectory.view?id=mock:artist:artist:1&f=json")
     assert resp.status_code == 200
     data = resp.json()["subsonic-response"]
@@ -197,7 +199,8 @@ def test_recovered_after_one_type_failure_is_not_degraded(
 def test_first_type_fails_second_returns_empty_is_not_degraded(
     client: TestClient, storage: SQLiteTrackIndex, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Первый тип бросает, второй возвращает [] успешно -> ok, degraded=False, child пустой."""
+    """Первый тип бросает, второй возвращает [] успешно -> ok, degraded=False,
+    child пустой."""
 
     async def flaky_album_list(
         list_type: str, *, size: int = 10, offset: int = 0

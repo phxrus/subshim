@@ -7,15 +7,15 @@ import importlib
 import os
 from collections.abc import Generator
 from pathlib import Path
+from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import yaml
-from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from subshim.core.models import Album, Artist, Quality, Track
-    from subshim.core.provider import MusicProvider, ProviderRegistry
+    from subshim.core.models import Album, Artist, Track
+    from subshim.core.provider import ProviderRegistry
     from subshim.core.storage import TrackIndex
 
 

@@ -78,12 +78,15 @@ class SQLiteTrackIndex(TrackIndex):
             UNIQUE (provider, external_id)
         );
 
-        CREATE INDEX IF NOT EXISTS idx_tracks_provider_external ON tracks(provider, external_id);
-        CREATE INDEX IF NOT EXISTS idx_tracks_isrc ON tracks(isrc) WHERE isrc IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_tracks_provider_external
+            ON tracks(provider, external_id);
+        CREATE INDEX IF NOT EXISTS idx_tracks_isrc
+            ON tracks(isrc) WHERE isrc IS NOT NULL;
         CREATE INDEX IF NOT EXISTS idx_tracks_artist ON tracks(artist);
         CREATE INDEX IF NOT EXISTS idx_tracks_album ON tracks(album);
         CREATE INDEX IF NOT EXISTS idx_tracks_downloaded_at ON tracks(downloaded_at);
-        CREATE INDEX IF NOT EXISTS idx_tracks_content_hash ON tracks(content_hash) WHERE content_hash IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_tracks_content_hash
+            ON tracks(content_hash) WHERE content_hash IS NOT NULL;
 
         CREATE TABLE IF NOT EXISTS albums (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -101,7 +104,8 @@ class SQLiteTrackIndex(TrackIndex):
             UNIQUE (provider, external_id)
         );
 
-        CREATE INDEX IF NOT EXISTS idx_albums_provider_external ON albums(provider, external_id);
+        CREATE INDEX IF NOT EXISTS idx_albums_provider_external
+            ON albums(provider, external_id);
         CREATE INDEX IF NOT EXISTS idx_albums_artist ON albums(artist);
 
         CREATE TABLE IF NOT EXISTS artists (
@@ -118,7 +122,8 @@ class SQLiteTrackIndex(TrackIndex):
             UNIQUE (provider, external_id)
         );
 
-        CREATE INDEX IF NOT EXISTS idx_artists_provider_external ON artists(provider, external_id);
+        CREATE INDEX IF NOT EXISTS idx_artists_provider_external
+            ON artists(provider, external_id);
         CREATE INDEX IF NOT EXISTS idx_artists_name ON artists(name);
 
         CREATE TABLE IF NOT EXISTS metadata_cache (
@@ -132,7 +137,8 @@ class SQLiteTrackIndex(TrackIndex):
             UNIQUE (provider, entity_type, external_id)
         );
 
-        CREATE INDEX IF NOT EXISTS idx_metadata_cache_expires ON metadata_cache(expires_at);
+        CREATE INDEX IF NOT EXISTS idx_metadata_cache_expires
+            ON metadata_cache(expires_at);
 
         CREATE TABLE IF NOT EXISTS cover_cache (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -173,7 +179,8 @@ class SQLiteTrackIndex(TrackIndex):
             UNIQUE (playlist_id, track_id)
         );
 
-        CREATE INDEX IF NOT EXISTS idx_playlist_tracks_playlist ON playlist_tracks(playlist_id);
+        CREATE INDEX IF NOT EXISTS idx_playlist_tracks_playlist
+            ON playlist_tracks(playlist_id);
 
         -- Triggers for updated_at
         CREATE TRIGGER IF NOT EXISTS trg_tracks_updated_at
@@ -332,7 +339,10 @@ class SQLiteTrackIndex(TrackIndex):
                 track_number, disc_number, year, genre, artist_genres,
                 isrc, explicit, cover_url, downloaded_quality,
                 bitrate, codec, downloaded_at, state
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            )
             ON CONFLICT(provider, external_id) DO UPDATE SET
                 local_path = excluded.local_path,
                 content_hash = excluded.content_hash,
@@ -425,7 +435,10 @@ class SQLiteTrackIndex(TrackIndex):
 
         params.extend([provider, external_id])
 
-        sql = f"UPDATE tracks SET {', '.join(set_clauses)} WHERE provider = ? AND external_id = ?"
+        sql = (
+            f"UPDATE tracks SET {', '.join(set_clauses)} "
+            "WHERE provider = ? AND external_id = ?"
+        )
         self._conn.execute(sql, params)
         self._conn.commit()
 
@@ -504,7 +517,10 @@ class SQLiteTrackIndex(TrackIndex):
             params.extend([f"%{query}%"] * 3)
 
         where_clause = " WHERE " + " AND ".join(conditions) if conditions else ""
-        sql = f"SELECT * FROM tracks{where_clause} ORDER BY downloaded_at DESC LIMIT ? OFFSET ?"
+        sql = (
+            f"SELECT * FROM tracks{where_clause} "
+            "ORDER BY downloaded_at DESC LIMIT ? OFFSET ?"
+        )
         params.extend([str(limit), str(offset)])
         cursor = self._conn.execute(sql, params)
         return [self._row_to_mapping(row) for row in cursor.fetchall()]
@@ -566,7 +582,8 @@ class SQLiteTrackIndex(TrackIndex):
         """
         assert self._conn is not None
         cursor = self._conn.execute(
-            "SELECT t.provider as provider, t.album as title, t.artist as artist, MAX(t.album_id) as album_id, MAX(t.artist_id) as album_artist_id,"
+            "SELECT t.provider as provider, t.album as title, t.artist as artist,"
+            " MAX(t.album_id) as album_id, MAX(t.artist_id) as album_artist_id,"
             " MIN(t.year) as year, MAX(t.genre) as genre,"
             " MAX(t.cover_url) as cover_url, COUNT(*) as track_count,"
             " MAX(t.duration_seconds) as duration_seconds,"
@@ -609,7 +626,8 @@ class SQLiteTrackIndex(TrackIndex):
         """
         assert self._conn is not None
         cursor = self._conn.execute(
-            "SELECT t.provider as provider, t.artist as name, MAX(t.artist_id) as artist_id,"
+            "SELECT t.provider as provider, t.artist as name,"
+            " MAX(t.artist_id) as artist_id,"
             " MAX(t.genre) as genres, MAX(t.cover_url) as cover_url,"
             " COUNT(DISTINCT t.album) as album_count, COUNT(*) as track_count,"
             " MAX(t.created_at) as created_at, MAX(t.updated_at) as updated_at"
@@ -661,7 +679,10 @@ class SQLiteTrackIndex(TrackIndex):
         assert self._conn is not None
         self._conn.execute(
             """
-            INSERT INTO albums (provider, external_id, title, artist, year, genre, cover_url, track_count, duration_seconds)
+            INSERT INTO albums (
+                provider, external_id, title, artist, year, genre, cover_url,
+                track_count, duration_seconds
+            )
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(provider, external_id) DO UPDATE SET
                 title = excluded.title,
@@ -700,7 +721,10 @@ class SQLiteTrackIndex(TrackIndex):
         assert self._conn is not None
         self._conn.execute(
             """
-            INSERT INTO artists (provider, external_id, name, genres, cover_url, album_count, track_count)
+            INSERT INTO artists (
+                provider, external_id, name, genres, cover_url, album_count,
+                track_count
+            )
             VALUES (?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(provider, external_id) DO UPDATE SET
                 name = excluded.name,
@@ -720,7 +744,9 @@ class SQLiteTrackIndex(TrackIndex):
     ) -> str | None:
         assert self._conn is not None
         cursor = self._conn.execute(
-            "SELECT payload FROM metadata_cache WHERE provider = ? AND entity_type = ? AND external_id = ? AND expires_at > datetime('now')",
+            "SELECT payload FROM metadata_cache"
+            " WHERE provider = ? AND entity_type = ? AND external_id = ?"
+            " AND expires_at > datetime('now')",
             (provider, entity_type, external_id),
         )
         row = cursor.fetchone()
@@ -743,7 +769,9 @@ class SQLiteTrackIndex(TrackIndex):
         )
         self._conn.execute(
             """
-            INSERT INTO metadata_cache (provider, entity_type, external_id, payload, expires_at)
+            INSERT INTO metadata_cache (
+                provider, entity_type, external_id, payload, expires_at
+            )
             VALUES (?, ?, ?, ?, ?)
             ON CONFLICT(provider, entity_type, external_id) DO UPDATE SET
                 payload = excluded.payload,
@@ -780,7 +808,10 @@ class SQLiteTrackIndex(TrackIndex):
         now = _now_iso()
         self._conn.execute(
             """
-            INSERT INTO cover_cache (url_hash, url, local_path, content_type, file_size, accessed_at, created_at)
+            INSERT INTO cover_cache (
+                url_hash, url, local_path, content_type, file_size, accessed_at,
+                created_at
+            )
             VALUES (?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(url_hash) DO UPDATE SET
                 url = excluded.url,

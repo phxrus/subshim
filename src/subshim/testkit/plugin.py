@@ -25,11 +25,12 @@ from typing import Any, cast
 
 import pytest
 
-# testkit imports CAPABILITY_METHOD_MAP and ProviderFeature from core, never redefines them.
-from subshim.core.provider import CAPABILITY_METHOD_MAP, MusicProvider, ProviderFeature
 from subshim.core.models import Track
 
-from subshim.testkit.conformance_plugin import (  # noqa: E402
+# testkit imports CAPABILITY_METHOD_MAP and ProviderFeature from core;
+# it never redefines them.
+from subshim.core.provider import CAPABILITY_METHOD_MAP, MusicProvider, ProviderFeature
+from subshim.testkit.conformance_plugin import (
     pytest_addoption,
     pytest_collection_modifyitems,
 )
@@ -42,6 +43,8 @@ __all__ = [
     "check_search",
     "check_stream",
     "provider_class",
+    "pytest_addoption",
+    "pytest_collection_modifyitems",
 ]
 
 
@@ -123,7 +126,8 @@ def check_capabilities(cls: type[MusicProvider]) -> None:
         method_name = CAPABILITY_METHOD_MAP.get(cap)
         if method_name is None:
             raise AssertionError(
-                f"{name}: capability {cap.value} has no mapped method in CAPABILITY_METHOD_MAP"
+                f"{name}: capability {cap.value} has no mapped method "
+                "in CAPABILITY_METHOD_MAP"
             )
         if method_name not in cls.__dict__:
             raise AssertionError(
@@ -164,7 +168,8 @@ def check_search(cls: type[MusicProvider]) -> None:
             value = getattr(track, field_name, None)
             if not value:
                 raise AssertionError(
-                    f"{name}: search() result[{i}] Track.{field_name} is empty or missing"
+                    f"{name}: search() result[{i}] Track.{field_name} "
+                    "is empty or missing"
                 )
 
 
@@ -258,7 +263,8 @@ def check_manifest(cls: type[MusicProvider]) -> None:
         ) from exc
     if not isinstance(data, dict):
         raise AssertionError(
-            f"{name}: manifest.json must contain a JSON object, got {type(data).__name__}"
+            f"{name}: manifest.json must contain a JSON object, "
+            f"got {type(data).__name__}"
         )
     if "capabilities" in data:
         raise AssertionError(
