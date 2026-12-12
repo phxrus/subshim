@@ -84,7 +84,8 @@ def verify_credentials(creds: ClientCredentials) -> str:
 
     Supports plaintext (``u``+``p`` / Basic) and Subsonic token auth
     (``t`` = md5(password + ``s``), compared case-insensitively with
-    ``hmac.compare_digest``).
+    ``hmac.compare_digest``). Malformed tokens and empty salts are
+    authentication failures, never server errors.
     """
     settings = get_settings()
     if settings and hasattr(settings, "clients"):
@@ -92,10 +93,16 @@ def verify_credentials(creds: ClientCredentials) -> str:
             if not hmac.compare_digest(client.username, creds.username):
                 continue
             if creds.token is not None:
+                if not creds.salt:
+                    raise _unauthorized("Invalid credentials")
+                try:
+                    token_bytes = bytes.fromhex(creds.token)
+                except (ValueError, TypeError):
+                    raise _unauthorized("Invalid credentials") from None
                 expected = hashlib.md5(  # noqa: S324 - MD5 mandated by Subsonic token scheme
-                    (client.password + (creds.salt or "")).encode()
-                ).hexdigest()
-                if hmac.compare_digest(expected.lower(), creds.token.lower()):
+                    (client.password + creds.salt).encode()
+                ).digest()
+                if hmac.compare_digest(token_bytes, expected):
                     return creds.username
             elif creds.password is not None and hmac.compare_digest(
                 client.password, creds.password

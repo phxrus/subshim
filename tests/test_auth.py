@@ -228,6 +228,52 @@ def test_verify_credentials_rejects_unknown_user_with_token() -> None:
     assert exc_info.value.status_code == 401
 
 
+def test_verify_credentials_rejects_non_hex_token() -> None:
+    """Malformed token is an authentication failure (401), never a 500."""
+    for token in ("\u00e9", "zz", "abcdef0123456789abcdef01234567"):
+        with (
+            _clients(ClientCredentials(username="testuser", password="testpass")),
+            pytest.raises(HTTPException) as exc_info,
+        ):
+            verify_credentials(
+                ClientCredentials(username="testuser", token=token, salt="1234")
+            )
+        assert exc_info.value.status_code == 401
+        assert exc_info.value.status_code != 500
+
+
+def test_verify_credentials_rejects_empty_salt_with_valid_token() -> None:
+    """Empty salt with a valid token is rejected, never a 500."""
+    with (
+        _clients(ClientCredentials(username="testuser", password="testpass")),
+        pytest.raises(HTTPException) as exc_info,
+    ):
+        verify_credentials(
+            ClientCredentials(username="testuser", token=VALID_TOKEN, salt="")
+        )
+
+    assert exc_info.value.status_code == 401
+
+
+def test_verify_credentials_unknown_user_and_wrong_token_same_body() -> None:
+    """Unknown user and wrong token return byte-identical 401 detail."""
+    with _clients(ClientCredentials(username="testuser", password="testpass")):
+        try:
+            verify_credentials(
+                ClientCredentials(username="other", token=VALID_TOKEN, salt="1234")
+            )
+        except HTTPException as exc_info:
+            unknown_detail = exc_info.detail
+        try:
+            verify_credentials(
+                ClientCredentials(username="testuser", token="deadbeef", salt="1234")
+            )
+        except HTTPException as exc_info:
+            wrong_token_detail = exc_info.detail
+
+    assert unknown_detail == wrong_token_detail
+
+
 # --- get_current_client ---
 
 
@@ -300,6 +346,11 @@ def test_http_token_auth_rejected(
     # Missing salt -> 401.
     response = client.get("/rest/getAlbumList?u=testuser&t=deadbeef")
     assert response.status_code == 401
+
+    # Non-hex token -> 401, never 500.
+    response = client.get("/rest/getAlbumList?u=testuser&t=%C3%A9&s=1234")
+    assert response.status_code == 401
+    assert response.status_code != 500
 
 
 def test_http_token_auth_succeeds(
