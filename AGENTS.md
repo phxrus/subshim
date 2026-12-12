@@ -16,10 +16,10 @@ Copilot, Cursor, OpenCode and others) that makes changes to Subshim.
 | Layer | May import | Must NOT import |
 |---|---|---|
 | HTTP (`api/`) | Service, `core.models`, `core.config` | Provider, Storage, Tagger, PathTemplate, `httpx` (except in tests) |
-| Service (`services/`) | Provider (ABC), Storage (ABC), PathTemplate, `core.models`, `core.config` | `fastapi`, `starlette`, `pydantic_settings`, `structlog`, concrete providers |
+| Service (`services/`) | Provider (ABC), Storage (ABC), PathTemplate, `core.models`, `core.config`, `structlog` (§8 requires structured logging here) | `fastapi`, `starlette`, `pydantic_settings`, concrete providers |
 | Provider (`providers/<name>/`) | `core.provider.MusicProvider`, `core.models`, `httpx`, external SDKs | `fastapi`, Service, Storage, `core.config` |
 | Storage (`storage/`) | `core.storage.TrackIndex`, `sqlite3`, `core.models` | `fastapi`, Service, Provider, `httpx` |
-| Core (`core/`) | stdlib, `pydantic`, `pydantic-settings` (only in `config.py`) | everything else |
+| Core (`core/`) | stdlib, `pydantic`, `pydantic-settings` (only in `config.py`), the tagging adapter (`subshim.adapters.tagging`, which imports `mutagen` on core's behalf) | everything else, including all other third-party libraries |
 
 **Enforced by:** `make arch-check` (runs in CI).
 
