@@ -104,11 +104,17 @@ Relay request credentials now follow `server.mode`:
 
 - In `standalone` mode the relay authenticates to the upstream with the
   upstream block's configured credentials (`u`/`p` or the configured token).
-  The client's `u`, `p`, `t`, `s`, `Authorization` header and any
-  credential-bearing cookie are removed from the relayed request. They are
-  never forwarded and never logged.
+  The client's `u`, `p`, `t`, `s`, `Authorization` header, any
+  credential-bearing `X-*` header, any credential-bearing cookie and the same
+  credential fields in an `application/x-www-form-urlencoded` body are removed
+  from the relayed request. They are never forwarded and never logged.
 - In `gateway` mode the client's credentials are forwarded unchanged, because
   the upstream is the authority that verifies them.
+
+Credentials are only recognised in the query string and in an
+`application/x-www-form-urlencoded` body. Other bodies (binary, octet-stream and
+JSON) are streamed unchanged in both modes; a JSON body that happens to carry
+credentials is not inspected or rewritten.
 
 The reason is twofold: in `standalone` the upstream has its own identity and
 the client's credentials are not valid there, and forwarding them would leak a

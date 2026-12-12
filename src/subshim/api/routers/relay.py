@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import time
 from collections.abc import AsyncIterator, Iterable
-from urllib.parse import parse_qsl, urlencode
+from urllib.parse import parse_qsl, unquote_plus, urlencode
 
 import httpx
 import structlog
@@ -26,6 +26,10 @@ _HOP_BY_HOP = {
 _METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 _SECRET_PARAM = re.compile(r"(?i)\b([upts])=([^&\s]*)")
 _CREDENTIAL_PARAMS = frozenset({"u", "p", "t", "s"})
+_CREDENTIAL_FIELDS = _CREDENTIAL_PARAMS | frozenset(
+    {"username", "password", "token", "salt", "apikey", "api_key", "access_token"}
+)
+_FORM_CONTENT_TYPE = "application/x-www-form-urlencoded"
 _CREDENTIAL_HEADERS = frozenset({"authorization"})
 _CREDENTIAL_HEADER_PREFIXES = (
     "x-auth",
@@ -92,6 +96,30 @@ def _relay_query(query: str, upstream: UpstreamConfig, mode: str) -> str:
     return urlencode(pairs)
 
 
+def _is_form_body(request: Request) -> bool:
+    content_type = request.headers.get("content-type", "")
+    return content_type.split(";", 1)[0].strip().lower() == _FORM_CONTENT_TYPE
+
+
+def _rewrite_form_body(body: bytes, upstream: UpstreamConfig) -> bytes:
+    """Strip client credentials from a form body and add upstream credentials.
+
+    Fields other than credential fields are kept byte-for-byte and in their
+    original order; the configured upstream credentials are appended.
+    """
+    fields = [
+        part
+        for part in body.split(b"&")
+        if part
+        and unquote_plus(part.split(b"=", 1)[0].decode("latin-1")).lower()
+        not in _CREDENTIAL_FIELDS
+    ]
+    credentials = urlencode(upstream_credentials(upstream)).encode()
+    if credentials:
+        fields.append(credentials)
+    return b"&".join(fields)
+
+
 def _is_credential_cookie(name: str) -> bool:
     name = name.strip()
     return name.lower() in _CREDENTIAL_PARAMS or bool(_CREDENTIAL_MARKER.search(name))
@@ -153,6 +181,13 @@ async def _limited_body(request: Request, limit: int) -> AsyncIterator[bytes]:
         yield chunk
 
 
+async def _read_body(request: Request, limit: int) -> bytes:
+    chunks: list[bytes] = []
+    async for chunk in _limited_body(request, limit):
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 def create_relay_client(timeout: int) -> httpx.AsyncClient:
     return httpx.AsyncClient(timeout=httpx.Timeout(timeout), follow_redirects=False)
 
@@ -181,7 +216,28 @@ async def relay(request: Request, path: str) -> Response:
 
     started = time.perf_counter()
     mode = _deployment_mode()
+    strip_credentials = mode == "standalone"
     client = create_relay_client(get_settings().server.request_timeout)
+    headers = _headers(
+        request.headers.raw,
+        True,
+        strip_credentials=strip_credentials,
+    )
+    try:
+        if strip_credentials and _is_form_body(request):
+            form = await _read_body(request, limit)
+            body_content = _rewrite_form_body(form, upstream)
+            headers = [
+                (key, value) for key, value in headers if key != "content-length"
+            ]
+            headers.append(("content-length", str(len(body_content))))
+            content: bytes | AsyncIterator[bytes] = body_content
+        else:
+            content = _limited_body(request, limit)
+    except _BodyTooLarge:
+        await client.aclose()
+        return JSONResponse(status_code=413, content=too_large)
+
     outbound = client.build_request(
         request.method,
         _upstream_url(
@@ -189,12 +245,8 @@ async def relay(request: Request, path: str) -> Response:
             f"/rest/{path}",
             _relay_query(request.url.query, upstream, mode),
         ),
-        headers=_headers(
-            request.headers.raw,
-            True,
-            strip_credentials=mode == "standalone",
-        ),
-        content=_limited_body(request, limit),
+        headers=headers,
+        content=content,
     )
     try:
         upstream_response = await client.send(outbound, stream=True)
