@@ -41,6 +41,7 @@ server:
   cors_origins: []          # list of allowed CORS origins
   request_timeout: 30       # upstream request timeout (seconds)
   max_request_size: 104857600  # 100 MB max body size
+  mode: "standalone"        # deployment mode: standalone (default) | gateway
 
 # upstreams - music sources (providers)
 upstreams:
@@ -163,6 +164,7 @@ variables work without a double underscore.
 |`SUBSHIM_SERVER__HOST`|[server.host](https://server.host/)|bind interface|
 |`SUBSHIM_SERVER__PORT`|server.port|port|
 |`SUBSHIM_SERVER__DEBUG`|server.debug|debug mode|
+|`SUBSHIM_SERVER__MODE`|server.mode|deployment mode: `standalone` (default) or `gateway`|
 |`SUBSHIM_STORAGE__SQLITE_PATH`|storage.sqlite_path|path to DB file|
 |`SUBSHIM_STORAGE__WAL_MODE`|storage.wal_mode|WAL mode|
 |`SUBSHIM_STORAGE__COVER_CACHE_DIR`|storage.cover_cache_dir|cover cache directory (reserved)|
@@ -178,6 +180,30 @@ variables work without a double underscore.
 `SUBSHIM_DATA_DIR` fills in `storage.sqlite_path`, `storage.cover_cache_dir`,  
 and `download.downloads_dir`, but only when they are not set explicitly - a  
 value from YAML takes precedence.
+
+## Server mode (`server.mode`)
+
+`server.mode` selects the deployment mode. Two values are supported:
+
+| Mode | Behaviour |
+|---|---|
+| `standalone` (default) | Local authentication via the `clients` list; Subshim serves its own library natively. Current behaviour. |
+| `gateway` | Client authentication is delegated to the upstream `ping`; the local `clients` list is ignored. Token auth `t`/`s` is accepted when the upstream accepts it. |
+
+**Requirement:** `gateway` requires at least one subsonic upstream configured.
+Without an upstream, `gateway` cannot authenticate clients and must not be
+started (validation error).
+
+### Unknown-endpoint behaviour
+
+| Mode | With upstream | Without upstream |
+|---|---|---|
+| `standalone` | Unknown `/rest/*` endpoint is relayed to the Subsonic upstream (passthrough). | Unknown endpoint returns the Subsonic error envelope (`status: failed`, `error.code: 0`, message "Endpoint not supported by this server"), not an HTTP 404. |
+| `gateway` | Unknown `/rest/*` endpoint is relayed to the Subsonic upstream (passthrough). | Unknown endpoint returns the Subsonic error envelope, not an HTTP 404. |
+
+Passthrough is always on when an upstream exists, in both modes. A rewrite into
+a proxy is out of scope: gateway is a deployment option, not a replacement for
+standalone.
 
 ### Yandex provider
 
@@ -238,6 +264,9 @@ storage:
 4. **Validation error**: the process crashes with a clear `ValidationError`.
 5. **`storage_mode`**: only `cache` or `persist`.
 6. **`cache_ttl`**: not less than zero.
+7. **`server.mode`**: only `standalone` or `gateway`. `gateway` requires at
+   least one subsonic upstream configured; otherwise the process crashes with a
+   clear `ValidationError`.
 
 ---
 
