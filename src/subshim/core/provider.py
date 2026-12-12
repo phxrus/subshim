@@ -26,7 +26,7 @@ _ALL_ARTISTS_LIMIT = 10_000
 PLUGIN_API_VERSION = "1"
 
 
-class ProviderFeature(str, Enum):
+class ProviderFeature(str, Enum):  # noqa: UP042 - StrEnum changes str() output
     """Возможности, которые провайдер может declaring (объявлять).
 
     Каждое значение — имя метода, который должен быть реализован на
@@ -203,7 +203,7 @@ class MusicProvider(ABC):
         Возвращает асинхронный итератор байтов + content-type/length.
         """
 
-    async def close(self) -> None:
+    async def close(self) -> None:  # noqa: B027 - optional no-op hook by design
         """Закрыть соединения/ресурсы. Вызывается при выгрузке."""
 
 

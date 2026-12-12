@@ -2,18 +2,16 @@
 
 from __future__ import annotations
 
+import importlib.metadata
 from typing import Any
 from unittest.mock import MagicMock
 
-import importlib.metadata
-import pytest
-
+from subshim.core.provider import ProviderFeature
 from subshim.core.provider_registry import (
     ProviderCandidate,
     ProviderCandidateRegistry,
     ProviderCandidateStatus,
 )
-from subshim.core.provider import ProviderFeature
 
 
 def _make_entry_point(
@@ -336,7 +334,8 @@ class TestProviderCandidateRegistry:
         core_registry.register.assert_not_called()
 
     async def test_load_discovered_mixed(self, mocker: Any) -> None:
-        """Смешанный набор: built-in загружается, community с несовпадением — skipped."""
+        """Смешанный набор: built-in загружается, community с несовпадением —
+        skipped."""
         local_provider = MagicMock()
         local_provider.id = "local"
         local_class = MagicMock(return_value=local_provider)
@@ -531,7 +530,6 @@ class TestCapabilityValidation:
 
     async def test_unknown_capability_fails(self, mocker: Any) -> None:
         """Неизвестная возможность — загрузка не удаётся, не пропуск."""
-        from subshim.core.provider import ProviderFeature
 
         class _BadProvider:
             id = "bad_provider"
@@ -568,7 +566,6 @@ class TestCapabilityValidation:
 
     async def test_no_capabilities_declared_loads(self, mocker: Any) -> None:
         """Провайдер без декларированных возможностей загружается без них."""
-        from subshim.core.provider import ProviderFeature
 
         provider_class = self._make_provider_class(capabilities=None)
 

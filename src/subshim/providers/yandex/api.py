@@ -45,7 +45,8 @@ class YandexAPI:
 
     def _cover_url(self, cover_uri: str, *, size: str = "1000x1000") -> str:
         if "{size}" in cover_uri:
-            return f"https://avatars.yandex.net/get-music-cover/{cover_uri.replace('{size}', size)}"
+            replaced = cover_uri.replace("{size}", size)
+            return f"https://avatars.yandex.net/get-music-cover/{replaced}"
         return _COVER_URL_TEMPLATE.format(cover_uri=cover_uri, size=size)
 
     async def _request(
@@ -60,7 +61,7 @@ class YandexAPI:
         try:
             data = response.json()
         except ValueError as exc:
-            raise YandexAPIError(f"Invalid JSON: {exc}", response.status_code)
+            raise YandexAPIError(f"Invalid JSON: {exc}", response.status_code) from exc
         if "error" in data:
             error = data["error"] if isinstance(data["error"], dict) else {}
             raise YandexAPIError(

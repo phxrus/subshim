@@ -97,7 +97,10 @@ def get_provider_registry() -> ProviderRegistry:
 
 # --- Provider resolution helper ---
 def _resolve_track_id(track_id: str, storage: TrackIndex) -> tuple[str, str]:
-    """Resolve track_id to (provider, external_id). Uses default provider if no prefix."""
+    """Resolve track_id to (provider, external_id).
+
+    Uses the default provider when the track_id has no provider prefix.
+    """
     if ":" in track_id:
         provider_id, external_id = track_id.split(":", 1)
     else:

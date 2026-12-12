@@ -1,4 +1,4 @@
-"""Tests for playlist write endpoints: createPlaylist, updatePlaylist, deletePlaylist."""
+"""Tests for playlist write endpoints: create/update/deletePlaylist."""
 
 from __future__ import annotations
 

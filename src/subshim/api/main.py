@@ -9,12 +9,12 @@ from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from subshim import __version__
 from subshim.api.models import SubsonicError, SubsonicErrorResponse, SubsonicStatus
 from subshim.api.routes import router as api_router
 from subshim.core.config import get_settings
 from subshim.core.provider import ProviderRegistry
 from subshim.core.storage import TrackIndex
-from subshim import __version__
 from subshim.services.library import LibraryService
 from subshim.services.stream import StreamService
 

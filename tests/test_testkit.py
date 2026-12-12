@@ -8,7 +8,6 @@ fails; a stub whose get_track is not idempotent fails.
 
 from __future__ import annotations
 
-import asyncio
 import builtins
 import importlib.metadata
 import json
@@ -18,11 +17,10 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
-from pydantic import BaseModel
 
 import subshim.testkit.plugin as plugin
 from subshim.core.models import StreamHandle, Track
-from subshim.core.provider import CAPABILITY_METHOD_MAP, MusicProvider, ProviderFeature
+from subshim.core.provider import MusicProvider, ProviderFeature
 from subshim.testkit.plugin import (
     check_capabilities,
     check_cover_art,
@@ -228,7 +226,7 @@ def test_cover_art_returns_bytes_or_none() -> None:
 def test_pytest_addoption_registers_conformance_option() -> None:
     """--conformance option is registered on the parser."""
     parser = MagicMock()
-    plugin.pytest_addoption(parser)  # type: ignore[attr-defined]
+    plugin.pytest_addoption(parser)
     parser.addoption.assert_called_once_with(
         "--conformance",
         action="store_true",
@@ -243,7 +241,7 @@ def test_pytest_collection_modifyitems_skips_conformance_items_without_flag() ->
     config.getoption.return_value = False
     item = MagicMock()
     item.keywords = {"conformance": True}
-    plugin.pytest_collection_modifyitems(config, [item])  # type: ignore[attr-defined]
+    plugin.pytest_collection_modifyitems(config, [item])
     item.add_marker.assert_called_once()
 
 
@@ -253,7 +251,7 @@ def test_pytest_collection_modifyitems_keeps_conformance_items_with_flag() -> No
     config.getoption.return_value = True
     item = MagicMock()
     item.keywords = {"conformance": True}
-    plugin.pytest_collection_modifyitems(config, [item])  # type: ignore[attr-defined]
+    plugin.pytest_collection_modifyitems(config, [item])
     item.add_marker.assert_not_called()
 
 
@@ -263,7 +261,7 @@ def test_pytest_collection_modifyitems_ignores_non_conformance_items() -> None:
     config.getoption.return_value = False
     item = MagicMock()
     item.keywords = {}
-    plugin.pytest_collection_modifyitems(config, [item])  # type: ignore[attr-defined]
+    plugin.pytest_collection_modifyitems(config, [item])
     item.add_marker.assert_not_called()
 
 
@@ -336,7 +334,8 @@ def test_check_capabilities_non_frozenset_fails() -> None:
 
 
 class UnknownCapabilityStub(MusicProvider):
-    """Provider declaring a capability with no mapped method in CAPABILITY_METHOD_MAP."""
+    """Provider declaring a capability with no mapped method
+    in CAPABILITY_METHOD_MAP."""
 
     id = "test-unknown-cap"
     name = "Test UnknownCapability"
@@ -663,7 +662,8 @@ class NoGetCoverStub(MusicProvider):
 
 
 def test_check_cover_art_no_method_fails() -> None:
-    """Fails when provider does not override get_cover (base raises NotImplementedError)."""
+    """Fails when provider does not override get_cover
+    (base raises NotImplementedError)."""
     # get_cover is defined on MusicProvider (raises NotImplementedError),
     # so hasattr() is True; the 'not hasattr' branch is unreachable for
     # MusicProvider subclasses. This test exercises the exception path instead.
@@ -846,7 +846,8 @@ def test_provider_class_parametrized_with_entry_point(
 def test_provider_class_no_param_single_entry_point(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """provider_class fixture uses the single installed provider when not parametrized."""
+    """provider_class fixture uses the single installed provider
+    when not parametrized."""
     mock_ep = MagicMock()
     mock_ep.name = "test-conforming"
     mock_ep.load.return_value = ConformingStub
@@ -904,7 +905,8 @@ def test_manifest_path_no_file_attribute(
         __module__ = "subshim.testkit.plugin"
         id = "test-no-file"
 
-    # The real module has __file__, so mock builtins.__import__ to return a module without it
+    # The real module has __file__, so mock builtins.__import__ to return
+    # a module without it
     fake_module = MagicMock()
     fake_module.__file__ = None
     monkeypatch.setattr(

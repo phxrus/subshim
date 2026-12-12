@@ -1,4 +1,4 @@
-"""Playlist endpoints: getPlaylists, getPlaylist, createPlaylist, updatePlaylist, deletePlaylist."""
+"""Playlist endpoints: getPlaylists, getPlaylist, create/update/deletePlaylist."""
 
 from __future__ import annotations
 

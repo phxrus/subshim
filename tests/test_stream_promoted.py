@@ -88,7 +88,8 @@ async def test_stream_promoted_track_opens_file_from_persisted_dir(
         config_module.Settings, SQLiteTrackIndex, MagicMock, StreamService
     ],
 ) -> None:
-    """Promoted track (state=persisted, file only in persisted_dir) streams correctly."""
+    """Promoted track (state=persisted, file only in persisted_dir)
+    streams correctly."""
     settings, storage, _provider, service = env_promoted
 
     # Create a fake promoted file in persisted_dir

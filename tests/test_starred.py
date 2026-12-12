@@ -171,7 +171,8 @@ def test_starred2_artist_id_format(
     app: FastAPI,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """getStarred2 отдаёт artistId с реальным ID из tracks: provider:artist:{artist_id}."""
+    """getStarred2 отдаёт artistId с реальным ID из tracks:
+    provider:artist:{artist_id}."""
     _seed(storage)
 
     import subshim.api.main as main_module
@@ -309,7 +310,8 @@ def test_starred2_album_navigates_via_get_music_directory(
 def test_starred2_fallback_when_ids_null(
     client: TestClient, storage: SQLiteTrackIndex, app: FastAPI
 ) -> None:
-    """Если album_id/artist_id NULL — внешний ID синтетический (ограничение старых строк)."""
+    """Если album_id/artist_id NULL — внешний ID синтетический
+    (ограничение старых строк)."""
 
     async def seed_null() -> None:
         await storage.upsert(

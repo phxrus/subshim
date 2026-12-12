@@ -84,7 +84,9 @@ class PathTemplate:
             raise ValueError(f"Unbalanced braces in template: {self.template}")
 
     def _parse(self, template: str) -> list[Any]:
-        """Разбирает шаблон на узлы: ("text", str) или ("if", field, if_nodes, else_nodes).
+        """Parse the template into nodes.
+
+        A node is ("text", str) or ("if", field, if_nodes, else_nodes).
 
         Raises:
             ValueError: на некорректные условные блоки.
