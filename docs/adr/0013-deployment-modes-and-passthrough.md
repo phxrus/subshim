@@ -97,3 +97,19 @@ runs one smoke test per mode (standalone and gateway).
 ## Revision history
 
 None — this is the first revision.
+
+## Revision 2026-12-12
+
+Relay request credentials now follow `server.mode`:
+
+- In `standalone` mode the relay authenticates to the upstream with the
+  upstream block's configured credentials (`u`/`p` or the configured token).
+  The client's `u`, `p`, `t`, `s`, `Authorization` header and any
+  credential-bearing cookie are removed from the relayed request. They are
+  never forwarded and never logged.
+- In `gateway` mode the client's credentials are forwarded unchanged, because
+  the upstream is the authority that verifies them.
+
+The reason is twofold: in `standalone` the upstream has its own identity and
+the client's credentials are not valid there, and forwarding them would leak a
+client secret to a third party.
