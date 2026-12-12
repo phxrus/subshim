@@ -12,13 +12,15 @@ include = ["subshim*"]
 [project]
 name = "subshim"
 dynamic = ["version"]
-description = "Тонкая прослойка Subsonic → внешние источники музыки"
+description = "Subsonic-compatible music server with a provider plugin system"
+keywords = ["subsonic", "music", "server", "fastapi", "plugins", "media"]
 readme = "README.md"
 requires-python = ">=3.12"
 license = {text = "MIT"}
 authors = [
-    {name = "Subshim Team", email = "team@subshim.example"}
+    {name = "Subshim Team", email = "phxrus@users.noreply.github.com"}
 ]
+
 classifiers = [
     "Development Status :: 2 - PreAlpha",
     "Intended Audience :: Developers",
@@ -28,6 +30,7 @@ classifiers = [
     "Topic :: Multimedia :: Sound/Audio :: Players",
     "Topic :: Internet :: WWW/HTTP :: HTTP Servers",
 ]
+
 dependencies = [
     "fastapi>=0.110.0",
     "uvicorn[standard]>=0.29.0",
@@ -83,6 +86,12 @@ local = "subshim.providers.local.provider:LocalProvider"
 [project.entry-points."pytest11"]
 subshim-testkit = "subshim.testkit.conformance_plugin"
 
+[project.urls]
+Homepage = "https://github.com/phxrus/subshim"
+Repository = "https://github.com/phxrus/subshim"
+Issues = "https://github.com/phxrus/subshim/issues"
+Changelog = "https://github.com/phxrus/subshim/blob/main/CHANGELOG.md"
+
 [tool.mypy]
 python_version = "3.12"
 strict = true
@@ -117,7 +126,7 @@ exclude_lines = [
     "raise NotImplementedError",
     "if __name__ == .__main__.:",
 ]
-# Единственное место, где задан порог покрытия. CI не передаёт --cov-fail-under.
+# The only place where the coverage threshold is set. CI does not pass --cov-fail-under.
 fail_under = 80
 
 [tool.ruff.lint]
