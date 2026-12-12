@@ -55,8 +55,12 @@ fetch a track, how to save it, and what to name the file.
     `updatePlaylist`, `deletePlaylist`, `star`, `unstar`, `setRating`,  
     `scrobble`, `getStarred`, `getStarred2`. 
     Each also accepts the `.view` suffix.
-- ☑ Providers as plugins (entry_points): `subsonic` (upstream),  
-    `yandex`, `local` - all implemented.
+- ☑ Providers as plugins (entry_points): `subsonic_upstream` (upstream  
+    Subsonic server) and `local` (local folder) ship with core. `yandex`  
+    is the external package `subshim-provider-yandex`  
+    (`https://github.com/phxrus/subshim-provider-yandex`); install it with  
+    `pip install subshim-provider-yandex`, and `providers.yandex` /  
+    `SUBSHIM_YANDEX_*` settings then work exactly as before.
 - ☑ Path templates with placeholders (`{artist}/{album}/{track} - {title}`,  
     `{date:yyyy-MM}`; conditional blocks are planned).
 - ☑ Tag writing (`ID3v2.4` / `Vorbis` / `MP4`) via mutagen on download  
