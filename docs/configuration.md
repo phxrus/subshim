@@ -207,7 +207,15 @@ standalone.
 
 ### Yandex provider
 
-The `yandex` provider is implemented (`yandex` entry point):
+The `yandex` provider ships in the external package `subshim-provider-yandex`
+(`https://github.com/phxrus/subshim-provider-yandex`), not in core. Install it:
+
+```bash
+pip install subshim-provider-yandex
+```
+
+It registers the `yandex` entry point. With it installed, `providers.yandex`
+and the settings below work exactly as before:
 - `SUBSHIM_YANDEX_OAUTH_TOKEN` - Yandex Music OAuth token
 - `SUBSHIM_YANDEX_QUALITY` - stream quality
 - `SUBSHIM_YANDEX_INCLUDE_UNAVAILABLE` - include unavailable tracks

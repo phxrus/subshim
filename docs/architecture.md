@@ -36,11 +36,12 @@ flowchart TB
     subshim --> s3
 ```
 
-> **Note:** all three built-in providers are implemented — `subsonic_upstream`  
-> (upstream Subsonic server, `src/subshim/providers/subsonic/`), `yandex`  
-> (`src/subshim/providers/yandex/`), and `local` (local folder,  
-> `src/subshim/providers/local/`). All three are registered under  
-> `[project.entry-points."subshim.providers"]` in `pyproject.toml`.
+> **Note:** core ships two providers — `subsonic_upstream`  
+> (upstream Subsonic server) and `local` (local folder), both registered  
+> under `[project.entry-points."subshim.providers"]` in `pyproject.toml`.  
+> `yandex` is the external package `subshim-provider-yandex`  
+> (`https://github.com/phxrus/subshim-provider-yandex`); it registers the  
+> `yandex` entry point itself when installed.
 
 **Actors:**
 - **Client** — any Subsonic-compatible player. It does not know that a  
@@ -83,7 +84,7 @@ flowchart TB
         direction LR
         p1["subsonic (upstream) — done"]
         p2["local — done"]
-        p3["yandex — done"]
+        p3["community/* — external packages"]
         p4["community/*"]
     end
 
@@ -225,17 +226,23 @@ If importing or instantiating a provider raises, that candidate gets status
 are still registered. The CLI command `subshim plugins list` reports all  
 candidates and their statuses.
 
-**Registration:** via `entry_points`, group `subshim.providers`:
+**Registration:** via `entry_points`, group `subshim.providers`. Core
+registers `subsonic_upstream` and `local` (see `pyproject.toml`); the
+external package `subshim-provider-yandex` registers `yandex` itself:
+
 ```toml
 [project.entry-points."subshim.providers"]
-yandex = "subshim_provider_yandex:YandexProvider"
+subsonic_upstream = "subshim.providers.subsonic.provider:SubsonicUpstreamProvider"
+local = "subshim.providers.local.provider:LocalProvider"
+# yandex = "subshim_provider_yandex:YandexProvider"  # registered by subshim-provider-yandex
 ```
 
 **Loading at startup:** `src/subshim/api/main.py`, function `_load_providers()` —
 discovers entry points, classifies them, loads them into the core
 `ProviderRegistry`, skipping incompatible or failed providers without crashing.
 
-Three providers are currently registered: `subsonic_upstream`, `local`, `yandex`.
+Core ships `subsonic_upstream` and `local`; `yandex` is registered by the
+external package `subshim-provider-yandex` when it is installed.
 
 **Why entry_points:** (decided) [ADR-0008](adr/0008-provider-plugins.md).
 Briefly: ecosystem standard (Music Assistant does the same), no core code
