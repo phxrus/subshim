@@ -14,10 +14,10 @@ exists in some `manifest.json` files and nothing reads it.
 
 ## Decision
 
-`CAPABILITIES: ClassVar[frozenset[ProviderFeature]]` on `MusicProvider` is the
+`capabilities: ClassVar[frozenset[ProviderFeature]]` on `MusicProvider` is the
 single source of truth for what a provider implements. `manifest.json` holds
 static metadata only. There is no fallback from the class attribute to the
-manifest: a provider that does not declare `CAPABILITIES` declares nothing, and
+manifest: a provider that does not declare `capabilities` declares nothing, and
 the manifest is never consulted for capabilities.
 
 ## Consequences
@@ -41,3 +41,12 @@ the manifest is never consulted for capabilities.
 
 The manifest serves discovery before import (`id`, `name`, `version`,
 `requirements`); capabilities serve runtime after import.
+
+## Revision 2026-12-13
+
+The capability attribute is named `capabilities`, matching the class attribute
+that providers declare and that the testkit checks. Earlier revisions of this
+ADR wrote it as `CAPABILITIES`. The decision itself is unchanged: the class
+attribute is the single source of truth, it is a
+`ClassVar[frozenset[ProviderFeature]]`, and the manifest is still never
+consulted for capabilities.
