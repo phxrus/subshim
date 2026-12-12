@@ -298,6 +298,46 @@ def plugins_list(
     console.print(table)
 
 
+@app.command(name="preview-path")
+def preview_path(
+    template: Annotated[
+        str,
+        typer.Option(
+            "--template",
+            "-t",
+            help="Путь шаблона (по умолчанию: {artist}/{album}/{track:02d} - {title})",
+        ),
+    ] = "{artist}/{album}/{track:02d} - {title}",
+    artist: Annotated[
+        str, typer.Option("--artist", "-a", help="Исполнитель")
+    ] = "Sample Artist",
+    album: Annotated[str, typer.Option("--album", help="Альбом")] = "Sample Album",
+    title: Annotated[
+        str, typer.Option("--title", help="Название трека")
+    ] = "Sample Track",
+    track: Annotated[int | None, typer.Option("--track", help="Номер трека")] = None,
+    year: Annotated[int | None, typer.Option("--year", help="Год")] = None,
+    genre: Annotated[str, typer.Option("--genre", help="Жанр")] = "",
+) -> None:
+    """Показать отрендеренный путь для трека без перемещения файлов."""
+    from subshim.core.models import TrackMetadata
+    from subshim.core.path_template import PathTemplate
+
+    metadata = TrackMetadata(
+        title=title,
+        artist=artist,
+        album=album or None,
+        track_number=track,
+        year=year,
+        genre=genre or None,
+    )
+    try:
+        rendered = PathTemplate(template).render(metadata)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc))
+    console.print(str(rendered))
+
+
 def main() -> None:
     app()
 
