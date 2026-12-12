@@ -1,7 +1,7 @@
 # Subshim Makefile
 # Usage: make <target>
 
-.PHONY: help install check lint format type test coverage arch-check clean build run docker-build
+.PHONY: help install check verify-process lint format type test coverage arch-check clean build run docker-build
 
 # Default target
 help:
@@ -11,10 +11,11 @@ help:
 	@echo "  make install       - Install dependencies with uv"
 	@echo ""
 	@echo "Code Quality:"
-	@echo "  make check         - Run all checks (lint + format + type)"
+	@echo "  make check         - Run all checks (lint + format + type + test)"
 	@echo "  make lint          - Run ruff check"
 	@echo "  make format        - Run ruff format"
 	@echo "  make type          - Run mypy"
+	@echo "  make verify-process - Check that the process gates are still wired"
 	@echo ""
 	@echo "Testing:"
 	@echo "  make test          - Run tests with pytest -xvs"
@@ -35,7 +36,10 @@ install:
 	uv sync --all-extras
 
 # Code quality
-check: lint format type
+check: lint format type test
+
+verify-process:
+	python scripts/verify_process.py
 
 lint:
 	ruff check .

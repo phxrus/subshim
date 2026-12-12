@@ -28,6 +28,9 @@ jobs:
       - name: Sync dependencies
         run: uv sync --all-extras
 
+      - name: Process gates
+        run: uv run python scripts/verify_process.py
+
       - name: Ruff lint
         run: uv run ruff check .
 
@@ -36,6 +39,12 @@ jobs:
 
       - name: Mypy
         run: uv run mypy .
+
+      - name: Arch-check (advisory)
+        # Wires the `arch-check` gate into CI. tests/arch_check.py currently
+        # fails on main; making the step required is a separate owner decision.
+        continue-on-error: true
+        run: uv run python -m tests.arch_check
 
       - name: Pytest
         run: uv run pytest -q -o addopts='' --cov --cov-report=term-missing --cov-report=xml
