@@ -27,11 +27,15 @@ def _render_lrc(result: LyricsResult) -> str:
     """Render parsed lyrics as LRC text.
 
     Synced lines carry stamps that LRCLIB returned; plain lyrics are left as
-    plain lines so no timestamps are invented.
+    plain lines so no timestamps are invented. When LRCLIB gives an artist,
+    emit an ``[au:...]`` metadata tag at the top.
     """
-    if not result.synced:
-        return "\n".join(line.value for line in result.lines) + "\n"
     rendered: list[str] = []
+    if result.artist:
+        rendered.append(f"[au:{result.artist}]")
+    if not result.synced:
+        rendered.extend(line.value for line in result.lines)
+        return "\n".join(rendered) + "\n"
     for line in result.lines:
         start = line.start or 0
         minutes, remainder = divmod(start, 60_000)

@@ -26,6 +26,7 @@ class LyricsResult:
 
     synced: bool
     lines: list[ParsedLine]
+    artist: str | None = None
 
 
 class LyricsFetcher(Protocol):
@@ -86,11 +87,15 @@ class LyricsService:
         if payload is None:
             return None
 
+        artist = payload.get("artistName")
+        if artist is not None and not isinstance(artist, str):
+            artist = None
+
         synced_text = payload.get("syncedLyrics")
         if isinstance(synced_text, str) and synced_text.strip():
             synced_lines = parse_lrc(synced_text)
             if synced_lines:
-                return LyricsResult(synced=True, lines=synced_lines)
+                return LyricsResult(synced=True, lines=synced_lines, artist=artist)
 
         plain_text = payload.get("plainLyrics")
         if isinstance(plain_text, str) and plain_text.strip():
@@ -99,6 +104,6 @@ class LyricsService:
                 for line in plain_text.splitlines()
                 if line.strip()
             ]
-            return LyricsResult(synced=False, lines=plain_lines)
+            return LyricsResult(synced=False, lines=plain_lines, artist=artist)
 
         return None

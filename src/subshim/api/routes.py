@@ -181,7 +181,7 @@ async def get_lyrics_by_song_id(
     if result is not None:
         structured = [
             StructuredLyrics(
-                displayArtist=track.artist,
+                displayArtist=result.artist or track.artist,
                 displayTitle=track.title,
                 lang="",
                 synced=result.synced,

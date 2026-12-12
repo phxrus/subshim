@@ -77,6 +77,28 @@ def test_synced_parsing_uses_millisecond_starts(
     ]
 
 
+def test_json_includes_display_fields(
+    client: TestClient, sample_track: Track, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _install(monkeypatch, _handler(SYNCED), sample_track)
+    response = client.get("/rest/getLyricsBySongId?id=mock:123")
+
+    assert response.status_code == 200
+    lyrics = response.json()["subsonic-response"]["lyricsList"]["structuredLyrics"][0]
+    assert lyrics["synced"] is True
+    assert lyrics["displayArtist"] == "Test Artist"
+    assert lyrics["displayTitle"] == "Test Track"
+    assert lyrics["lang"] == ""
+    assert lyrics["line"] == [
+        {"value": "Chorus", "start": 12500},
+        {"value": "Triple", "start": 20000},
+        {"value": "Triple", "start": 21000},
+        {"value": "Triple", "start": 22000},
+        {"value": "Trailing", "start": 30000},
+        {"value": "Chorus", "start": 65670},
+    ]
+
+
 def test_unsynced_has_no_start(
     client: TestClient, sample_track: Track, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -85,7 +107,21 @@ def test_unsynced_has_no_start(
 
     lyrics = response.json()["subsonic-response"]["lyricsList"]["structuredLyrics"][0]
     assert lyrics["synced"] is False
+    assert lyrics["displayArtist"] == "Test Artist"
+    assert lyrics["displayTitle"] == "Test Track"
+    assert lyrics["lang"] == ""
     assert lyrics["line"] == [{"value": "First line"}, {"value": "Second line"}]
+
+
+def test_whitespace_only_lyrics_produce_empty_result(
+    client: TestClient, sample_track: Track, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload = {"syncedLyrics": "   \n   \t\n", "plainLyrics": None}
+    _install(monkeypatch, _handler(payload), sample_track)
+    response = client.get("/rest/getLyricsBySongId?id=mock:123")
+
+    assert response.status_code == 200
+    assert response.json()["subsonic-response"]["lyricsList"] == {}
 
 
 @pytest.mark.parametrize(
