@@ -107,3 +107,125 @@ def test_inline_comment_does_not_add_trigger() -> None:
     """``on: push  # workflow_dispatch`` declares push only."""
     text = "name: CI\n\non: push  # workflow_dispatch: manual runs\n"
     assert VERIFY.workflow_triggers(text) == frozenset({"push"})
+
+
+def _release_yaml(
+    *,
+    job_level: bool = True,
+    with_environment: bool = False,
+) -> str:
+    """Build a minimal release.yml body for the environment check."""
+    lines = [
+        "name: Release",
+        "",
+        "on:",
+        "  push:",
+        "    tags: [v*]",
+        "  workflow_dispatch:",
+        "",
+        "jobs:",
+        "  release:",
+        "    runs-on: ubuntu-latest",
+    ]
+    if job_level:
+        lines.append("    environment: pypi")
+    lines.append("    steps:")
+    lines.append("      - uses: actions/checkout@v4")
+    if with_environment:
+        lines.append("        with:")
+        lines.append("          environment: pypi")
+    return "\n".join(lines) + "\n"
+
+
+def test_release_environment_passes_on_main() -> None:
+    """Job-level environment: pypi and no with.environment passes."""
+    failures_before = len(VERIFY._failures)
+    VERIFY.check_release_environment(
+        _release_yaml(job_level=True, with_environment=False)
+    )
+    assert len(VERIFY._failures) == failures_before
+
+
+def test_release_environment_fails_with_environment() -> None:
+    """with.environment fails even if job-level environment: pypi is present."""
+    failures_before = len(VERIFY._failures)
+    VERIFY.check_release_environment(
+        _release_yaml(job_level=True, with_environment=True)
+    )
+    assert len(VERIFY._failures) == failures_before + 1
+    message = VERIFY._failures[-1]
+    assert "release.yml" in message
+    assert "with.environment" in message
+    assert "job-level environment: pypi" in message
+
+
+def test_release_environment_fails_missing_job_level() -> None:
+    """Missing job-level environment: pypi fails."""
+    failures_before = len(VERIFY._failures)
+    VERIFY.check_release_environment(
+        _release_yaml(job_level=False, with_environment=False)
+    )
+    assert len(VERIFY._failures) == failures_before + 1
+    message = VERIFY._failures[-1]
+    assert "release.yml" in message
+    assert "job-level environment: pypi" in message
+
+
+def test_project_metadata_passes_on_main() -> None:
+    """Clean description and authors pass."""
+    project = {
+        "description": "Subsonic-compatible music server with a provider plugin system",
+        "authors": [
+            {"name": "Subshim Team", "email": "phxrus@users.noreply.github.com"}
+        ],
+    }
+    failures_before = len(VERIFY._failures)
+    VERIFY.check_project_metadata(project)
+    assert len(VERIFY._failures) == failures_before
+
+
+def test_project_metadata_fails_cyrillic_description() -> None:
+    """Cyrillic in the description fails."""
+    project = {
+        "description": "Описание на русском",
+        "authors": [
+            {"name": "Subshim Team", "email": "phxrus@users.noreply.github.com"}
+        ],
+    }
+    failures_before = len(VERIFY._failures)
+    VERIFY.check_project_metadata(project)
+    assert len(VERIFY._failures) == failures_before + 1
+    message = VERIFY._failures[-1]
+    assert "pyproject.toml" in message
+    assert "description" in message
+    assert "Cyrillic" in message
+
+
+def test_project_metadata_fails_example_com_email() -> None:
+    """example.com in an author email fails."""
+    project = {
+        "description": "Subsonic-compatible music server",
+        "authors": [{"name": "Subshim Team", "email": "maintainer@example.com"}],
+    }
+    failures_before = len(VERIFY._failures)
+    VERIFY.check_project_metadata(project)
+    assert len(VERIFY._failures) == failures_before + 1
+    message = VERIFY._failures[-1]
+    assert "pyproject.toml" in message
+    assert "example.com" in message
+
+
+def test_project_metadata_fails_cyrillic_author_name() -> None:
+    """Cyrillic in an author name fails."""
+    project = {
+        "description": "Subsonic-compatible music server",
+        "authors": [
+            {"name": "Разработчик", "email": "phxrus@users.noreply.github.com"}
+        ],
+    }
+    failures_before = len(VERIFY._failures)
+    VERIFY.check_project_metadata(project)
+    assert len(VERIFY._failures) == failures_before + 1
+    message = VERIFY._failures[-1]
+    assert "pyproject.toml" in message
+    assert "Cyrillic" in message

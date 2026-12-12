@@ -204,6 +204,99 @@ def check_ci_arch_step() -> None:
     ok(".github/workflows/ci.yml contains an arch-check step")
 
 
+_CYRILLIC = re.compile(r"[\u0400-\u04FF]")
+
+
+def check_release_environment(text: str | None = None) -> None:
+    """Check that release.yml declares the PyPI environment at job level and
+    does not use ``with.environment`` (which is not a job environment and
+    breaks the PyPI trusted publisher)."""
+    if text is None:
+        text = _read(WORKFLOWS / "release.yml")
+    lines = text.splitlines()
+    job_level_pypi = False
+    with_environment = False
+    with_indent: int | None = None
+    for raw in lines:
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(raw) - len(raw.lstrip())
+        if with_indent is not None and indent <= with_indent:
+            with_indent = None
+        if stripped == "with:":
+            with_indent = indent
+            continue
+        if with_indent is not None and indent > with_indent:
+            if stripped.startswith("environment:"):
+                with_environment = True
+            continue
+        if stripped.startswith("environment:"):
+            value = stripped.split(":", 1)[1].strip().strip('"')
+            if value == "pypi":
+                job_level_pypi = True
+    if with_environment:
+        fail(
+            ".github/workflows/release.yml uses with.environment; "
+            "the PyPI trusted publisher needs a job-level environment: pypi"
+        )
+        return
+    if not job_level_pypi:
+        fail(
+            ".github/workflows/release.yml has no job-level environment: pypi; "
+            "expected jobs.<job>.environment: pypi"
+        )
+        return
+    ok(".github/workflows/release.yml declares job-level environment: pypi")
+
+
+def check_project_metadata(
+    project: dict[str, object] | None = None,
+) -> None:
+    """Check that pyproject.toml [project] description and authors contain no
+    Cyrillic characters and no example.com address, so published metadata is
+    clean."""
+    if project is None:
+        project = tomllib.loads(_read(ROOT / "pyproject.toml")).get("project", {})
+    if not isinstance(project, dict):
+        fail("pyproject.toml has no [project] table")
+        return
+    problems: list[str] = []
+    description = project.get("description")
+    if isinstance(description, str):
+        if _CYRILLIC.search(description):
+            problems.append("description contains Cyrillic characters")
+        if "example.com" in description:
+            problems.append("description contains example.com")
+    authors = project.get("authors")
+    if isinstance(authors, list):
+        for index, author in enumerate(authors):
+            if not isinstance(author, dict):
+                continue
+            for field in ("name", "email"):
+                value = author.get(field)
+                if isinstance(value, str):
+                    if _CYRILLIC.search(value):
+                        problems.append(
+                            f"authors[{index}].{field} contains Cyrillic characters"
+                        )
+                    if "example.com" in value:
+                        problems.append(
+                            f"authors[{index}].{field} contains example.com"
+                        )
+    if problems:
+        fail(
+            "pyproject.toml [project] metadata is not clean: "
+            + "; ".join(problems)
+            + "; expected no Cyrillic and no example.com address"
+        )
+        return
+    ok(
+        "pyproject.toml [project] description and authors contain no Cyrillic"
+        " and no example.com"
+    )
+
+
 def check_workflow_dispatch() -> None:
     """Check that every workflow declares workflow_dispatch under top-level on:."""
     workflows = sorted(path for path in WORKFLOWS.iterdir() if path.is_file())
@@ -235,6 +328,8 @@ def main() -> int:
     check_ruff_select()
     check_make_check_runs_pytest()
     check_ci_arch_step()
+    check_release_environment()
+    check_project_metadata()
     check_workflow_dispatch()
     check_progress_baseline()
     if _failures:
