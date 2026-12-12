@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import os
+import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,8 +18,28 @@ from subshim.core.path_template import PathTemplate
 from subshim.core.provider import MusicProvider, ProviderRegistry
 from subshim.core.storage import TrackIndex, TrackMapping
 from subshim.core.tagging import apply_tags
+from subshim.services.lyrics import LyricsResult, LyricsService
 
 logger = structlog.get_logger()
+
+
+def _render_lrc(result: LyricsResult) -> str:
+    """Render parsed lyrics as LRC text.
+
+    Synced lines carry stamps that LRCLIB returned; plain lyrics are left as
+    plain lines so no timestamps are invented.
+    """
+    if not result.synced:
+        return "\n".join(line.value for line in result.lines) + "\n"
+    rendered: list[str] = []
+    for line in result.lines:
+        start = line.start or 0
+        minutes, remainder = divmod(start, 60_000)
+        seconds, millis = divmod(remainder, 1000)
+        rendered.append(
+            f"[{minutes:02d}:{seconds:02d}.{millis // 10:02d}] {line.value}"
+        )
+    return "\n".join(rendered) + "\n"
 
 
 class StreamService:
@@ -28,9 +49,11 @@ class StreamService:
         self,
         provider_registry: ProviderRegistry,
         storage: TrackIndex,
+        lyrics_service: LyricsService | None = None,
     ) -> None:
         self._registry = provider_registry
         self._storage = storage
+        self._lyrics_service = lyrics_service
         self._background_tasks: set[asyncio.Task[TrackMapping | None]] = set()
         self._downloads_in_flight: set[str] = set()
 
@@ -119,6 +142,8 @@ class StreamService:
             await asyncio.gather(*tasks, return_exceptions=True)
         self._background_tasks.clear()
         self._downloads_in_flight.clear()
+        if self._lyrics_service is not None:
+            await self._lyrics_service.aclose()
 
     async def _resolve_local_file(self, local_path: str) -> Path | None:
         """Resolve local file path checking persisted_dir first, then downloads_dir."""
@@ -254,6 +279,29 @@ class StreamService:
                 error=str(exc),
             )
 
+    async def _write_lyrics_sidecar(self, final_path: Path, track: Track) -> None:
+        """Write an ``.lrc`` sidecar next to the audio file; never fail the download."""
+        if self._lyrics_service is None:
+            return
+        started = time.perf_counter()
+        try:
+            result = await self._lyrics_service.fetch(track)
+            if result is None or not result.lines:
+                return
+            sidecar_path = final_path.with_suffix(".lrc")
+            async with aiofiles.open(
+                sidecar_path, "w", encoding="utf-8", newline="\n"
+            ) as sidecar:
+                await sidecar.write(_render_lrc(result))
+        except Exception as exc:  # noqa: BLE001 — lyrics must never fail a download
+            logger.warning(
+                "lyrics_sidecar_write_failed",
+                provider=track.provider,
+                path=str(final_path),
+                error=str(exc) or type(exc).__name__,
+                duration_ms=round((time.perf_counter() - started) * 1000),
+            )
+
     async def _store_cover(
         self,
         url_hash: str,
@@ -351,6 +399,7 @@ class StreamService:
         os.replace(part_path, final_path)
 
         await self._tag_downloaded_file(provider, external_id, final_path, track)
+        await self._write_lyrics_sidecar(final_path, track)
 
         # Сохраняем в индекс
         state = "persisted" if settings.storage_mode == "persist" else "tmp"

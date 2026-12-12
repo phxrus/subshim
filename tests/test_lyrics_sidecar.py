@@ -1,0 +1,144 @@
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Callable
+from pathlib import Path
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from structlog.testing import capture_logs
+
+import subshim.core.config as config_module
+from subshim.core.models import Quality, Track
+from subshim.core.provider import MusicProvider, ProviderRegistry
+from subshim.core.storage import TrackIndex
+from subshim.services.lyrics import LyricsService
+from subshim.services.stream import StreamService
+
+_NO_ENV = (
+    "SUBSHIM_DATA_DIR",
+    "SUBSHIM_UPSTREAM_TYPE",
+    "SUBSHIM_UPSTREAM_URL",
+    "SUBSHIM_UPSTREAM_USER",
+    "SUBSHIM_UPSTREAM_PASS",
+    "SUBSHIM_CLIENT_USER",
+    "SUBSHIM_CLIENT_PASS",
+    "SUBSHIM_PATH_TEMPLATE",
+    "SUBSHIM_STORAGE_MODE",
+    "SUBSHIM_CACHE_TTL",
+)
+
+
+class _Fetcher:
+    """LyricsFetcher stub returning a fixed payload or raising a fixed error."""
+
+    def __init__(self, payload: dict[str, Any] | None, error: Exception | None) -> None:
+        self._payload = payload
+        self._error = error
+
+    async def fetch(self, track: Track) -> dict[str, Any] | None:
+        if self._error is not None:
+            raise self._error
+        return self._payload
+
+    async def aclose(self) -> None:
+        return None
+
+
+def _audio(data: bytes) -> object:
+    class _Handle:
+        def __aiter__(self) -> AsyncIterator[bytes]:
+            async def gen() -> AsyncIterator[bytes]:
+                yield data
+
+            return gen()
+
+        async def close(self) -> None: ...
+
+    return _Handle()
+
+
+@pytest.fixture
+def env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[config_module.Settings, MagicMock, Callable[..., StreamService]]:
+    for name in _NO_ENV:
+        monkeypatch.delenv(name, raising=False)
+    settings = config_module.Settings(
+        upstreams=[{"name": "test", "type": "local", "default": True}],  # type: ignore[list-item]
+        clients=[{"username": "u", "password": "p"}],  # type: ignore[list-item]
+        storage={"sqlite_path": str(tmp_path / "library.db")},  # type: ignore[arg-type]
+        download={"downloads_dir": str(tmp_path / "downloads")},  # type: ignore[arg-type]
+        path_template="{artist}/{title}",
+    )
+    monkeypatch.setattr(config_module, "settings", settings)
+    storage = MagicMock(spec=TrackIndex)
+    storage.get = AsyncMock(return_value=None)
+    storage.upsert = AsyncMock()
+    provider = MagicMock(spec=MusicProvider)
+    provider.id = "mock"
+    provider.get_track = AsyncMock(
+        return_value=Track(id="mock:1", provider="mock", title="Title", artist="Artist")
+    )
+    provider.open_stream = AsyncMock(return_value=_audio(b"audio"))
+    registry = ProviderRegistry()
+    registry.register(provider)
+
+    def make_service(
+        payload: dict[str, Any] | None, error: Exception | None
+    ) -> StreamService:
+        return StreamService(registry, storage, LyricsService(_Fetcher(payload, error)))
+
+    return settings, provider, make_service
+
+
+async def _download(env: tuple[Any, ...], service: StreamService) -> Path:
+    result = await service.download_track("mock:1", quality=Quality.LOSSLESS)
+    return Path(env[0].download.downloads_dir) / (result.local_path or "")
+
+
+async def test_synced_lyrics_written_next_to_audio(env: tuple[Any, ...]) -> None:
+    service = env[2]({"syncedLyrics": "[00:01.50] Hello\n[00:03.00] World"}, None)
+    audio = await _download(env, service)
+    sidecar = audio.with_suffix(".lrc")
+    assert sidecar.parent == audio.parent and sidecar.stem == audio.stem
+    assert sidecar.read_text(encoding="utf-8") == (
+        "[00:01.50] Hello\n[00:03.00] World\n"
+    )
+
+
+async def test_plain_lyrics_written_without_stamps(env: tuple[Any, ...]) -> None:
+    service = env[2]({"plainLyrics": "First line\nSecond line"}, None)
+    text = (await _download(env, service)).with_suffix(".lrc").read_text("utf-8")
+    assert text == "First line\nSecond line\n"
+    assert "[" not in text
+
+
+@pytest.mark.parametrize(
+    ("payload", "error"),
+    [(None, None), (None, RuntimeError("boom")), (None, TimeoutError("timeout"))],
+)
+async def test_no_lyrics_creates_no_sidecar(
+    env: tuple[Any, ...], payload: dict[str, Any] | None, error: Exception | None
+) -> None:
+    audio = await _download(env, env[2](payload, error))
+    assert audio.is_file()
+    assert not audio.with_suffix(".lrc").exists()
+
+
+async def test_existing_sidecar_is_replaced(env: tuple[Any, ...]) -> None:
+    sidecar = Path(env[0].download.downloads_dir) / "Artist" / "Title.lrc"
+    sidecar.parent.mkdir(parents=True)
+    sidecar.write_text("OLD", encoding="utf-8")
+    await _download(env, env[2]({"plainLyrics": "New"}, None))
+    assert sidecar.read_text(encoding="utf-8") == "New\n"
+
+
+async def test_failed_sidecar_write_does_not_fail_download(
+    env: tuple[Any, ...],
+) -> None:
+    (Path(env[0].download.downloads_dir) / "Artist" / "Title.lrc").mkdir(parents=True)
+    with capture_logs() as events:
+        audio = await _download(env, env[2]({"plainLyrics": "New"}, None))
+    assert audio.is_file()
+    assert any(event["event"] == "lyrics_sidecar_write_failed" for event in events)
