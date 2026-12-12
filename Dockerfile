@@ -27,6 +27,13 @@ RUN uv sync --no-dev --compile-bytecode --no-install-project \
 COPY src/ ./src/
 
 # Install package in editable mode (so entry points work)
+# setuptools-scm needs a git repo to derive the version; the Docker build
+# context intentionally has no .git (it is not copied into the image), so the
+# version is pinned explicitly instead of failing. The default keeps a plain
+# `docker build` working; pass --build-arg SUBSHIM_VERSION=0.2.0 for a release
+# image build (see docs/release.md).
+ARG SUBSHIM_VERSION=0.0.0
+ENV SETUPTOOLS_SCM_PRETEND_VERSION_FOR_SUBSHIM=${SUBSHIM_VERSION}
 RUN uv pip install --no-deps -e .
 
 # ---- Runtime Stage ----
