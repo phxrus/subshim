@@ -79,6 +79,10 @@ class TaggingConfig(BaseSettings):
     cover_max_size: int = 1048576  # 1 MB
 
 
+class EnrichmentConfig(BaseSettings):
+    enabled: bool = False
+
+
 class DownloadConfig(BaseSettings):
     enabled: bool = False
     concurrent_downloads: int = 3
@@ -104,6 +108,7 @@ class Settings(BaseSettings):
     path_templates: PathTemplateConfig = Field(default_factory=PathTemplateConfig)
     tagging: TaggingConfig = Field(default_factory=TaggingConfig)
     download: DownloadConfig = Field(default_factory=DownloadConfig)
+    enrichment: EnrichmentConfig = Field(default_factory=EnrichmentConfig)
 
     # Плоские env-переменные для быстрой настройки без YAML
     upstream_type: str | None = None
