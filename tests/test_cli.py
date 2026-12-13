@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import platform
 import sys
 from pathlib import Path
 from typing import Any
@@ -750,3 +751,43 @@ def test_preview_path_help_lists_command() -> None:
     result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0
     assert "preview-path" in result.output
+
+
+def test_serve_windows_default_data_dir_warns(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """serve on Windows without SUBSHIM_DATA_DIR warns to stderr with a real path."""
+    os.environ.pop("SUBSHIM_SERVER_HOST", None)
+    os.environ.pop("SUBSHIM_SERVER_PORT", None)
+    os.environ.pop("SUBSHIM_CONFIG_FILE", None)
+    monkeypatch.delenv("LOCALAPPDATA", raising=False)
+
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        "server:\n  host: 1.2.3.4\n  port: 3000\n"
+        "upstreams:\n  - name: local\n    type: local\n"
+        "clients:\n  - username: test\n    password: test\n"
+    )
+
+    monkeypatch.setattr(platform, "system", lambda: "Windows")
+
+    import uvicorn
+
+    def fake_run(
+        app_obj: object, host: str, port: int, log_config: object = None
+    ) -> None:
+        pass
+
+    monkeypatch.setattr(uvicorn, "run", fake_run)
+
+    result = runner.invoke(app, ["serve", "--config", str(config)])
+    assert result.exit_code == 0
+    assert "WARNING" in result.stderr
+    # Never ship an unexpanded %VAR% placeholder in the warning
+    assert "%LOCALAPPDATA%" not in result.stderr
+    # Real user-writable path under the profile
+    assert (
+        "AppData" in result.stderr
+        and "Local" in result.stderr
+        and "Subshim" in result.stderr
+    )

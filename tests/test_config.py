@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import platform
 import sys
+from pathlib import Path
 
 import pytest
 
-from subshim.core.config import Settings
+from subshim.core.config import Settings, _windows_data_dir
 
 
 def test_env_only_upstream_and_client(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -272,3 +273,26 @@ def test_windows_default_data_dir_not_applied_on_linux(
     assert settings.storage.sqlite_path == "/data/library.db"
     assert settings.storage.cover_cache_dir == "/data/covers"
     assert settings.download.downloads_dir == "downloads"
+
+
+def test_windows_data_dir_localappdata_set_expands() -> None:
+    """LOCALAPPDATA set -> %LOCALAPPDATA%/Subshim expanded."""
+    env = {"LOCALAPPDATA": "C:/Users/test/AppData/Local"}
+    assert _windows_data_dir(data_dir=None, env=env) == (
+        "C:/Users/test/AppData/Local/Subshim"
+    )
+
+
+def test_windows_data_dir_localappdata_absent_falls_back_to_home() -> None:
+    """LOCALAPPDATA absent -> real path under home, never %VAR% placeholder."""
+    env: dict[str, str] = {}
+    home = Path("/home/runner")
+    result = _windows_data_dir(data_dir=None, env=env, home=home)
+    expected = Path(home) / "AppData" / "Local" / "Subshim"
+    assert Path(result) == expected
+    assert "%LOCALAPPDATA%" not in result
+
+
+def test_windows_data_dir_explicit_data_dir_wins() -> None:
+    """Explicit SUBSHIM_DATA_DIR is returned unchanged."""
+    assert _windows_data_dir(data_dir="/custom/data", env={}) == "/custom/data"

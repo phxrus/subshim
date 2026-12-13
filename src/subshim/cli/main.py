@@ -60,7 +60,7 @@ def serve(
     import uvicorn
 
     from subshim.api.main import get_app
-    from subshim.core.config import get_settings, load_config
+    from subshim.core.config import _windows_data_dir, get_settings, load_config
 
     load_config(config)
     settings = get_settings()
@@ -69,7 +69,7 @@ def serve(
     # config.py falls back to %LOCALAPPDATA%/Subshim. Warn once at startup so
     # operators know where the DB, covers, and downloads will live.
     if platform.system() == "Windows" and not settings.data_dir:
-        win_path = os.path.expandvars("%LOCALAPPDATA%/Subshim")
+        win_path = _windows_data_dir(data_dir=None, env=os.environ, home=Path.home())
         print(
             f"WARNING: SUBSHIM_DATA_DIR is not set on Windows; "
             f"data_dir defaults to {win_path} instead of /data "

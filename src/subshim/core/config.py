@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import platform
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Literal
 
@@ -256,10 +257,7 @@ class Settings(BaseSettings):
         # default to /data/library.db, which does not exist on Windows.
         # Fall back to user-writable location under LOCALAPPDATA.
         if not data_dir and platform.system() == "Windows":
-            data_dir = os.path.expandvars("%LOCALAPPDATA%/Subshim")
-            # LOCALAPPDATA may be unset; never ship an unexpanded %VAR% placeholder.
-            if "%LOCALAPPDATA%" in data_dir:
-                data_dir = str(Path.home() / "AppData" / "Local" / "Subshim")
+            data_dir = _windows_data_dir(data_dir=data_dir, env=os.environ)
             data_dir = data_dir.rstrip("/")
             storage = data.setdefault("storage", {})
             download = data.setdefault("download", {})
@@ -271,6 +269,27 @@ class Settings(BaseSettings):
                 download["downloads_dir"] = f"{data_dir}/downloads"
 
         return data
+
+
+def _windows_data_dir(
+    *,
+    data_dir: str | None,
+    env: Mapping[str, str],
+    home: Path | None = None,
+) -> str:
+    """Resolve the Windows data_dir fallback from LOCALAPPDATA.
+
+    Uses LOCALAPPDATA from env when set (expanded into %LOCALAPPDATA%/Subshim).
+    When LOCALAPPDATA is absent, fall back to a real path under the user
+    profile so we never ship an unexpanded %VAR% placeholder.
+    """
+    if data_dir:
+        return data_dir
+    localappdata = env.get("LOCALAPPDATA", "")
+    if localappdata:
+        return f"{localappdata}/Subshim"
+    home = home or Path.home()
+    return str(home / "AppData" / "Local" / "Subshim")
 
 
 # Глобальный экземпляр настроек (загружается при старте)
