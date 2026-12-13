@@ -194,3 +194,19 @@ def test_unknown_song_id_returns_not_found(
     data = response.json()["subsonic-response"]
     assert data["status"] == "failed"
     assert data["error"]["code"] == 70
+
+def test_lyrics_artist_name_non_string_falls_back_to_none(
+    client: TestClient, sample_track: Track, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload = {
+        "syncedLyrics": "[00:12.50]Chorus",
+        "plainLyrics": None,
+        "artistName": 123,
+    }
+    _install(monkeypatch, _handler(payload), sample_track)
+    response = client.get("/rest/getLyricsBySongId?id=mock:123")
+
+    assert response.status_code == 200
+    lyrics = response.json()["subsonic-response"]["lyricsList"]["structuredLyrics"][0]
+    assert lyrics["synced"]
+    assert "displayArtist" not in lyrics
