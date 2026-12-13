@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import platform
+import sys
 
 import pytest
 
@@ -239,6 +240,10 @@ def test_cache_ttl_negative_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "cache_ttl" in str(exc_info.value).lower()
 
 
+@pytest.mark.skipif(
+    sys.platform != "win32",
+    reason="Windows default data_dir; localised to Windows only",
+)
 def test_windows_default_data_dir_no_env(monkeypatch: pytest.MonkeyPatch) -> None:
     """On Windows, missing SUBSHIM_DATA_DIR falls back to LOCALAPPDATA/Subshim."""
     monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
