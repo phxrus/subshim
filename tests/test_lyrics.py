@@ -11,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from subshim.adapters.lrclib import LRCLIB_BASE_URL, LrclibClient
+from subshim.api.deps import _dict_to_xml
 from subshim.core.models import Track
 from subshim.services.lyrics import LyricsService
 
@@ -158,6 +159,7 @@ def test_xml_has_single_wrapped_elements(
     assert len(structured) == 1
     assert structured[0].findtext("displayArtist") == "Test Artist"
     assert structured[0].findtext("displayTitle") == "Test Track"
+    assert structured[0].findtext("synced") == "true"
     lines = structured[0].findall("line")
     assert [line.findtext("value") for line in lines] == [
         "Chorus",
@@ -211,3 +213,28 @@ def test_lyrics_artist_name_non_string_falls_back_to_none(
     lyrics = response.json()["subsonic-response"]["lyricsList"]["structuredLyrics"][0]
     assert lyrics["synced"]
     assert "displayArtist" not in lyrics
+
+
+def test_transport_programming_error_propagates(
+    client: TestClient, sample_track: Track, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An AttributeError in the adapter is a bug, not an empty lyrics result."""
+
+    def broken(request: httpx.Request) -> httpx.Response:
+        raise AttributeError("bug inside the adapter")
+
+    _install(monkeypatch, broken, sample_track)
+    with pytest.raises(AttributeError, match="bug inside the adapter"):
+        client.get("/rest/getLyricsBySongId?id=mock:123")
+
+
+def test_xml_renders_booleans_lowercase_and_attributes() -> None:
+    root = ET.Element("song")
+    _dict_to_xml(
+        root, {"@id": "42", "isDir": True, "downloadable": False, "title": "Hello"}
+    )
+
+    assert root.attrib == {"id": "42"}
+    assert root.findtext("isDir") == "true"
+    assert root.findtext("downloadable") == "false"
+    assert root.findtext("title") == "Hello"
