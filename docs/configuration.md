@@ -142,6 +142,49 @@ remain). On service shutdown, unfinished background downloads are cancelled.
 
 ---
 
+
+## Lyrics (`getLyricsBySongId` / legacy `getLyrics`)
+
+Lyrics come from [LRCLIB](https://lrclib.net) natively: Subshim queries LRCLIB
+directly instead of relaying the request to an upstream.
+
+- `getLyricsBySongId` (native, LRCLIB-backed): returns OpenSubsonic
+  `lyricsList.structuredLyrics` for a track id. Synced lyrics are returned with
+  millisecond start stamps; unsynced (`plainLyrics`) lines are returned without
+  stamps. When LRCLIB has nothing for the track or is unreachable, the response
+  is an empty `lyricsList` with HTTP 200.
+- `getLyrics` (legacy): now served natively as a stub — always HTTP 200 with an
+  empty `lyrics` element. It is no longer relayed to an upstream.
+
+### `.lrc` sidecar
+
+When `download.enabled` is true and a track is downloaded, the lyrics are also
+written to an `.lrc` sidecar next to the audio file. The sidecar has the same
+name and parent directory as the audio file, with the `.lrc` extension
+(e.g. `downloads/Artist/Title.lrc` next to `downloads/Artist/Title.mp3`).
+
+The sidecar is written **only when `download.enabled` is true**; when download
+is disabled, no `.lrc` sidecar is created. A failed sidecar write is logged and
+never fails the download. Lyrics fetching itself never blocks a stream or
+download response.
+
+### `[au:]` tag and escaping
+
+Synced LRC output begins with an `[au:...]` metadata tag carrying the artist,
+so players can display the artist alongside the lyrics:
+
+```
+[au:Test Artist]
+[00:12.50] Chorus
+```
+
+The artist string is sanitised before embedding: control characters (including
+`\r` and `\n`) and `]` are stripped so the tag can never span multiple lines or
+be closed early by the artist string itself. When the artist is unknown
+(LRCLIB provides none), the `[au:]` tag is omitted entirely.
+
+---
+
 ## Environment variables
 
 Nested fields use a double underscore: `SUBSHIM_SERVER__PORT`. Flat  

@@ -64,7 +64,7 @@ upstream they return the Subsonic error envelope instead of 404
 |---|---|
 | supported | Subshim implements and serves this endpoint (verified in `src/subshim/api/routers/`). |
 | unknown | The repository does not contain data on this client's support for the feature. Not claimed either way. |
-| native | Subshim serves the endpoint itself (one of the 28 natively implemented endpoints). |
+| native | Subshim serves the endpoint itself (one of the 30 natively implemented endpoints). |
 | relayed | Subshim relays the endpoint to the configured Subsonic upstream; only applies when an upstream exists. |
 | unsupported | Subshim neither implements nor relays the endpoint. |
 
