@@ -39,44 +39,41 @@ migration process.
 ```
 
 ---
+
 ## CLI migration command
 
 ```bash
-# Inside the container
 subshim migrate-mappings --input /data/.mappings.json --db /data/library.db
-# Or via docker
-docker run --rm -v "$PWD/data:/data" ghcr.io/<owner>/subshim:latest \
-  migrate-mappings --input /data/.mappings.json --db /data/library.db
 ```
 
 **Options:**
-- `--input` - path to `.mappings.json` (required)
-- `--db` - path to SQLite DB (default `/data/library.db`)
-- `--dry-run` - show what would happen without writing
+- `--input` / `-i` - path to `.mappings.json` (required)
+- `--db` / `-d` - path to the SQLite database (default `/data/library.db`)
+- `--dry-run` - only show what will be done (do not write)
 - `--force` - overwrite existing records (default: skip)
 - `--batch-size` - batch size (default 1000)
+
+There is no `--backup` flag: after migration, `.mappings.json` is not
+renamed or deleted automatically. The operator may keep it or delete it
+manually after verification.
 
 ---
 
 ## Migration algorithm
 
-1. **Validate the input JSON**: check the schema and version.
-2. **Open SQLite** (create tables if missing - schema from  
-    `storage-schema.sql`).
+1. **Read and validate the input JSON**: require `version == 1`.
+2. **Open SQLite** (create tables if missing - schema from
+   `storage-schema.sql`).
 3. **For each track in the JSON**:
-    - Check that the file exists at `localPath` (relative to  
-        `downloads_dir`).
-    - If the file is missing - warning, skip (or `--force-missing`).
-    - Compute the file's `content_hash` (SHA-256) if it is missing or  
-        `--recompute-hash` is set.
-    - Check `(provider, external_id)` uniqueness in the DB.
-        - Present with `--force` - update.
-        - Present without `--force` - warning, skip.
-    - Insert or update the record in `tracks`.
-    - If `album`/`artist` are present - update or create entries in  
-        `albums`/`artists` (aggregates).
+   - Upsert the record into `tracks`; a present record with `--force`
+     overwrites it, otherwise it is skipped.
 4. **Commit** the transaction.
 5. **Output**: statistics (migrated, skipped, errors).
+
+No file-existence checks are performed on `localPath`, no
+`content_hash` is recomputed from the file (`--recompute-hash` is not
+implemented), and no `albums`/`artists` aggregate entries are created
+(`--force-missing` is not implemented).
 
 ---
 
@@ -87,27 +84,13 @@ $ subshim migrate-mappings --input /data/.mappings.json --db /data/library.db
 Reading /data/.mappings.json...
 Version 1, 1247 tracks found
 Opening DB /data/library.db...
-Checking files...
-   1240 files found
-   7 files not found (skipped)
 Migrating...
-   1240 records inserted into tracks
-   89 albums created in albums
-   234 artists created in artists
-Elapsed: 2.3 sec
-Migration completed successfully
+  Processed 1000/1247...
+Migration complete:
+  Success: 1247
+  Skipped: 0
+  Errors: 0
 ```
-
----
-
-## Backward compatibility
-
-After migration, `.mappings.json` is **not** deleted automatically. The  
-operator may:
-- Keep it as a backup.
-- Delete it manually after verification.
-- Use the `--backup` flag to have it automatically renamed to  
-    `.mappings.json.bak`.
 
 ---
 
@@ -129,29 +112,4 @@ sqlite3 /data/library.db ".indexes"
 |Problem|Solution|
 |---|---|
 |`UNIQUE constraint failed`|Run with `--force`, or clean up duplicates in the JSON by hand|
-|File not found|Check `downloads_dir`; paths in the JSON are relative to it|
-|Wrong `content_hash`|Run with `--recompute-hash`|
-|JSON encoding error|Make sure the file is UTF-8|
-
----
-
-## Automation in Docker
-
-You can add auto-migration on first start to `entrypoint.sh`:
-
-```bash
-#!/bin/bash
-set -e
-DB_PATH="/data/library.db"
-MAPPINGS_PATH="/data/.mappings.json"
-if [ ! -f "$DB_PATH" ] && [ -f "$MAPPINGS_PATH" ]; then
-    echo "Found .mappings.json, running migration..."
-    subshim migrate-mappings --input "$MAPPINGS_PATH" --db "$DB_PATH"
-    mv "$MAPPINGS_PATH" "$MAPPINGS_PATH.migrated"
-    echo "Migration complete, old file renamed"
-fi
-exec "$@"
-```
-
-On the first start of a new container, migration then happens  
-transparently.
+|File not found|The migration does not check file existence; paths are stored as-is|

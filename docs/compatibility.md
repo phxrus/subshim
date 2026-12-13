@@ -21,7 +21,7 @@ Subshim does not implement it natively and relays it to the configured Subsonic
 upstream (only when an upstream exists); `unsupported` = Subshim neither
 implements nor relays it.
 
-All 28 natively implemented endpoints are marked `native`. The 12 missing
+All 30 natively implemented endpoints are marked `native`. The 12 missing
 client calls below are marked `relayed` where an upstream exists; without an
 upstream they return the Subsonic error envelope instead of 404
 ([ADR-0013](adr/0013-deployment-modes-and-passthrough.md)).
