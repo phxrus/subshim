@@ -205,20 +205,39 @@ Passthrough is always on when an upstream exists, in both modes. A rewrite into
 a proxy is out of scope: gateway is a deployment option, not a replacement for
 standalone.
 
-### Yandex provider
+### Yandex provider (installed plugin)
 
 The `yandex` provider ships in the external package `subshim-provider-yandex`
-(`https://github.com/phxrus/subshim-provider-yandex`), not in core. Install it:
+(`https://github.com/phxrus/subshim-provider-yandex`), not in core. Install it
+alongside subshim:
 
 ```bash
 pip install subshim-provider-yandex
 ```
 
-It registers the `yandex` entry point. With it installed, `providers.yandex`
-and the settings below work exactly as before:
-- `SUBSHIM_YANDEX_OAUTH_TOKEN` - Yandex Music OAuth token
-- `SUBSHIM_YANDEX_QUALITY` - stream quality
-- `SUBSHIM_YANDEX_INCLUDE_UNAVAILABLE` - include unavailable tracks
+It registers the `yandex` entry point in the `subshim.providers` group.
+`providers.yandex` (an upstream with `type: yandex`) only resolves when the
+package is installed: discovery reads entry points before any provider code is
+imported, and without the package there is no `yandex` entry point, so
+configuring a `yandex` upstream fails at provider selection time — the service
+starts, but that upstream cannot be loaded.
+
+With the package installed, the settings below work:
+- `SUBSHIM_YANDEX_OAUTH_TOKEN` - Yandex Music OAuth token (config `token`, or
+  this env var)
+- `SUBSHIM_YANDEX_QUALITY` - stream quality (config `extra.quality`, or this
+  env var; default `MP3_320`)
+- `SUBSHIM_YANDEX_INCLUDE_UNAVAILABLE` - include unavailable tracks (config
+  `extra.include_unavailable`, or this env var; `true`/`"true"`/`1`)
+
+**Plugin API handshake.** Core declares `PLUGIN_API_VERSION = "1"`. A
+community provider package must declare exactly one `Provides-Extra` extra named
+`subshim-plugin-api-<PLUGIN_API_VERSION>`. A package declaring a different
+plugin API version (or zero, or more than one such extra) is skipped with a
+named reason — `no_plugin_api_extra`, `multiple_plugin_api_extra`, or
+`version_mismatch` — its code is never imported, and startup continues. Built-in
+providers (`subsonic_upstream`, `local`) are compatible by definition and are
+never skipped for a version mismatch.
 
 ---
 
