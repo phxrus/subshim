@@ -24,7 +24,7 @@ router: APIRouter = APIRouter()
 
 
 def _child_from_mapping(mapping: TrackMapping) -> ChildEntry:
-    """Map an index record to a Subsonic ChildEntry."""
+    """Смапить запись индекса в Subsonic ChildEntry."""
     return ChildEntry(
         id=f"{mapping.provider}:{mapping.external_id}",
         title=mapping.title,
@@ -106,7 +106,7 @@ async def get_starred2(
     client: str = Depends(get_current_client),
     musicFolderId: str | None = Query(None),
 ) -> Response:
-    """List of starred tracks (OpenSubsonic starred2)."""
+    """Список избранных треков (OpenSubsonic starred2)."""
     storage = routes.get_storage()
     starred_records = await storage.list_starred()
     album_records = await storage.list_starred_albums()
@@ -152,7 +152,7 @@ async def get_starred(
     client: str = Depends(get_current_client),
     musicFolderId: str | None = Query(None),
 ) -> Response:
-    """List of starred tracks (legacy getStarred)."""
+    """Список избранных треков (legacy getStarred)."""
     storage = routes.get_storage()
     starred_records = await storage.list_starred()
     album_records = await storage.list_starred_albums()
@@ -199,12 +199,11 @@ async def scrobble(
     time: int | None = Query(None),
     musicFolderId: str | None = Query(None),
 ) -> Response:
-    """Accept listening history (scrobble).
+    """Принять историю прослушивания (scrobble).
 
-    For the MVP we record both submission=true (finished listening) and
-    submission=false (started playing) — the counter grows the same. We
-    accept `time` from the client (ms) but do not use it: the timestamp
-    is set server-side.
+    Для MVP записываем и submission=true (дослушал), и submission=false
+    (начал играть) — счётчик растёт одинаково. time от клиента (мс)
+    принимаем, но не используем: время ставим серверное.
     """
     storage = routes.get_storage()
     played_at = datetime.now(UTC).isoformat()

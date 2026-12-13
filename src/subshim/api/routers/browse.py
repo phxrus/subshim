@@ -27,9 +27,9 @@ router: APIRouter = APIRouter()
 
 
 async def _starred_map(tracks: list[Track]) -> dict[str, str | None]:
-    """A single batched starred check for all tracks in the list.
+    """Одна батч-проверка starred для всех треков списка.
 
-    Returns a dict track_id -> updated_at | None. Unstarred tracks are None.
+    Возвращает dict track_id -> updated_at | None. Незвёздные треки — None.
     """
     storage = routes.get_storage()
     keys: list[tuple[str, str]] = []

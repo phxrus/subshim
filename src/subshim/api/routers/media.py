@@ -136,7 +136,7 @@ async def get_cover_art(
 
     content_type = guess_image_content_type(cover_bytes)
     if content_type == "application/octet-stream":
-        # Subsonic clients expect a valid image/*; unknown — assume jpeg
+        # Subsonic-клиенты ожидают валидный image/*; неизвестное — считаем jpeg
         content_type = "image/jpeg"
 
     headers = {

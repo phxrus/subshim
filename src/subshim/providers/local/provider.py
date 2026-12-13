@@ -1,7 +1,7 @@
-"""Provider for a local music folder.
+"""Провайдер локальной папки музыки.
 
-Scans the folder config["url"] (for type local the URL in config is a folder path).
-Uses mutagen to read audio file tags.
+Сканирует папку config["url"] (URL в конфиге для типа local — путь к папке).
+Использует mutagen для чтения тегов аудиофайлов.
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ COVER_FILES = ("cover.jpg", "cover.png", "folder.jpg", "folder.png", "album.jpg"
 
 @dataclass
 class _IndexCache:
-    """Cache of the folder index."""
+    """Кэш индекса папки."""
 
     scanned_ts: float = 0.0
     tracks_by_id: dict[str, Track] = field(default_factory=dict)
@@ -46,7 +46,7 @@ class _IndexCache:
 
 
 class LocalProvider(MusicProvider):
-    """Provider for a local music folder.
+    """Провайдер для локальной папки с музыкой.
 
     id: ClassVar[str] = "local"
     name: ClassVar[str] = "Local Folder"
@@ -65,24 +65,24 @@ class LocalProvider(MusicProvider):
     }
 
     def __init__(self, config: dict[str, Any]) -> None:
-        """Create the provider.
+        """Создать провайдер.
 
-        config["url"] is the path to the music folder. The folder may not exist
-        at creation time; the check happens lazily on the first scan.
+        config["url"] — путь к папке с музыкой. Папка может не существовать
+        в момент создания; проверка происходит лениво при первом сканировании.
         """
         self._folder = pathlib.Path(config["url"])
         self._cache = _IndexCache()
         self._lock = asyncio.Lock()
 
     async def _ensure_index(self) -> None:
-        """Lazily scan the folder once."""
+        """Лениво отсканировать папку один раз."""
         async with self._lock:
             if self._cache.scanned_ts != 0:
                 return
             self._cache = await asyncio.to_thread(self._scan_folder)
 
     def _scan_folder(self) -> _IndexCache:
-        """Recursively scan the folder and build the index (synchronously)."""
+        """Рекурсивно отсканировать папку и собрать индекс (синхронно)."""
         tracks_by_id: dict[str, Track] = {}
         albums_by_dir: dict[str, list[Track]] = {}
         artists_tracks: dict[str, list[Track]] = {}
@@ -151,7 +151,7 @@ class LocalProvider(MusicProvider):
         )
 
     def _parse_track(self, path: Any, root: Any) -> Track | None:
-        """Parse a single audio file into a Track. On tag errors — fallback."""
+        """Распарсить один аудиофайл в Track. При ошибке тегов — fallback."""
         try:
             rel = pathlib.PurePosixPath(path.relative_to(root)).as_posix()
             external_id = rel
@@ -256,7 +256,7 @@ class LocalProvider(MusicProvider):
         default: Any = None,
         cast: type | None = None,
     ) -> Any:
-        """Return the first non-empty tag value from the list of names."""
+        """Вернуть первое непустое значение тега из списка имён."""
         for name in names:
             try:
                 value = tags.get(name)
@@ -280,7 +280,7 @@ class LocalProvider(MusicProvider):
         return default
 
     async def search(self, query: str, *, limit: int = 20) -> list[Track]:
-        """Substring search (case-insensitive) in title/artist/album/path."""
+        """Поиск по подстроке (case-insensitive) в title/artist/album/пути."""
         await self._ensure_index()
         q = query.lower()
         results: list[Track] = []
@@ -304,7 +304,7 @@ class LocalProvider(MusicProvider):
         artist_count: int = 10,
         album_count: int = 10,
     ) -> Any:
-        """Search returning tracks, artists and albums."""
+        """Поиск с возвратом треков, артистов и альбомов."""
         from subshim.core.provider import SearchResult
 
         await self._ensure_index()
@@ -339,24 +339,24 @@ class LocalProvider(MusicProvider):
         return SearchResult(tracks=tracks, artists=artists, albums=albums)
 
     async def get_track(self, track_id: str) -> Track | None:
-        """Get a track by external_id (relative path)."""
+        """Получить трек по external_id (относительный путь)."""
         await self._ensure_index()
         key = track_id if ":" in track_id else f"local:{track_id}"
         return self._cache.tracks_by_id.get(key)
 
     async def get_all_artists(self) -> list[Artist]:
-        """All unique artists from the scanned tracks."""
+        """Все уникальные артисты из просканированных треков."""
         await self._ensure_index()
         return list(self._cache.artists_by_name.values())
 
     async def get_album(self, album_id: str) -> Album | None:
-        """Get an album by external_id (relative folder path)."""
+        """Получить альбом по external_id (относительный путь папки)."""
         await self._ensure_index()
         external_id = album_id.split(":", 1)[1] if ":" in album_id else album_id
         return self._cache.albums_by_dir.get(external_id)
 
     async def get_artist(self, artist_id: str) -> Artist | None:
-        """Get an artist by name."""
+        """Получить исполнителя по имени."""
         await self._ensure_index()
         name = artist_id.split(":", 1)[1] if ":" in artist_id else artist_id
         return self._cache.artists_by_name.get(name)
@@ -364,7 +364,7 @@ class LocalProvider(MusicProvider):
     async def get_album_list(
         self, list_type: str, *, size: int = 10, offset: int = 0
     ) -> list[Album]:
-        """Album list: "newest"/"recent" by mtime, "random" random."""
+        """Список альбомов: "newest"/"recent" по mtime, "random" случайные."""
         await self._ensure_index()
         albums = list(self._cache.albums_by_dir.values())
 
@@ -399,7 +399,7 @@ class LocalProvider(MusicProvider):
         from_year: int | None = None,
         to_year: int | None = None,
     ) -> list[Track]:
-        """Random tracks with an optional genre filter."""
+        """Случайные треки с опциональным фильтром по жанру."""
         await self._ensure_index()
         tracks = list(self._cache.tracks_by_id.values())
         if genre:
@@ -414,7 +414,7 @@ class LocalProvider(MusicProvider):
     async def get_songs_by_genre(
         self, genre: str, *, count: int = 10, offset: int = 0
     ) -> list[Track]:
-        """Tracks of a genre."""
+        """Треки жанра."""
         await self._ensure_index()
         tracks = [
             t
@@ -426,7 +426,7 @@ class LocalProvider(MusicProvider):
     async def open_stream(
         self, track_id: str, *, quality: Quality | None = None
     ) -> StreamHandle:
-        """Open a file read stream in 64 KiB chunks."""
+        """Открыть поток чтения файла кусками по 64 KiB."""
         await self._ensure_index()
         key = track_id if ":" in track_id else f"local:{track_id}"
         track = self._cache.tracks_by_id.get(key)
@@ -472,7 +472,7 @@ class LocalProvider(MusicProvider):
         return mapping.get(ext, "application/octet-stream")
 
     async def get_cover(self, cover_id: str) -> bytes:
-        """Album cover: a file in the folder, then the embedded APIC."""
+        """Обложка альбома: файл в папке, затем встроенный APIC."""
         await self._ensure_index()
         album_rel = cover_id.split(":", 1)[1] if ":" in cover_id else cover_id
         album_dir = self._folder / pathlib.PurePosixPath(album_rel)
@@ -499,7 +499,7 @@ class LocalProvider(MusicProvider):
 
     @staticmethod
     def _extract_apic(audio: Any) -> bytes | None:
-        """Extract the embedded cover (APIC/FLAC picture/VorbisComment)."""
+        """Извлечь встроенную обложку (APIC/FLAC picture/VorbisComment)."""
         try:
             tags = audio.tags
             if tags is not None:
@@ -526,4 +526,4 @@ class LocalProvider(MusicProvider):
         return None
 
     async def close(self) -> None:
-        """Release resources (for local — nothing)."""
+        """Освободить ресурсы (для local — ничего)."""

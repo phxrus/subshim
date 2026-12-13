@@ -6,8 +6,8 @@ from subshim.core.models import Album, Artist, Playlist, Quality, Track
 
 
 def to_track(data: dict[str, Any], provider_id: str) -> Track:
-    """Convert a Subsonic track to the internal model."""
-    # Subsonic returns duration in seconds
+    """Конвертировать Subsonic track в внутреннюю модель."""
+    # Subsonic возвращает duration в секундах
     duration = data.get("duration")
     if duration:
         duration = int(duration)
@@ -28,7 +28,7 @@ def to_track(data: dict[str, Any], provider_id: str) -> Track:
     if size:
         size = int(size)
 
-    # Derive quality from the bitrate
+    # Определяем качество по битрейту
     quality = Quality.UNKNOWN
     if bitrate:
         if bitrate >= 1411:
@@ -53,7 +53,7 @@ def to_track(data: dict[str, Any], provider_id: str) -> Track:
         track_number=track_number,
         year=year,
         genre=data.get("genre"),
-        isrc=None,  # Subsonic does not return ISRC
+        isrc=None,  # Subsonic не возвращает ISRC
         explicit=None,
         cover_url=data.get("coverArt"),
         bitrate=bitrate,
@@ -63,7 +63,7 @@ def to_track(data: dict[str, Any], provider_id: str) -> Track:
 
 
 def to_album(data: dict[str, Any], provider_id: str) -> Album:
-    """Convert a Subsonic album to the internal model."""
+    """Конвертировать Subsonic album в внутреннюю модель."""
     songs = data.get("song", [])
     if songs:
         track_count = len(songs)
@@ -90,11 +90,11 @@ def to_album(data: dict[str, Any], provider_id: str) -> Album:
 
 
 def to_artist(data: dict[str, Any], provider_id: str) -> Artist:
-    """Convert a Subsonic artist to the internal model."""
+    """Конвертировать Subsonic artist в внутреннюю модель."""
     albums = data.get("album", [])
     album_count = len(albums)
 
-    # Count tracks through the albums
+    # Подсчитываем треки через альбомы
     track_count = 0
     for album in albums:
         track_count += album.get("songCount", 0)
@@ -110,7 +110,7 @@ def to_artist(data: dict[str, Any], provider_id: str) -> Artist:
 
 
 def to_playlist(data: dict[str, Any], provider_id: str) -> Playlist:
-    """Convert a Subsonic playlist to the internal model."""
+    """Конвертировать Subsonic playlist в внутреннюю модель."""
     return Playlist(
         id=f"{provider_id}:{data['id']}",
         provider=provider_id,

@@ -1,11 +1,11 @@
-"""Provider discovery through entry_points with plugin API version checks.
+"""Обнаружение провайдеров через entry_points с проверкой версии API плагинов.
 
-Reads ``Provides-Extra`` from the provider package metadata **before importing
-its code**, compares the declared plugin version against ``PLUGIN_API_VERSION``
-and skips incompatible providers with a warning instead of crashing.
+Читает ``Provides-Extra`` из метаданных пакета провайдера **до импорта его кода**,
+сверяет объявленную версию плагина с ``PLUGIN_API_VERSION`` и пропускает
+несовместимые провайдеры с предупреждением, не падая.
 
-Built-in providers (shipped with core) are not version-checked — they are
-compatible by definition.
+Built-in провайдеры (поставляются вместе с core) не сравниваются по версии —
+они совместимы по определению.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ _PLUGIN_API_PREFIX = "subshim-plugin-api-"
 
 
 def is_builtin(entry_point: importlib.metadata.EntryPoint) -> bool:
-    """True if the provider is built into the core package (no version check needed)."""
+    """True, если провайдер встроен в core-пакет (не требует проверки версии)."""
     dist = entry_point.dist
     if dist is None:
         return False
@@ -33,11 +33,11 @@ def is_builtin(entry_point: importlib.metadata.EntryPoint) -> bool:
 def declared_plugin_api(
     entry_point: importlib.metadata.EntryPoint,
 ) -> str | None:
-    """Reads the declared plugin version from ``Provides-Extra`` without importing.
+    """Читает заявленную версию плагина из ``Provides-Extra`` пакета, не импортируя код.
 
-    Returns the version when exactly one extra with the ``subshim-plugin-api-``
-    prefix is declared. Returns ``None`` for zero or more than one such extra —
-    in both cases the provider is skipped.
+    Возвращает версию, если объявлен ровно один extra с префиксом
+    ``subshim-plugin-api-``. Возвращает ``None`` при нуле или более чем одном
+    таком extra — в обоих случаях провайдер пропускается.
     """
     dist = entry_point.dist
     if dist is None:
@@ -54,11 +54,11 @@ def declared_plugin_api(
 def classify_entry_point(
     entry_point: importlib.metadata.EntryPoint,
 ) -> tuple[bool, str | None, str | None]:
-    """Classifies a provider entry point.
+    """Классифицировать entry point провайдера.
 
-    Returns ``(is_builtin, declared_plugin_api, skip_reason)``.
-    ``skip_reason`` is ``None`` when the provider passes the check;
-    otherwise it is one of ``no_plugin_api_extra``, ``multiple_plugin_api_extra``,
+    Возвращает ``(is_builtin, declared_plugin_api, skip_reason)``.
+    ``skip_reason`` равен ``None``, когда провайдер проходит проверку;
+    иначе — одна из ``no_plugin_api_extra``, ``multiple_plugin_api_extra``,
     ``version_mismatch``.
     """
     if is_builtin(entry_point):
@@ -82,11 +82,11 @@ def classify_entry_point(
 
 
 def discover_entry_points() -> list[importlib.metadata.EntryPoint]:
-    """Returns provider entry points that pass the compatibility check.
+    """Возвращает entry points провайдеров, прошедшие проверку совместимости.
 
-    Built-in providers pass without a version check. Community providers
-    must declare exactly one extra ``subshim-plugin-api-<PLUGIN_API_VERSION>``.
-    On a mismatch or a missing extra the provider is skipped with a warning.
+    Built-in провайдеры проходят без проверки версии. Community-провайдеры
+    должны объявить ровно один extra ``subshim-plugin-api-<PLUGIN_API_VERSION>``.
+    При несовпадении или отсутствии extra провайдер пропускается с warning.
     """
     discovered: list[importlib.metadata.EntryPoint] = []
     for entry_point in importlib.metadata.entry_points(group="subshim.providers"):

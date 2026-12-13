@@ -15,31 +15,31 @@ class RenderResult:
 
 
 class PathTemplate:
-    """Renders a path template from track metadata.
+    """Рендерит шаблон пути из метаданных трека.
 
-    Supported placeholders:
+    Поддерживаемые плейсхолдеры:
     - {artist}, {artistLetter}, {album}, {title}
     - {track}, {disc}, {total_tracks}, {total_discs}, {year}, {genre}, {quality}
     - {album_artist}, {composer}, {lyricist}, {isrc}, {explicit}, {bpm}, {mood}
-    - {date}, {date:FORMAT} — current date (strftime)
-    - Conditional blocks {if:field}...{/if} with an optional {else} branch
+    - {date}, {date:FORMAT} — текущая дата (strftime)
+    - Условные блоки {if:field}...{/if} с опциональной веткой {else}
     """
 
-    # Regex for placeholders: {field} or {field:format}
+    # Регулярка для плейсхолдеров: {field} или {field:format}
     PLACEHOLDER_RE = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_]*)(?::([^}]+))?\}")
 
-    # Conditional blocks
+    # Условные блоки
     IF_OPEN_RE = re.compile(r"\{if:([a-zA-Z_][a-zA-Z0-9_]*)\}")
     IF_CLOSE_RE = re.compile(r"\{/if\}")
     ELSE_RE = re.compile(r"\{else\}")
-    # Any conditional-block marker (for finding text boundaries)
+    # Любой маркер conditional-блока (для поиска границы текста)
     CONDITIONAL_MARKER_RE = re.compile(
         r"\{if:[a-zA-Z_][a-zA-Z0-9_]*\}|\{/if\}|\{else\}"
     )
 
-    # Forbidden characters in path components (Win + Unix + common)
+    # Запрещённые символы в компонентах пути (Win + Unix + общие)
     INVALID_CHARS = r'[<>:"|?*\x00-\x1f]'
-    # Reserved Windows names
+    # Зарезервированные имена Windows
     RESERVED_NAMES: ClassVar[frozenset[str]] = frozenset(
         {
             "CON",
@@ -73,11 +73,11 @@ class PathTemplate:
         self._nodes = self._parse(self.template)
 
     def _validate_template(self) -> None:
-        """Basic template validation."""
+        """Базовая валидация шаблона."""
         if not self.template or not self.template.strip():
             raise ValueError("Template cannot be empty")
 
-        # Check that all braces are balanced
+        # Проверяем, что все фигурные скобки сбалансированы
         open_braces = self.template.count("{")
         close_braces = self.template.count("}")
         if open_braces != close_braces:
@@ -89,7 +89,7 @@ class PathTemplate:
         A node is ("text", str) or ("if", field, if_nodes, else_nodes).
 
         Raises:
-            ValueError: on invalid conditional blocks.
+            ValueError: на некорректные условные блоки.
         """
         nodes: list[Any] = []
         i = 0
@@ -124,7 +124,7 @@ class PathTemplate:
                     f"Unexpected {{else}} without matching {{if:...}} at position {i}"
                 )
 
-            # Literal up to the nearest conditional marker
+            # Литерал до ближайшего conditional-маркера
             m_marker = self.CONDITIONAL_MARKER_RE.search(template, i)
             end = m_marker.start() if m_marker else n
             text_buf.append(template[i:end])
@@ -136,9 +136,9 @@ class PathTemplate:
     def _parse_block_body(
         self, template: str, start: int, field: str
     ) -> tuple[list[Any], list[Any], int]:
-        """Parses the body of {if:field} ... {/if} with an optional {else}.
+        """Разбирает тело {if:field} ... {/if} с опциональной {else}.
 
-        Returns (if_nodes, else_nodes, index_after_{/if}).
+        Возвращает (if_nodes, else_nodes, index_после_{/if}).
         """
         if_nodes: list[Any] = []
         else_nodes: list[Any] = []
@@ -158,7 +158,7 @@ class PathTemplate:
             m_open = self.IF_OPEN_RE.match(template, i)
             if m_open:
                 flush_text()
-                # Nested block is fully consumed recursively (including its own {/if})
+                # Вложенный блок полностью consumed рекурсивно (включая свой {/if})
                 inner_if, inner_else, i = self._parse_block_body(
                     template, m_open.end(), m_open.group(1)
                 )
@@ -217,14 +217,14 @@ class PathTemplate:
     def _render_text(
         self, text: str, values: dict[str, str | int], warnings: list[str]
     ) -> str:
-        """Substitutes placeholders in a text fragment."""
+        """Подставляет плейсхолдеры в фрагмент текста."""
 
         def replace(match: re.Match[str]) -> str:
             key = match.group(1)
             fmt = match.group(2)
             val = values.get(key)
             if val is None or val == "":
-                return ""  # Empty value — the segment is dropped later
+                return ""  # Пустое значение — сегмент удалится позже
             if fmt:
                 try:
                     if key == "date":
@@ -243,7 +243,7 @@ class PathTemplate:
     def _render_nodes(
         self, nodes: list[Any], values: dict[str, str | int], warnings: list[str]
     ) -> str:
-        """Renders a list of nodes into a string."""
+        """Рендерит список узлов в строку."""
         parts: list[str] = []
         for node in nodes:
             if node[0] == "text":
@@ -259,38 +259,38 @@ class PathTemplate:
         return "".join(parts)
 
     def render(self, metadata: TrackMetadata) -> PurePosixPath:
-        """Renders the template to a path.
+        """Рендерит шаблон в путь.
 
         Returns:
-            PurePosixPath — relative path (without extension).
-            The extension is appended by the caller based on code/container.
+            PurePosixPath — относительный путь (без расширения).
+            Расширение добавляется вызывающим кодом на основе code/container.
         """
         return self.render_with_warnings(metadata).path
 
     def render_with_warnings(self, metadata: TrackMetadata) -> RenderResult:
-        """Renders with warnings returned."""
+        """Рендерит с возвратом предупреждений."""
         warnings: list[str] = []
 
-        # Prepare values
+        # Подготовка значений
         values = self._prepare_values(metadata, warnings)
 
-        # Render nodes (with conditional blocks and placeholders)
+        # Рендеринг узлов (с условными блоками и плейсхолдерами)
         rendered = self._render_nodes(self._nodes, values, warnings)
 
-        # Post-processing: sanitize each segment
+        # Постобработка: санитизация каждого сегмента
         segments = rendered.split("/")
         clean_segments = []
         for seg in segments:
             clean = self._sanitize_segment(seg)
-            if clean:  # Skip empty segments
+            if clean:  # Пропускаем пустые сегменты
                 clean_segments.append(clean)
 
-        # Clean separators: double hyphens, excess whitespace
+        # Очистка разделителей: двойные дефисы, лишние пробелы
         final_segments = []
         for seg in clean_segments:
-            # Collapse repeated hyphens/underscores into one
+            # Заменяем множественные дефисы/подчеркивания на один
             seg = re.sub(r"[-_]{2,}", "-", seg)
-            # Keep _ at start/end — they may come from reserved names
+            # Не убираем _ в начале/конце — они могут быть от reserved names
             seg = seg.strip(" -.")
             if seg:
                 final_segments.append(seg)
@@ -301,7 +301,7 @@ class PathTemplate:
     def _prepare_values(
         self, metadata: TrackMetadata, warnings: list[str]
     ) -> dict[str, str | int]:
-        """Prepares the value dict for substitution."""
+        """Подготавливает словарь значений для подстановки."""
         values: dict[str, str | int] = {
             "artist": metadata.artist or "",
             "album": metadata.album or "",
@@ -322,67 +322,67 @@ class PathTemplate:
             "mood": metadata.mood or "",
         }
 
-        # artistLetter — first letter of the artist (Latin/Cyrillic)
+        # artistLetter — первая буква исполнителя (латиница/кириллица)
         if metadata.artist:
             first = metadata.artist.strip()[0].upper()
-            # Basic Cyrillic transliteration
+            # Транслитерация для кириллицы (базовая)
             cyr_to_lat = {
-                "\u0410": "A",
-                "\u0411": "B",
-                "\u0412": "V",
-                "\u0413": "G",
-                "\u0414": "D",
-                "\u0415": "E",
-                "\u0401": "E",
-                "\u0416": "Zh",
-                "\u0417": "Z",
-                "\u0418": "I",
-                "\u0419": "Y",
-                "\u041a": "K",
-                "\u041b": "L",
-                "\u041c": "M",
-                "\u041d": "N",
-                "\u041e": "O",
-                "\u041f": "P",
-                "\u0420": "R",
-                "\u0421": "S",
-                "\u0422": "T",
-                "\u0423": "U",
-                "\u0424": "F",
-                "\u0425": "Kh",
-                "\u0426": "Ts",
-                "\u0427": "Ch",
-                "\u0428": "Sh",
-                "\u0429": "Shch",
-                "\u042a": "",
-                "\u042b": "Y",
-                "\u042c": "",
-                "\u042d": "E",
-                "\u042e": "Yu",
-                "\u042f": "Ya",
+                "А": "A",
+                "Б": "B",
+                "В": "V",
+                "Г": "G",
+                "Д": "D",
+                "Е": "E",
+                "Ё": "E",
+                "Ж": "Zh",
+                "З": "Z",
+                "И": "I",
+                "Й": "Y",
+                "К": "K",
+                "Л": "L",
+                "М": "M",
+                "Н": "N",
+                "О": "O",
+                "П": "P",
+                "Р": "R",
+                "С": "S",
+                "Т": "T",
+                "У": "U",
+                "Ф": "F",
+                "Х": "Kh",
+                "Ц": "Ts",
+                "Ч": "Ch",
+                "Ш": "Sh",
+                "Щ": "Shch",
+                "Ъ": "",
+                "Ы": "Y",
+                "Ь": "",
+                "Э": "E",
+                "Ю": "Yu",
+                "Я": "Ya",
             }
             values["artistLetter"] = cyr_to_lat.get(first, first)
         else:
             values["artistLetter"] = "#"
 
-        # date — current date (formatted in replace)
+        # date — текущая дата (фориматируется в replace)
         values["date"] = "now"
 
         return values
 
     def _sanitize_segment(self, segment: str) -> str:
-        """Sanitizes a single path segment."""
-        # Remove invalid characters
+        """Санитизирует один сегмент пути."""
+        # Удаляем недопустимые символы
         segment = re.sub(self.INVALID_CHARS, "", segment)
 
-        # Remove trailing dots and spaces (problematic on Windows)
+        # Удаляем завершающие точки и пробелы (проблема для Windows)
         segment = segment.rstrip(". ")
 
-        # Check against reserved Windows names
+        # Проверка на зарезервированные имена Windows
         if segment.upper() in self.RESERVED_NAMES:
             segment = f"_{segment}_"
 
-        # Length limit (255 bytes in UTF-8 — a safe limit for most filesystems)
+        # Ограничение длины (255 байт в UTF-8 — безопасный лимит для большинства ФС)
         while segment and len(segment.encode("utf-8")) > 255:
             segment = segment[:-1]
 
@@ -390,5 +390,5 @@ class PathTemplate:
 
 
 def render_path(template: str, metadata: TrackMetadata) -> PurePosixPath:
-    """Convenience function for one-off rendering."""
+    """Удобная функция для одноразового рендера."""
     return PathTemplate(template).render(metadata)
