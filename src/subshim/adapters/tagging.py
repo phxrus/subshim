@@ -1,7 +1,10 @@
-"""Write tags to audio files via mutagen.
+"""Read and write tags of audio files via mutagen.
 
 Supported formats: .mp3 (ID3v2.4), .ogg/.opus (Vorbis comment),
 .flac (Vorbis comment + Picture), .m4a/.m4b/.mp4 (MP4 atoms).
+
+Function read_tags() reads them back as a TagSet, aliases resolved, with no
+caller policy inside.
 
 Function apply_tags() appends tags from TrackMetadata without
 overwriting existing ones. Cover art is embedded only when
@@ -18,8 +21,12 @@ the caller logs them.
 from __future__ import annotations
 
 import base64
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
+import mutagen
 from mutagen.flac import FLAC, Picture
 from mutagen.id3 import (
     APIC,
@@ -299,3 +306,123 @@ def _write_mp4(
     if embed_cover and cover_bytes and len(cover_bytes) <= cover_max_size:
         tags["covr"] = [MP4Cover(cover_bytes, imageformat=MP4Cover.FORMAT_JPEG)]
     tags.save()
+
+
+# Per logical field: the tag names of each format, in lookup order.
+_ALIASES: dict[str, tuple[str, ...]] = {
+    "title": ("TITLE", "TIT2", "\xa9nam"),
+    "artist": ("ARTIST", "TPE1", "\xa9ART"),
+    "album": ("ALBUM", "TALB", "\xa9alb"),
+    "album_artist": ("ALBUMARTIST", "TPE2"),
+    "genre": ("GENRE", "TCON", "\xa9gen"),
+    "date": ("DATE", "TDRC", "\xa9day"),
+    "track_number": ("TRACK", "TRCK", "trkn"),
+    "disc_number": ("DISC", "TPOS"),
+}
+
+
+@dataclass(frozen=True, slots=True)
+class TagSet:
+    """Tags read from one audio file, aliases already resolved.
+
+    has_tags is False when the file has a reader but no tag document at all,
+    which callers must tell apart from a tag document with empty fields.
+    """
+
+    has_tags: bool
+    title: str | None = None
+    artist: str | None = None
+    album: str | None = None
+    album_artist: str | None = None
+    genre: str | None = None
+    year: int | None = None
+    track_number: int | None = None
+    disc_number: int | None = None
+    bitrate: int | None = None
+    duration_seconds: int | None = None
+    cover: bytes | None = None
+
+
+def read_tags(path: Path) -> TagSet | None:
+    """Read the tags of one audio file.
+
+    None when mutagen has no reader for the file; an unreadable file raises.
+    """
+    audio = mutagen.File(path)
+    if audio is None:
+        return None
+    info = audio.info
+    length = getattr(info, "length", None)
+    return TagSet(
+        has_tags=audio.tags is not None,
+        title=_first(audio.tags, "title"),
+        artist=_first(audio.tags, "artist"),
+        album=_first(audio.tags, "album"),
+        album_artist=_first(audio.tags, "album_artist"),
+        genre=_first(audio.tags, "genre"),
+        year=_first(audio.tags, "date", _year_of),
+        track_number=_first(audio.tags, "track_number", int),
+        disc_number=_first(audio.tags, "disc_number", int),
+        bitrate=getattr(info, "bitrate", None),
+        duration_seconds=int(length) if length is not None else None,
+        cover=_cover(audio),
+    )
+
+
+def _value(tags: Any, name: str) -> Any:
+    """One tag value by name, first element for multi-value tags, "" as absent."""
+    try:
+        value = tags.get(name)
+    except (AttributeError, KeyError, TypeError, ValueError):
+        # mutagen's Vorbis comment raises ValueError for keys that are not
+        # valid UTF-8 (e.g. the "©gen" MP4 alias) - treat as absent.
+        return None
+    if isinstance(value, list):
+        if not value:
+            return None
+        value = value[0]
+    return None if value == "" else value
+
+
+def _first(tags: Any, field: str, cast: Callable[[Any], Any] | None = None) -> Any:
+    """First alias value of one field; values the cast rejects fall through."""
+    for name in _ALIASES[field]:
+        value = _value(tags, name)
+        if value is None:
+            continue
+        if cast is None:
+            return value
+        try:
+            return cast(value)
+        except (ValueError, TypeError):
+            continue
+    return None
+
+
+def _year_of(value: Any) -> int:
+    """Year out of a date tag: the first four characters, int-cast."""
+    return int(str(value)[:4])
+
+
+def _cover(audio: Any) -> bytes | None:
+    """Embedded cover: an APIC frame first, then a FLAC picture block."""
+    try:
+        tags = audio.tags
+        if tags is not None:
+            for key in tags.keys():
+                if key.startswith("APIC"):
+                    data = getattr(tags.get(key), "data", None)
+                    if data and isinstance(data, bytes):
+                        return data
+    except Exception:  # noqa: BLE001, S110 - missing tags degrade to no cover
+        pass
+
+    try:
+        for picture in getattr(audio, "pictures", None) or ():
+            data = getattr(picture, "data", None)
+            if data and isinstance(data, bytes):
+                return data
+    except Exception:  # noqa: BLE001, S110 - missing tags degrade to no cover
+        pass
+
+    return None

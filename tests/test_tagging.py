@@ -11,6 +11,7 @@ from __future__ import annotations
 import struct
 import zlib
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -22,6 +23,8 @@ from mutagen.ogg import OggPage
 from mutagen.oggopus import OggOpus
 from mutagen.oggvorbis import OggVorbis
 
+from subshim.adapters import tagging
+from subshim.adapters.tagging import read_tags
 from subshim.core.models import TrackMetadata
 from subshim.core.tagging import apply_tags
 
@@ -430,3 +433,67 @@ def test_empty_fields_not_written(tmp_path: Path) -> None:
     tags = MP4(path)
     assert "\xa9nam" not in tags
     assert "\xa9art" not in tags
+
+
+# --- Tag reading: read_tags() from adapters.tagging ---
+
+
+def test_read_tags_returns_none_without_reader(tmp_path: Path) -> None:
+    """mutagen has no reader for the file -> read_tags() is None."""
+    path = tmp_path / "notes.txt"
+    path.write_bytes(b"not audio")
+    assert read_tags(path) is None
+
+
+def test_read_tags_resolves_m4a_aliases_and_year(tmp_path: Path) -> None:
+    """The MP4 atom aliases and the year resolve; trkn=(3, 12) does not cast."""
+    path = tmp_path / "track.m4a"
+    path.write_bytes(_m4a_data())
+    apply_tags(path, _metadata(), embed_cover=False)
+
+    tags = read_tags(path)
+
+    assert tags is not None
+    assert tags.has_tags
+    assert tags.title == "Test Title"
+    assert tags.album == "Test Album"
+    assert tags.genre == "Rock"
+    assert tags.year == 2020
+    assert tags.track_number is None  # trkn holds a tuple, int() rejects it
+
+
+def test_read_tags_reports_unparseable_year_as_none(tmp_path: Path) -> None:
+    """A non-numeric \xa9day yields year=None instead of raising."""
+    path = tmp_path / "track.m4a"
+    path.write_bytes(_m4a_data())
+    apply_tags(path, _metadata(), embed_cover=False)
+    audio = MP4(path)
+    audio["\xa9day"] = ["unknown"]
+    audio.save()
+
+    tags = read_tags(path)
+
+    assert tags is not None
+    assert tags.year is None
+
+
+def test_cover_reads_an_apic_frame() -> None:
+    """The mp3 cover comes out of the APIC frame."""
+    audio = SimpleNamespace(tags={"APIC:Cover": SimpleNamespace(data=COVER)})
+    assert tagging._cover(audio) == COVER
+
+
+def test_cover_survives_broken_metadata() -> None:
+    """A tag block that raises, or a non-iterable picture list, means no cover."""
+
+    class _BrokenTags:
+        def keys(self) -> list[str]:
+            raise OSError("broken tag block")
+
+    assert tagging._cover(SimpleNamespace(tags=_BrokenTags())) is None
+    assert tagging._cover(SimpleNamespace(tags=None, pictures=42)) is None
+
+
+def test_value_treats_empty_tag_lists_as_absent() -> None:
+    """An empty list is not a tag value."""
+    assert tagging._value({"TITLE": []}, "TITLE") is None
