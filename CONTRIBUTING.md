@@ -1,5 +1,5 @@
 ---
-modified: 2026-12-09
+modified: 2026-12-13
 ---
 
 # Contributing to Subshim
@@ -22,9 +22,17 @@ uv sync --all-extras
 ```
 
 Full check (lint + format + types + tests):
-```sh
-make check
-```
+
+- Linux/macOS: `make check`
+- Windows: `powershell -File scripts/check.ps1` (or `pwsh -File scripts/check.ps1` where PowerShell 7 is installed)
+
+`scripts/check.ps1` runs the gates in order and stops at the first failure,
+printing the exit status of each step: `uv run ruff check .`, `uv run ruff
+format --check .`, `uv run mypy .`, `uv run pytest -q`, and
+`uv run pytest -m conformance -q` (a warning replaces a failure while the
+conformance selector still matches nothing; item 154 wires it). It sets
+`NO_COLOR` and `TERM=dumb` (unless `FORCE_COLOR` is set) so rich-colored
+CLI output cannot break the CLI version test.
 
 Or run the steps manually:
 ```sh
