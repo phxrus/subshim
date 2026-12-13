@@ -257,6 +257,9 @@ class Settings(BaseSettings):
         # Fall back to user-writable location under LOCALAPPDATA.
         if not data_dir and platform.system() == "Windows":
             data_dir = os.path.expandvars("%LOCALAPPDATA%/Subshim")
+            # LOCALAPPDATA may be unset; never ship an unexpanded %VAR% placeholder.
+            if "%LOCALAPPDATA%" in data_dir:
+                data_dir = str(Path.home() / "AppData" / "Local" / "Subshim")
             data_dir = data_dir.rstrip("/")
             storage = data.setdefault("storage", {})
             download = data.setdefault("download", {})
