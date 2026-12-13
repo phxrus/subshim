@@ -481,11 +481,19 @@ def _patch_settings(
     )
 
 
+def _wide_console(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Render CLI tables wide enough that cell values are not folded mid-word."""
+    from subshim.cli.main import console
+
+    monkeypatch.setattr(console, "_width", 200)
+
+
 def test_plugins_list_all_skipped_no_config(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """plugins list: no upstreams -> all built-in providers skipped with no_config."""
     _patch_settings(monkeypatch)
+    _wide_console(monkeypatch)
 
     result = runner.invoke(app, ["plugins", "list"])
     assert result.exit_code == 0
@@ -500,6 +508,7 @@ def test_plugins_list_without_config_file(
 ) -> None:
     """plugins list: works in a directory with no config.yaml (item 157)."""
     monkeypatch.chdir(tmp_path)
+    _wide_console(monkeypatch)
     _patch_entry_points(
         monkeypatch,
         [
@@ -593,6 +602,7 @@ def test_plugins_list_community_loaded(monkeypatch: pytest.MonkeyPatch) -> None:
             )
         ],
     )
+    _wide_console(monkeypatch)
     _patch_entry_points(
         monkeypatch,
         [
@@ -625,6 +635,7 @@ def test_plugins_list_failed_with_error(monkeypatch: pytest.MonkeyPatch) -> None
             )
         ],
     )
+    _wide_console(monkeypatch)
     _patch_entry_points(
         monkeypatch,
         [

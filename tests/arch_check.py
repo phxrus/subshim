@@ -40,17 +40,6 @@ FORBIDDEN_IN_CORE = {
     "structlog",
 }
 
-# Exact legacy exemptions for the follow-up item "remove-structlog-from-core".
-# Each entry is a full path relative to src/subshim; no directories or globs.
-# If an exempted file stops importing structlog, the check fails as stale so
-# the ratchet cannot rot.
-STRUCTLOG_EXEMPT_IN_CORE = {
-    # remove-structlog-from-core: move plugin discovery logging off structlog.
-    "core/plugin_discovery.py": "remove-structlog-from-core",
-    # remove-structlog-from-core: move provider registry logging off structlog.
-    "core/provider_registry.py": "remove-structlog-from-core",
-}
-
 # Exact legacy exemptions for the follow-up item "remove-httpx-from-services-and-api".
 # Each entry is a full path relative to src/subshim; no directories or globs.
 # If an exempted file stops importing httpx, the check fails as stale so
@@ -142,22 +131,12 @@ def imports_module(filepath: Path, module: str) -> bool:
 
 
 def check_core(base: Path) -> list[str]:
-    """Check core/ with exact-file structlog exemptions and a stale guard."""
+    """Check core/ - no exemptions, every third-party import is a violation."""
     violations = []
     for py_file in (base / "core").rglob("*.py"):
         if "__pycache__" in str(py_file):
             continue
-        relative = py_file.relative_to(base).as_posix()
-        follow_up = STRUCTLOG_EXEMPT_IN_CORE.get(relative)
-        if follow_up is None:
-            violations.extend(check_file(py_file, FORBIDDEN_IN_CORE))
-            continue
-        if not imports_module(py_file, "structlog"):
-            violations.append(
-                f"{py_file}: stale structlog exemption for '{follow_up}'; "
-                "the import is gone, delete this exemption"
-            )
-        violations.extend(check_file(py_file, FORBIDDEN_IN_CORE - {"structlog"}))
+        violations.extend(check_file(py_file, FORBIDDEN_IN_CORE))
     return violations
 
 
