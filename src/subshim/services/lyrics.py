@@ -9,7 +9,10 @@ from typing import Any, Protocol
 from subshim.core.models import Track
 
 _STAMP = re.compile(r"^\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]")
-_METADATA = re.compile(r"\[(?:ar|ti|al|by|offset|length|re|ve):[^\]]*\]", re.IGNORECASE)
+_METADATA = re.compile(
+    r"(?:[ \t]*\[(?:ar|ti|al|by|offset|length|re|ve):[^\]]*\][ \t]*)+",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -62,7 +65,7 @@ def parse_lrc(text: str) -> list[ParsedLine]:
             )
             starts.append(start)
             rest = rest[match.end() :].lstrip()
-        value = _METADATA.sub("", rest).strip()
+        value = _METADATA.sub(" ", rest).strip()
         if not starts or not value:
             continue
         for start in dict.fromkeys(starts):

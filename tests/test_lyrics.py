@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from subshim.adapters.lrclib import LRCLIB_BASE_URL, LrclibClient
 from subshim.api.deps import _dict_to_xml
 from subshim.core.models import Track
-from subshim.services.lyrics import LyricsService
+from subshim.services.lyrics import LyricsService, parse_lrc
 
 Handler = Callable[[httpx.Request], httpx.Response]
 SYNCED = {
@@ -75,6 +75,17 @@ def test_synced_parsing_uses_millisecond_starts(
         {"value": "Triple", "start": 22000},
         {"value": "Trailing", "start": 30000},
         {"value": "Chorus", "start": 65670},
+    ]
+
+
+def test_parse_lrc_mid_line_metadata_leaves_single_space() -> None:
+    lines = parse_lrc(
+        "[00:10.00]Hello [ar:Test Artist] world\n[00:20.00]A [ar:X][ti:Y] B"
+    )
+
+    assert [(line.value, line.start) for line in lines] == [
+        ("Hello world", 10000),
+        ("A B", 20000),
     ]
 
 
