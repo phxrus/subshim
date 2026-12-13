@@ -16,6 +16,7 @@ FORBIDDEN_IN_SERVICE = {
 
 FORBIDDEN_IN_PROVIDER = {
     "fastapi",
+    "mutagen",
     "starlette",
     "pydantic_settings",
     "structlog",
