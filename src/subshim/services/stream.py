@@ -23,6 +23,16 @@ from subshim.services.lyrics import LyricsResult, LyricsService
 logger = structlog.get_logger()
 
 
+def _escape_au_tag(artist: str) -> str:
+    """Sanitize an artist string for safe embedding in an ``[au:...]`` LRC tag.
+
+    Strips control characters (including ``\r``, ``\n``) and ``]`` so the tag
+    can never span multiple lines or be closed early by the artist string
+    itself. The result is always a single line with no raw newlines.
+    """
+    return "".join(ch for ch in artist if ch != "]" and ord(ch) >= 0x20)
+
+
 def _render_lrc(result: LyricsResult) -> str:
     """Render parsed lyrics as LRC text.
 
@@ -32,7 +42,7 @@ def _render_lrc(result: LyricsResult) -> str:
     """
     rendered: list[str] = []
     if result.artist:
-        rendered.append(f"[au:{result.artist}]")
+        rendered.append(f"[au:{_escape_au_tag(result.artist)}]")
     if not result.synced:
         rendered.extend(line.value for line in result.lines)
         return "\n".join(rendered) + "\n"
