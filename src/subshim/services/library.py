@@ -17,7 +17,7 @@ logger = structlog.get_logger()
 
 
 class ProviderUnavailableError(RuntimeError):
-    """Ни один search-target провайдер не отдал результат."""
+    """No search-target provider returned a result."""
 
     def __init__(self, provider_ids: list[str]) -> None:
         self.provider_ids = list(provider_ids)
@@ -25,9 +25,9 @@ class ProviderUnavailableError(RuntimeError):
 
 
 class LibraryService:
-    """Сервис для работы с метаданными библиотеки.
+    """Service for working with library metadata.
 
-    Координирует поиск, получение треков/альбомов/исполнителей через провайдеров.
+    Coordinates search and track/album/artist retrieval across providers.
     """
 
     def __init__(
@@ -39,12 +39,12 @@ class LibraryService:
         self._storage = storage
 
     def _resolve_provider(self, track_id: str) -> tuple[MusicProvider, str]:
-        """Извлекает провайдер и external_id из составного ID.
+        """Extracts the provider and external_id from a composite ID.
 
-        track_id формат: "provider:external_id"
+        track_id format: "provider:external_id"
         """
         if ":" not in track_id:
-            # Fallback: используем default провайдер
+            # Fallback: use the default provider
             provider = self._registry.get_default()
             if not provider:
                 raise ValueError("No providers available")
@@ -57,11 +57,11 @@ class LibraryService:
         return provider, external_id
 
     async def search(self, query: str, *, limit: int = 20) -> list[Track]:
-        """Полнотекстовый поиск по всем search-target провайдерам параллельно.
+        """Full-text search across all search-target providers in parallel.
 
-        Результаты конкатенируются в порядке приоритета (порядок регистрации),
-        дубликаты треков схлопываются (побеждает высший приоритет), затем
-        возвращаются первые ``limit``. Упавший провайдер пропускается с warning.
+        Results are concatenated in priority order (registration order),
+        duplicate tracks are collapsed (the higher priority wins), then the
+        first ``limit`` are returned. A failed provider is skipped with a warning.
         """
         targets = self._registry.search_targets()
         if not targets:
@@ -94,11 +94,11 @@ class LibraryService:
         artist_count: int = 10,
         album_count: int = 10,
     ) -> SearchResult:
-        """Полнотекстовый поиск по всем search-target провайдерам параллельно.
+        """Full-text search across all search-target providers in parallel.
 
-        Треки/артисты/альбомы объединяются в порядке приоритета и обрезаются
-        до соответствующих лимитов. Дубликаты схлопываются только у треков
-        (ADR 0007 §4); артисты и альбомы не трогаются.
+        Tracks/artists/albums are merged in priority order and truncated
+        to the respective limits. Duplicates are collapsed for tracks only
+        (ADR 0007 §4); artists and albums are left untouched.
         """
         targets = self._registry.search_targets()
         if not targets:
@@ -137,7 +137,7 @@ class LibraryService:
     async def _search_target(
         self, provider: MusicProvider, query: str, *, limit: int
     ) -> list[Track]:
-        """Поиск одного провайдера с таймаутом; ошибка → warning и проброс."""
+        """Search one provider with a timeout; error → warning and re-raise."""
         started = time.perf_counter()
         try:
             return await asyncio.wait_for(
@@ -157,7 +157,7 @@ class LibraryService:
         artist_count: int,
         album_count: int,
     ) -> SearchResult:
-        """search_all одного провайдера с таймаутом; ошибка → warning и проброс."""
+        """search_all for one provider with a timeout; error → warning and re-raise."""
         started = time.perf_counter()
         try:
             return await asyncio.wait_for(
@@ -187,46 +187,46 @@ class LibraryService:
 
     @staticmethod
     def _raise_if_all_failed(failures: list[str], total: int) -> None:
-        """Ошибка клиенту, только если упали все search-target провайдеры."""
+        """Report an error to the client only if every search-target provider failed."""
         if failures and len(failures) == total:
             raise ProviderUnavailableError(failures)
 
     async def get_track(self, track_id: str) -> Track | None:
-        """Получить трек по составному ID."""
+        """Get a track by composite ID."""
         provider, external_id = self._resolve_provider(track_id)
 
-        # Сначала проверяем кэш в storage
+        # Check the storage cache first
         cached = await self._storage.get(provider.id, external_id)
         if cached:
-            # Преобразуем TrackMapping в Track
+            # Convert TrackMapping to Track
             return self._mapping_to_track(cached, provider.id)
 
-        # Не в кэше — идём к провайдеру
+        # Not in the cache — go to the provider
         track = await provider.get_track(external_id)
         return track
 
     async def get_album(self, album_id: str) -> Album | None:
-        """Получить альбом по составному ID."""
+        """Get an album by composite ID."""
         provider, external_id = self._resolve_provider(album_id)
         return await provider.get_album(external_id)
 
     async def get_artist(self, artist_id: str) -> Artist | None:
-        """Получить исполнителя по составному ID."""
+        """Get an artist by composite ID."""
         provider, external_id = self._resolve_provider(artist_id)
         return await provider.get_artist(external_id)
 
     async def get_music_directory(self, dir_id: str) -> Directory | None:
-        """Получить содержимое директории (альбома/исполнителя/корня)."""
-        # Голый ID провайдера ("yandex", "subsonic_upstream") — это его корень;
-        # так клиенты обращаются к музыкальной папке из getMusicFolders.
+        """Get the contents of a directory (album/artist/root)."""
+        # A bare provider ID ("yandex", "subsonic_upstream") is its root;
+        # that is how clients reach the music folder from getMusicFolders.
         bare_provider = self._registry.get(dir_id) if ":" not in dir_id else None
         if bare_provider is not None:
             provider, external_id = bare_provider, "root"
         else:
             provider, external_id = self._resolve_provider(dir_id)
 
-        # Определяем тип по префиксу external_id или контексту
-        # Формат: "album:123", "artist:456", "root"
+        # Determine the type from the external_id prefix or context
+        # Format: "album:123", "artist:456", "root"
         if external_id.startswith("album:"):
             album = await provider.get_album(external_id[6:])
             if not album:
@@ -263,7 +263,7 @@ class LibraryService:
                 ],
             )
         elif external_id == "root":
-            # Корневая директория — список исполнителей этого провайдера
+            # Root directory — the list of this provider's artists
             indexes = await self.get_indexes(provider)
             return Directory(
                 id=dir_id,
@@ -285,7 +285,7 @@ class LibraryService:
 
     @staticmethod
     def _artist_dir_id(provider_id: str, artist_id: str | None) -> str | None:
-        """Составной ID директории артиста из (возможно составного) artist_id."""
+        """Composite directory ID for an artist from a possibly composite artist_id."""
         if not artist_id:
             return None
         external_id = artist_id.removeprefix(f"{provider_id}:")
@@ -294,16 +294,17 @@ class LibraryService:
     async def _get_artist_albums(
         self, provider: MusicProvider, artist_external_id: str, artist_name: str
     ) -> tuple[list[Album], bool]:
-        """Получить альбомы артиста через провайдер.
+        """Get an artist's albums through the provider.
 
-        Использует get_album_list (без N+1 get_album на каждый альбом) и фильтрует
-        по artist_id/имени артиста. Если провайдер не поддерживает основной тип
-        сортировки (например, local не умеет "alphabeticalByName"), перебираем
-        остальные типы. Не поддерживающие get_album_list провайдеры дают пустой
-        список — это безопасный fallback.
+        Uses get_album_list (no N+1 get_album per album) and filters
+        by artist_id/artist name. If the provider does not support the primary
+        sort type (e.g. local does not support "alphabeticalByName"), we try the
+        other types. Providers that do not support get_album_list yield an empty
+        list — that is a safe fallback.
 
-        Деградация = ни один list_type не ответил успешно, а хотя бы один упал
-        с исключением. Если хотя бы один тип вернул ответ (даже пустой), degraded=False.
+        Degradation = no list_type responded successfully while at least one
+        raised an exception. If at least one type returned a response (even an
+        empty one), degraded=False.
         """
         seen: dict[str, Album] = {}
         list_types = (
@@ -341,13 +342,14 @@ class LibraryService:
         artist_name: str,
         seen: dict[str, Album],
     ) -> bool:
-        """Собрать альбомы артиста из постраничного get_album_list.
+        """Collect an artist's albums from paged get_album_list.
 
-        Возвращает True, если данные получены без ошибок, False если провайдер упал.
+        Returns True if the data was fetched without errors,
+        False if the provider failed.
         """
         offset = 0
         size = 500
-        # Ограничиваем число страниц, чтобы не делать бесконечный обход.
+        # Cap the number of pages so the walk cannot loop forever.
         for _ in range(4):
             try:
                 batch = await provider.get_album_list(
@@ -390,10 +392,10 @@ class LibraryService:
     async def get_indexes(
         self, provider: MusicProvider | None = None
     ) -> list[ArtistIndex]:
-        """Индекс исполнителей (для getIndexes), сгруппированный по первой букве.
+        """Artist index (for getIndexes), grouped by first letter.
 
-        Не-латинские буквы и цифры попадают в группу "#". Дубликаты по имени
-        схлопываются. Ошибка провайдера логируется, возвращается пустой список.
+        Non-Latin letters and digits go to the "#" group. Name duplicates are
+        collapsed. Provider errors are logged and an empty list is returned.
         """
         provider = provider or self._registry.get_default()
         if not provider:
@@ -409,7 +411,7 @@ class LibraryService:
 
     @staticmethod
     def _group_artists(artists: list[Artist]) -> list[ArtistIndex]:
-        """Сгруппировать артистов по первой букве имени (A-Z или "#")."""
+        """Group artists by the first letter of the name (A-Z or "#")."""
         unique: dict[str, Artist] = {}
         for artist in artists:
             unique.setdefault(artist.name, artist)
@@ -427,7 +429,7 @@ class LibraryService:
         return indexes
 
     def _mapping_to_track(self, mapping: TrackMapping, provider_id: str) -> Track:
-        """Конвертирует TrackMapping из storage в Track."""
+        """Converts a TrackMapping from storage into a Track."""
         from subshim.core.models import Quality
 
         return Track(
@@ -456,11 +458,11 @@ class LibraryService:
         )
 
     async def promote_if_needed(self, provider: str, external_id: str) -> None:
-        """Перенести трек в постоянную папку, если он избранный или рейтинг >= порога.
+        """Move a track to the permanent folder if it is starred or rating >= threshold.
 
-        Нет записи / не state='tmp' / нет local_path — ничего не делать.
-        Файл перемещается shutil.move (работает через разные диски).
-        При отсутствии файла state остаётся 'tmp', не падает, лог warning.
+        No record / not state='tmp' / no local_path — do nothing.
+        The file is moved with shutil.move (works across different disks).
+        If the file is missing, state stays 'tmp', nothing crashes, a warning is logged.
         """
         settings = get_settings()
         record = await self._storage.get(provider, external_id)

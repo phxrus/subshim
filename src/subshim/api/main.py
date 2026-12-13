@@ -23,7 +23,7 @@ from subshim.services.stream import StreamService
 logger = structlog.get_logger()
 
 
-# Глобальные экземпляры (DI)
+# Global instances (DI)
 _provider_registry: ProviderRegistry | None = None
 _storage: TrackIndex | None = None
 _library_service: LibraryService | None = None
@@ -40,7 +40,7 @@ def get_provider_registry() -> ProviderRegistry:
 def get_storage() -> TrackIndex:
     global _storage
     if _storage is None:
-        # Ленивая инициализация - будет создана при первом обращении
+        # Lazy initialization - created on first access
         from subshim.storage.sqlite import SQLiteTrackIndex
 
         settings = get_settings()
@@ -69,14 +69,14 @@ def get_stream_service() -> StreamService:
     return _stream_service
 
 
-# Период TTL-очистки кэша: 5 минут. Фиксированный интервал даёт предсказуемую
-# задержку удаления (не больше cache_ttl + 5 минут) и не зависит от значения
-# cache_ttl; сам запрос к SQLite-индексу дешёвый.
+# Cache TTL sweep period: 5 minutes. A fixed interval gives a predictable
+# removal delay (at most cache_ttl + 5 minutes) and does not depend on the
+# cache_ttl value; the SQLite index query itself is cheap.
 _CACHE_SWEEP_INTERVAL_SECONDS = 300.0
 
 
 async def _cache_sweep_loop(storage: TrackIndex, ttl_minutes: int) -> None:
-    """Периодически удалять просроченные tmp-треки (storage_mode=cache)."""
+    """Periodically remove expired tmp tracks (storage_mode=cache)."""
     from subshim.services.cache import CacheSweeper
 
     sweeper = CacheSweeper(storage)
@@ -98,11 +98,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Startup
     logger.info("starting_subshim", version="0.1.0")
 
-    # Инициализация storage
+    # Initialize storage
     _storage = get_storage()
     await _storage.initialize()
 
-    # TTL-очистка кэша: только для storage_mode=cache с ненулевым cache_ttl
+    # Cache TTL sweep: only for storage_mode=cache with non-zero cache_ttl
     settings = get_settings()
     cache_sweep_task: asyncio.Task[None] | None = None
     if settings.storage_mode == "cache" and settings.cache_ttl > 0:
@@ -111,10 +111,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             name="cache-sweeper",
         )
 
-    # Загрузка провайдеров через entry_points
+    # Load providers via entry_points
     await _load_providers()
 
-    # Health check upstream'ов
+    # Health check upstreams
     await _check_upstreams()
 
     yield
@@ -134,18 +134,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 def canonical_provider_type(value: str) -> str:
-    """Привести тип upstream'а к имени entry point провайдера.
+    """Normalize an upstream type to the provider entry point name.
 
-    В конфиге исторически пишут ``type: subsonic``, а entry point
-    называется ``subsonic_upstream``. Без нормализации провайдер не
-    находится и сервис поднимается без источников.
+    Config historically uses ``type: subsonic``, while the entry point
+    is called ``subsonic_upstream``. Without normalization the provider
+    is not found and the service starts with no sources.
     """
     aliases = {"subsonic": "subsonic_upstream"}
     return aliases.get(value, value)
 
 
 async def _load_providers() -> None:
-    """Загрузить провайдеров через реестр кандидатов с изоляцией загрузки."""
+    """Load providers through the candidate registry with load isolation."""
     from subshim.core.provider_registry import ProviderCandidateRegistry
 
     registry = get_provider_registry()
@@ -156,11 +156,11 @@ async def _load_providers() -> None:
 
 
 async def _check_upstreams() -> None:
-    """Проверить доступность upstream'ов."""
+    """Check upstream availability."""
     registry = get_provider_registry()
     for provider in registry.all():
         try:
-            # Простой ping (например, search с пустым запросом)
+            # Simple ping (e.g. search with an empty query)
             await provider.search("", limit=1)
             logger.info("upstream_healthy", provider=provider.id)
         except Exception as _:

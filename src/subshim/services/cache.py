@@ -1,4 +1,4 @@
-"""TTL-очистка кэша скачанных треков."""
+"""TTL cleanup of the downloaded track cache."""
 
 from __future__ import annotations
 
@@ -10,19 +10,19 @@ from subshim.core.storage import TrackIndex
 
 
 class CacheSweeper:
-    """Удаляет просроченные tmp-треки: файлы и записи индекса."""
+    """Deletes expired tmp tracks: files and index records."""
 
     def __init__(self, storage: TrackIndex) -> None:
         self._storage = storage
 
     async def purge_expired(self, ttl_minutes: int) -> list[str]:
-        """Удалить tmp-треки старше ttl_minutes минут.
+        """Delete tmp tracks older than ttl_minutes minutes.
 
-        Файлы удаляются по local_path относительно downloads_dir; отсутствующий
-        файл не считается ошибкой. Треки со state='persisted' не трогаются.
+        Files are deleted by local_path relative to downloads_dir; a missing
+        file is not treated as an error. Tracks with state='persisted' are left alone.
 
         Returns:
-            Список удалённых local_path.
+            List of deleted local_path values.
         """
         cutoff = datetime.now(UTC) - timedelta(minutes=ttl_minutes)
         expired = await self._storage.list_expired_tmp(cutoff.isoformat())

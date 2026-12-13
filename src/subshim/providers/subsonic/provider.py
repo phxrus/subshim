@@ -19,7 +19,7 @@ from subshim.providers.subsonic.models import (
 
 
 class SubsonicUpstreamProvider(MusicProvider):
-    """Провайдер для подключения к другому Subsonic-совместимому серверу."""
+    """Provider for connecting to another Subsonic-compatible server."""
 
     id: ClassVar[str] = "subsonic_upstream"
     name: ClassVar[str] = "Subsonic Upstream"
@@ -78,7 +78,7 @@ class SubsonicUpstreamProvider(MusicProvider):
         return to_artist(raw, self.id) if raw else None
 
     async def get_all_artists(self) -> list[Artist]:
-        """Все артисты через upstream getIndexes (index[].artist[])."""
+        """All artists via the upstream getIndexes (index[].artist[])."""
         indexes = await self._api.get_indexes()
         if not indexes:
             return []

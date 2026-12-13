@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 @dataclass
 class TrackMapping:
-    """Запись в индексе треков."""
+    """A record in the track index."""
 
     provider: str
     external_id: str
@@ -17,8 +17,8 @@ class TrackMapping:
     artist: str = ""
     album: str | None = None
     album_artist: str | None = None
-    album_id: str | None = None  # external ID альбома у провайдера, без префикса
-    artist_id: str | None = None  # external ID артиста у провайдера, без префикса
+    album_id: str | None = None  # provider's album external ID, no prefix
+    artist_id: str | None = None  # provider's artist external ID, no prefix
     duration_seconds: int | None = None
     track_number: int | None = None
     disc_number: int | None = None
@@ -47,7 +47,7 @@ class TrackMapping:
 
 @dataclass
 class AlbumMapping:
-    """Избранный альбом, выведенный из треков со starred=1."""
+    """Starred album, derived from tracks with starred=1."""
 
     provider: str
     external_id: str
@@ -65,7 +65,7 @@ class AlbumMapping:
 
 @dataclass
 class ArtistMapping:
-    """Избранный исполнитель, выведенный из треков со starred=1."""
+    """Starred artist, derived from tracks with starred=1."""
 
     provider: str
     external_id: str
@@ -79,31 +79,31 @@ class ArtistMapping:
 
 
 class TrackIndex(ABC):
-    """Абстракция над хранилищем индекса треков."""
+    """Abstraction over the track index storage."""
 
     @abstractmethod
     async def initialize(self) -> None:
-        """Инициализация (создать таблицы, применить миграции)."""
+        """Initialize (create tables, apply migrations)."""
 
     @abstractmethod
     async def close(self) -> None:
-        """Закрыть соединения."""
+        """Close connections."""
 
     @abstractmethod
     async def get(self, provider: str, external_id: str) -> TrackMapping | None:
-        """Получить маппинг по провайдеру и внешнему ID."""
+        """Get a mapping by provider and external ID."""
 
     @abstractmethod
     async def upsert(self, record: TrackMapping) -> None:
-        """Вставить или обновить запись."""
+        """Insert or update a record."""
 
     @abstractmethod
     async def delete(self, provider: str, external_id: str) -> bool:
-        """Удалить запись. Вернуть True, если была удалена."""
+        """Delete a record. Return True if one was deleted."""
 
     @abstractmethod
     async def count(self) -> int:
-        """Общее количество записей."""
+        """Total number of records."""
 
     @abstractmethod
     async def search(
@@ -118,46 +118,46 @@ class TrackIndex(ABC):
         limit: int = 50,
         offset: int = 0,
     ) -> list[TrackMapping]:
-        """Поиск по индексу (для кэша/офлайн режима)."""
+        """Search the index (for cache/offline mode)."""
 
     @abstractmethod
     async def get_by_hash(self, content_hash: str) -> TrackMapping | None:
-        """Найти трек по хешу контента (дедуп)."""
+        """Find a track by content hash (dedup)."""
 
     @abstractmethod
     async def get_recent(self, limit: int = 20) -> list[TrackMapping]:
-        """Недавно добавленные."""
+        """Recently added."""
 
     @abstractmethod
     async def list_starred(
         self, *, limit: int = 100, offset: int = 0
     ) -> list[TrackMapping]:
-        """Избранные треки (starred=1), новые сверху."""
+        """Starred tracks (starred=1), newest first."""
 
     @abstractmethod
     async def get_starred_map(
         self, keys: list[tuple[str, str]]
     ) -> dict[tuple[str, str], str | None]:
-        """Для набора ключей (provider, external_id) вернуть только те, у
-        которых starred=1. Значение — updated_at. Пустой список -> пустой dict."""
+        """For a set of keys (provider, external_id) return only those whose
+        starred=1. Value — updated_at. Empty list -> empty dict."""
 
     @abstractmethod
     async def list_starred_albums(
         self, *, limit: int = 100, offset: int = 0
     ) -> list[AlbumMapping]:
-        """Избранные альбомы (по трекам со starred=1), новые сверху."""
+        """Starred albums (from tracks with starred=1), newest first."""
 
     @abstractmethod
     async def list_starred_artists(
         self, *, limit: int = 100, offset: int = 0
     ) -> list[ArtistMapping]:
-        """Избранные исполнители (по трекам со starred=1), новые сверху."""
+        """Starred artists (from tracks with starred=1), newest first."""
 
     @abstractmethod
     async def list_expired_tmp(self, before_iso: str) -> list[TrackMapping]:
-        """tmp-треки, скачанные раньше before_iso (для TTL-очистки кэша)."""
+        """tmp tracks downloaded before before_iso (for cache TTL sweep)."""
 
-    # Методы для альбомов/исполнителей (агрегаты)
+    # Methods for albums/artists (aggregates)
     @abstractmethod
     async def upsert_album(
         self,
@@ -171,7 +171,7 @@ class TrackIndex(ABC):
         track_count: int,
         duration_seconds: int,
     ) -> None:
-        """Обновить/создать альбом."""
+        """Update or create an album."""
 
     @abstractmethod
     async def upsert_artist(
@@ -184,14 +184,14 @@ class TrackIndex(ABC):
         album_count: int,
         track_count: int,
     ) -> None:
-        """Обновить/создать исполнителя."""
+        """Update or create an artist."""
 
-    # Кэш метаданных
+    # Metadata cache
     @abstractmethod
     async def cache_get(
         self, provider: str, entity_type: str, external_id: str
     ) -> str | None:
-        """Получить закэшированный JSON (payload)."""
+        """Get a cached JSON (payload)."""
 
     @abstractmethod
     async def cache_set(
@@ -202,41 +202,41 @@ class TrackIndex(ABC):
         payload: str,
         ttl_seconds: int,
     ) -> None:
-        """Записать в кэш с TTL."""
+        """Write to the cache with a TTL."""
 
     @abstractmethod
     async def cache_cleanup_expired(self) -> int:
-        """Удалить просроченные записи кэша. Вернуть количество удалённых."""
+        """Delete expired cache records. Return the number deleted."""
 
-    # Кэш обложек
+    # Cover art cache
     @abstractmethod
     async def cover_get(self, url_hash: str) -> str | None:
-        """Получить локальный путь к обложке по хешу URL."""
+        """Get the local cover path by URL hash."""
 
     @abstractmethod
     async def cover_set(
         self, url_hash: str, url: str, local_path: str, content_type: str, size: int
     ) -> None:
-        """Записать информацию об обложке."""
+        """Write cover information."""
 
     @abstractmethod
     async def cover_update_accessed(self, url_hash: str) -> None:
-        """Обновить время последнего доступа (для LRU cleanup)."""
+        """Update the last access time (for LRU cleanup)."""
 
     @abstractmethod
     async def cover_delete(self, url_hash: str) -> bool:
-        """Удалить запись из кэша обложек. Вернуть True, если была удалена."""
+        """Delete a cover cache record. Return True if one was deleted."""
 
     @abstractmethod
     async def cover_total_size(self) -> int:
-        """Суммарный размер обложек в кэше (SUM(file_size))."""
+        """Total cover size in the cache (SUM(file_size))."""
 
     @abstractmethod
     async def cover_evict_lru(self, limit: int) -> list[str]:
-        """Удалить до `limit` записей с наименьшим accessed_at.
+        """Evict up to `limit` records with the smallest accessed_at.
 
         Returns:
-            Локальные пути удалённых записей.
+            Local paths of the evicted records.
         """
 
     @abstractmethod
@@ -248,24 +248,24 @@ class TrackIndex(ABC):
         starred: bool | None = None,
         rating: int | None = None,
     ) -> None:
-        """Обновить starred/rating у существующей записи.
+        """Update starred/rating on an existing record.
 
-        Нет записи — не ошибка, ничего не делает.
+        No record — not an error, does nothing.
         """
 
     @abstractmethod
     async def record_play(
         self, provider: str, external_id: str, played_at: str
     ) -> None:
-        """Увеличить счётчик прослушиваний у существующей записи.
+        """Increment the play counter on an existing record.
 
-        Нет записи — не ошибка, ничего не делает.
+        No record — not an error, does nothing.
         """
 
     @abstractmethod
     async def star_track(self, provider: str, external_id: str) -> None:
-        """Отметить трек избранным.
+        """Mark a track as starred.
 
-        Нет записи — создать placeholder (state='known', local_path='').
-        Есть запись — только поднять starred=1, не трогая путь/состояние.
+        No record — create a placeholder (state='known', local_path='').
+        Record exists — only set starred=1, without touching path/state.
         """

@@ -36,7 +36,7 @@ class UpstreamConfig(BaseSettings):
     timeout: int = 15
     max_connections: int = 20
     search_target: bool = True
-    # Дополнительные параметры (type-specific)
+    # Extra parameters (type-specific)
     extra: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -99,7 +99,7 @@ class Settings(BaseSettings):
         env_file=".env",
         env_prefix="SUBSHIM_",
         env_nested_delimiter="__",
-        extra="ignore",  # forward compat: неизвестные поля = warning, не ошибка
+        extra="ignore",  # forward compat: unknown fields = warning, not an error
     )
 
     server: ServerConfig = Field(default_factory=ServerConfig)
@@ -113,7 +113,7 @@ class Settings(BaseSettings):
     download: DownloadConfig = Field(default_factory=DownloadConfig)
     enrichment: EnrichmentConfig = Field(default_factory=EnrichmentConfig)
 
-    # Плоские env-переменные для быстрой настройки без YAML
+    # Flat env vars for quick setup without YAML
     upstream_type: str | None = None
     upstream_url: str | None = None
     upstream_user: str | None = None
@@ -126,7 +126,7 @@ class Settings(BaseSettings):
     # it is removed after cache_ttl; "persist" writes straight to the permanent folder.
     storage_mode: Literal["cache", "persist"] = "cache"
     cache_ttl: int = (
-        3600  # минуты, сколько хранить кэш в режиме cache (отрицательные недопустимы)
+        3600  # minutes to keep the cache in cache mode (negative values are invalid)
     )
     promote_min_rating: int = 5
 
@@ -146,7 +146,7 @@ class Settings(BaseSettings):
         if len(defaults) > 1:
             raise ValueError("Only one upstream can be default")
         if not defaults:
-            # Делаем первый default
+            # Make the first upstream the default
             v[0].default = True
         return v
 
@@ -171,12 +171,12 @@ class Settings(BaseSettings):
     @model_validator(mode="before")
     @classmethod
     def apply_flat_env(cls, data: Any) -> Any:
-        """Применяет плоские env-переменные поверх YAML-конфига."""
-        # data может быть dict или уже Settings instance
+        """Applies flat env vars on top of the YAML config."""
+        # data may be a dict or an already-built Settings instance
         if not isinstance(data, dict):
             return data
 
-        # Извлекаем плоские поля (они уже в data от pydantic-settings)
+        # Extract the flat fields (already in data from pydantic-settings)
         upstream_type = data.get("upstream_type")
         upstream_url = data.get("upstream_url")
         upstream_user = data.get("upstream_user")
@@ -195,17 +195,17 @@ class Settings(BaseSettings):
             data_dir = data_dir.rstrip("/")
             storage = data.setdefault("storage", {})
             download = data.setdefault("download", {})
-            # sqlite_path — только если не задано в YAML
+            # sqlite_path — only when not set in YAML
             if "sqlite_path" not in storage:
                 storage["sqlite_path"] = f"{data_dir}/library.db"
-            # cover_cache_dir — только если не задано в YAML
+            # cover_cache_dir — only when not set in YAML
             if "cover_cache_dir" not in storage:
                 storage["cover_cache_dir"] = f"{data_dir}/covers"
-            # downloads_dir — только если не задано в YAML
+            # downloads_dir — only when not set in YAML
             if "downloads_dir" not in download:
                 download["downloads_dir"] = f"{data_dir}/downloads"
 
-        # 2. upstream — создаём или обновляем первый upstream
+        # 2. upstream — create or update the first upstream
         if upstream_url or upstream_user:
             upstreams = data.get("upstreams")
             if not upstreams:
@@ -221,7 +221,7 @@ class Settings(BaseSettings):
                 ]
             else:
                 u = upstreams[0]
-                # Не перетираем None-полями
+                # Do not overwrite with None values
                 if upstream_type:
                     u["type"] = upstream_type
                 if upstream_url:
@@ -232,7 +232,7 @@ class Settings(BaseSettings):
                     u["password"] = upstream_pass
                 u["default"] = True
 
-        # 3. client — создаём или обновляем первый client
+        # 3. client — create or update the first client
         if client_user:
             clients = data.get("clients")
             if not clients:
@@ -292,14 +292,14 @@ def _windows_data_dir(
     return str(home / "AppData" / "Local" / "Subshim")
 
 
-# Глобальный экземпляр настроек (загружается при старте)
+# Global settings instance (loaded at startup)
 settings: Settings | None = None
 
 
 def _load_yaml_config(config_path: Path | None = None) -> dict[str, Any]:
-    """Загрузить конфиг из YAML файла."""
+    """Load the config from a YAML file."""
     if config_path is None:
-        # Проверяем стандартные пути
+        # Check the standard paths
         for path in [
             Path("./config.yaml"),
             Path("/config/config.yaml"),
@@ -316,13 +316,13 @@ def _load_yaml_config(config_path: Path | None = None) -> dict[str, Any]:
 
 
 def load_config(config_path: Path | None = None) -> Settings:
-    """Загрузить и валидировать конфигурацию. Падает при ошибке."""
+    """Load and validate the configuration. Raises on error."""
     global settings
 
-    # Сначала загружаем YAML
+    # Load the YAML first
     yaml_data = _load_yaml_config(config_path)
 
-    # Затем создаем Settings (pydantic-settings наложит env vars поверх)
+    # Then build Settings (pydantic-settings applies env vars on top)
     settings = Settings(**yaml_data)
     return settings
 

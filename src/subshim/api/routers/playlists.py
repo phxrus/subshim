@@ -190,7 +190,7 @@ async def update_playlist(
     return routes.render_response(SubsonicResponseBase(), f)
 
 
-# --- deletePlaylist (GET, по спецификации Subsonic) ---
+# --- deletePlaylist (GET, per the Subsonic spec) ---
 @router.get("/deletePlaylist")
 @router.get("/deletePlaylist.view")
 async def delete_playlist(

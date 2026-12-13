@@ -17,20 +17,20 @@ __all__ = [
     "StreamHandle",
 ]
 
-# Лимит артистов для дефолтной реализации get_all_artists.
+# Artist limit for the default get_all_artists implementation.
 _ALL_ARTISTS_LIMIT = 10_000
 
-# Версия API плагинов (Provides-Extra). Community-провайдер должен объявить
-# extra с именем ``subshim-plugin-api-<PLUGIN_API_VERSION>`` в своих
-# [project.optional-dependencies], иначе он пропускается при discovery.
+# Plugin API version (Provides-Extra). A community provider must declare
+# an extra named ``subshim-plugin-api-<PLUGIN_API_VERSION>`` in its
+# [project.optional-dependencies], otherwise it is skipped at discovery.
 PLUGIN_API_VERSION = "1"
 
 
 class ProviderFeature(str, Enum):  # noqa: UP042 - StrEnum changes str() output
-    """Возможности, которые провайдер может declaring (объявлять).
+    """Capabilities a provider can declare.
 
-    Каждое значение — имя метода, который должен быть реализован на
-    экземпляре провайдера, если возможность объявлена.
+    Each value is the name of a method that must be implemented on the
+    provider instance if the capability is declared.
     """
 
     SEARCH = "search"
@@ -45,8 +45,8 @@ class ProviderFeature(str, Enum):  # noqa: UP042 - StrEnum changes str() output
     RATINGS = "ratings"
 
 
-# Соответствие возможности → имя метода на экземпляре провайдера.
-# None означает, что пока ни один метод не реализует эту возможность.
+# Capability → method name on the provider instance.
+# None means no method implements the capability yet.
 CAPABILITY_METHOD_MAP: dict[ProviderFeature, str | None] = {
     ProviderFeature.SEARCH: "search",
     ProviderFeature.GET_TRACK: "get_track",
@@ -63,7 +63,7 @@ CAPABILITY_METHOD_MAP: dict[ProviderFeature, str | None] = {
 
 @dataclass
 class SearchResult:
-    """Результат полного поиска (треки, артисты, альбомы)."""
+    """Result of a full search (tracks, artists, albums)."""
 
     tracks: list[Track] = field(default_factory=list)
     artists: list[Artist] = field(default_factory=list)
@@ -71,25 +71,25 @@ class SearchResult:
 
 
 class MusicProvider(ABC):
-    """Базовый протокол провайдера музыки.
+    """Base protocol for a music provider.
 
-    Все методы асинхронны. Реализация должна быть thread-safe.
-    Исключения: пусть пузырятся вверх — Service слой обработает.
+    All methods are async. The implementation must be thread-safe.
+    Exceptions: let them bubble up — the Service layer handles them.
     """
 
-    # Идентификатор провайдера (уникальный, используется в ID треков)
-    # Примеры: "yandex", "subsonic_upstream", "local"
+    # Provider identifier (unique, used in track IDs)
+    # Examples: "yandex", "subsonic_upstream", "local"
     id: ClassVar[str]
 
-    # Человекочитаемое имя
+    # Human-readable name
     name: ClassVar[str]
 
     @abstractmethod
     async def search(self, query: str, *, limit: int = 20) -> list[Track]:
-        """Полнотекстовый поиск треков, альбомов, исполнителей.
+        """Full-text search over tracks, albums and artists.
 
-        Возвращает список треков (как в Subsonic search3 -> song).
-        Провайдер сам решает, гидрировать ли результаты (дозапрашивать полные объекты).
+        Returns a list of tracks (like Subsonic search3 -> song).
+        The provider decides whether to hydrate results (fetch full objects).
         """
 
     async def search_all(
@@ -100,45 +100,45 @@ class MusicProvider(ABC):
         artist_count: int = 10,
         album_count: int = 10,
     ) -> SearchResult:
-        """Полнотекстовый поиск с возвратом треков, артистов и альбомов.
+        """Full-text search returning tracks, artists and albums.
 
-        Базовая реализация вызывает search() и возвращает только треки.
-        Провайдеры могут переопределить для эффективного единого запроса.
+        The base implementation calls search() and returns only tracks.
+        Providers may override this for an efficient single request.
         """
         tracks = await self.search(query, limit=limit)
         return SearchResult(tracks=tracks)
 
     async def get_all_artists(self) -> list[Artist]:
-        """Все артисты провайдера (для getIndexes).
+        """All artists of the provider (for getIndexes).
 
-        Базовая реализация — пустой запрос через search_all. Провайдер,
-        у которого пустой запрос не работает, переопределяет метод.
+        The base implementation is an empty query via search_all. A provider
+        whose empty query does not work overrides the method.
         """
         result = await self.search_all("", artist_count=_ALL_ARTISTS_LIMIT)
         return result.artists
 
     @abstractmethod
     async def get_track(self, track_id: str) -> Track | None:
-        """Получить трек по внешнему ID (без префикса провайдера).
+        """Get a track by external ID (without the provider prefix).
 
-        track_id — это external_id, например "12345" для Yandex.
-        Возвращает Track с id = f"{self.id}:{track_id}".
+        track_id is the external_id, e.g. "12345" for Yandex.
+        Returns a Track with id = f"{self.id}:{track_id}".
         """
 
     @abstractmethod
     async def get_album(self, album_id: str) -> Album | None:
-        """Получить альбом по внешнему ID."""
+        """Get an album by external ID."""
 
     @abstractmethod
     async def get_artist(self, artist_id: str) -> Artist | None:
-        """Получить исполнителя по внешнему ID."""
+        """Get an artist by external ID."""
 
     async def get_album_list(
         self, list_type: str, *, size: int = 10, offset: int = 0
     ) -> list[Album]:
-        """Получить список альбомов (например, «недавно добавленные»).
+        """Get a list of albums (e.g. "recently added").
 
-        По умолчанию провайдер не поддерживает — пустой список.
+        By default the provider does not support it — returns an empty list.
         """
         return []
 
@@ -150,27 +150,27 @@ class MusicProvider(ABC):
         from_year: int | None = None,
         to_year: int | None = None,
     ) -> list[Track]:
-        """Случайные треки; по умолчанию провайдер не поддерживает."""
+        """Random tracks; unsupported by default."""
         return []
 
     async def get_songs_by_genre(
         self, genre: str, *, count: int = 10, offset: int = 0
     ) -> list[Track]:
-        """Треки жанра; по умолчанию провайдер не поддерживает."""
+        """Tracks of a genre; unsupported by default."""
         return []
 
     async def get_playlists(self) -> list[Playlist]:
-        """Плейлисты; по умолчанию провайдер не поддерживает."""
+        """Playlists; unsupported by default."""
         return []
 
     async def get_playlist(self, playlist_id: str) -> Playlist | None:
-        """Плейлист по ID; по умолчанию провайдер не поддерживает."""
+        """Playlist by ID; unsupported by default."""
         return None
 
     async def create_playlist(
         self, name: str, *, song_ids: list[str] | None = None
     ) -> Playlist:
-        """Создать плейлист; по умолчанию провайдер не поддерживает."""
+        """Create a playlist; unsupported by default."""
         raise NotImplementedError
 
     async def update_playlist(
@@ -181,34 +181,34 @@ class MusicProvider(ABC):
         comment: str | None = None,
         song_ids: list[str] | None = None,
     ) -> None:
-        """Обновить плейлист; по умолчанию провайдер не поддерживает."""
+        """Update a playlist; unsupported by default."""
         raise NotImplementedError
 
     async def delete_playlist(self, playlist_id: str) -> None:
-        """Удалить плейлист; по умолчанию провайдер не поддерживает."""
+        """Delete a playlist; unsupported by default."""
         raise NotImplementedError
 
     async def get_cover(self, cover_id: str) -> bytes:
-        """Получить обложку (artwork) по внешнему ID."""
+        """Get cover art by external ID."""
         raise NotImplementedError
 
     @abstractmethod
     async def open_stream(
         self, track_id: str, *, quality: Quality | None = None
     ) -> StreamHandle:
-        """Открыть поток для стриминга/скачивания.
+        """Open a stream for streaming/downloading.
 
-        track_id — внешний ID трека.
-        quality — желаемое качество (провайдер может игнорировать).
-        Возвращает асинхронный итератор байтов + content-type/length.
+        track_id — external ID of the track.
+        quality — desired quality (the provider may ignore it).
+        Returns an async iterator of bytes + content-type/length.
         """
 
     async def close(self) -> None:  # noqa: B027 - optional no-op hook by design
-        """Закрыть соединения/ресурсы. Вызывается при выгрузке."""
+        """Close connections/resources. Called on shutdown."""
 
 
 class ProviderRegistry:
-    """Реестр зарегистрированных провайдеров."""
+    """Registry of registered providers."""
 
     def __init__(self) -> None:
         self._providers: dict[str, MusicProvider] = {}
@@ -224,10 +224,10 @@ class ProviderRegistry:
         search_target: bool = True,
         timeout: float | None = None,
     ) -> None:
-        """Зарегистрировать провайдер.
+        """Register a provider.
 
-        search_target — участвует ли провайдер в fan-out поиска;
-        timeout — per-provider таймаут поиска в секундах (None — без таймаута).
+        search_target — whether the provider takes part in fan-out search;
+        timeout — per-provider search timeout in seconds (None — no timeout).
         """
         if provider.id in self._providers:
             raise ValueError(f"Provider already registered: {provider.id}")
@@ -238,7 +238,7 @@ class ProviderRegistry:
             self._default_id = provider.id
 
     def search_targets(self) -> list[MusicProvider]:
-        """Провайдеры-таргеты поиска в порядке регистрации (= приоритет)."""
+        """Search-target providers in registration order (= priority)."""
         return [
             provider
             for provider_id, provider in self._providers.items()
@@ -246,25 +246,25 @@ class ProviderRegistry:
         ]
 
     def timeout_for(self, provider_id: str) -> float | None:
-        """Per-provider таймаут поиска в секундах, если задан."""
+        """Per-provider search timeout in seconds, if set."""
         return self._timeouts.get(provider_id)
 
     def get(self, provider_id: str) -> MusicProvider | None:
-        """Получить провайдер по ID."""
+        """Get a provider by ID."""
         return self._providers.get(provider_id)
 
     def get_default(self) -> MusicProvider | None:
-        """Получить провайдер по умолчанию."""
+        """Get the default provider."""
         if self._default_id is None:
             return None
         return self._providers.get(self._default_id)
 
     def all(self) -> list[MusicProvider]:
-        """Все зарегистрированные провайдеры."""
+        """All registered providers."""
         return list(self._providers.values())
 
     async def close_all(self) -> None:
-        """Закрыть все провайдеры."""
+        """Close all providers."""
         for p in self._providers.values():
             await p.close()
         self._providers.clear()

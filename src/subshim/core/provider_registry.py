@@ -1,9 +1,9 @@
-"""Реестр кандидатов провайдеров с изоляцией загрузки (эпик 2.1.2).
+"""Provider candidate registry with load isolation (epic 2.1.2).
 
-Отслеживает каждого кандидата с полями: имя, id, источник,
-объявленная версия plugin-api, статус, причина, текст ошибки.
-Падение при импорте или инициализации не роняет старт —
-кандидату присваивается статус ``failed`` с текстом ошибки.
+Tracks each candidate with the fields: name, id, source,
+declared plugin-api version, status, reason, error text.
+A failure at import or initialization does not abort startup —
+the candidate gets the ``failed`` status with the error text.
 """
 
 from __future__ import annotations
@@ -37,15 +37,15 @@ class ProviderCandidateStatus(str, Enum):  # noqa: UP042 - keeps Enum.__str__
 
 @dataclass
 class ProviderCandidate:
-    """Кандидат на регистрацию в реестре провайдеров.
+    """A candidate for registration in the provider registry.
 
-    name      — имя entry point провайдера;
-    id        — provider.id после успешной инстанциации (None до загрузки);
-    source    — источник: ``<имя дистрибутива>#<имя entry point>``;
-    declared_plugin_api — объявленная версия из Provides-Extra (None для built-in);
+    name      — provider entry point name;
+    id        — provider.id after successful instantiation (None before loading);
+    source    — source: ``<distribution name>#<entry point name>``;
+    declared_plugin_api — declared version from Provides-Extra (None for built-in);
     status    — pending / loaded / failed / skipped;
-    reason    — причина пропуска/ошибки (None при successo);
-    error     — текст исключения при статусе failed (None иначе).
+    reason    — skip/failure reason (None on success);
+    error     — exception text when the status is failed (None otherwise).
     """
 
     name: str
@@ -59,21 +59,21 @@ class ProviderCandidate:
 
 
 class ProviderCandidateRegistry:
-    """Реестр кандидатов провайдеров с изоляцией загрузки."""
+    """Provider candidate registry with load isolation."""
 
     def __init__(self) -> None:
         self._candidates: dict[str, ProviderCandidate] = {}
 
     def candidates(self) -> list[ProviderCandidate]:
-        """Все кандидаты в порядке регистрации."""
+        """All candidates in registration order."""
         return list(self._candidates.values())
 
     def get(self, name: str) -> ProviderCandidate | None:
-        """Кандидат по имени entry point."""
+        """Candidate by entry point name."""
         return self._candidates.get(name)
 
     def register_candidate(self, candidate: ProviderCandidate) -> None:
-        """Зарегистрировать кандидата (перезаписывает по имени)."""
+        """Register a candidate (overwrites by name)."""
         self._candidates[candidate.name] = candidate
 
     async def load_discovered(
@@ -81,14 +81,14 @@ class ProviderCandidateRegistry:
         core_registry: CoreProviderRegistry,
         settings: Any,
     ) -> None:
-        """Загрузить всех обнаруженных кандидатов с изоляцией ошибок.
+        """Load all discovered candidates with error isolation.
 
-        Для каждого entry point группы ``subshim.providers`` создаётся
-        ProviderCandidate с полями имя, id, источник, объявленная версия
-        plugin-api, статус, причина. Built-in и прошедшие проверку версии
-        кандидаты инстанцируются; исключение при импорте или инициализации
-        не роняет старт — кандидату выставляется статус ``failed`` с текстом
-        ошибки.
+        For each entry point of the ``subshim.providers`` group a
+        ProviderCandidate is created with the fields name, id, source, declared
+        plugin-api version, status, reason. Built-in candidates and those passing
+        the version check are instantiated; an exception at import or
+        initialization does not abort startup — the candidate gets the ``failed``
+        status with the error text.
         """
         from subshim.api.main import canonical_provider_type
 
@@ -140,7 +140,7 @@ class ProviderCandidateRegistry:
 
                 provider = provider_class(upstream_config.model_dump())
 
-                # Валидация декларированных возможностей провайдера.
+                # Validate the provider's declared capabilities.
                 declared_caps = getattr(provider_class, "capabilities", None) or set()
                 declared_list: list[ProviderFeature] = []
                 for cap in declared_caps:
@@ -174,7 +174,7 @@ class ProviderCandidateRegistry:
                         break
                     declared_list.append(cap)
                 else:
-                    # Все возможности валидны — регистрируем провайдера.
+                    # All capabilities are valid — register the provider.
                     candidate.id = provider.id
                     candidate.declared_capabilities = declared_list or None
                     candidate.status = ProviderCandidateStatus.LOADED
@@ -187,10 +187,10 @@ class ProviderCandidateRegistry:
                     logger.info("provider_loaded", provider=entry_point.name)
                     continue
 
-                # Если вышли через break — способность невалидна, не регистрируем.
+                # Exited via break — the capability is invalid, do not register.
                 continue
 
-            except Exception as exc:  # noqa: BLE001 — изоляция загрузки, не роняем старт
+            except Exception as exc:  # noqa: BLE001 - load isolation, do not abort startup
                 candidate.status = ProviderCandidateStatus.FAILED
                 candidate.reason = "load_failed"
                 candidate.error = str(exc)

@@ -36,7 +36,7 @@ ALBUM_LIST_TYPES = frozenset(
 
 
 def child_entry_from_track(track: Track) -> ChildEntry:
-    """Смапить внутренний трек в Subsonic ChildEntry."""
+    """Map an internal track to a Subsonic ChildEntry."""
     return ChildEntry(
         id=track.id,
         title=track.title,

@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 
 class Quality(str, Enum):  # noqa: UP042 - str mixin keeps Enum.__str__
-    """Качество стриминга/скачивания."""
+    """Streaming/download quality."""
 
     LOW = "low"  # ~96 kbps
     MEDIUM = "medium"  # ~160-192 kbps
@@ -18,7 +18,7 @@ class Quality(str, Enum):  # noqa: UP042 - str mixin keeps Enum.__str__
 
 
 class TrackMetadata(BaseModel):
-    """Метаданные трека для шаблонов путей и тегов (14 полей + служебные)."""
+    """Track metadata for path templates and tags (14 fields + auxiliary)."""
 
     title: str
     artist: str
@@ -35,7 +35,7 @@ class TrackMetadata(BaseModel):
     isrc: str | None = None
     explicit: bool | None = None
     cover_url: str | None = None
-    # Дополнительные (не в 14 основных, но полезные)
+    # Additional (not among the 14 core fields, but useful)
     composer: str | None = None
     lyricist: str | None = None
     conductor: str | None = None
@@ -49,19 +49,19 @@ class TrackMetadata(BaseModel):
     musicbrainz_albumartistid: str | None = None
     acoustid_fingerprint: str | None = None
     acoustid_id: str | None = None
-    # Провайдер-специфичные (свободный словарь)
+    # Provider-specific (free-form dict)
     extra: dict[str, Any] = Field(default_factory=dict)
 
 
 class Track(TrackMetadata):
-    """Полная модель трека с идентификаторами."""
+    """Full track model with identifiers."""
 
     id: str  # "<provider>:<external_id>"
     provider: str
-    # External ID альбома/артиста у провайдера (без префикса), для навигации getStarred2
+    # Provider's album/artist external ID (no prefix), for getStarred2 navigation
     album_id: str | None = None
     artist_id: str | None = None
-    # Качество и кодек (для скачанных/проксированных)
+    # Quality and codec (for downloaded/proxied tracks)
     bitrate: int | None = None
     codec: str | None = None
     downloaded_quality: Quality = Quality.UNKNOWN
@@ -76,7 +76,7 @@ class Album(BaseModel):
     provider: str
     title: str
     artist: str | None = None  # album artist
-    artist_id: str | None = None  # "<provider>:<external_id>", если известен
+    artist_id: str | None = None  # "<provider>:<external_id>", if known
     year: int | None = None
     genre: str | None = None
     cover_url: str | None = None
@@ -111,7 +111,7 @@ class Playlist(BaseModel):
 
 
 class StreamHandle:
-    """Async iterator для стриминга байтов."""
+    """Async iterator for streaming bytes."""
 
     def __init__(
         self,
@@ -135,7 +135,7 @@ class StreamHandle:
 
 
 class Directory(BaseModel):
-    """Результат getMusicDirectory."""
+    """Result of getMusicDirectory."""
 
     id: str
     name: str
@@ -146,11 +146,11 @@ class Directory(BaseModel):
     children: list[Track] = []
     subdirectories: list[Directory] = []
     degraded: bool = False
-    """True, если провайдер не ответил и часть данных потеряна (деградация)."""
+    """True if the provider did not respond and some data is lost (degradation)."""
 
 
 class ArtistIndex(BaseModel):
-    """Элемент индекса исполнителей (getIndexes)."""
+    """An artist index entry (getIndexes)."""
 
     name: str
     artists: list[Artist]

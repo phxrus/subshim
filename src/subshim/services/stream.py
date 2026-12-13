@@ -57,7 +57,7 @@ def _render_lrc(result: LyricsResult) -> str:
 
 
 class StreamService:
-    """Сервис для стриминга и скачивания треков."""
+    """Service for streaming and downloading tracks."""
 
     def __init__(
         self,
@@ -86,23 +86,23 @@ class StreamService:
     async def open_stream(
         self, track_id: str, *, quality: Quality | None = None, cache: bool = True
     ) -> StreamHandle:
-        """Открыть поток для воспроизведения.
+        """Open a stream for playback.
 
-        Поведение:
-        1. Проверяем, есть ли файл локально (в storage)
-        2. Если есть — отдаём из файла (Range requests поддерживаются)
-        3. Если нет — проксируем от провайдера и, при ``cache=True``,
-           ставим загрузку трека в фон (не ждём её окончания)
+        Behavior:
+        1. Check whether the file exists locally (in storage)
+        2. If it does — serve it from the file (Range requests are supported)
+        3. If not — proxy from the provider and, with ``cache=True``,
+           schedule the track download in the background (without waiting)
         """
         provider, external_id = self._resolve_provider(track_id)
 
-        # Проверяем локальный кэш
+        # Check the local cache
         mapping = await self._storage.get(provider.id, external_id)
         if mapping and mapping.local_path:
-            # Файл есть локально — отдаём из файла
+            # File exists locally — serve it from the file
             return await self._open_local_file(mapping.local_path)
 
-        # Файла нет — проксируем от провайдера
+        # No file — proxy from the provider
         handle = await provider.open_stream(external_id, quality=quality)
         if cache:
             self._schedule_download(provider.id, external_id, quality)
@@ -111,7 +111,7 @@ class StreamService:
     def _schedule_download(
         self, provider_id: str, external_id: str, quality: Quality | None
     ) -> None:
-        """Поставить загрузку трека в фон, если она включена и ещё не идёт."""
+        """Schedule a background track download if enabled and not already running."""
         if not get_settings().download.enabled:
             return
 
@@ -124,7 +124,7 @@ class StreamService:
             self._run_background_download(key, quality=quality),
             name=f"download-{key}",
         )
-        # Держим ссылку: иначе задача может быть собрана GC до завершения.
+        # Keep a reference so the task is not garbage-collected before it finishes.
         self._background_tasks.add(task)
 
         def _cleanup(done: asyncio.Task[TrackMapping | None]) -> None:
@@ -136,10 +136,10 @@ class StreamService:
     async def _run_background_download(
         self, track_id: str, *, quality: Quality | None
     ) -> TrackMapping | None:
-        """Обёртка над download_track: логирует ошибки вместо unhandled-исключений."""
+        """Wrapper around download_track: logs errors instead of raising them."""
         try:
             return await self.download_track(track_id, quality=quality)
-        except Exception as exc:  # noqa: BLE001 — фоновая задача не должна ронять сервис
+        except Exception as exc:  # noqa: BLE001 - a background task must not crash the service
             logger.warning(
                 "background_download_failed",
                 track_id=track_id,
@@ -148,7 +148,7 @@ class StreamService:
             return None
 
     async def aclose(self) -> None:
-        """Отменить все фоновые загрузки и дождаться их завершения."""
+        """Cancel all background downloads and wait for them to finish."""
         tasks = list(self._background_tasks)
         for task in tasks:
             task.cancel()
@@ -173,7 +173,7 @@ class StreamService:
         return None
 
     async def _open_local_file(self, local_path: str) -> StreamHandle:
-        """Открыть локальный файл для стриминга с поддержкой Range."""
+        """Open a local file for streaming with Range support."""
         full_path = await self._resolve_local_file(local_path)
 
         if full_path is None:
@@ -186,7 +186,7 @@ class StreamService:
                 f"Local file not found in persisted_dir or downloads_dir: {candidates}"
             )
 
-        # Определяем content-type по расширению
+        # Determine content-type by extension
         suffix = full_path.suffix.lower()
         content_type_map = {
             ".flac": "audio/flac",
@@ -207,13 +207,13 @@ class StreamService:
         return StreamHandle(file_iterator(), content_type, content_length)
 
     async def get_cover(self, cover_id: str) -> bytes:
-        """Получить обложку по ID, кэшируя её на диске.
+        """Get cover art by ID, caching it on disk.
 
-        Поведение:
-        1. Попадание в кэш (запись + файл на диске) — отдаём байты из файла.
-        2. Запись есть, но файла нет — удаляем запись и идём в провайдер.
-        3. Промах — запрашиваем провайдера, пишем файл и запись (с LRU-вытеснением).
-        4. `cover_cache_dir` пустой — проксируем без кэша.
+        Behavior:
+        1. Cache hit (record + file on disk) — serve the bytes from the file.
+        2. Record exists but the file does not — delete the record and ask the provider.
+        3. Miss — query the provider, write the file and the record (with LRU eviction).
+        4. `cover_cache_dir` is empty — proxy without caching.
         """
         provider, external_id = self._resolve_provider(cover_id)
 
@@ -224,24 +224,24 @@ class StreamService:
 
         url_hash = hashlib.sha256(cover_id.encode()).hexdigest()[:32]
 
-        # Проверяем кэш обложек
+        # Check the cover cache
         cached_path = await self._storage.cover_get(url_hash)
         if cached_path:
             path = Path(cached_path)
             if path.is_file():
                 async with aiofiles.open(path, "rb") as f:
                     return await f.read()
-            # Файла нет — запись протухла
+            # No file — the record is stale
             await self._storage.cover_delete(url_hash)
 
-        # Нет в кэше — просим у провайдера
+        # Not in the cache — ask the provider
         cover_bytes = await provider.get_cover(external_id)
 
         try:
             await self._store_cover(
                 url_hash, cover_id, cover_bytes, Path(cache_dir), settings
             )
-        except Exception as exc:  # noqa: BLE001 — кэш не критичен: отдаём байты как есть
+        except Exception as exc:  # noqa: BLE001 - the cache is not critical: serve the bytes as-is
             logger.warning(
                 "cover_cache_write_failed",
                 url_hash=url_hash,
@@ -256,7 +256,7 @@ class StreamService:
         final_path: Path,
         track: Track,
     ) -> None:
-        """Записать теги в скачанный файл; ошибки не роняют скачивание."""
+        """Write tags into the downloaded file; errors do not fail the download."""
         tagging: TaggingConfig = get_settings().tagging
         if not tagging.enabled:
             return
@@ -266,7 +266,7 @@ class StreamService:
         if tagging.embed_cover and cover_ref:
             try:
                 fetched = await self.get_cover(f"{provider.id}:{cover_ref}")
-            except Exception as exc:  # noqa: BLE001 — обложка не критична
+            except Exception as exc:  # noqa: BLE001 - cover art is not critical
                 logger.warning(
                     "cover_fetch_failed",
                     provider=provider.id,
@@ -284,7 +284,7 @@ class StreamService:
                 cover_bytes=cover_bytes,
                 cover_max_size=tagging.cover_max_size,
             )
-        except Exception as exc:  # noqa: BLE001 — теги не должны ронять скачивание
+        except Exception as exc:  # noqa: BLE001 - tags must not fail the download
             logger.warning(
                 "tagging_failed",
                 provider=provider.id,
@@ -324,10 +324,10 @@ class StreamService:
         cache_dir: Path,
         settings: Settings,
     ) -> None:
-        """Записать обложку на диск, вытеснив LRU-записи при превышении лимита."""
+        """Write a cover to disk, evicting LRU records when the limit is exceeded."""
         new_size = len(data)
         max_size = settings.storage.cover_cache_max_size
-        # Одна обложка больше лимита — не кэшируем вовсе
+        # A single cover exceeds the limit — do not cache it at all
         if new_size > max_size:
             return
 
@@ -357,38 +357,38 @@ class StreamService:
     async def download_track(
         self, track_id: str, *, quality: Quality | None = None
     ) -> TrackMapping:
-        """Скачать трек и сохранить локально.
+        """Download a track and save it locally.
 
         Returns:
-            TrackMapping с local_path, state, downloaded_quality, downloaded_at.
+            TrackMapping with local_path, state, downloaded_quality, downloaded_at.
         """
         settings = get_settings()
         provider, external_id = self._resolve_provider(track_id)
 
-        # Сначала проверяем кэш — если файл уже есть, не вызываем провайдер
+        # Check the cache first — if the file already exists, do not call the provider
         existing = await self._storage.get(provider.id, external_id)
         if existing and existing.local_path:
             full_path = await self._resolve_local_file(existing.local_path)
             if full_path is not None:
                 return existing
 
-        # Получаем метаданные трека
+        # Fetch track metadata
         track = await provider.get_track(external_id)
         if track is None:
             raise ValueError(f"Track not found: {track_id}")
 
-        # Рендерим относительный путь из шаблона
+        # Render the relative path from the template
         template = settings.path_template or "{artist}/{title}"
         rendered = PathTemplate(template).render(track)
 
-        # Расширение файла
+        # File suffix
         suffix = ".flac" if quality == Quality.LOSSLESS else ".mp3"
         if not str(rendered).endswith(suffix):
             rendered = rendered.with_suffix(suffix)
 
         rel_path = str(rendered)
 
-        # Путь к скачиванию
+        # Download path
         downloads_dir = Path(settings.download.downloads_dir)
         downloads_dir.mkdir(parents=True, exist_ok=True)
         final_path = downloads_dir / rel_path
@@ -396,7 +396,7 @@ class StreamService:
 
         part_path = final_path.with_suffix(final_path.suffix + ".part")
 
-        # Потоковая скачка во временный .part файл
+        # Stream the download into a temporary .part file
         stream_handle = await provider.open_stream(external_id, quality=quality)
         try:
             async with aiofiles.open(part_path, "wb") as f:
@@ -415,7 +415,7 @@ class StreamService:
         await self._tag_downloaded_file(provider, external_id, final_path, track)
         await self._write_lyrics_sidecar(final_path, track)
 
-        # Сохраняем в индекс
+        # Save to the index
         state = "persisted" if settings.storage_mode == "persist" else "tmp"
         now = datetime.now(UTC).isoformat()
 
