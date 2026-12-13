@@ -1,7 +1,7 @@
 """Provider for a local music folder.
 
 Scans the folder config["url"] (for the local type the URL field is a folder path).
-Reads the audio file tags with mutagen.
+Reads the audio file tags through the tagging adapter.
 """
 
 from __future__ import annotations
@@ -14,8 +14,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
-import mutagen
-
+from subshim.adapters.tagging import read_tags
 from subshim.core.models import Album, Artist, Quality, StreamHandle, Track
 from subshim.core.provider import MusicProvider, ProviderFeature
 
@@ -164,14 +163,10 @@ class LocalProvider(MusicProvider):
         bitrate = None
         duration = None
         try:
-            audio = mutagen.File(path)
-            if audio is not None:
-                tags = audio.tags
-                info = audio.info
-                bitrate = getattr(info, "bitrate", None)
-                duration = getattr(info, "length", None)
-                if duration is not None:
-                    duration = int(duration)
+            tags = read_tags(path)
+            if tags is not None:
+                bitrate = tags.bitrate
+                duration = tags.duration_seconds
         except Exception:  # noqa: BLE001 - unreadable audio must not abort the scan
             tags = None
             bitrate = None
@@ -188,22 +183,15 @@ class LocalProvider(MusicProvider):
 
         rel_dir = pathlib.PurePosixPath(path.parent.relative_to(root)).as_posix()
 
-        if tags is not None:
-            title = self._tag_first(tags, "TITLE", "TIT2", "©nam", default=path.stem)
-            artist = self._tag_first(tags, "ARTIST", "TPE1", "©ART", default="Unknown")
-            album = self._tag_first(tags, "ALBUM", "TALB", "©alb", default=path.stem)
-            genre = self._tag_first(tags, "GENRE", "TCON", "©gen", default=None)
-            year_raw = self._tag_first(tags, "DATE", "TDRC", "©day", default=None)
-            if year_raw is not None:
-                try:
-                    year = int(str(year_raw)[:4])
-                except (ValueError, TypeError):
-                    year = None
-            track_number = self._tag_first(
-                tags, "TRACK", "TRCK", "trkn", default=None, cast=int
-            )
-            disc_number = self._tag_first(tags, "DISC", "TPOS", default=None, cast=int)
-            album_artist = self._tag_first(tags, "ALBUMARTIST", "TPE2", default=None)
+        if tags is not None and tags.has_tags:
+            title = tags.title or path.stem
+            artist = tags.artist or "Unknown"
+            album = tags.album or path.stem
+            genre = tags.genre
+            year = tags.year
+            track_number = tags.track_number
+            disc_number = tags.disc_number
+            album_artist = tags.album_artist
         else:
             parent_name = pathlib.PurePosixPath(rel_dir).parent.name
             if parent_name and rel_dir not in (".", ""):
@@ -250,36 +238,6 @@ class LocalProvider(MusicProvider):
             else Quality.UNKNOWN,
             downloaded_at=downloaded_at,
         )
-
-    @staticmethod
-    def _tag_first(
-        tags: Any,
-        *names: str,
-        default: Any = None,
-        cast: type | None = None,
-    ) -> Any:
-        """Return the first non-empty tag value from the list of names."""
-        for name in names:
-            try:
-                value = tags.get(name)
-            except (AttributeError, KeyError, TypeError, ValueError):
-                # mutagen's Vorbis comment raises ValueError for keys that are
-                # not valid UTF-8 (e.g. the "©gen" MP4 alias) — treat as absent.
-                continue
-            if value is None:
-                continue
-            if isinstance(value, list):
-                if not value:
-                    continue
-                value = value[0]
-            if cast is not None:
-                try:
-                    value = cast(value)
-                except (ValueError, TypeError):
-                    continue
-            if value != "":
-                return value
-        return default
 
     async def search(self, query: str, *, limit: int = 20) -> list[Track]:
         """Search by substring (case-insensitive) in title/artist/album/path."""
@@ -488,44 +446,13 @@ class LocalProvider(MusicProvider):
             for path in sorted(album_dir.iterdir()):
                 if path.suffix.lower() in AUDIO_EXTENSIONS:
                     try:
-                        audio = mutagen.File(path)
+                        tags = read_tags(path)
                     except Exception:  # noqa: S112, BLE001 - one corrupt audio file must not abort cover scan
                         continue
-                    if audio is None:
-                        continue
-                    cover = self._extract_apic(audio)
-                    if cover is not None:
-                        return cover
+                    if tags is not None and tags.cover is not None:
+                        return tags.cover
 
         raise FileNotFoundError(f"Cover not found for album: {cover_id}")
-
-    @staticmethod
-    def _extract_apic(audio: Any) -> bytes | None:
-        """Extract the embedded cover (APIC/FLAC picture/VorbisComment)."""
-        try:
-            tags = audio.tags
-            if tags is not None:
-                for key in tags.keys():  # noqa: SIM118 - explicit keys() for tag-dict clarity
-                    if key.startswith("APIC"):
-                        apic = tags.get(key)
-                        if apic is not None:
-                            data = getattr(apic, "data", None)
-                            if data and isinstance(data, bytes):
-                                return data
-        except Exception:  # noqa: BLE001, S110 - missing tags degrade to no cover
-            pass
-
-        try:
-            pictures = getattr(audio, "pictures", None)
-            if pictures:
-                for pic in pictures:
-                    data = getattr(pic, "data", None)
-                    if data and isinstance(data, bytes):
-                        return data
-        except Exception:  # noqa: BLE001, S110 - missing tags degrade to no cover
-            pass
-
-        return None
 
     async def close(self) -> None:
         """Release resources (nothing to do for the local provider)."""
