@@ -8,7 +8,7 @@ from subshim.core.storage import AlbumMapping, ArtistMapping, TrackIndex, TrackM
 
 
 def _now_iso() -> str:
-    """Монотонно возрастающий ISO-таймстамп (наносекунды) для LRU-порядка."""
+    """Monotonically increasing ISO timestamp (nanoseconds) for LRU ordering."""
     return datetime.fromtimestamp(time.time_ns() / 1e9, UTC).isoformat()
 
 
@@ -445,7 +445,7 @@ class SQLiteTrackIndex(TrackIndex):
     async def record_play(
         self, provider: str, external_id: str, played_at: str
     ) -> None:
-        """Увеличить счётчик прослушиваний. Нет записи — не ошибка."""
+        """Increment the play counter. A missing record is not an error."""
         assert self._conn is not None, "Connection not initialized"
         self._conn.execute(
             """
@@ -458,7 +458,7 @@ class SQLiteTrackIndex(TrackIndex):
         self._conn.commit()
 
     async def star_track(self, provider: str, external_id: str) -> None:
-        """Отметить трек избранным: UPSERT, не трогая путь/состояние существующих."""
+        """Mark a track as starred: UPSERT without touching existing path/state."""
         assert self._conn is not None, "Connection not initialized"
         self._conn.execute(
             """
@@ -554,7 +554,7 @@ class SQLiteTrackIndex(TrackIndex):
     async def get_starred_map(
         self, keys: list[tuple[str, str]]
     ) -> dict[tuple[str, str], str | None]:
-        """Вернуть обновлённые даты только для ключей с starred=1."""
+        """Return updated timestamps only for keys with starred=1."""
         assert self._conn is not None
         if not keys:
             return {}
@@ -573,12 +573,12 @@ class SQLiteTrackIndex(TrackIndex):
     async def list_starred_albums(
         self, limit: int = 100, offset: int = 0
     ) -> list[AlbumMapping]:
-        """Избранные альбомы (по трекам со starred=1), новые сверху.
+        """Starred albums (from tracks with starred=1), newest first.
 
-        external_id берёт реальный t.album_id из трека, если он не NULL —
-        тогда getMusicDirectory(id) резолвит альбом через provider.get_album.
-        Для старых строк без album_id fallback — f'{provider}:{title}' (такие
-        альбомы не навигабельны, заполнится при следующем upsert трека).
+        external_id takes the real t.album_id from the track if it is not NULL -
+        then getMusicDirectory(id) resolves the album through provider.get_album.
+        For old rows without album_id the fallback is f'{provider}:{title}' (such
+        albums are not navigable; they are filled on the next track upsert).
         """
         assert self._conn is not None
         cursor = self._conn.execute(
@@ -617,12 +617,12 @@ class SQLiteTrackIndex(TrackIndex):
     async def list_starred_artists(
         self, limit: int = 100, offset: int = 0
     ) -> list[ArtistMapping]:
-        """Избранные исполнители (по трекам со starred=1), новые сверху.
+        """Starred artists (from tracks with starred=1), newest first.
 
-        external_id берёт реальный t.artist_id из трека, если он не NULL —
-        тогда getMusicDirectory(id) резолвит артиста через provider.get_artist.
-        Для старых строк без artist_id fallback — f'{provider}:{name}'
-        (такие исполнители не навигабельны, заполнится при следующем upsert).
+        external_id takes the real t.artist_id from the track if it is not NULL -
+        then getMusicDirectory(id) resolves the artist through provider.get_artist.
+        For old rows without artist_id the fallback is f'{provider}:{name}'
+        (such artists are not navigable; they are filled on the next track upsert).
         """
         assert self._conn is not None
         cursor = self._conn.execute(
@@ -655,7 +655,7 @@ class SQLiteTrackIndex(TrackIndex):
         ]
 
     async def list_expired_tmp(self, before_iso: str) -> list[TrackMapping]:
-        """Вернуть tmp-треки, скачанные раньше before_iso."""
+        """Return tmp tracks downloaded earlier than before_iso."""
         assert self._conn is not None
         cursor = self._conn.execute(
             "SELECT * FROM tracks WHERE state = 'tmp' AND downloaded_at < ?",
@@ -853,10 +853,10 @@ class SQLiteTrackIndex(TrackIndex):
         return int(row[0]) if row else 0
 
     async def cover_evict_lru(self, limit: int) -> list[str]:
-        """Удалить до `limit` записей с наименьшим accessed_at.
+        """Delete up to `limit` records with the smallest accessed_at.
 
         Returns:
-            Локальные пути удалённых записей (для удаления файлов с диска).
+            Local paths of the deleted records (to delete the files from disk).
         """
         assert self._conn is not None
         if limit <= 0:
