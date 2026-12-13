@@ -195,6 +195,7 @@ def test_unknown_song_id_returns_not_found(
     assert data["status"] == "failed"
     assert data["error"]["code"] == 70
 
+
 def test_lyrics_artist_name_non_string_falls_back_to_none(
     client: TestClient, sample_track: Track, monkeypatch: pytest.MonkeyPatch
 ) -> None:
