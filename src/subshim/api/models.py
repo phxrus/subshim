@@ -90,7 +90,7 @@ class Directory(BaseModel):
     name: str
     parent: str | None = None
     child: list[ChildEntry] = []
-    # Для обратной совместимости
+    # For backward compatibility
     album: list[ChildEntry] = []
     song: list[ChildEntry] = []
 
@@ -268,9 +268,9 @@ class PlaylistDetail(BaseModel):
     entry: list[ChildEntry] = []
 
 
-# --- Helpers для форматирования ответа ---
+# --- Helpers for formatting the response ---
 def to_subsonic_response(data: Any, format: str = "json") -> dict[str, Any]:
-    """Преобразовать Pydantic модель в dict для Subsonic ответа."""
+    """Convert a Pydantic model into a dict for the Subsonic response."""
     if hasattr(data, "model_dump"):
         return data.model_dump(mode="json", by_alias=True)  # type: ignore[no-any-return]
     return {}

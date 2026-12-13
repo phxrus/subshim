@@ -32,20 +32,20 @@ __all__ = [
 
 # --- Format helper ---
 def get_format(request: Request, f: str | None = Query(None, alias="f")) -> str:
-    """Определить формат ответа: json (default) или xml."""
+    """Determine the response format: json (default) or xml."""
     return (f or request.query_params.get("format") or "json").lower()
 
 
 def render_response(data: BaseModel, response_format: str) -> Response:
-    """Отрендерить ответ в JSON или XML."""
+    """Render the response as JSON or XML."""
     content = data.model_dump(mode="json", by_alias=True, exclude_none=True)
     if response_format == "xml":
-        # Простой XML (можно улучшить через dicttoxml)
+        # Plain XML (could be improved with dicttoxml)
         root = ET.Element("subsonic-response")
         _dict_to_xml(root, content)
         xml_bytes = ET.tostring(root, encoding="utf-8", xml_declaration=True)
         return Response(content=xml_bytes, media_type="application/xml")
-    # JSON — оборачиваем в subsonic-response, JSONResponse сам закодирует
+    # JSON - wrap in subsonic-response, JSONResponse does the encoding
     wrapped = {"subsonic-response": content}
     return JSONResponse(content=wrapped)
 
