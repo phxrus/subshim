@@ -6,12 +6,12 @@ modified: 2026-12-09T23:36:30+05:00
 
 Subshim implements Subsonic API v1.16.1 (OpenSubsonic compatible). This
 document lists supported endpoints, request/response formats, and
-deviations. 28 endpoints are mounted (each also with the `.view` suffix).
+deviations. 30 endpoints are mounted (each also with the `.view` suffix).
 
 **Base path:** `/rest`
 **Formats:** JSON (default), XML (via the `f=xml` query param)
 **Auth:** HTTP Basic Auth or query params `u`/`p` (plus `v`); token-auth
-`t`/`s` is not supported (see [Authentication](#authentication))
+`t`/`s` is supported (see [Authentication](#authentication))
 
 ---
 
@@ -21,8 +21,8 @@ deviations. 28 endpoints are mounted (each also with the `.view` suffix).
 |---|---|---|
 | `u` / `username` | string | Client username |
 | `p` / `password` | string | Password (plaintext, legacy) |
-| `t` / `token` | string | Token (MD5(password + salt)) — **not supported**, request rejected with 401 |
-| `s` / `salt` | string | Salt for the token — **not supported**, request rejected with 401 |
+| `t` / `token` | string | Token (MD5(password + salt)) — supported |
+| `s` / `salt` | string | Salt for the token — supported |
 | `v` / `version` | string | Client API version (for example `1.16.1`) |
 | `c` / `client` | string | Client identifier |
 | `f` / `format` | `json` \| `xml` | Response format (default `json`) |
@@ -287,29 +287,19 @@ requests.
 
 ## Authentication
 
-Only **plaintext authentication** is supported: HTTP Basic Auth  
-(`Authorization: Basic ...`) or query params `u` + `p`.
+HTTP Basic Auth (`Authorization: Basic ...`) and query params `u` + `p`
+(plaintext) are supported, as is Subsonic token auth `t`/`s`.
 
 |Method|Status|
 |---|---|
-|HTTP Basic Auth|(supported)|
-|`u` + `p` (query)|(supported)|
-|`t` + `s` (token = MD5(password + salt))|(rejected with HTTP 401)|
+|HTTP Basic Auth|supported|
+|`u` + `p` (query)|supported|
+|`t` + `s` (token = MD5(password + salt))|supported|
 
-**Token-auth (`t`/`s`) is rejected on purpose, not silently ignored.**  
-If the request contains `t` and/or `s`, the server returns 401 with the  
-message `Token authentication (t/s) is not supported; use plaintext password (p)`. Reasons:
-- Silently ignoring the token would look like "token accepted", when in  
-    fact it is not being checked. That would mask a misconfigured client  
-    and make diagnosis harder.
-- Checking the token partially without MD5 comparison would give  
-    false-positive access, i.e. weaken credential verification.
-
-**Consequence for clients:** a client configured only for token-auth  
-(some players default to this) will get 401 until it is switched to a  
-plaintext password (`p`) or Basic Auth. Enabling token-auth is  
-(planned); it will require storing the salt and constant-time MD5  
-comparison.
+**Token-auth (`t`/`s`) is verified against the same password store as
+plaintext.** If the request contains `t` and/or `s` without both, or with
+a bad username, the server returns 401. Malformed tokens and empty salts
+are authentication failures, never server errors.
 
 ---
 
@@ -321,7 +311,6 @@ comparison.
 |`getLicense`|(supported)|Returns a valid license (trial/valid)|
 |`stream` with `format`/`bitRate`|(planned)|Proxies the request to upstream; transcoding is (planned)|
 |`hls`|(not implemented)||
-|token-auth (`t`/`s`)|(not implemented)|Only plaintext (`u`+`p`/Basic); `t`/`s` rejected with 401|
 |`jukeboxControl`|(not implemented)||
 |`chat` / `share`|(not implemented)||
 |`getVideos` / video `stream`|(not implemented)|Audio only|
