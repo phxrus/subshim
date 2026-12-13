@@ -113,3 +113,19 @@ sqlite3 /data/library.db ".indexes"
 |---|---|
 |`UNIQUE constraint failed`|Run with `--force`, or clean up duplicates in the JSON by hand|
 |File not found|The migration does not check file existence; paths are stored as-is|
+
+---
+
+## Windows: data_dir fallback
+
+On Windows, `SUBSHIM_DATA_DIR` defaults to `/data/library.db`-style paths only when set explicitly.
+When `SUBSHIM_DATA_DIR` is not set at all, Subshim falls back to `%LOCALAPPDATA%/Subshim`
+(e.g. `C:\Users\<user>\AppData\Local\Subshim`) so the database, covers, and downloads
+land in a user-writable location instead of `/data/`. Startup logs a warning naming both paths.
+
+If you run Subshim on Windows without setting `SUBSHIM_DATA_DIR`, point migrations at
+`%LOCALAPPDATA%/Subshim/library.db` instead of `/data/library.db`:
+
+```bash
+subshim migrate-mappings --input %LOCALAPPDATA%\Subshim\.mappings.json --db %LOCALAPPDATA%\Subshim\library.db
+```

@@ -224,6 +224,8 @@ variables work without a double underscore.
 and `download.downloads_dir`, but only when they are not set explicitly - a  
 value from YAML takes precedence.
 
+
+On Windows, when `SUBSHIM_DATA_DIR` is not set at all, Subshim falls back to `%LOCALAPPDATA%/Subshim` (e.g. `C:\Users\<user>\AppData\Local\Subshim`) so the database, covers, and downloads land in a user-writable location instead of the Linux-style `/data/` path. Startup logs a warning naming both paths.
 ## Server mode (`server.mode`)
 
 `server.mode` selects the deployment mode. Two values are supported:
