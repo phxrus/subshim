@@ -85,9 +85,10 @@ Exit criteria: pip install subshim subshim-provider-yandex works; third-party pr
     when the upstream accepts it.
   - 2.7.4 Exit: a smoke test per mode in CI; configuration.md and
     compatibility.md updated.
-- **2.8 Lyrics (LRCLIB)**: `getLyricsBySongId` (plus a legacy `getLyrics`
-  stub), `.lrc` sidecar for downloaded tracks, empty result when LRCLIB has
-  nothing or is unreachable. Tag embedding is out of scope (stays in 4.2).
+- **2.8 Lyrics (LRCLIB)**: `getLyricsBySongId` (native, LRCLIB-backed) plus a
+  legacy `getLyrics` stub; `.lrc` sidecar written next to a downloaded track,
+  only when `download.enabled` is true. Empty result when LRCLIB has nothing or
+  is unreachable. Tag embedding is out of scope (stays in 4.2).
 
 ## Milestone 0.3.0 - Library Management (2-3 weeks)
 

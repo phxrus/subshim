@@ -11,6 +11,7 @@ FORBIDDEN_IN_SERVICE = {
     "starlette",
     "pydantic_settings",
     "uvicorn",
+    "httpx",
 }
 
 FORBIDDEN_IN_PROVIDER = {
@@ -50,6 +51,19 @@ STRUCTLOG_EXEMPT_IN_CORE = {
     "core/provider_registry.py": "remove-structlog-from-core",
 }
 
+# Exact legacy exemptions for the follow-up item "remove-httpx-from-services-and-api".
+# Each entry is a full path relative to src/subshim; no directories or globs.
+# If an exempted file stops importing httpx, the check fails as stale so
+# the ratchet cannot rot.
+HTTPX_EXEMPT_IN_SERVICE = {
+    # remove-httpx-from-services-and-api: move MusicBrainz HTTP off httpx.
+    "services/enrichment.py": "remove-httpx-from-services-and-api",
+}
+HTTPX_EXEMPT_IN_API = {
+    # remove-httpx-from-services-and-api: move the relay client off httpx.
+    "api/routers/relay.py": "remove-httpx-from-services-and-api",
+}
+
 
 def check_file(filepath: Path, forbidden: set[str]) -> list[str]:
     """Check a Python file for forbidden imports."""
@@ -78,13 +92,36 @@ def check_file(filepath: Path, forbidden: set[str]) -> list[str]:
     return violations
 
 
-def check_layer(layer_path: Path, forbidden: set[str], layer_name: str) -> list[str]:
-    """Check all Python files in a layer."""
+def check_layer(
+    base: Path,
+    layer_path: Path,
+    forbidden: set[str],
+    layer_name: str,
+    exemptions: dict[str, str] | None = None,
+) -> list[str]:
+    """Check all Python files in a layer.
+
+    ``exemptions`` maps a relative file path (relative to ``src/subshim``) to a
+    follow-up ticket. Exempted files still fail the check if they no longer
+    import the forbidden module (stale-guard ratchet); otherwise they are
+    checked with the forbidden module removed from the set.
+    """
     violations = []
+    exemptions = exemptions or {}
     for py_file in layer_path.rglob("*.py"):
         if "__pycache__" in str(py_file):
             continue
-        violations.extend(check_file(py_file, forbidden))
+        relative = py_file.relative_to(base).as_posix()
+        follow_up = exemptions.get(relative)
+        if follow_up is None:
+            violations.extend(check_file(py_file, forbidden))
+            continue
+        if not imports_module(py_file, "httpx"):
+            violations.append(
+                f"{py_file}: stale httpx exemption for '{follow_up}'; "
+                "the import is gone, delete this exemption"
+            )
+        violations.extend(check_file(py_file, forbidden - {"httpx"}))
     return violations
 
 
@@ -133,20 +170,26 @@ def main() -> int:
     core_violations = check_core(base)
     all_violations.extend(core_violations)
 
-    # Check services/
+    # Check services/ - httpx allowed only via ratchet exemptions
     services_violations = check_layer(
-        base / "services", FORBIDDEN_IN_SERVICE, "services"
+        base,
+        base / "services",
+        FORBIDDEN_IN_SERVICE,
+        "services",
+        exemptions=HTTPX_EXEMPT_IN_SERVICE,
     )
     all_violations.extend(services_violations)
 
     # Check providers/
     providers_violations = check_layer(
-        base / "providers", FORBIDDEN_IN_PROVIDER, "providers"
+        base, base / "providers", FORBIDDEN_IN_PROVIDER, "providers"
     )
     all_violations.extend(providers_violations)
 
     # Check storage/
-    storage_violations = check_layer(base / "storage", FORBIDDEN_IN_STORAGE, "storage")
+    storage_violations = check_layer(
+        base, base / "storage", FORBIDDEN_IN_STORAGE, "storage"
+    )
     all_violations.extend(storage_violations)
 
     # Check api/ - should NOT import from providers, storage directly
@@ -155,8 +198,11 @@ def main() -> int:
         "subshim.storage",
         "subshim.core.tagger",
         "subshim.core.path_template",
+        "httpx",
     }
-    api_violations = check_layer(base / "api", api_forbidden, "api")
+    api_violations = check_layer(
+        base, base / "api", api_forbidden, "api", exemptions=HTTPX_EXEMPT_IN_API
+    )
     all_violations.extend(api_violations)
 
     if all_violations:
