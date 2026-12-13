@@ -46,6 +46,7 @@ uv run pytest -q
 1. One change = one PR. Do not mix refactoring, features and fixes.
 2. Keep the diff at or below 200 lines and at most 3 files per PR  
     (docs/ may be larger).
+    Atomic changes that cannot be split without leaving `main` red may exceed 3 files; justify it in the PR body.
 3. Branch from main:
     `git checkout -b <type>/<short-name> origin/main`
     Allowed types: feat/, fix/, docs/, refactor/, test/, build/.

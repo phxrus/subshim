@@ -9,11 +9,10 @@
 from __future__ import annotations
 
 import importlib.metadata
+import logging
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any
-
-import structlog
 
 from subshim.core.plugin_discovery import classify_entry_point
 from subshim.core.provider import (
@@ -25,7 +24,7 @@ from subshim.core.provider import (
     ProviderRegistry as CoreProviderRegistry,
 )
 
-logger = structlog.get_logger()
+logger = logging.getLogger(__name__)
 
 
 class ProviderCandidateStatus(str, Enum):  # noqa: UP042 - keeps Enum.__str__
@@ -110,11 +109,11 @@ class ProviderCandidateRegistry:
                 candidate.status = ProviderCandidateStatus.SKIPPED
                 candidate.reason = reason
                 logger.warning(
-                    "provider_skipped",
-                    provider=entry_point.name,
-                    reason=reason,
-                    declared=declared,
-                    expected=PLUGIN_API_VERSION,
+                    "provider_skipped provider=%s reason=%s declared=%s expected=%s",
+                    entry_point.name,
+                    reason,
+                    declared,
+                    PLUGIN_API_VERSION,
                 )
                 continue
 
@@ -132,9 +131,9 @@ class ProviderCandidateRegistry:
                     candidate.status = ProviderCandidateStatus.SKIPPED
                     candidate.reason = "no_config"
                     logger.warning(
-                        "provider_no_config",
-                        provider=entry_point.name,
-                        configured_types=[u.type for u in settings.upstreams],
+                        "provider_no_config provider=%s configured_types=%s",
+                        entry_point.name,
+                        [u.type for u in settings.upstreams],
                     )
                     continue
 
@@ -152,9 +151,9 @@ class ProviderCandidateRegistry:
                             f"capability {cap!r}"
                         )
                         logger.error(
-                            "provider_unknown_capability",
-                            provider=entry_point.name,
-                            capability=cap,
+                            "provider_unknown_capability provider=%s capability=%s",
+                            entry_point.name,
+                            cap,
                         )
                         break
                     method_name = CAPABILITY_METHOD_MAP.get(cap)
@@ -166,10 +165,11 @@ class ProviderCandidateRegistry:
                             f"{cap.value} but has no method {method_name!r}"
                         )
                         logger.error(
-                            "provider_missing_capability_method",
-                            provider=entry_point.name,
-                            capability=cap.value,
-                            method=method_name,
+                            "provider_missing_capability_method provider=%s "
+                            "capability=%s method=%s",
+                            entry_point.name,
+                            cap.value,
+                            method_name,
                         )
                         break
                     declared_list.append(cap)
@@ -184,7 +184,7 @@ class ProviderCandidateRegistry:
                         search_target=upstream_config.search_target,
                         timeout=upstream_config.timeout,
                     )
-                    logger.info("provider_loaded", provider=entry_point.name)
+                    logger.info("provider_loaded provider=%s", entry_point.name)
                     continue
 
                 # Если вышли через break — способность невалидна, не регистрируем.
@@ -195,7 +195,7 @@ class ProviderCandidateRegistry:
                 candidate.reason = "load_failed"
                 candidate.error = str(exc)
                 logger.error(
-                    "provider_load_failed",
-                    provider=entry_point.name,
-                    error=str(exc),
+                    "provider_load_failed provider=%s error=%s",
+                    entry_point.name,
+                    exc,
                 )
