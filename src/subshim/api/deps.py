@@ -50,12 +50,27 @@ def render_response(data: BaseModel, response_format: str) -> Response:
     return JSONResponse(content=wrapped)
 
 
+def _xml_scalar(value: Any) -> str:
+    """Render a scalar the way JSON does, never as a Python repr."""
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
 def _dict_to_xml(parent: ET.Element, data: Any, key: str | None = None) -> None:
-    """Рекурсивное преобразование dict в XML."""
+    """Recursively convert dicts, lists and scalars into XML.
+
+    A key prefixed with ``@`` becomes an attribute of ``parent``, the
+    xmltodict convention, so one dict can carry attributes and children.
+    """
 
     if isinstance(data, dict):
         for k, v in data.items():
-            if isinstance(v, list):
+            if k.startswith("@"):
+                parent.set(k[1:], _xml_scalar(v))
+            elif isinstance(v, list):
                 _dict_to_xml(parent, v, k)
             else:
                 child = ET.SubElement(parent, k)
@@ -65,7 +80,7 @@ def _dict_to_xml(parent: ET.Element, data: Any, key: str | None = None) -> None:
             child = ET.SubElement(parent, key or "item")
             _dict_to_xml(child, item, key)
     else:
-        parent.text = str(data) if data is not None else ""
+        parent.text = _xml_scalar(data)
 
 
 # --- Dependency for services ---
