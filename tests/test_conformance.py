@@ -4,7 +4,7 @@ The contract comes from the testkit (``subshim.testkit.plugin``): the
 ``provider_class`` fixture resolves the provider from its entry point and the
 ``check_*`` functions own the assertions, including the capability map, which
 lives in core and is imported, never reimplemented here. This file wires real
-construction: the provider is built the way the service builds it (a config
+construction: each provider is built the way the service builds it (a config
 dict), and the checks run against the live instance with real ids.
 
 Run with ``uv run pytest -m conformance`` (or ``--conformance``).
@@ -19,12 +19,18 @@ from collections.abc import Awaitable
 from dataclasses import dataclass, field
 from typing import Any
 
+import httpx
 import pytest
 
 from subshim.core.provider import ProviderFeature
+from subshim.providers.subsonic.api import SubsonicAPI
 from subshim.testkit.plugin import (
     CAPABILITY_METHOD_MAP,
     check_capabilities,
+    check_cover_art,
+    check_get_track_idempotent,
+    check_search,
+    check_stream,
     provider_class,
 )
 
@@ -34,7 +40,12 @@ pytestmark = pytest.mark.conformance
 # with pytest, which then resolves the name at runtime.
 _PROVIDER_CLASS_FIXTURE = provider_class.__name__
 
-_BUILTIN_PROVIDERS = ["local"]
+_BUILTIN_PROVIDERS = ["local", "subsonic_upstream"]
+
+# A query no fixture contains: search returning tracks for it would mean the
+# provider (or its mocked transport) ignores the query, which would make the
+# sentinel check below pass without testing anything.
+_NO_SUCH_QUERY = "zzz-not-in-any-fixture"
 
 # Every declared capability is classified once. A _MUST_ANSWER capability must
 # answer for the data this file provides (real ids, a sentinel query the fixture
@@ -58,11 +69,9 @@ _MAY_BE_EMPTY: frozenset[ProviderFeature] = frozenset(
 
 def _answers(value: Any) -> bool:
     """True when the answer carries data; False for a stub's empty answer."""
-    if value is None:
-        return False
     if isinstance(value, (list, tuple, set, dict)):
         return bool(value)
-    return True
+    return value is not None
 
 
 async def _resolve(awaitable: Awaitable[Any]) -> Any:
@@ -72,10 +81,12 @@ async def _resolve(awaitable: Awaitable[Any]) -> Any:
 
 @dataclass
 class _ProviderUnderTest:
-    """A constructed provider plus the sample arguments its methods accept."""
+    """A constructed provider plus the real ids its methods accept."""
 
     provider_class: Any
     provider: Any
+    track_id: str
+    cover_id: str
     # Sample arguments per method name, keyed the way CAPABILITY_METHOD_MAP keys
     # methods: the map itself still comes from the testkit.
     method_args: dict[str, tuple[Any, ...]] = field(default_factory=dict)
@@ -94,13 +105,118 @@ def _make_local_provider(provider_class: Any, root: pathlib.Path) -> Any:
     return provider_class({"url": str(root)})
 
 
+_SONG: dict[str, Any] = {
+    "id": "track-1",
+    "title": "Test Track",
+    "artist": "Test Artist",
+    "album": "Test Album",
+    "duration": 180,
+    "track": 1,
+    "year": 2020,
+    "bitRate": 320,
+    "size": 123456,
+    "suffix": "mp3",
+    "coverArt": "album-1",
+}
+
+
+def _subsonic_handler(request: httpx.Request) -> httpx.Response:
+    """Serve canned Subsonic responses; no network.
+
+    search3 answers only for a query that mentions the canned track, so the
+    sentinel check below is query-sensitive exactly like the real upstream.
+    """
+    endpoint = request.url.path.rsplit("/", 1)[-1]
+    if endpoint == "search3":
+        query = request.url.params.get("query", "").lower()
+        songs = [_SONG] if "track" in query else []
+        return httpx.Response(
+            200, json={"subsonic-response": {"status": "ok", "song": songs}}
+        )
+    if endpoint == "getTrack":
+        return httpx.Response(
+            200, json={"subsonic-response": {"status": "ok", "track": _SONG}}
+        )
+    if endpoint == "stream":
+        return httpx.Response(
+            200,
+            content=b"\x00" * 64,
+            headers={"Content-Type": "audio/mpeg", "Content-Length": "64"},
+        )
+    if endpoint == "getCoverArt":
+        return httpx.Response(200, content=b"cover-bytes")
+    if endpoint == "getAlbum":
+        return httpx.Response(
+            200,
+            json={
+                "subsonic-response": {
+                    "status": "ok",
+                    "album": {
+                        "id": "album-1",
+                        "name": "Test Album",
+                        "artist": "Test Artist",
+                        "songCount": 1,
+                        "duration": 180,
+                    },
+                }
+            },
+        )
+    if endpoint == "getArtist":
+        return httpx.Response(
+            200,
+            json={
+                "subsonic-response": {
+                    "status": "ok",
+                    "artist": {"id": "artist-1", "name": "Test Artist"},
+                }
+            },
+        )
+    if endpoint == "getPlaylists":
+        return httpx.Response(
+            200,
+            json={"subsonic-response": {"status": "ok", "playlists": {"playlist": []}}},
+        )
+    return httpx.Response(404, text="not found")
+
+
+class _MockedSubsonicAPI(SubsonicAPI):
+    """Real SubsonicAPI with the HTTP transport swapped for a MockTransport."""
+
+    def __init__(
+        self,
+        url: str,
+        username: str | None = None,
+        password: str | None = None,
+        token: str | None = None,
+        salt: str | None = None,
+    ) -> None:
+        super().__init__(url, username, password, token, salt)
+        self._client = httpx.AsyncClient(
+            transport=httpx.MockTransport(_subsonic_handler),
+            base_url=self.base_url,
+        )
+
+
+def _make_subsonic_provider(
+    provider_class: Any, monkeypatch: pytest.MonkeyPatch
+) -> Any:
+    monkeypatch.setattr(
+        "subshim.providers.subsonic.provider.SubsonicAPI", _MockedSubsonicAPI
+    )
+    return provider_class({"url": "https://upstream.example"})
+
+
 @pytest.fixture
-def provider(provider_class: Any, tmp_path: pathlib.Path) -> Any:
+def provider(
+    provider_class: Any, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> Any:
     """Construct the provider under test with real configuration."""
     if provider_class.id == "local":
         return _ProviderUnderTest(
             provider_class=provider_class,
             provider=_make_local_provider(provider_class, tmp_path / "music"),
+            track_id="Artist/Album/01 Track A.mp3",
+            cover_id="Artist/Album",
             method_args={
                 "search": ("Track",),
                 "get_track": ("Artist/Album/02 Track B.mp3",),
@@ -109,6 +225,22 @@ def provider(provider_class: Any, tmp_path: pathlib.Path) -> Any:
                 "open_stream": ("Artist/Album/01 Track A.mp3",),
                 "get_cover": ("Artist/Album",),
                 "get_all_artists": (),
+            },
+        )
+    if provider_class.id == "subsonic_upstream":
+        return _ProviderUnderTest(
+            provider_class=provider_class,
+            provider=_make_subsonic_provider(provider_class, monkeypatch),
+            track_id="track-1",
+            cover_id="album-1",
+            method_args={
+                "search": ("Track",),
+                "get_track": ("track-1",),
+                "get_album": ("album-1",),
+                "get_artist": ("artist-1",),
+                "open_stream": ("track-1",),
+                "get_cover": ("album-1",),
+                "get_playlists": (),
             },
         )
     pytest.fail(f"provider fixture has no wiring for {provider_class.id!r}")
@@ -122,6 +254,59 @@ def test_conformance_capabilities(provider_class: Any) -> None:
     """capabilities is a frozenset and every declared capability maps to a method
     defined on the provider class."""
     check_capabilities(provider_class)
+
+
+@pytest.mark.parametrize(_PROVIDER_CLASS_FIXTURE, _BUILTIN_PROVIDERS, indirect=True)
+def test_conformance_search(provider_class: Any, provider: _ProviderUnderTest) -> None:
+    """search runs against the live provider and returns list[Track] with
+    non-empty id and provider."""
+    check_search(provider_class, instance=provider.provider, query="Track", limit=10)
+
+
+@pytest.mark.parametrize(_PROVIDER_CLASS_FIXTURE, _BUILTIN_PROVIDERS, indirect=True)
+def test_conformance_get_track_idempotent(
+    provider_class: Any, provider: _ProviderUnderTest
+) -> None:
+    """get_track on a real id is idempotent."""
+    check_get_track_idempotent(
+        provider_class, instance=provider.provider, track_id=provider.track_id
+    )
+
+
+@pytest.mark.parametrize(_PROVIDER_CLASS_FIXTURE, _BUILTIN_PROVIDERS, indirect=True)
+def test_conformance_open_stream(
+    provider_class: Any, provider: _ProviderUnderTest
+) -> None:
+    """open_stream on a real id returns an async iterator."""
+    check_stream(provider_class, instance=provider.provider, track_id=provider.track_id)
+
+
+@pytest.mark.parametrize(_PROVIDER_CLASS_FIXTURE, _BUILTIN_PROVIDERS, indirect=True)
+def test_conformance_cover_art(
+    provider_class: Any, provider: _ProviderUnderTest
+) -> None:
+    """get_cover on a real id returns bytes or None."""
+    check_cover_art(
+        provider_class, instance=provider.provider, cover_id=provider.cover_id
+    )
+
+
+@pytest.mark.parametrize(_PROVIDER_CLASS_FIXTURE, _BUILTIN_PROVIDERS, indirect=True)
+def test_conformance_search_sentinel_is_query_sensitive(
+    provider_class: Any, provider: _ProviderUnderTest
+) -> None:
+    """The sentinel query the sweep uses must actually select data: it finds the
+    fixture's tracks, and a query no fixture contains finds none. Without the
+    second half a provider that ignores the query would pass the sweep's SEARCH
+    check without searching."""
+    (sentinel,) = provider.method_args["search"]
+    hits = asyncio.run(_resolve(provider.provider.search(sentinel, limit=10)))
+    misses = asyncio.run(_resolve(provider.provider.search(_NO_SUCH_QUERY, limit=10)))
+    assert hits, f"{provider_class.id}: sentinel query {sentinel!r} found nothing"
+    assert not misses, (
+        f"{provider_class.id}: query {_NO_SUCH_QUERY!r} returned "
+        f"{len(misses)} track(s), so search ignores the query"
+    )
 
 
 @pytest.mark.parametrize(_PROVIDER_CLASS_FIXTURE, _BUILTIN_PROVIDERS, indirect=True)
