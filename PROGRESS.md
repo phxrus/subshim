@@ -12,6 +12,12 @@ Facts:
 - Secret scanning is enabled; secret scanning push protection is enabled.
 - Template CI is green: run `4e93d9eb`, conclusion success, 2026-12-12T21:11:33Z.
 
+### 2026-12-13 — CI gate: #138 closed, #139 merged
+
+Facts:
+- `phxrus/subshim#138` (branch `fix/diff-cover-ignore-comments`) was **closed as corrupted, superseded by #139**. Its workflow file repeatedly came back as a wholesale rewrite of `.github/workflows/ci.yml` (+14 −49): step renames, a broken `arch-check` invocation, dropped pytest flags, `docker build` without `-t`, and the smoke fixture and Docker healthcheck steps deleted. It is not restored.
+- `phxrus/subshim#139` (branch `fix/diff-cover-comment-only`) is merged as `9f7b016`: diff-cover now reads a filtered diff, so comment-only changed lines stop counting as new code, `--fail-under=90` unchanged, 4 self-tests prove both directions.
+
 ## 2026-12-10 — epic 0.2.0 session (stopped at 2026-12-11 08:00 local)
 
 Autonomous run over epic 2.1 (Plugin System) and the start of 2.2 (Community
