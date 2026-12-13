@@ -189,7 +189,7 @@ def test_migrate_mappings_applies_changes(tmp_path: Path) -> None:
         ["migrate-mappings", "--input", str(mappings), "--db", str(db_path)],
     )
     assert result.exit_code == 0
-    assert "Успешно: 1" in result.output
+    assert "Success: 1" in result.output
     assert db_path.exists()
 
 
@@ -209,7 +209,7 @@ def test_migrate_mappings_missing_input_fails(tmp_path: Path) -> None:
     )
     assert result.exit_code == 1
     output_lower = result.output.lower()
-    assert "не найден" in output_lower or "not found" in output_lower
+    assert "not found" in output_lower
     assert "Traceback" not in result.output
 
 
@@ -224,12 +224,12 @@ def test_migrate_mappings_unsupported_version(tmp_path: Path) -> None:
         ["migrate-mappings", "--input", str(mappings), "--db", str(db_path)],
     )
     assert result.exit_code == 1
-    assert "Неподдерживаемая версия" in result.output
+    assert "Unsupported version" in result.output
     assert not db_path.exists()
 
 
 def test_migrate_mappings_skip_existing_without_force(tmp_path: Path) -> None:
-    """migrate без --force на заполненной БД -> пропускает существующие записи."""
+    """migrate without --force on a filled DB -> existing records skipped."""
     mappings = tmp_path / "mappings.json"
     mappings.write_text(
         json.dumps(
@@ -255,7 +255,7 @@ def test_migrate_mappings_skip_existing_without_force(tmp_path: Path) -> None:
         ["migrate-mappings", "--input", str(mappings), "--db", str(db_path)],
     )
     assert result1.exit_code == 0
-    assert "Успешно: 1" in result1.output
+    assert "Success: 1" in result1.output
 
     # Second run without --force -> existing record skipped, success=0, skipped=1
     result2 = runner.invoke(
@@ -263,8 +263,8 @@ def test_migrate_mappings_skip_existing_without_force(tmp_path: Path) -> None:
         ["migrate-mappings", "--input", str(mappings), "--db", str(db_path)],
     )
     assert result2.exit_code == 0
-    assert "Успешно: 0" in result2.output
-    assert "Пропущено: 1" in result2.output
+    assert "Success: 0" in result2.output
+    assert "Skipped: 1" in result2.output
 
 
 def test_migrate_mappings_force_overwrites(tmp_path: Path) -> None:
@@ -294,7 +294,7 @@ def test_migrate_mappings_force_overwrites(tmp_path: Path) -> None:
         ["migrate-mappings", "--input", str(mappings), "--db", str(db_path)],
     )
     assert result1.exit_code == 0
-    assert "Успешно: 1" in result1.output
+    assert "Success: 1" in result1.output
 
     # Second run with --force -> existing records overwritten, skipped=0
     result2 = runner.invoke(
@@ -309,8 +309,8 @@ def test_migrate_mappings_force_overwrites(tmp_path: Path) -> None:
         ],
     )
     assert result2.exit_code == 0
-    assert "Успешно: 1" in result2.output
-    assert "Пропущено: 0" in result2.output
+    assert "Success: 1" in result2.output
+    assert "Skipped: 0" in result2.output
 
 
 def test_migrate_mappings_batch_progress(tmp_path: Path) -> None:
@@ -348,9 +348,9 @@ def test_migrate_mappings_batch_progress(tmp_path: Path) -> None:
         ],
     )
     assert result.exit_code == 0
-    assert "Обработано 1/3..." in result.output
-    assert "Обработано 2/3..." in result.output
-    assert "Обработано 3/3..." in result.output
+    assert "Processed 1/3..." in result.output
+    assert "Processed 2/3..." in result.output
+    assert "Processed 3/3..." in result.output
 
 
 def test_migrate_mappings_summary(tmp_path: Path) -> None:
@@ -364,13 +364,13 @@ def test_migrate_mappings_summary(tmp_path: Path) -> None:
         ["migrate-mappings", "--input", str(mappings), "--db", str(db_path)],
     )
     assert result.exit_code == 0
-    assert "Успешно: 0" in result.output
-    assert "Пропущено: 0" in result.output
-    assert "Ошибок: 0" in result.output
+    assert "Success: 0" in result.output
+    assert "Skipped: 0" in result.output
+    assert "Errors: 0" in result.output
 
 
 def test_main_entry_point() -> None:
-    """main() -> вызывает app(), exit_code 0 с --help."""
+    """main() -> calls app(), exit code 0 with --help."""
     from subshim.cli.main import main
 
     old_argv = sys.argv
@@ -384,7 +384,7 @@ def test_main_entry_point() -> None:
 
 
 def test_migrate_mappings_track_error(tmp_path: Path) -> None:
-    """migrate: трек с ошибкой -> ошибка подсчитывается, migrate продолжается."""
+    """migrate: a failing track is counted as an error, migrate continues."""
     mappings = tmp_path / "mappings.json"
     mappings.write_text(
         json.dumps(
@@ -409,8 +409,8 @@ def test_migrate_mappings_track_error(tmp_path: Path) -> None:
         ["migrate-mappings", "--input", str(mappings), "--db", str(db_path)],
     )
     assert result.exit_code == 0
-    assert "Ошибок: 1" in result.output
-    assert "Успешно: 0" in result.output
+    assert "Errors: 1" in result.output
+    assert "Success: 0" in result.output
 
 
 # ---------------------------------------------------------------------------
@@ -427,7 +427,7 @@ def _make_ep_mock(
     load_return: Any = None,
     provides_extra: str | None = None,
 ) -> object:
-    """Фейковый entry point с dist и версией пакета."""
+    """Fake entry point with dist and package version."""
     dist = MagicMock()
     metadata = MagicMock()
     metadata.get.side_effect = lambda key, default=None: {
@@ -457,7 +457,7 @@ def _make_ep_mock(
 def _patch_entry_points(
     monkeypatch: pytest.MonkeyPatch, entry_points: list[object]
 ) -> None:
-    """Подменить importlib.metadata.entry_points для группы subshim.providers."""
+    """Patch importlib.metadata.entry_points for the subshim.providers group."""
     import importlib.metadata
 
     monkeypatch.setattr(
@@ -470,7 +470,7 @@ def _patch_entry_points(
 def _patch_settings(
     monkeypatch: pytest.MonkeyPatch, upstreams: list[Any] | None = None
 ) -> None:
-    """Подменить subshim.core.config.load_config и get_settings."""
+    """Patch subshim.core.config.load_config and get_settings."""
     import subshim.core.config as cfg_mod
 
     monkeypatch.setattr(cfg_mod, "load_config", lambda config_path=None: None)
@@ -484,7 +484,7 @@ def _patch_settings(
 def test_plugins_list_all_skipped_no_config(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """plugins list: без upstream'ов все built-in провайдеры skipped с no_config."""
+    """plugins list: no upstreams -> all built-in providers skipped with no_config."""
     _patch_settings(monkeypatch)
 
     result = runner.invoke(app, ["plugins", "list"])
@@ -496,7 +496,7 @@ def test_plugins_list_all_skipped_no_config(
 
 
 def test_plugins_list_subsonic_loaded(monkeypatch: pytest.MonkeyPatch) -> None:
-    """plugins list: с subsonic upstream'ом — subsonic_upstream loaded."""
+    """plugins list: with a subsonic upstream, subsonic_upstream is loaded."""
     from subshim.core.config import UpstreamConfig
 
     _patch_settings(
@@ -512,7 +512,7 @@ def test_plugins_list_subsonic_loaded(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_plugins_list_shows_capabilities(monkeypatch: pytest.MonkeyPatch) -> None:
-    """plugins list: показывает декларированные возможности загруженного провайдера."""
+    """plugins list: shows declared capabilities of a loaded provider."""
     from subshim.core.config import UpstreamConfig
 
     _patch_settings(
@@ -524,12 +524,12 @@ def test_plugins_list_shows_capabilities(monkeypatch: pytest.MonkeyPatch) -> Non
     assert result.exit_code == 0
     assert "subson" in result.output
     assert "loaded" in result.output
-    # Заголовок столбца «Возможности» присутствует в выводе
-    assert "Возможности" in result.output or "Возмо" in result.output
+    # The "Capabilities" column header is present in the output
+    assert "Capabilities" in result.output or "Capa" in result.output
 
 
 def test_plugins_list_shows_no_capabilities(monkeypatch: pytest.MonkeyPatch) -> None:
-    """plugins list: провайдер без возможностей — «—» в столбце возможностей."""
+    """plugins list: a provider without capabilities shows a dash there."""
     from subshim.core.config import UpstreamConfig
 
     _patch_settings(
@@ -541,11 +541,11 @@ def test_plugins_list_shows_no_capabilities(monkeypatch: pytest.MonkeyPatch) -> 
     assert result.exit_code == 0
     assert "local" in result.output
     assert "loaded" in result.output
-    assert "Возможности" in result.output or "Возмо" in result.output
+    assert "Capabilities" in result.output or "Capa" in result.output
 
 
 def test_plugins_list_community_loaded(monkeypatch: pytest.MonkeyPatch) -> None:
-    """plugins list: community провайдер из entry point'а, loaded."""
+    """plugins list: a community provider from an entry point, loaded."""
     from subshim.core.config import UpstreamConfig
     from subshim.providers.local.provider import LocalProvider
 
@@ -580,7 +580,7 @@ def test_plugins_list_community_loaded(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_plugins_list_failed_with_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    """plugins list: провайдер с ошибкой загрузки, failed с текстом ошибки."""
+    """plugins list: a provider with a load error, failed with the error text."""
     from subshim.core.config import UpstreamConfig
 
     _patch_settings(
@@ -611,7 +611,7 @@ def test_plugins_list_failed_with_error(monkeypatch: pytest.MonkeyPatch) -> None
 
 
 def test_plugins_list_mixed_statuses_exit_zero(monkeypatch: pytest.MonkeyPatch) -> None:
-    """plugins list: смесь loaded/skipped/failed — exit_code 0."""
+    """plugins list: a mix of loaded/skipped/failed — exit code 0."""
     from subshim.core.config import UpstreamConfig
     from subshim.providers.local.provider import LocalProvider
     from subshim.providers.subsonic.provider import SubsonicUpstreamProvider
@@ -651,7 +651,7 @@ def test_plugins_list_mixed_statuses_exit_zero(monkeypatch: pytest.MonkeyPatch) 
 
 
 def test_preview_path_renders_default_template() -> None:
-    """preview-path: рендерит путь по шаблону по умолчанию."""
+    """preview-path: renders the path with the default template."""
     result = runner.invoke(
         app,
         [
@@ -671,7 +671,7 @@ def test_preview_path_renders_default_template() -> None:
 
 
 def test_preview_path_skips_missing_album() -> None:
-    """preview-path: без альбома сегмент пропускается."""
+    """preview-path: without an album, the segment is skipped."""
     result = runner.invoke(
         app,
         [
@@ -691,7 +691,7 @@ def test_preview_path_skips_missing_album() -> None:
 
 
 def test_preview_path_conditional_block() -> None:
-    """preview-path: условный блок рендерится только при наличии значения."""
+    """preview-path: a conditional block renders only when the value is present."""
     result = runner.invoke(
         app,
         [
@@ -711,7 +711,7 @@ def test_preview_path_conditional_block() -> None:
 
 
 def test_preview_path_malformed_template_unbalanced_braces_exits_2() -> None:
-    """preview-path: несбалансированные скобки — exit_code 2, сообщение о скобках."""
+    """preview-path: unbalanced braces -> exit code 2, braces message."""
     result = runner.invoke(
         app,
         [
@@ -729,7 +729,7 @@ def test_preview_path_malformed_template_unbalanced_braces_exits_2() -> None:
 
 
 def test_preview_path_malformed_template_unclosed_if_block_exits_2() -> None:
-    """preview-path: незакрытый блок {if:...} — exit_code 2, сообщение о блоке."""
+    """preview-path: unclosed {if:...} block -> exit code 2, block message."""
     result = runner.invoke(
         app,
         [
@@ -747,7 +747,7 @@ def test_preview_path_malformed_template_unclosed_if_block_exits_2() -> None:
 
 
 def test_preview_path_help_lists_command() -> None:
-    """preview-path: команда видна в --help."""
+    """preview-path: the command is visible in --help."""
     result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0
     assert "preview-path" in result.output

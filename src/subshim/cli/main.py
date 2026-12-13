@@ -23,7 +23,7 @@ console = Console()
 
 plugins_app = typer.Typer(
     name="plugins",
-    help="Управление провайдерами",
+    help="Provider management",
 )
 app.add_typer(plugins_app, name="plugins")
 
@@ -35,7 +35,7 @@ def serve(
         typer.Option(
             "--config",
             "-c",
-            help="Путь к файлу конфигурации",
+            help="Path to the configuration file",
             exists=True,
             readable=True,
         ),
@@ -44,17 +44,17 @@ def serve(
         None,
     ),
     port: int | None = typer.Option(
-        None, "--port", help="Порт для бинда (переопределяет config)"
+        None, "--port", help="Port to bind (overrides config)"
     ),
 ) -> None:
-    """Запустить HTTP сервер."""
+    """Start the HTTP server."""
 
     if host:
         os.environ["SUBSHIM_SERVER_HOST"] = host
     if port:
         os.environ["SUBSHIM_SERVER_PORT"] = str(port)
 
-    # Загружаем конфиг через env
+    # Load config through the environment
     os.environ["SUBSHIM_CONFIG_FILE"] = str(config)
 
     import uvicorn
@@ -82,7 +82,7 @@ def serve(
         get_app(),
         host=settings.server.host,
         port=settings.server.port,
-        log_config=None,  # используем structlog
+        log_config=None,  # logging via structlog
     )
 
 
@@ -93,7 +93,7 @@ def migrate_mappings(
         typer.Option(
             "--input",
             "-i",
-            help="Путь к .mappings.json",
+            help="Path to .mappings.json",
         ),
     ],
     db: Annotated[
@@ -101,32 +101,32 @@ def migrate_mappings(
         typer.Option(
             "--db",
             "-d",
-            help="Путь к SQLite БД",
+            help="Path to the SQLite database",
         ),
     ] = Path("/data/library.db"),
     dry_run: Annotated[
         bool,
         typer.Option(
             "--dry-run",
-            help="Только показать что будет сделано",
+            help="Only show what will be done",
         ),
     ] = False,
     force: Annotated[
         bool,
         typer.Option(
             "--force",
-            help="Перезаписать существующие записи",
+            help="Overwrite existing records",
         ),
     ] = False,
     batch_size: Annotated[
         int,
         typer.Option(
             "--batch-size",
-            help="Размер батча",
+            help="Batch size",
         ),
     ] = 1000,
 ) -> None:
-    """Миграция из .mappings.json (octo-fiesta) в SQLite."""
+    """Migrate .mappings.json (octo-fiesta) to SQLite."""
     asyncio.run(_migrate_mappings(input, db, dry_run, force, batch_size))
 
 
@@ -137,24 +137,24 @@ async def _migrate_mappings(
     force: bool,
     batch_size: int,
 ) -> None:
-    console.print(f"[blue]📖 Чтение {input_path}...[/blue]")
+    console.print(f"[blue]📖 Reading {input_path}...[/blue]")
 
     if not input_path.exists():
-        console.print(f"[red]❌ Файл не найден: {input_path}[/red]")
+        console.print(f"[red]❌ File not found: {input_path}[/red]")
         sys.exit(1)
 
     async with aiofiles.open(input_path, encoding="utf-8") as f:
         data = json.loads(await f.read())
 
     if data.get("version") != 1:
-        console.print(f"[red]❌ Неподдерживаемая версия: {data.get('version')}[/red]")
+        console.print(f"[red]❌ Unsupported version: {data.get('version')}[/red]")
         sys.exit(1)
 
     tracks = data.get("tracks", [])
-    console.print(f"[green]✅ Версия 1, найдено {len(tracks)} треков[/green]")
+    console.print(f"[green]✅ Version 1, {len(tracks)} tracks found[/green]")
 
     if dry_run:
-        console.print("[yellow]🔍 Dry run — изменения не сохраняются[/yellow]")
+        console.print("[yellow]🔍 Dry run — changes are not saved[/yellow]")
         return
 
     from subshim.storage.sqlite import SQLiteTrackIndex
@@ -162,7 +162,7 @@ async def _migrate_mappings(
     storage = SQLiteTrackIndex(str(db_path))
     await storage.initialize()
 
-    console.print(f"[blue]🔗 Открытие БД {db_path}...[/blue]")
+    console.print(f"[blue]🔗 Opening DB {db_path}...[/blue]")
 
     success = 0
     skipped = 0
@@ -202,7 +202,7 @@ async def _migrate_mappings(
                 ),
             )
 
-            # Проверяем существование
+            # Check whether the record already exists
             existing = await storage.get(mapping.provider, mapping.external_id)
             if existing and not force:
                 skipped += 1
@@ -212,25 +212,25 @@ async def _migrate_mappings(
             success += 1
 
             if (i + 1) % batch_size == 0:
-                console.print(f"  Обработано {i + 1}/{len(tracks)}...")
+                console.print(f"  Processed {i + 1}/{len(tracks)}...")
 
         except Exception as e:  # noqa: BLE001 - one bad track must not abort the whole migration
             console.print(
-                f"[red]  ❌ Ошибка в треке {track_data.get('externalId')}: {e}[/red]"
+                f"[red]  ❌ Error in track {track_data.get('externalId')}: {e}[/red]"
             )
             errors += 1
 
-    console.print("[green]✅ Миграция завершена:[/green]")
-    console.print(f"  Успешно: {success}")
-    console.print(f"  Пропущено: {skipped}")
-    console.print(f"  Ошибок: {errors}")
+    console.print("[green]✅ Migration complete:[/green]")
+    console.print(f"  Success: {success}")
+    console.print(f"  Skipped: {skipped}")
+    console.print(f"  Errors: {errors}")
 
     await storage.close()
 
 
 @app.command()
 def version() -> None:
-    """Показать версию."""
+    """Show the version."""
     from subshim import __version__
 
     console.print(f"Subshim {__version__}")
@@ -243,16 +243,15 @@ def plugins_list(
         typer.Option(
             "--config",
             "-c",
-            help="Путь к файлу конфигурации",
+            help="Path to the configuration file",
         ),
     ] = None,
 ) -> None:
-    """Список провайдеров и их статусов.
+    """List providers and their statuses.
 
-    Читает реестр кандидатов (эпик 2.1.2) и выводит всех кандидатов
-    в человекочитаемой таблице. Код возврата 0 даже если часть
-    провайдеров пропущена или упала; ненулевой — только при реальной
-    ошибке самого CLI.
+    Reads the candidate registry (epic 2.1.2) and prints every candidate in a
+    human-readable table. The exit code is 0 even if some providers were skipped
+    or failed; non-zero only on a real CLI error.
     """
     import asyncio
     import importlib.metadata
@@ -275,23 +274,23 @@ def plugins_list(
     candidate_registry = ProviderCandidateRegistry()
     asyncio.run(candidate_registry.load_discovered(core_registry, settings))
 
-    # Версии пакетов по имени entry point
+    # Package versions by entry point name
     versions: dict[str, str | None] = {}
     for ep in importlib.metadata.entry_points(group="subshim.providers"):
         versions[ep.name] = (
             ep.dist.metadata.get("Version") if ep.dist is not None else None
         )
 
-    table = Table(title="Провайдеры")
-    table.add_column("Имя", style="cyan", overflow="fold")
+    table = Table(title="Providers")
+    table.add_column("Name", style="cyan", overflow="fold")
     table.add_column("ID", style="green", overflow="fold")
-    table.add_column("Источник", style="magenta", overflow="fold")
-    table.add_column("Версия пакета")
-    table.add_column("Plugin API (объявлен / ожидается)")
-    table.add_column("Статус", style="green", overflow="fold", min_width=8)
-    table.add_column("Причина пропуска", overflow="fold")
-    table.add_column("Ошибка", overflow="fold")
-    table.add_column("Возможности", overflow="fold", min_width=20)
+    table.add_column("Source", style="magenta", overflow="fold")
+    table.add_column("Package version")
+    table.add_column("Plugin API (declared / expected)")
+    table.add_column("Status", style="green", overflow="fold", min_width=8)
+    table.add_column("Skip reason", overflow="fold")
+    table.add_column("Error", overflow="fold")
+    table.add_column("Capabilities", overflow="fold", min_width=20)
 
     for c in candidate_registry.candidates():
         declared = c.declared_plugin_api or "—"
@@ -322,21 +321,19 @@ def preview_path(
         typer.Option(
             "--template",
             "-t",
-            help="Путь шаблона (по умолчанию: {artist}/{album}/{track:02d} - {title})",
+            help="Template path (default: {artist}/{album}/{track:02d} - {title})",
         ),
     ] = "{artist}/{album}/{track:02d} - {title}",
     artist: Annotated[
-        str, typer.Option("--artist", "-a", help="Исполнитель")
+        str, typer.Option("--artist", "-a", help="Artist")
     ] = "Sample Artist",
-    album: Annotated[str, typer.Option("--album", help="Альбом")] = "Sample Album",
-    title: Annotated[
-        str, typer.Option("--title", help="Название трека")
-    ] = "Sample Track",
-    track: Annotated[int | None, typer.Option("--track", help="Номер трека")] = None,
-    year: Annotated[int | None, typer.Option("--year", help="Год")] = None,
-    genre: Annotated[str, typer.Option("--genre", help="Жанр")] = "",
+    album: Annotated[str, typer.Option("--album", help="Album")] = "Sample Album",
+    title: Annotated[str, typer.Option("--title", help="Track title")] = "Sample Track",
+    track: Annotated[int | None, typer.Option("--track", help="Track number")] = None,
+    year: Annotated[int | None, typer.Option("--year", help="Year")] = None,
+    genre: Annotated[str, typer.Option("--genre", help="Genre")] = "",
 ) -> None:
-    """Показать отрендеренный путь для трека без перемещения файлов."""
+    """Show the rendered path for a track without moving files."""
     from subshim.core.models import TrackMetadata
     from subshim.core.path_template import PathTemplate
 
