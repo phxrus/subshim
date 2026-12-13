@@ -174,10 +174,28 @@ Install dependencies:
 uv sync --all-extras
 ```
 
-Full check (lint + types + tests):
-```bash
-make check
+Full check (lint + format + types + tests). The same gate runs on both
+platforms:
+
+- Linux/macOS: `make check`
+- Windows: `powershell -File scripts/check.ps1` (or `pwsh -File scripts/check.ps1` where PowerShell 7 is installed)
+
+`scripts/check.ps1` runs the gates in order and stops at the first failure,
+printing the exit status of each step. It sets `NO_COLOR` and `TERM=dumb`
+(unless `FORCE_COLOR` is set) so rich-colored CLI output cannot break the
+CLI version test:
+
+```powershell
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy .
+uv run pytest -q
+uv run pytest -m conformance -q
 ```
+
+The last step selects the provider conformance suite; while that selector
+still matches nothing (item 154), the script prints a warning instead of
+failing.
 
 Local run:
 ```bash
