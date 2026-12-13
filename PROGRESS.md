@@ -18,6 +18,23 @@ Facts:
 - `phxrus/subshim#138` (branch `fix/diff-cover-ignore-comments`) was **closed as corrupted, superseded by #139**. Its workflow file repeatedly came back as a wholesale rewrite of `.github/workflows/ci.yml` (+14 −49): step renames, a broken `arch-check` invocation, dropped pytest flags, `docker build` without `-t`, and the smoke fixture and Docker healthcheck steps deleted. It is not restored.
 - `phxrus/subshim#139` (branch `fix/diff-cover-comment-only`) is merged as `9f7b016`: diff-cover now reads a filtered diff, so comment-only changed lines stop counting as new code, `--fail-under=90` unchanged, 4 self-tests prove both directions.
 
+### 2026-12-13 — #134 blocked on #147 round 2
+
+Facts:
+- `phxrus/subshim#134` (branch `chore/noqa-reasons`) is red at the new
+  diff-cover gate on rebased head `7fb24b7b99ec96bd02a474b65c721c3b7d84a30b`.
+- The cause is the gate, not missing tests. `scripts/filter_comment_only_diff.py`
+  drops only whole-line comment hunks, so an edit that changes just the text
+  after `#` (a `noqa` reason) still counts as new code: `Total 13 lines,
+  Missing 4, Coverage 69%`.
+- The same patch also loses the first content line of every hunk: it writes the
+  rewritten `@@` header without a newline, so diff-cover reports changed lines
+  one lower than reality (`media.py` 84 instead of 85, `provider.py`
+  505/512/522 instead of 506/513/523).
+- Both defects are fixed in item 147 round 2 (branch `fix/diff-cover-inline`).
+  #134 is **not** a case of untested code and must not be split or "fixed" by
+  adding coverage pragmas.
+
 ## 2026-12-10 — epic 0.2.0 session (stopped at 2026-12-11 08:00 local)
 
 Autonomous run over epic 2.1 (Plugin System) and the start of 2.2 (Community
