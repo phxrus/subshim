@@ -9,7 +9,7 @@ from subshim.core.models import StreamHandle
 
 
 class SubsonicAPI:
-    """Клиент для Subsonic/OpenSubsonic API."""
+    """Client for the Subsonic/OpenSubsonic API."""
 
     def __init__(
         self,
@@ -32,7 +32,7 @@ class SubsonicAPI:
         )
 
     def _auth_params(self) -> dict[str, str | int | list[str]]:
-        """Параметры аутентификации для запросов."""
+        """Authentication parameters for requests."""
         params: dict[str, str | int | list[str]] = {
             "v": "1.16.1",
             "c": "subshim",
@@ -46,7 +46,7 @@ class SubsonicAPI:
             params["u"] = self.username
             params["p"] = self.password
         elif self.token:
-            # Token-only (нестандартно, но некоторые серверы поддерживают)
+            # Token-only (non-standard, but some servers support it)
             params["t"] = self.token
 
         return params
@@ -57,13 +57,13 @@ class SubsonicAPI:
         params: dict[str, str | int | list[str]] | None = None,
         http_method: str = "GET",
     ) -> dict[str, Any]:
-        """Выполнить запрос к Subsonic API."""
+        """Execute a request against the Subsonic API."""
         all_params = self._auth_params()
         if params:
             for key, value in params.items():
                 if isinstance(value, list):
-                    # Для повторяющихся параметров (songId) используем тот же ключ
-                    # httpx поддерживает списки в params
+                    # For repeated parameters (songId) we reuse the same key,
+                    # httpx supports lists in params
                     all_params[key] = value
                 else:
                     all_params[key] = value
@@ -130,7 +130,7 @@ class SubsonicAPI:
     async def get_album_list2(
         self, list_type: str, size: int, offset: int
     ) -> dict[str, Any]:
-        """Получить список альбомов (getAlbumList2)."""
+        """Fetch the album list (getAlbumList2)."""
         return await self._request(
             "getAlbumList2",
             {"type": list_type, "size": size, "offset": offset},
@@ -143,7 +143,7 @@ class SubsonicAPI:
         from_year: int | None = None,
         to_year: int | None = None,
     ) -> dict[str, Any]:
-        """Получить случайные треки (getRandomSongs)."""
+        """Fetch random tracks (getRandomSongs)."""
         params: dict[str, Any] = {"size": size}
         if genre is not None:
             params["genre"] = genre
@@ -156,21 +156,21 @@ class SubsonicAPI:
     async def get_songs_by_genre(
         self, genre: str, count: int, offset: int = 0
     ) -> dict[str, Any]:
-        """Получить треки жанра (getSongsByGenre)."""
+        """Fetch the tracks of a genre (getSongsByGenre)."""
         return await self._request(
             "getSongsByGenre", {"genre": genre, "count": count, "offset": offset}
         )
 
     async def get_playlists(self) -> dict[str, Any]:
-        """Получить список плейлистов (getPlaylists)."""
+        """Fetch the playlist list (getPlaylists)."""
         return await self._request("getPlaylists", {})
 
     async def get_playlist(self, playlist_id: str) -> dict[str, Any]:
-        """Получить плейлист по ID (getPlaylist)."""
+        """Fetch a playlist by ID (getPlaylist)."""
         return await self._request("getPlaylist", {"id": playlist_id})
 
     async def create_playlist(self, name: str, song_ids: list[str]) -> dict[str, Any]:
-        """Создать плейлист (createPlaylist)."""
+        """Create a playlist (createPlaylist)."""
         params: dict[str, Any] = {"name": name}
         for sid in song_ids:
             params.setdefault("songId", []).append(sid)
@@ -184,7 +184,7 @@ class SubsonicAPI:
         comment: str | None = None,
         song_ids: list[str] | None = None,
     ) -> dict[str, Any]:
-        """Обновить плейлист (updatePlaylist)."""
+        """Update a playlist (updatePlaylist)."""
         params: dict[str, Any] = {"playlistId": playlist_id}
         if name is not None:
             params["name"] = name
@@ -196,19 +196,19 @@ class SubsonicAPI:
         return await self._request("updatePlaylist", params, http_method="POST")
 
     async def delete_playlist(self, playlist_id: str) -> dict[str, Any]:
-        """Удалить плейлист (deletePlaylist)."""
+        """Delete a playlist (deletePlaylist)."""
         return await self._request("deletePlaylist", {"id": playlist_id})
 
     async def stream(self, track_id: str, bitrate: int | None = None) -> StreamHandle:
-        """Открыть поток стриминга.
+        """Open a streaming response.
 
-        Возвращает StreamHandle с async iterator байтов.
+        Returns a StreamHandle with an async iterator of bytes.
         """
         params = {"id": track_id}
         if bitrate:
             params["bitRate"] = str(bitrate)
 
-        # Используем streaming response
+        # Use a streaming response
         all_params = self._auth_params()
         all_params.update(params)
 
@@ -220,8 +220,8 @@ class SubsonicAPI:
                 async for chunk in response.aiter_bytes(8192):
                     yield chunk
 
-        # Получаем заголовки для content-type и content-length
-        # Сначала делаем HEAD запрос
+        # Fetch the headers for content-type and content-length:
+        # first make a HEAD request
         head_resp = await self._client.head("/rest/stream", params=all_params)
         head_resp.raise_for_status()
 
@@ -232,7 +232,7 @@ class SubsonicAPI:
         return StreamHandle(byte_iterator(), content_type, content_length)
 
     async def get_cover(self, cover_id: str) -> bytes:
-        """Получить обложку."""
+        """Fetch the cover art."""
         resp = await self._client.get(
             "/rest/getCoverArt",
             params={**self._auth_params(), "id": cover_id},
