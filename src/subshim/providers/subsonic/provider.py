@@ -23,15 +23,17 @@ class SubsonicUpstreamProvider(MusicProvider):
 
     id: ClassVar[str] = "subsonic_upstream"
     name: ClassVar[str] = "Subsonic Upstream"
-    capabilities: ClassVar[set[ProviderFeature]] = {
-        ProviderFeature.SEARCH,
-        ProviderFeature.GET_TRACK,
-        ProviderFeature.GET_ALBUM,
-        ProviderFeature.GET_ARTIST,
-        ProviderFeature.STREAM,
-        ProviderFeature.COVER_ART,
-        ProviderFeature.PLAYLISTS,
-    }
+    capabilities: ClassVar[frozenset[ProviderFeature]] = frozenset(
+        {
+            ProviderFeature.SEARCH,
+            ProviderFeature.GET_TRACK,
+            ProviderFeature.GET_ALBUM,
+            ProviderFeature.GET_ARTIST,
+            ProviderFeature.STREAM,
+            ProviderFeature.COVER_ART,
+            ProviderFeature.PLAYLISTS,
+        }
+    )
 
     def __init__(self, config: dict[str, Any]) -> None:
         self._api = SubsonicAPI(
