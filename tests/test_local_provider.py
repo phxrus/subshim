@@ -5,8 +5,39 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from mutagen.flac import FLAC, Picture
+from smoke.make_fixture import flac_bytes
 
 from subshim.providers.local.provider import LocalProvider
+
+COVER = b"\xff\xd8\xff\xe0" + b"cover-bytes"
+
+
+def _flac_with_cover(cover: bytes, total_samples: int = 44100 * 3) -> bytes:
+    """Fixture FLAC plus a sample count and an embedded picture.
+
+    ``smoke.make_fixture`` writes STREAMINFO without a total-sample count, so
+    duration and bitrate would read as 0 and the assertions below vacuous.
+    """
+    data = bytearray(flac_bytes())
+    data[8 + 13] = (data[8 + 13] & 0xF0) | ((total_samples >> 32) & 0x0F)
+    data[8 + 14 : 8 + 18] = (total_samples & 0xFFFFFFFF).to_bytes(4, "big")
+    vorbis_offset = 8 + int.from_bytes(data[5:8], "big")
+    vorbis_length = int.from_bytes(data[vorbis_offset + 1 : vorbis_offset + 4], "big")
+    data[vorbis_offset] &= 0x7F  # the Vorbis comment is no longer the last block
+    picture = Picture()
+    picture.type = 3
+    picture.mime = "image/jpeg"
+    picture.data = cover
+    block = bytes(picture.write())
+    audio_offset = vorbis_offset + 4 + vorbis_length
+    return (
+        bytes(data[:audio_offset])
+        + bytes([0x80 | 6])
+        + len(block).to_bytes(3, "big")
+        + block
+        + bytes(data[audio_offset:])
+    )
 
 
 @pytest.fixture
@@ -96,3 +127,45 @@ async def test_lazy_index_once(provider: LocalProvider) -> None:
     await provider.search("Track")
     second_cache = provider._cache
     assert first_cache is second_cache
+
+
+async def test_reads_real_tags_and_embedded_cover(tmp_path: Path) -> None:
+    """Tags and the embedded cover are read from a real FLAC file."""
+    track_path = tmp_path / "Fake Artist" / "Fake Album" / "01 - Fake Song.flac"
+    track_path.parent.mkdir(parents=True)
+    track_path.write_bytes(_flac_with_cover(COVER))
+    # The fixture writes TRACKNUMBER; the provider has always read the TRACK
+    # alias only, so tag the track number in the form it looks for today.
+    audio = FLAC(track_path)
+    audio["TRACK"] = "1"
+    audio.save()
+    provider = LocalProvider({"url": str(tmp_path)})
+
+    tracks = await provider.search("Fake Song")
+
+    assert len(tracks) == 1
+    track = tracks[0]
+    assert track.title == "Fake Song"
+    assert track.artist == "Fake Artist"
+    assert track.album == "Fake Album"
+    assert track.track_number == 1
+    assert track.bitrate is not None and track.bitrate > 0
+    assert track.duration_seconds is not None and track.duration_seconds > 0
+    assert await provider.get_cover("local:Fake Artist/Fake Album") == COVER
+
+
+async def test_untagged_file_falls_back_to_filename(tmp_path: Path) -> None:
+    """A file without tags still yields the filename-stem title."""
+    track_path = tmp_path / "Artist" / "Album" / "01 Track A.mp3"
+    track_path.parent.mkdir(parents=True)
+    track_path.write_bytes(b"\x00" * 1024)
+    provider = LocalProvider({"url": str(tmp_path)})
+
+    track = await provider.get_track("Artist/Album/01 Track A.mp3")
+
+    assert track is not None
+    assert track.title == "01 Track A"
+    assert track.artist == "Artist"
+    assert track.album == "Album"
+    assert track.bitrate is None
+    assert track.duration_seconds is None
