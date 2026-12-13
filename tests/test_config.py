@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import platform
+
 import pytest
 
 from subshim.core.config import Settings
@@ -235,3 +237,33 @@ def test_cache_ttl_negative_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
         Settings(_env_file=None)  # type: ignore[call-arg]
 
     assert "cache_ttl" in str(exc_info.value).lower()
+
+
+def test_windows_default_data_dir_no_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """On Windows, missing SUBSHIM_DATA_DIR falls back to LOCALAPPDATA/Subshim."""
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
+    monkeypatch.setattr(platform, "system", lambda: "Windows")
+    monkeypatch.setenv("LOCALAPPDATA", "C:/Users/test/AppData/Local")
+
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    expected = "C:/Users/test/AppData/Local/Subshim"
+    assert settings.storage.sqlite_path == f"{expected}/library.db"
+    assert settings.storage.cover_cache_dir == f"{expected}/covers"
+    assert settings.download.downloads_dir == f"{expected}/downloads"
+
+
+def test_windows_default_data_dir_not_applied_on_linux(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """On non-Windows, missing SUBSHIM_DATA_DIR keeps the /data defaults."""
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
+    monkeypatch.setattr(platform, "system", lambda: "Linux")
+
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    assert settings.storage.sqlite_path == "/data/library.db"
+    assert settings.storage.cover_cache_dir == "/data/covers"
+    assert settings.download.downloads_dir == "downloads"

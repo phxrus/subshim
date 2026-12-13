@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import platform
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -46,7 +48,6 @@ def serve(
     ),
 ) -> None:
     """Запустить HTTP сервер."""
-    import os
 
     if host:
         os.environ["SUBSHIM_SERVER_HOST"] = host
@@ -63,6 +64,20 @@ def serve(
 
     load_config(config)
     settings = get_settings()
+
+    # Windows default data_dir: /data/library.db does not exist on Windows, so
+    # config.py falls back to %LOCALAPPDATA%/Subshim. Warn once at startup so
+    # operators know where the DB, covers, and downloads will live.
+    if platform.system() == "Windows" and not settings.data_dir:
+        win_path = os.path.expandvars("%LOCALAPPDATA%/Subshim")
+        print(
+            f"WARNING: SUBSHIM_DATA_DIR is not set on Windows; "
+            f"data_dir defaults to {win_path} instead of /data "
+            f"(sqlite_path={settings.storage.sqlite_path}). "
+            f"Set SUBSHIM_DATA_DIR to override.",
+            file=sys.stderr,
+        )
+
     uvicorn.run(
         get_app(),
         host=settings.server.host,

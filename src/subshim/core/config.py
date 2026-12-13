@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import platform
 from pathlib import Path
 from typing import Any, Literal
 
@@ -249,6 +251,21 @@ class Settings(BaseSettings):
         if path_template:
             path_templates = data.setdefault("path_templates", {})
             path_templates["default"] = path_template
+
+        # 5. Windows data_dir default - without SUBSHIM_DATA_DIR settings
+        # default to /data/library.db, which does not exist on Windows.
+        # Fall back to user-writable location under LOCALAPPDATA.
+        if not data_dir and platform.system() == "Windows":
+            data_dir = os.path.expandvars("%LOCALAPPDATA%/Subshim")
+            data_dir = data_dir.rstrip("/")
+            storage = data.setdefault("storage", {})
+            download = data.setdefault("download", {})
+            if isinstance(storage, dict) and "sqlite_path" not in storage:
+                storage["sqlite_path"] = f"{data_dir}/library.db"
+            if isinstance(storage, dict) and "cover_cache_dir" not in storage:
+                storage["cover_cache_dir"] = f"{data_dir}/covers"
+            if isinstance(download, dict) and "downloads_dir" not in download:
+                download["downloads_dir"] = f"{data_dir}/downloads"
 
         return data
 
