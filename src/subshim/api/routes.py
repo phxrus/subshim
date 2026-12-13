@@ -50,7 +50,7 @@ class LyricLine(BaseModel):
 
 
 class StructuredLyrics(BaseModel):
-    displayArtist: str
+    displayArtist: str | None = None
     displayTitle: str
     lang: str = ""
     synced: bool
@@ -181,7 +181,11 @@ async def get_lyrics_by_song_id(
     if result is not None:
         structured = [
             StructuredLyrics(
-                displayArtist=track.artist,
+                displayArtist=(
+                    result.artist
+                    if result.artist_provided
+                    else (result.artist or track.artist)
+                ),
                 displayTitle=track.title,
                 lang="",
                 synced=result.synced,
