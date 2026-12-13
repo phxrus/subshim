@@ -8,11 +8,15 @@ from xml.etree import ElementTree as ET
 
 import httpx
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from subshim.adapters.lrclib import LRCLIB_BASE_URL, LrclibClient
 from subshim.api.deps import _dict_to_xml
 from subshim.core.models import Track
+from subshim.core.provider import ProviderRegistry
+from subshim.core.storage import TrackIndex
+from subshim.services.library import LibraryService
 from subshim.services.lyrics import LyricsService, parse_lrc
 
 Handler = Callable[[httpx.Request], httpx.Response]
@@ -207,6 +211,37 @@ def test_unknown_song_id_returns_not_found(
     data = response.json()["subsonic-response"]
     assert data["status"] == "failed"
     assert data["error"]["code"] == 70
+
+
+async def test_get_track_unknown_provider_raises_value_error(
+    provider_registry: ProviderRegistry, api_storage: TrackIndex
+) -> None:
+    """A ``provider:id`` whose provider is not registered fails loudly."""
+    library = LibraryService(provider_registry, api_storage)
+
+    with pytest.raises(ValueError, match="Provider not found: nosuch"):
+        await library.get_track("nosuch:123")
+
+
+def test_unknown_provider_prefix_returns_subsonic_500(
+    app: FastAPI,
+    provider_registry: ProviderRegistry,
+    api_storage: TrackIndex,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The global handler turns that ValueError into a Subsonic 500 envelope."""
+    import subshim.api.routes as routes_module
+
+    library = LibraryService(provider_registry, api_storage)
+    monkeypatch.setattr(routes_module, "get_library", lambda: library)
+    client = TestClient(app, raise_server_exceptions=False)
+
+    response = client.get("/rest/getLyricsBySongId?id=nosuch:123")
+
+    assert response.status_code == 500
+    data = response.json()
+    assert data["status"] == "failed"
+    assert data["error"] == {"code": 0, "message": "Internal server error"}
 
 
 def test_lyrics_artist_name_non_string_falls_back_to_none(
