@@ -214,7 +214,7 @@ async def _migrate_mappings(
             if (i + 1) % batch_size == 0:
                 console.print(f"  Обработано {i + 1}/{len(tracks)}...")
 
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001 - one bad track must not abort the whole migration
             console.print(
                 f"[red]  ❌ Ошибка в треке {track_data.get('externalId')}: {e}[/red]"
             )

@@ -48,7 +48,7 @@ async def stream(
 
     try:
         handle = await stream_service.open_stream(id, quality=quality)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001 - API layer must never crash the request
         return JSONResponse(
             content=SubsonicErrorResponse(
                 error=SubsonicError(code=0, message=f"Stream failed: {e}")
@@ -82,7 +82,7 @@ async def download(
     stream_service = routes.get_stream()
     try:
         handle = await stream_service.open_stream(id)
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001 - API layer must never crash the request
         return JSONResponse(
             content=SubsonicErrorResponse(
                 error=SubsonicError(code=0, message=f"Download failed: {e}")
@@ -126,7 +126,7 @@ async def get_cover_art(
             ).model_dump(),
             status_code=404,
         )
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001 - API layer must never crash the request
         return JSONResponse(
             content=SubsonicErrorResponse(
                 error=SubsonicError(code=0, message=f"Cover failed: {e}")

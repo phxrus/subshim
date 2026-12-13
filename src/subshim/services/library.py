@@ -353,7 +353,7 @@ class LibraryService:
                 batch = await provider.get_album_list(
                     list_type, size=size, offset=offset
                 )
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001 - one provider's list failure must not abort indexing
                 logger.warning(
                     "get_artist_albums_list_failed",
                     provider=provider.id,
@@ -401,7 +401,7 @@ class LibraryService:
 
         try:
             artists = await provider.get_all_artists()
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001 - one provider's index failure must not abort indexing
             logger.warning("get_indexes_failed", provider=provider.id, error=str(exc))
             return []
 

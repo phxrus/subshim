@@ -233,7 +233,7 @@ class PathTemplate:
                         strftime_fmt = self._convert_date_format(fmt)
                         return datetime.now().strftime(strftime_fmt)
                     return format(val, fmt)
-                except Exception as e:  # noqa: BLE001
+                except Exception as e:  # noqa: BLE001 - a bad placeholder must not abort formatting
                     warnings.append(f"Format error for {{{key}:{fmt}}}: {e}")
                     return str(val)
             return str(val)
