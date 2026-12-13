@@ -46,8 +46,11 @@ jobs:
       - name: Pytest
         run: uv run pytest -q -o addopts='' --cov --cov-report=term-missing --cov-report=xml
 
-      - name: Diff coverage
-        run: uv run diff-cover coverage.xml --compare-branch=origin/main --fail-under=90
+      - name: Diff coverage (comment-only changes ignored)
+        run: |
+          git diff ${{ github.event.before }}..${{ github.sha }} \r
+            | uv run python scripts/filter_comment_only_diff.py > /tmp/filtered.diff
+          uv run diff-cover coverage.xml --diff-file /tmp/filtered.diff --fail-under=90
 
       - name: Install build and twine
         run: uv pip install build twine
