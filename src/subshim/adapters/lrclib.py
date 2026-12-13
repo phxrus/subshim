@@ -46,7 +46,7 @@ class LrclibClient:
         started = time.perf_counter()
         try:
             response = await self._client.get("/get", params=params)
-        except Exception as exc:  # noqa: BLE001 - lyrics must never break the request
+        except httpx.HTTPError as exc:
             logger.warning(
                 "lrclib_request_failed",
                 provider="lrclib",
