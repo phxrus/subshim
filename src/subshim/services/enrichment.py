@@ -254,7 +254,7 @@ class MusicBrainzEnricher:
                     headers=headers,
                     timeout=10,
                 )
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001 - retry failure degrades to the first response
                 return None
 
         if response.status_code != 200:

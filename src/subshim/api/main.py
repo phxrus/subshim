@@ -93,7 +93,7 @@ async def _cache_sweep_loop(storage: TrackIndex, ttl_minutes: int) -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Startup / shutdown."""
-    global _provider_registry, _storage, _library_service, _stream_service  # noqa: PLW0602
+    global _provider_registry, _storage, _library_service, _stream_service  # noqa: PLW0602 - module-global service wiring in lifespan
 
     # Startup
     logger.info("starting_subshim", version="0.1.0")

@@ -150,7 +150,7 @@ def check_search(cls: type[MusicProvider]) -> None:
 
     try:
         result = asyncio.run(_run())
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001 - conformance harness must report, not crash
         raise AssertionError(
             f"{name}: search() raised {type(exc).__name__}: {exc}"
         ) from exc
@@ -188,7 +188,7 @@ def check_get_track_idempotent(cls: type[MusicProvider]) -> None:
 
     try:
         first, second = asyncio.run(_run())
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001 - conformance harness must report, not crash
         raise AssertionError(
             f"{name}: get_track() raised {type(exc).__name__}: {exc}"
         ) from exc
@@ -214,7 +214,7 @@ def check_stream(cls: type[MusicProvider]) -> None:
 
     try:
         result = asyncio.run(_run())
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001 - conformance harness must report, not crash
         raise AssertionError(
             f"{name}: open_stream() raised {type(exc).__name__}: {exc}"
         ) from exc
@@ -238,7 +238,7 @@ def check_cover_art(cls: type[MusicProvider]) -> None:
 
     try:
         result = asyncio.run(_run())
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001 - conformance harness must report, not crash
         raise AssertionError(
             f"{name}: get_cover() raised {type(exc).__name__}: {exc}"
         ) from exc

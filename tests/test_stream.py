@@ -134,7 +134,7 @@ async def test_download_cleans_up_part_file_on_error(env: Any) -> None:
 
     async def failing() -> AsyncIterator[bytes]:
         raise RuntimeError("Stream error")
-        yield b""  # pragma: no cover
+        yield b""  # pragma: no cover - unreachable after raise, kept for iterator shape
 
     class _Failing:
         def __aiter__(self) -> AsyncIterator[bytes]:

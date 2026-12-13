@@ -170,7 +170,7 @@ class LocalProvider(MusicProvider):
                 duration = getattr(info, "length", None)
                 if duration is not None:
                     duration = int(duration)
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 - unreadable audio must not abort the scan
             tags = None
             bitrate = None
             duration = None
@@ -487,7 +487,7 @@ class LocalProvider(MusicProvider):
                 if path.suffix.lower() in AUDIO_EXTENSIONS:
                     try:
                         audio = mutagen.File(path)
-                    except Exception:  # noqa: S112, BLE001
+                    except Exception:  # noqa: S112, BLE001 - one corrupt audio file must not abort cover scan
                         continue
                     if audio is None:
                         continue
@@ -503,14 +503,14 @@ class LocalProvider(MusicProvider):
         try:
             tags = audio.tags
             if tags is not None:
-                for key in tags.keys():  # noqa: SIM118
+                for key in tags.keys():  # noqa: SIM118 - explicit keys() for tag-dict clarity
                     if key.startswith("APIC"):
                         apic = tags.get(key)
                         if apic is not None:
                             data = getattr(apic, "data", None)
                             if data and isinstance(data, bytes):
                                 return data
-        except Exception:  # noqa: BLE001, S110
+        except Exception:  # noqa: BLE001, S110 - missing tags degrade to no cover
             pass
 
         try:
@@ -520,7 +520,7 @@ class LocalProvider(MusicProvider):
                     data = getattr(pic, "data", None)
                     if data and isinstance(data, bytes):
                         return data
-        except Exception:  # noqa: BLE001, S110
+        except Exception:  # noqa: BLE001, S110 - missing tags degrade to no cover
             pass
 
         return None

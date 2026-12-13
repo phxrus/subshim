@@ -106,7 +106,7 @@ async def create_playlist(
     f: str = Depends(routes.get_format),
     client: str = Depends(get_current_client),
     name: str = Query(...),
-    songId: list[str] | None = Query(None),  # noqa: B008
+    songId: list[str] | None = Query(None),  # noqa: B008 - Subsonic clients may omit songId; FastAPI default
 ) -> Response:
     provider = routes.get_provider_registry().get_default()
     if provider is None:
@@ -124,7 +124,7 @@ async def create_playlist(
             SubsonicErrorResponse(error=SubsonicError(code=e.code, message=e.message)),
             f,
         )
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001 - playlist router keeps the endpoint alive on provider failure
         return routes.render_response(
             SubsonicErrorResponse(
                 error=SubsonicError(code=0, message=f"Create playlist failed: {e}")
@@ -147,7 +147,7 @@ async def update_playlist(
     playlistId: str = Query(...),
     name: str | None = Query(None),
     comment: str | None = Query(None),
-    songId: list[str] | None = Query(None),  # noqa: B008
+    songId: list[str] | None = Query(None),  # noqa: B008 - Subsonic clients may omit songId; FastAPI default
 ) -> Response:
     provider = routes.get_provider_registry().get_default()
     if provider is None:
@@ -179,7 +179,7 @@ async def update_playlist(
             SubsonicErrorResponse(error=SubsonicError(code=e.code, message=e.message)),
             f,
         )
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001 - playlist router keeps the endpoint alive on provider failure
         return routes.render_response(
             SubsonicErrorResponse(
                 error=SubsonicError(code=0, message=f"Update playlist failed: {e}")
@@ -224,7 +224,7 @@ async def delete_playlist(
             SubsonicErrorResponse(error=SubsonicError(code=e.code, message=e.message)),
             f,
         )
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001 - playlist router keeps the endpoint alive on provider failure
         return routes.render_response(
             SubsonicErrorResponse(
                 error=SubsonicError(code=0, message=f"Delete playlist failed: {e}")
