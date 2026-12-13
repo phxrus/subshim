@@ -495,6 +495,40 @@ def test_plugins_list_all_skipped_no_config(
     assert "no_conf" in result.output
 
 
+def test_plugins_list_without_config_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """plugins list: works in a directory with no config.yaml (item 157)."""
+    monkeypatch.chdir(tmp_path)
+    _patch_entry_points(
+        monkeypatch,
+        [
+            _make_ep_mock("local", dist_name="subshim"),
+            _make_ep_mock("community_provider", dist_name="subshim-provider-community"),
+        ],
+    )
+
+    result = runner.invoke(app, ["plugins", "list"])
+    assert result.exception is None
+    assert result.exit_code == 0
+    assert "local" in result.output
+    assert "community_provider" in result.output
+    assert "no_conf" in result.output
+
+
+def test_plugins_list_invalid_config_file_fails_loudly(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """plugins list: a config file that exists but is invalid still fails."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "config.yaml").write_text("server:\n  port: 9000\n", encoding="utf-8")
+    _patch_entry_points(monkeypatch, [_make_ep_mock("local", dist_name="subshim")])
+
+    result = runner.invoke(app, ["plugins", "list"])
+    assert result.exit_code != 0
+    assert "At least one upstream is required" in str(result.exception)
+
+
 def test_plugins_list_subsonic_loaded(monkeypatch: pytest.MonkeyPatch) -> None:
     """plugins list: with a subsonic upstream, subsonic_upstream is loaded."""
     from subshim.core.config import UpstreamConfig

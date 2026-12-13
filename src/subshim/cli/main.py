@@ -251,12 +251,22 @@ def plugins_list(
 
     Reads the candidate registry (epic 2.1.2) and prints every candidate in a
     human-readable table. The exit code is 0 even if some providers were skipped
-    or failed; non-zero only on a real CLI error.
+    or failed; non-zero only on a real CLI error. No configuration file is
+    required: enumerating installed entry points must work right after
+    ``pip install``, so an absent config only means every provider is skipped
+    with ``no_config``. An unreadable or invalid config still fails loudly.
     """
     import asyncio
     import importlib.metadata
 
-    from subshim.core.config import get_settings, load_config
+    from pydantic import ValidationError
+
+    from subshim.core.config import (
+        Settings,
+        find_config_file,
+        get_settings,
+        load_config,
+    )
     from subshim.core.provider import (
         PLUGIN_API_VERSION,
     )
@@ -267,8 +277,16 @@ def plugins_list(
         ProviderCandidateRegistry,
     )
 
-    load_config(config)
-    settings = get_settings()
+    config_path = config if config is not None else find_config_file()
+    try:
+        load_config(config_path)
+        settings = get_settings()
+    except ValidationError:
+        # Item 157: `plugins list` only enumerates entry points, so a missing
+        # config file must not raise "At least one upstream is required".
+        if config_path is not None:
+            raise
+        settings = Settings.model_construct(upstreams=[])
 
     core_registry = CoreProviderRegistry()
     candidate_registry = ProviderCandidateRegistry()

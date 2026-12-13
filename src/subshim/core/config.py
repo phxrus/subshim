@@ -296,18 +296,22 @@ def _windows_data_dir(
 settings: Settings | None = None
 
 
+def find_config_file() -> Path | None:
+    """Return the first config file found in the default locations, if any."""
+    for path in (
+        Path("./config.yaml"),
+        Path("/config/config.yaml"),
+        Path("/etc/subshim/config.yaml"),
+    ):
+        if path.exists():
+            return path
+    return None
+
+
 def _load_yaml_config(config_path: Path | None = None) -> dict[str, Any]:
     """Загрузить конфиг из YAML файла."""
     if config_path is None:
-        # Проверяем стандартные пути
-        for path in [
-            Path("./config.yaml"),
-            Path("/config/config.yaml"),
-            Path("/etc/subshim/config.yaml"),
-        ]:
-            if path.exists():
-                config_path = path
-                break
+        config_path = find_config_file()
 
     if config_path and config_path.exists():
         with open(config_path, encoding="utf-8") as f:
