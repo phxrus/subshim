@@ -36,6 +36,7 @@ from subshim.testkit.conformance_plugin import (
 )
 
 __all__ = [
+    "CAPABILITY_METHOD_MAP",
     "check_capabilities",
     "check_cover_art",
     "check_get_track_idempotent",
@@ -136,17 +137,28 @@ def check_capabilities(cls: type[MusicProvider]) -> None:
             )
 
 
-def check_search(cls: type[MusicProvider]) -> None:
+def check_search(
+    cls: type[MusicProvider],
+    *,
+    instance: MusicProvider | None = None,
+    query: str = "test",
+    limit: int = 1,
+) -> None:
     """search returns a list of Track and every required Track field is
-    present and non-empty where the contract requires it."""
+    present and non-empty where the contract requires it.
+
+    ``instance`` is an optional constructed provider; without it the check
+    runs against a bare ``object.__new__`` instance as before. ``query`` and
+    ``limit`` override the sentinel call arguments.
+    """
     name = _provider_name(cls)
     if not hasattr(cls, "search"):
         raise AssertionError(f"{name}: provider does not implement 'search' method")
+    provider = instance if instance is not None else object.__new__(cls)
     import asyncio
 
     async def _run() -> Any:
-        instance = object.__new__(cls)
-        return await instance.search("test", limit=1)
+        return await provider.search(query, limit=limit)
 
     try:
         result = asyncio.run(_run())
@@ -173,17 +185,27 @@ def check_search(cls: type[MusicProvider]) -> None:
                 )
 
 
-def check_get_track_idempotent(cls: type[MusicProvider]) -> None:
-    """get_track is idempotent: two calls with the same id return equal results."""
+def check_get_track_idempotent(
+    cls: type[MusicProvider],
+    *,
+    instance: MusicProvider | None = None,
+    track_id: str = "test-id",
+) -> None:
+    """get_track is idempotent: two calls with the same id return equal results.
+
+    ``instance`` is an optional constructed provider; without it the check
+    runs against a bare ``object.__new__`` instance as before. ``track_id``
+    overrides the sentinel id.
+    """
     name = _provider_name(cls)
     if not hasattr(cls, "get_track"):
         raise AssertionError(f"{name}: provider does not implement 'get_track' method")
+    provider = instance if instance is not None else object.__new__(cls)
     import asyncio
 
     async def _run() -> Any:
-        instance = object.__new__(cls)
-        first = await instance.get_track("test-id")
-        second = await instance.get_track("test-id")
+        first = await provider.get_track(track_id)
+        second = await provider.get_track(track_id)
         return first, second
 
     try:
@@ -194,23 +216,33 @@ def check_get_track_idempotent(cls: type[MusicProvider]) -> None:
         ) from exc
     if first != second:
         raise AssertionError(
-            f"{name}: get_track('test-id') is not idempotent; "
+            f"{name}: get_track({track_id!r}) is not idempotent; "
             f"two calls returned different results: {first!r} != {second!r}"
         )
 
 
-def check_stream(cls: type[MusicProvider]) -> None:
-    """stream returns an async iterator."""
+def check_stream(
+    cls: type[MusicProvider],
+    *,
+    instance: MusicProvider | None = None,
+    track_id: str = "test-id",
+) -> None:
+    """stream returns an async iterator.
+
+    ``instance`` is an optional constructed provider; without it the check
+    runs against a bare ``object.__new__`` instance as before. ``track_id``
+    overrides the sentinel id.
+    """
     name = _provider_name(cls)
     if not hasattr(cls, "open_stream"):
         raise AssertionError(
             f"{name}: provider does not implement 'open_stream' method"
         )
+    provider = instance if instance is not None else object.__new__(cls)
     import asyncio
 
     async def _run() -> Any:
-        instance = object.__new__(cls)
-        return await instance.open_stream("test-id")
+        return await provider.open_stream(track_id)
 
     try:
         result = asyncio.run(_run())
@@ -225,16 +257,26 @@ def check_stream(cls: type[MusicProvider]) -> None:
         )
 
 
-def check_cover_art(cls: type[MusicProvider]) -> None:
-    """cover_art returns bytes | None."""
+def check_cover_art(
+    cls: type[MusicProvider],
+    *,
+    instance: MusicProvider | None = None,
+    cover_id: str = "test-id",
+) -> None:
+    """cover_art returns bytes | None.
+
+    ``instance`` is an optional constructed provider; without it the check
+    runs against a bare ``object.__new__`` instance as before. ``cover_id``
+    overrides the sentinel id.
+    """
     name = _provider_name(cls)
     if not hasattr(cls, "get_cover"):
         raise AssertionError(f"{name}: provider does not implement 'get_cover' method")
+    provider = instance if instance is not None else object.__new__(cls)
     import asyncio
 
     async def _run() -> Any:
-        instance = object.__new__(cls)
-        return await instance.get_cover("test-id")
+        return await provider.get_cover(cover_id)
 
     try:
         result = asyncio.run(_run())

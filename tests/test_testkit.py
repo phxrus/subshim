@@ -239,6 +239,7 @@ def test_pytest_collection_modifyitems_skips_conformance_items_without_flag() ->
     """Items tagged 'conformance' get a skip marker when --conformance is absent."""
     config = MagicMock()
     config.getoption.return_value = False
+    config.option = MagicMock(markexpr="")
     item = MagicMock()
     item.keywords = {"conformance": True}
     plugin.pytest_collection_modifyitems(config, [item])
@@ -249,6 +250,18 @@ def test_pytest_collection_modifyitems_keeps_conformance_items_with_flag() -> No
     """Items tagged 'conformance' are NOT skipped when --conformance is present."""
     config = MagicMock()
     config.getoption.return_value = True
+    config.option = MagicMock(markexpr="")
+    item = MagicMock()
+    item.keywords = {"conformance": True}
+    plugin.pytest_collection_modifyitems(config, [item])
+    item.add_marker.assert_not_called()
+
+
+def test_marker_expr_conformance_keeps_items() -> None:
+    """Items tagged 'conformance' are NOT skipped when -m selects them explicitly."""
+    config = MagicMock()
+    config.getoption.return_value = False
+    config.option = MagicMock(markexpr="conformance")
     item = MagicMock()
     item.keywords = {"conformance": True}
     plugin.pytest_collection_modifyitems(config, [item])
@@ -259,6 +272,7 @@ def test_pytest_collection_modifyitems_ignores_non_conformance_items() -> None:
     """Items without 'conformance' keyword are left untouched."""
     config = MagicMock()
     config.getoption.return_value = False
+    config.option = MagicMock(markexpr="")
     item = MagicMock()
     item.keywords = {}
     plugin.pytest_collection_modifyitems(config, [item])
