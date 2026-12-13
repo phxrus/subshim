@@ -3,6 +3,15 @@
 Baseline: 2026-12-12, `main` at `4ddc0ed` — `ruff check`, `ruff format --check`,
 `mypy` and `pytest -q` are green (459 passed).
 
+### 2026-12-13 — epic 2.2 closed
+
+Epic 2.2 (Community Provider Template) is closed on 2026-12-13.
+
+Facts:
+- `phxrus/subshim-provider-template` is public (`{"private": false, "visibility": "public"}`).
+- Secret scanning is enabled; secret scanning push protection is enabled.
+- Template CI is green: run `4e93d9eb`, conclusion success, 2026-12-12T21:11:33Z.
+
 ## 2026-12-10 — epic 0.2.0 session (stopped at 2026-12-11 08:00 local)
 
 Autonomous run over epic 2.1 (Plugin System) and the start of 2.2 (Community
@@ -104,12 +113,13 @@ Recorded in `docs/adr/0013-deployment-modes-and-passthrough.md`.
 
 ### Blocked or not started
 
-- **2.2.2 community provider template content** — the repository
-  `phxrus/subshim-provider-template` exists but is private with no branches
-  and no commits. The task (item 101) is specified but was not dispatched:
-  it was gated on the testkit merge, which happened at the stop point.
-- **2.3 Path Template Engine v2**, **2.4 Tag Writing v2**,
-  **2.5 Metadata Enrichment** — planned only, no work started.
+- **2.2.2 community provider template content** — closed on 2026-12-13 as part
+  of epic 2.2. `phxrus/subshim-provider-template` is public, secret scanning
+  and push protection are enabled, and its CI is green on run `4e93d9eb`
+  (2026-12-12T21:11:33Z).
+- **2.3 Path Template Engine v2** — shipped in `3a25657` (#96).
+- **2.4 Tag Writing v2** — shipped in `a214546` (#101) and `f065169` (#96).
+- **2.5 Metadata Enrichment** — shipped in `1888518` (#119).
 - **Yandex provider extraction** into a community package and the
   post-0.2.0 provider list (KION, Zvuk, WebDAV, NFS/SMB) — waiting for the
   0.2.0 milestone to close.
@@ -130,13 +140,10 @@ Recorded in `docs/adr/0013-deployment-modes-and-passthrough.md`.
 
 ### Open questions for the owner
 
-1. **Publish the template repository?** Epic 2.2 cannot close until it is
-   public, but publishing is its own decision and no work was done on its
-   content yet.
-2. **Where 2.2.2 runs** — the template repository or a branch in the core
+1. **Where 2.2.2 runs** — the template repository or a branch in the core
    repository that is then copied over. Current spec assumes the separate
    repository.
-3. **Order of 2.3 / 2.4 / 2.5** inside 0.2.0 — no dependency analysis was
+2. **Order of 2.3 / 2.4 / 2.5** inside 0.2.0 — no dependency analysis was
    recorded.
 
 ### Process notes

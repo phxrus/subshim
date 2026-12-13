@@ -62,8 +62,8 @@ Epics:
     when 2.2 starts, not docs work.
   - Dependency: package publishing is done — subshim 0.2.0 and
     subshim-provider-yandex 0.1.0 are published on PyPI (epic 2.6), so the
-    template installs subshim from PyPI. Repository visibility is still open:
-    the template repository remains private pending an owner decision.
+    template installs subshim from PyPI. The template repository is public
+    and its CI is green (run 4e93d9eb, 2026-12-12T21:11:33Z).
   - Exit criteria: the template repository is public, contains a working
     example provider, and its CI is green on that example.
 
