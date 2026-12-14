@@ -635,15 +635,13 @@ container, one job.
 - **Metadata cache.** (planned) The `metadata_cache` table and methods  
     with TTL (`SUBSHIM_STORAGE__METADATA_CACHE_TTL`, default 3600 s)  
     exist, but `LibraryService.search` does not use them yet.
-- **Provider-specific fields (`r128_gain` and similar).** (open) Not  
-    decided: store in `Track.extra: dict` or drop at the provider level  
-    ([ADR-0009](adr/0009-provider-fields-in-extra.md)).
+- **Provider-specific fields (`r128_gain` and similar).** (decided)  
+    [ADR-0009](adr/0009-provider-fields-in-extra.md): provider-specific fields live in `Track.extra`, a sanitized JSON-compatible dict that the core transports transparently without interpreting.
 - **Cover cache.** (decided) Implemented: files on disk  
     (`storage.cover_cache_dir`) with LRU eviction by  
     `storage.cover_cache_max_size` (512 MB); `cover_cache` table.
-- **Invalidating metadata when a provider changes a track.** (open)  
-    Not decided: TTL only, or also a hash comparison  
-    ([ADR-0010](adr/0010-metadata-cache-invalidation.md)).
+- **Invalidating metadata when a provider changes a track.** (decided)  
+    [ADR-0010](adr/0010-metadata-cache-invalidation.md): a cache hit requires both TTL not expired and an unchanged payload `content_hash`; on mismatch the entry is treated as a miss and refreshed.
 
 Open questions are closed by ADRs before coding the relevant part.  
 This is not a wishlist: while a question is open, the behavior related  
