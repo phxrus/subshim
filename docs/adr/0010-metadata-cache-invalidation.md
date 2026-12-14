@@ -6,7 +6,7 @@ Date: 2026-12-10
 
 ## Context
 
-The MusicBrainz-enricher (эпик 2.5) caches enriched metadata so that repeated
+The MusicBrainz-enricher (epic 2.5) caches enriched metadata so that repeated
 lookups for the same track/provider/entity are cheap. The
 `metadata_cache` table and `cache_get`/`cache_set` methods already exist in
 `src/subshim/storage/sqlite.py` (table at line 124, TTL config
