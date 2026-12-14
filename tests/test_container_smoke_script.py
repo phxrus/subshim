@@ -1,10 +1,10 @@
-"""Проверка bash-скрипта CI-смоука против живого сервера (item 32).
+"""Check the CI smoke bash script against a live server (item 32).
 
-Скрипт ``tests/smoke/container_smoke.sh`` в CI гоняется против контейнера
-(там есть curl и ``localhost:18080``). Этот тест поднимает тот же ``get_app()``
-в реальном uvicorn с local-провайдером на сгенерированной фикстуре и прогоняет
-тот же скрипт локально, чтобы путь внутри pytest не регрессировал. Если bash
-недоступен — тест пропускается.
+In CI the script ``tests/smoke/container_smoke.sh`` runs against a container
+(which has curl and ``localhost:18080``). This test starts the same ``get_app()``
+in a real uvicorn with the local provider over a generated fixture and runs the
+same script locally, so that the path inside pytest does not regress. If bash
+is unavailable, the test is skipped.
 """
 
 from __future__ import annotations
@@ -24,8 +24,8 @@ from smoke.make_fixture import write_fixture
 
 
 def _smoke_bash() -> str | None:
-    """Bash, умеющий запускать скрипт: на Windows — только Git Bash
-    (WSL не умеет хост-порты)."""
+    """Bash that can run the script: on Windows only Git Bash
+    (WSL cannot do host ports)."""
     if os.name == "nt":
         candidate = Path("C:/Program Files/Git/bin/bash.exe")
         return str(candidate) if candidate.exists() else None
@@ -39,7 +39,7 @@ SMOKE_BASH = _smoke_bash()
 def live_server(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[tuple[str, str, str]]:
-    """Поднять uvicorn с local-провайдером на сгенерированной медиа-фикстуре."""
+    """Start uvicorn with the local provider over a generated media fixture."""
     write_fixture(tmp_path / "music")
 
     import subshim.core.config as config_module
@@ -101,7 +101,7 @@ def live_server(
 
 
 def test_container_smoke_script(live_server: tuple[str, str, str]) -> None:
-    """Скрипт смоука проходит ping -> getIndexes -> search3 -> stream."""
+    """The smoke script passes ping -> getIndexes -> search3 -> stream."""
     if SMOKE_BASH is None:
         pytest.skip("compatible bash (Git Bash on Windows) not found")
     base_url, user, password = live_server
@@ -128,7 +128,8 @@ def test_container_smoke_script(live_server: tuple[str, str, str]) -> None:
 def test_subsonic_query_param_auth_against_live_server(
     live_server: tuple[str, str, str],
 ) -> None:
-    """ping + getMusicFolders авторизуются по u/p из query string (без override)."""
+    """ping + getMusicFolders authenticate via u/p from the query string,
+    with no override."""
     import httpx
 
     base_url, user, password = live_server

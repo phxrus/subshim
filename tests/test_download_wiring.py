@@ -27,7 +27,7 @@ AUDIO = b"audio-bytes" * 32
 
 
 def _audio() -> StreamHandle:
-    """Свежий StreamHandle с одним чанком на каждый вызов провайдера."""
+    """A fresh StreamHandle with one chunk per provider call."""
 
     async def gen() -> AsyncIterator[bytes]:
         yield AUDIO
@@ -36,7 +36,7 @@ def _audio() -> StreamHandle:
 
 
 def _open_stream(*args: Any, **kwargs: Any) -> StreamHandle:
-    """Провайдерный open_stream: игнорирует quality и отдаёт свежий handle."""
+    """Provider open_stream: ignores quality and returns a fresh handle."""
     return _audio()
 
 
@@ -45,7 +45,7 @@ def _track() -> Track:
 
 
 async def _wait_downloads(service: StreamService) -> None:
-    """Дождаться завершения всех фоновых загрузок (не отменяя их)."""
+    """Wait for all background downloads to finish (without cancelling them)."""
     for _ in range(200):
         if not service._background_tasks:
             return
@@ -57,7 +57,8 @@ async def _wait_downloads(service: StreamService) -> None:
 async def env(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> AsyncGenerator[tuple[Any, Any, Any, Any, httpx.AsyncClient], None]:
-    """Изолированные settings/storage/provider/service + HTTP-клиент на media.router."""
+    """Isolated settings/storage/provider/service and an HTTP client
+    on media.router."""
     for key in [k for k in os.environ if k.startswith("SUBSHIM_")]:
         monkeypatch.delenv(key, raising=False)
 
@@ -104,7 +105,8 @@ async def env(
 async def test_stream_miss_proxies_and_caches_in_background(
     env: tuple[Any, Any, Any, Any, httpx.AsyncClient],
 ) -> None:
-    """Первый stream отдаёт байты провайдера и кладёт трек в кэш в фоне."""
+    """The first stream returns the provider bytes and caches the track
+    in the background."""
     settings, storage, _provider, service, client = env
 
     response = await client.get("/stream", params={"id": "mock:1"})
@@ -124,7 +126,8 @@ async def test_stream_miss_proxies_and_caches_in_background(
 async def test_second_stream_served_from_local_file(
     env: tuple[Any, Any, Any, Any, httpx.AsyncClient],
 ) -> None:
-    """Повторный stream того же трека не зовёт провайдера — файл уже локально."""
+    """A repeat stream of the same track does not call the provider -
+    the file is already local."""
     _settings, _storage, provider, service, client = env
 
     first = await client.get("/stream", params={"id": "mock:1"})
@@ -142,7 +145,7 @@ async def test_second_stream_served_from_local_file(
 async def test_disabled_download_does_not_cache(
     env: tuple[Any, Any, Any, Any, httpx.AsyncClient],
 ) -> None:
-    """download.enabled=false — фоновой загрузки нет, storage пуст."""
+    """download.enabled=false - no background download, storage stays empty."""
     settings, storage, _provider, service, client = env
     object.__setattr__(
         settings, "download", settings.download.model_copy(update={"enabled": False})
@@ -160,7 +163,7 @@ async def test_concurrent_streams_schedule_one_download(
     env: tuple[Any, Any, Any, Any, httpx.AsyncClient],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Два параллельных stream одного трека запускают download_track один раз."""
+    """Two parallel streams of one track start download_track exactly once."""
     _settings, _storage, _provider, service, _client = env
 
     calls: list[str] = []
@@ -185,7 +188,7 @@ async def test_download_error_does_not_break_stream(
     env: tuple[Any, Any, Any, Any, httpx.AsyncClient],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Ошибка download_track не ломает ответ и логируется."""
+    """A download_track error does not break the response and is logged."""
     _settings, _storage, _provider, service, client = env
     fake_logger = MagicMock()
     monkeypatch.setattr(stream_module, "logger", fake_logger)
@@ -208,7 +211,7 @@ async def test_aclose_cancels_pending_downloads(
     env: tuple[Any, Any, Any, Any, httpx.AsyncClient],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """aclose отменяет незавершённые задачи и не оставляет unhandled-исключений."""
+    """aclose cancels unfinished tasks and leaves no unhandled exceptions."""
     _settings, _storage, _provider, service, _client = env
     started = asyncio.Event()
     cancelled: list[bool] = []
