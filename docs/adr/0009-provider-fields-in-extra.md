@@ -8,7 +8,7 @@ Date: 2026-12-10
 
 Providers return fields that are not part of the common track model (for example
 `r128_gain`, `bitrate`, `format`, MusicBrainz IDs, and similar). Tag Writing v2
-(эпик 2.4) must be able to write these fields into audio file tags. The core
+(epic 2.4) must be able to write these fields into audio file tags. The core
 must not know the schema of provider-specific fields — providers are free to add
 new fields without a core change.
 
@@ -35,7 +35,7 @@ dict[str, Any]`) and is inherited by `Track`.
 
 ## Consequences
 
-- **Tag Writing v2 (эпик 2.4)**: the tag writer iterates over `extra` keys and
+- **Tag Writing v2 (epic 2.4)**: the tag writer iterates over `extra` keys and
   writes matching tags without knowing their meaning. New provider fields need
   no core change.
 - **Storage**: `extra` does **not** yet have a dedicated column in the SQLite

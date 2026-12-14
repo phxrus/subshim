@@ -33,8 +33,8 @@ body:
       label: Are you willing to make a PR?
       description: Would you like to implement this feature yourself?
       options:
-        - Да
-        - Нет
-        - Возможно
+        - "Yes"
+        - "No"
+        - "Maybe"
     validations:
       required: true
