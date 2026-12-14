@@ -42,7 +42,7 @@ def _storage(mapping: TrackMapping | None) -> AsyncMock:
 
 
 def _install_settings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Settings:
-    """Изолированные Settings без живых SUBSHIM_* env."""
+    """Isolated Settings without live SUBSHIM_* env."""
     for key in list(os.environ):
         if key.startswith("SUBSHIM_"):
             monkeypatch.delenv(key, raising=False)
