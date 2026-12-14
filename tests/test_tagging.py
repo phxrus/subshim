@@ -522,3 +522,25 @@ def test_cover_survives_broken_metadata() -> None:
 def test_value_treats_empty_tag_lists_as_absent() -> None:
     """An empty list is not a tag value."""
     assert tagging._value({"TITLE": []}, "TITLE") is None
+
+
+def test_value_empty_tuple_is_absent() -> None:
+    """An empty tuple tag value (MP4 track/disc with no numbers) is absent.
+
+    Hits the empty-tuple early return in _value.
+    """
+    assert tagging._value(SimpleNamespace(get=lambda name: ()), "trkn") is None
+
+
+def test_cover_skips_undecodable_metadata_block_picture() -> None:
+    """A METADATA_BLOCK_PICTURE that fails base64/picture decode yields no cover.
+
+    Hits the corrupt-picture except branch in _cover.
+    """
+    tags = SimpleNamespace(
+        keys=lambda: ["METADATA_BLOCK_PICTURE"],
+        get=lambda name: (
+            ["not-base64!!!"] if name == "METADATA_BLOCK_PICTURE" else None
+        ),
+    )
+    assert tagging._cover(SimpleNamespace(tags=tags)) is None
