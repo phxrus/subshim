@@ -1,4 +1,4 @@
-"""Фейковый провайдер для API-смоук-теста (item 32.2)."""
+"""Fake provider for the API smoke test (item 32.2)."""
 
 from __future__ import annotations
 
@@ -9,12 +9,12 @@ from subshim.core.models import Album, Artist, Playlist, Quality, StreamHandle, 
 from subshim.core.provider import MusicProvider, SearchResult
 
 STREAM_CHUNK = b"\x00" * 4096
-# Валидная PNG-сигнатура: \x89PNG\r\n\x1a\n + данные
+# Valid PNG signature: \x89PNG\r\n\x1a\n + data
 PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 100
 
 
 class FakeProvider(MusicProvider):
-    """Провайдер с данными в памяти: 2 трека, 1 альбом, 1 артист, 1 плейлист."""
+    """Provider with in-memory data: 2 tracks, 1 album, 1 artist, 1 playlist."""
 
     id: ClassVar[str] = "fake"
     name: ClassVar[str] = "Fake Provider"
