@@ -311,13 +311,13 @@ def _write_mp4(
 # Per logical field: the tag names of each format, in lookup order.
 _ALIASES: dict[str, tuple[str, ...]] = {
     "title": ("TITLE", "TIT2", "\xa9nam"),
-    "artist": ("ARTIST", "TPE1", "\xa9ART"),
+    "artist": ("ARTIST", "TPE1", "\xa9ART", "\xa9art"),
     "album": ("ALBUM", "TALB", "\xa9alb"),
-    "album_artist": ("ALBUMARTIST", "TPE2"),
+    "album_artist": ("ALBUMARTIST", "TPE2", "aART"),
     "genre": ("GENRE", "TCON", "\xa9gen"),
     "date": ("DATE", "TDRC", "\xa9day"),
-    "track_number": ("TRACK", "TRCK", "trkn"),
-    "disc_number": ("DISC", "TPOS"),
+    "track_number": ("TRACK", "TRCK", "trkn", "TRACKNUMBER"),
+    "disc_number": ("DISC", "TPOS", "DISCNUMBER", "disk"),
 }
 
 
@@ -381,6 +381,11 @@ def _value(tags: Any, name: str) -> Any:
         if not value:
             return None
         value = value[0]
+    if isinstance(value, tuple):
+        # MP4 stores track/disc as (number, total) tuples; take the number.
+        if not value:
+            return None
+        value = value[0]
     return None if value == "" else value
 
 
@@ -405,7 +410,8 @@ def _year_of(value: Any) -> int:
 
 
 def _cover(audio: Any) -> bytes | None:
-    """Embedded cover: an APIC frame first, then a FLAC picture block."""
+    """Embedded cover: an APIC frame, then a FLAC picture block, then a
+    Vorbis METADATA_BLOCK_PICTURE block, then an MP4 covr atom."""
     try:
         tags = audio.tags
         if tags is not None:
@@ -414,6 +420,24 @@ def _cover(audio: Any) -> bytes | None:
                     data = getattr(tags.get(key), "data", None)
                     if data and isinstance(data, bytes):
                         return data
+            # Vorbis comment / FLAC: base64-encoded FLAC picture block.
+            pic_key = next(
+                (k for k in tags.keys() if k.lower() == "metadata_block_picture"),
+                None,
+            )
+            if pic_key is not None:
+                value = _value(tags, pic_key)
+                if value:
+                    try:
+                        picture = Picture(data=base64.b64decode(value))
+                        if isinstance(picture.data, bytes):
+                            return picture.data
+                    except Exception:  # noqa: BLE001, S110 - corrupt picture block
+                        pass
+            # MP4: covr atom holds MP4Cover objects, which are bytes subclasses.
+            value = _value(tags, "covr")
+            if value is not None and isinstance(value, bytes):
+                return value
     except Exception:  # noqa: BLE001, S110 - missing tags degrade to no cover
         pass
 
@@ -422,7 +446,7 @@ def _cover(audio: Any) -> bytes | None:
             data = getattr(picture, "data", None)
             if data and isinstance(data, bytes):
                 return data
-    except Exception:  # noqa: BLE001, S110 - missing tags degrade to no cover
+    except Exception:  # noqa: BLE001, S110 - missing pictures degrade to no cover
         pass
 
     return None
