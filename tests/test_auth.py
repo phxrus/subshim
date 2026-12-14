@@ -43,7 +43,7 @@ def _request(
 
 @contextmanager
 def _clients(*clients: ClientCredentials) -> Iterator[None]:
-    """Подменить настройки клиентов из conftest на нужные тесту."""
+    """Swap the client settings from conftest for the ones this test needs."""
     settings = MagicMock()
     settings.clients = list(clients)
     with patch.object(auth, "get_settings", return_value=settings):
@@ -158,7 +158,7 @@ def test_verify_credentials_rejects_unknown_user() -> None:
 
 
 def test_verify_credentials_rejects_prefix_password() -> None:
-    """Сравнение не должно принимать префикс пароля."""
+    """Comparison must not accept a prefix of the password."""
     with (
         _clients(ClientCredentials(username="testuser", password="testpass")),
         pytest.raises(HTTPException),
@@ -316,7 +316,7 @@ def test_get_current_client_rejects_wrong_token() -> None:
 
 @pytest.fixture
 def strict_app() -> FastAPI:
-    """App с настоящей зависимостью auth (без dependency_overrides)."""
+    """App with the real auth dependency (no dependency_overrides)."""
     from subshim.api.main import get_app
 
     app = get_app()

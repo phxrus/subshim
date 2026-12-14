@@ -1,4 +1,4 @@
-"""Тесты реестра кандидатов и изоляции загрузки провайдеров (эпик 2.1.2)."""
+"""Tests for the candidate registry and provider load isolation (epic 2.1.2)."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ def _make_entry_point(
     load_side_effect: BaseException | None = None,
     load_return: Any = None,
 ) -> MagicMock:
-    """Фейковый entry point группы subshim.providers."""
+    """Fake entry point of the subshim.providers group."""
     dist = MagicMock()
     metadata = MagicMock()
 
@@ -60,7 +60,7 @@ def _make_settings(upstreams: list[Any] | None = None) -> MagicMock:
 
 
 class TestProviderCandidate:
-    """Поля ProviderCandidate."""
+    """Fields of ProviderCandidate."""
 
     def test_fields_defaults(self) -> None:
         c = ProviderCandidate(name="yandex", source="yandex-pkg#yandex")
@@ -80,7 +80,7 @@ class TestProviderCandidate:
 
 
 class TestProviderCandidateRegistry:
-    """ProviderCandidateRegistry: регистрация, получение, загрузка."""
+    """ProviderCandidateRegistry: registration, lookup, loading."""
 
     def test_register_and_get(self) -> None:
         registry = ProviderCandidateRegistry()
@@ -100,7 +100,7 @@ class TestProviderCandidateRegistry:
         assert len(registry.candidates()) == 1
 
     async def test_load_discovered_builtin_loaded(self, mocker: Any) -> None:
-        """Built-in провайдер проходит и инстанцируется."""
+        """A built-in provider passes and gets instantiated."""
         provider = MagicMock()
         provider.id = "local"
         provider_class = MagicMock(return_value=provider)
@@ -134,7 +134,7 @@ class TestProviderCandidateRegistry:
         core_registry.register.assert_called_once()
 
     async def test_load_discovered_community_matching_loaded(self, mocker: Any) -> None:
-        """Community-провайдер с совпадающей версией проходит."""
+        """A community provider with a matching version passes."""
         provider = MagicMock()
         provider.id = "yandex"
         provider_class = MagicMock(return_value=provider)
@@ -171,7 +171,7 @@ class TestProviderCandidateRegistry:
         assert c.source == "subshim-provider-yandex#yandex"
 
     async def test_load_discovered_version_mismatch_skipped(self, mocker: Any) -> None:
-        """Несовпадение версии → SKIPPED, код не загружается."""
+        """Version mismatch → SKIPPED, code is not loaded."""
         ep = _make_entry_point(
             "yandex",
             dist_name="subshim-provider-yandex",
@@ -198,7 +198,7 @@ class TestProviderCandidateRegistry:
     async def test_load_discovered_no_plugin_api_extra_skipped(
         self, mocker: Any
     ) -> None:
-        """Нет extra subshim-plugin-api-* → SKIPPED с no_plugin_api_extra."""
+        """No subshim-plugin-api-* extra → SKIPPED with no_plugin_api_extra."""
         ep = _make_entry_point(
             "yandex",
             dist_name="subshim-provider-yandex",
@@ -223,7 +223,7 @@ class TestProviderCandidateRegistry:
     async def test_load_discovered_multiple_plugin_api_extras_skipped(
         self, mocker: Any
     ) -> None:
-        """Более одного extra → SKIPPED с multiple_plugin_api_extra."""
+        """More than one extra → SKIPPED with multiple_plugin_api_extra."""
         ep = _make_entry_point(
             "yandex",
             dist_name="subshim-provider-yandex",
@@ -246,7 +246,7 @@ class TestProviderCandidateRegistry:
         ep.load.assert_not_called()
 
     async def test_load_discovered_import_failure_isolated(self, mocker: Any) -> None:
-        """Падение при импорте → FAILED с текстом ошибки, старт не роняется."""
+        """Import failure → FAILED with the error text, startup does not crash."""
         ep = _make_entry_point(
             "yandex",
             dist_name="subshim-provider-yandex",
@@ -261,7 +261,7 @@ class TestProviderCandidateRegistry:
         core_registry = MagicMock()
 
         registry = ProviderCandidateRegistry()
-        await registry.load_discovered(core_registry, settings)  # не падает
+        await registry.load_discovered(core_registry, settings)  # does not crash
 
         c = registry.get("yandex")
         assert c is not None
@@ -272,7 +272,7 @@ class TestProviderCandidateRegistry:
         core_registry.register.assert_not_called()
 
     async def test_load_discovered_init_failure_isolated(self, mocker: Any) -> None:
-        """Падение при инициализации провайдера → FAILED, старт не роняется."""
+        """Provider init failure → FAILED, startup does not crash."""
         provider_class = MagicMock(side_effect=RuntimeError("bad token"))
         ep = _make_entry_point(
             "yandex",
@@ -298,7 +298,7 @@ class TestProviderCandidateRegistry:
         core_registry = MagicMock()
 
         registry = ProviderCandidateRegistry()
-        await registry.load_discovered(core_registry, settings)  # не падает
+        await registry.load_discovered(core_registry, settings)  # does not crash
 
         c = registry.get("yandex")
         assert c is not None
@@ -309,7 +309,7 @@ class TestProviderCandidateRegistry:
         core_registry.register.assert_not_called()
 
     async def test_load_discovered_no_config_skipped(self, mocker: Any) -> None:
-        """Нет конфига upstream'а → SKIPPED с no_config."""
+        """No upstream config → SKIPPED with no_config."""
         provider_class = MagicMock()
         ep = _make_entry_point(
             "yandex",
@@ -321,7 +321,7 @@ class TestProviderCandidateRegistry:
             "subshim.core.provider_registry.importlib.metadata.entry_points",
             return_value=[ep],
         )
-        settings = _make_settings(upstreams=[])  # нет конфига для yandex
+        settings = _make_settings(upstreams=[])  # no config for yandex
         core_registry = MagicMock()
 
         registry = ProviderCandidateRegistry()
@@ -334,7 +334,7 @@ class TestProviderCandidateRegistry:
         core_registry.register.assert_not_called()
 
     async def test_load_discovered_mixed(self, mocker: Any) -> None:
-        """Смешанный набор: built-in загружается, community с несовпадением —
+        """Mixed set: the built-in loads, the community one with a mismatch —
         skipped."""
         local_provider = MagicMock()
         local_provider.id = "local"
@@ -379,7 +379,7 @@ class TestProviderCandidateRegistry:
 
 
 class TestProviderFeature:
-    """Перечисление ProviderFeature."""
+    """Enumeration of ProviderFeature."""
 
     def test_enum_members(self) -> None:
         from subshim.core.provider import ProviderFeature
@@ -397,7 +397,7 @@ class TestProviderFeature:
 
 
 class TestCapabilityValidation:
-    """Валидация декларированных возможностей при загрузке."""
+    """Validation of declared capabilities at load time."""
 
     def _make_provider_class(
         self,
@@ -405,7 +405,7 @@ class TestCapabilityValidation:
         capabilities: set[ProviderFeature] | None = None,
         has_methods: bool = True,
     ) -> type:
-        """Создать класс провайдера с заданными возможностями и методами."""
+        """Create a provider class with the given capabilities and methods."""
         declared_caps = capabilities
 
         class _Provider:
@@ -447,7 +447,7 @@ class TestCapabilityValidation:
         return _Provider
 
     async def test_capability_with_method_loads(self, mocker: Any) -> None:
-        """Декларированная возможность с соответствующим методом — загружается."""
+        """A declared capability with a matching method — the provider loads."""
         from subshim.core.provider import ProviderFeature
 
         provider_class = self._make_provider_class(
@@ -495,7 +495,7 @@ class TestCapabilityValidation:
         }
 
     async def test_capability_without_method_fails(self, mocker: Any) -> None:
-        """Декларированная возможность без метода — загрузка не удаётся."""
+        """A declared capability without the method — the load fails."""
         from subshim.core.provider import ProviderFeature
 
         provider_class = self._make_provider_class(
@@ -529,7 +529,7 @@ class TestCapabilityValidation:
         assert c.declared_capabilities is None
 
     async def test_unknown_capability_fails(self, mocker: Any) -> None:
-        """Неизвестная возможность — загрузка не удаётся, не пропуск."""
+        """An unknown capability — the load fails, it is not a skip."""
 
         class _BadProvider:
             id = "bad_provider"
@@ -565,7 +565,7 @@ class TestCapabilityValidation:
         assert c.declared_capabilities is None
 
     async def test_no_capabilities_declared_loads(self, mocker: Any) -> None:
-        """Провайдер без декларированных возможностей загружается без них."""
+        """A provider with no declared capabilities loads without any."""
 
         provider_class = self._make_provider_class(capabilities=None)
 
