@@ -1,4 +1,4 @@
-"""Тесты обнаружения провайдеров через Provides-Extra (эпик 2.1.1)."""
+"""Tests for provider discovery via Provides-Extra (epic 2.1.1)."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from subshim.core.plugin_discovery import discover_entry_points
 
 
 def _make_dist(name: str | None, provides_extra: list[str] | None) -> MagicMock:
-    """Фейковый дистрибутив пакета с переданными метаданными METADATA."""
+    """Fake package distribution with the given METADATA metadata."""
     dist = MagicMock()
     metadata = MagicMock()
 
@@ -40,7 +40,7 @@ def _make_entry_point(
     dist_name: str | None = "subshim",
     provides_extra: list[str] | None = None,
 ) -> MagicMock:
-    """Фейковый entry point группы subshim.providers."""
+    """Fake entry point of the subshim.providers group."""
     ep = MagicMock(spec=importlib.metadata.EntryPoint)
     ep.name = name
     ep.group = "subshim.providers"
@@ -58,29 +58,29 @@ def _assert_skipped(
     declared: str | None,
     expected: str,
 ) -> None:
-    """Проверить, что провайдер пропущен: нет загрузки кода, есть событие."""
+    """Check that the provider was skipped: no code loaded, event emitted."""
     messages = [record.getMessage() for record in records]
     skipped = [m for m in messages if m.startswith("plugin_api_skipped ")]
-    assert skipped, "ожидалось событие plugin_api_skipped"
+    assert skipped, "expected a plugin_api_skipped event"
     assert skipped == [
         f"plugin_api_skipped provider={ep.name} reason={reason} "
         f"declared={declared} expected={expected}"
     ]
     ep.load.assert_not_called()
-    # Наш код не должен импортировать модуль провайдера (isolation).
+    # Our code must not import the provider module (isolation).
     new_modules = set(sys.modules) - before_modules
     provider_module = f"subshim.providers.{ep.name}"
     assert provider_module not in new_modules, (
-        f"модуль {provider_module} был импортирован discovery, "
-        "хотя должен быть пропущен"
+        f"module {provider_module} was imported by discovery, "
+        "although it should have been skipped"
     )
 
 
 class TestBuiltinProviders:
-    """Встроенные провайдеры проходят без проверки версии."""
+    """Built-in providers pass without a version check."""
 
     def test_builtin_passes_without_provides_extra(self, mocker: Any) -> None:
-        """local / subsonic_upstream (dist == subshim) проходят без extra."""
+        """local / subsonic_upstream (dist == subshim) pass without an extra."""
         ep_local = _make_entry_point("local", dist_name="subshim")
         ep_subsonic = _make_entry_point("subsonic_upstream", dist_name="subshim")
         mocker.patch(
@@ -92,10 +92,10 @@ class TestBuiltinProviders:
 
 
 class TestCommunityProviderMatchingVersion:
-    """Community-провайдер с совпадающей версией проходит."""
+    """Community provider with a matching version passes."""
 
     def test_matching_version_passes(self, mocker: Any) -> None:
-        """Provides-Extra: subshim-plugin-api-1 совпадает с PLUGIN_API_VERSION."""
+        """Provides-Extra: subshim-plugin-api-1 matches PLUGIN_API_VERSION."""
         ep = _make_entry_point(
             "yandex",
             dist_name="subshim-provider-yandex",
@@ -110,13 +110,13 @@ class TestCommunityProviderMatchingVersion:
 
 
 class TestCommunityProviderSkipped:
-    """Community-провайдеры пропускаются при проблемах с версией.
+    """Community providers are skipped when there is a version problem.
 
-    Для каждого пропуска проверяется:
-    - результат пустой;
-    - код провайдера не загружался (ep.load не вызывался,
-      модуль не добавлен в sys.modules);
-    - зафиксировано событие plugin_api_skipped с конкретной причиной и версиями.
+    Every skip is checked for:
+    - an empty result;
+    - no provider code loaded (ep.load never called,
+      module not added to sys.modules);
+    - a recorded plugin_api_skipped event with the specific reason and versions.
     """
 
     def test_mismatched_version_skipped(
@@ -147,7 +147,7 @@ class TestCommunityProviderSkipped:
     def test_no_version_extra_skipped(
         self, mocker: Any, caplog: pytest.LogCaptureFixture
     ) -> None:
-        """Нет extra subshim-plugin-api-* → skip."""
+        """No subshim-plugin-api-* extra → skip."""
         before_modules = set(sys.modules)
         ep = _make_entry_point(
             "yandex",
@@ -172,7 +172,7 @@ class TestCommunityProviderSkipped:
     def test_multiple_version_extras_skipped(
         self, mocker: Any, caplog: pytest.LogCaptureFixture
     ) -> None:
-        """Более одного subshim-plugin-api-* → skip."""
+        """More than one subshim-plugin-api-* → skip."""
         before_modules = set(sys.modules)
         ep = _make_entry_point(
             "yandex",
@@ -197,7 +197,7 @@ class TestCommunityProviderSkipped:
     def test_dist_is_none_skipped(
         self, mocker: Any, caplog: pytest.LogCaptureFixture
     ) -> None:
-        """dist is None (неизвестный источник) — без метаданных версии → skip."""
+        """dist is None (unknown origin) - no version metadata → skip."""
         before_modules = set(sys.modules)
         ep = _make_entry_point("yandex", dist_name=None)
         mocker.patch(
@@ -217,12 +217,12 @@ class TestCommunityProviderSkipped:
 
 
 class TestMixedProviders:
-    """Смешанный набор встроенных и community-провайдеров."""
+    """Mixed set of built-in and community providers."""
 
     def test_builtin_pass_community_skipped(
         self, mocker: Any, caplog: pytest.LogCaptureFixture
     ) -> None:
-        """Встроенные проходят, community с несовпадением — нет."""
+        """Built-ins pass, the community one with a mismatch does not."""
         before_modules = set(sys.modules)
         ep_builtin = _make_entry_point("local", dist_name="subshim")
         ep_community = _make_entry_point(
