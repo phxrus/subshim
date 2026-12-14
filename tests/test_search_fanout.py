@@ -1,4 +1,4 @@
-"""Fan-out поиска по всем search-target провайдерам (item 52)."""
+"""Search fan-out across all search-target providers (item 52)."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from subshim.storage.sqlite import SQLiteTrackIndex
 
 
 class FakeProvider(MusicProvider):
-    """Провайдер с настраиваемым поведением поиска."""
+    """Provider with configurable search behaviour."""
 
     name = "Fake"
 

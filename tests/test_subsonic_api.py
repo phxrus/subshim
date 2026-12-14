@@ -14,7 +14,7 @@ BASE_URL = "http://subsonic.example.com"
 
 
 def _make_api(transport: httpx.MockTransport) -> SubsonicAPI:
-    """Создать SubsonicAPI с подменённым httpx-клиентом (MockTransport)."""
+    """Create a SubsonicAPI with a stubbed httpx client (MockTransport)."""
     api = SubsonicAPI(BASE_URL)
     api._client = httpx.AsyncClient(
         transport=transport,
@@ -31,7 +31,7 @@ def _json_response(data: dict[str, Any], status: int = 200) -> httpx.Response:
 
 
 def test_auth_params_username_password() -> None:
-    """username+password -> u и p, поля t/s отсутствуют."""
+    """username+password -> u and p, the t/s fields are absent."""
     api = SubsonicAPI(BASE_URL, username="user", password="pass")
     params = api._auth_params()
     assert params["v"] == "1.16.1"
@@ -44,7 +44,7 @@ def test_auth_params_username_password() -> None:
 
 
 def test_auth_params_token_and_salt() -> None:
-    """token+salt -> t и s, u/p отсутствуют."""
+    """token+salt -> t and s, u/p are absent."""
     api = SubsonicAPI(BASE_URL, token="tok", salt="salt")
     params = api._auth_params()
     assert params["t"] == "tok"
@@ -54,7 +54,7 @@ def test_auth_params_token_and_salt() -> None:
 
 
 def test_auth_params_token_only() -> None:
-    """только token -> t, u/p и s отсутствуют."""
+    """token only -> t, u/p and s are absent."""
     api = SubsonicAPI(BASE_URL, token="tok")
     params = api._auth_params()
     assert params["t"] == "tok"
@@ -68,7 +68,7 @@ def test_auth_params_token_only() -> None:
 
 @pytest.mark.asyncio
 async def test_request_get_path_and_query() -> None:
-    """_request GET: путь /rest/<method>, query содержит v, c, f и переданные params."""
+    """_request GET: path /rest/<method>, query has v, c, f and the params."""
     captured: dict[str, Any] = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -83,18 +83,18 @@ async def test_request_get_path_and_query() -> None:
 
     assert captured["method"] == "GET"
     assert "/rest/ping" in captured["url"]
-    # v, c, f всегда присутствуют
+    # v, c, f are always present
     assert "v=1.16.1" in captured["url"]
     assert "c=subshim" in captured["url"]
     assert "f=json" in captured["url"]
-    # переданные params тоже
+    # the passed params too
     assert "u=user" in captured["url"]
     assert "p=pass" in captured["url"]
 
 
 @pytest.mark.asyncio
 async def test_request_post_form_data() -> None:
-    """_request POST: параметры уходят в форме (data), а не в query."""
+    """_request POST: the parameters go in the form (data), not in the query."""
     captured_body: dict[str, Any] = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -107,7 +107,7 @@ async def test_request_post_form_data() -> None:
 
     await api._request("createPlaylist", {"name": "pl"}, http_method="POST")
 
-    # Нет параметров в query (кроме auth), тело содержит form-данные
+    # No parameters in the query (besides auth), the body carries form data
     assert "createPlaylist" in captured_body["url"]
     body_text = captured_body["content"].decode()
     assert "name=pl" in body_text
@@ -115,7 +115,7 @@ async def test_request_post_form_data() -> None:
 
 @pytest.mark.asyncio
 async def test_request_unsupported_http_method() -> None:
-    """Неподдерживаемый http_method -> ValueError."""
+    """Unsupported http_method -> ValueError."""
     api = SubsonicAPI(BASE_URL)
     with pytest.raises(ValueError, match="Unsupported HTTP method"):
         await api._request("ping", http_method="PUT")
@@ -137,7 +137,7 @@ async def test_request_http_500_raises() -> None:
 
 @pytest.mark.asyncio
 async def test_request_subsonic_failed_error() -> None:
-    """status=failed с error.code=40 -> SubsonicError с code=40 и текстом."""
+    """status=failed with error.code=40 -> SubsonicError with code=40 and text."""
 
     def handler(request: httpx.Request) -> httpx.Response:
         return _json_response(
@@ -163,7 +163,7 @@ async def test_request_subsonic_failed_error() -> None:
 
 @pytest.mark.asyncio
 async def test_ping_ok_returns_true() -> None:
-    """ping: ответ ok -> True."""
+    """ping: response ok -> True."""
 
     def handler(request: httpx.Request) -> httpx.Response:
         return _json_response({"subsonic-response": {"status": "ok", "ping": "ok"}})
@@ -176,7 +176,7 @@ async def test_ping_ok_returns_true() -> None:
 
 @pytest.mark.asyncio
 async def test_ping_failed_returns_false() -> None:
-    """ping: ответ failed -> False."""
+    """ping: response failed -> False."""
 
     def handler(request: httpx.Request) -> httpx.Response:
         return _json_response(
@@ -196,7 +196,7 @@ async def test_ping_failed_returns_false() -> None:
 
 @pytest.mark.asyncio
 async def test_ping_http_error_returns_false() -> None:
-    """ping: HTTP-ошибка -> False."""
+    """ping: HTTP error -> False."""
 
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(502, text="Bad Gateway", request=request)
@@ -212,7 +212,7 @@ async def test_ping_http_error_returns_false() -> None:
 
 @pytest.mark.asyncio
 async def test_search3_returns_full_dict() -> None:
-    """search3 -> весь dict."""
+    """search3 -> the whole dict."""
 
     def handler(request: httpx.Request) -> httpx.Response:
         return _json_response(
@@ -233,7 +233,7 @@ async def test_search3_returns_full_dict() -> None:
 
 @pytest.mark.asyncio
 async def test_get_track_returns_sub_object() -> None:
-    """get_track -> вложенный объект track."""
+    """get_track -> the nested track object."""
 
     def handler(request: httpx.Request) -> httpx.Response:
         return _json_response(
@@ -256,7 +256,7 @@ async def test_get_track_returns_sub_object() -> None:
 
 @pytest.mark.asyncio
 async def test_get_track_missing_returns_none() -> None:
-    """get_track: отсутствие вложенного объекта -> None."""
+    """get_track: no nested object -> None."""
 
     def handler(request: httpx.Request) -> httpx.Response:
         return _json_response({"subsonic-response": {"status": "ok"}})
@@ -269,7 +269,7 @@ async def test_get_track_missing_returns_none() -> None:
 
 @pytest.mark.asyncio
 async def test_get_indexes_returns_indexes() -> None:
-    """get_indexes -> вложенный объект indexes."""
+    """get_indexes -> the nested indexes object."""
 
     def handler(request: httpx.Request) -> httpx.Response:
         return _json_response(
@@ -294,7 +294,7 @@ async def test_get_indexes_returns_indexes() -> None:
 
 @pytest.mark.asyncio
 async def test_get_album_list2_params() -> None:
-    """get_album_list2: URL и параметры type/size/offset."""
+    """get_album_list2: URL and the type/size/offset parameters."""
 
     captured: dict[str, str] = {}
 
@@ -318,7 +318,7 @@ async def test_get_album_list2_params() -> None:
 
 @pytest.mark.asyncio
 async def test_get_random_songs_request() -> None:
-    """get_random_songs: параметры size/genre/fromYear/toYear в query."""
+    """get_random_songs: size/genre/fromYear/toYear parameters in the query."""
 
     captured: dict[str, str] = {}
 
@@ -344,7 +344,7 @@ async def test_get_random_songs_request() -> None:
 
 @pytest.mark.asyncio
 async def test_create_playlist_post_with_song_ids() -> None:
-    """create_playlist: POST, songId как повторяющийся параметр."""
+    """create_playlist: POST, songId as a repeated parameter."""
 
     captured: dict[str, Any] = {}
 
@@ -369,7 +369,7 @@ async def test_create_playlist_post_with_song_ids() -> None:
 
 @pytest.mark.asyncio
 async def test_update_playlist_post() -> None:
-    """update_playlist: POST, обязательные и опциональные параметры."""
+    """update_playlist: POST, required and optional parameters."""
 
     captured: dict[str, Any] = {}
 
@@ -394,7 +394,7 @@ async def test_update_playlist_post() -> None:
 
 @pytest.mark.asyncio
 async def test_delete_playlist_get() -> None:
-    """delete_playlist: GET, параметр id."""
+    """delete_playlist: GET, the id parameter."""
 
     captured: dict[str, str] = {}
 
@@ -418,12 +418,12 @@ async def test_delete_playlist_get() -> None:
 
 @pytest.mark.asyncio
 async def test_stream_returns_iterator_and_reads_content() -> None:
-    """stream: возвращает StreamHandle, содержимое читается целиком."""
+    """stream: returns a StreamHandle, the content is read in full."""
 
     chunks = [b"chunk1", b"chunk2", b"chunk3"]
 
     def handler(request: httpx.Request) -> httpx.Response:
-        # HEAD запрос для заголовков
+        # HEAD request for the headers
         return httpx.Response(
             200,
             content=b"".join(chunks),
@@ -448,7 +448,7 @@ async def test_stream_returns_iterator_and_reads_content() -> None:
 
 @pytest.mark.asyncio
 async def test_stream_with_bitrate() -> None:
-    """stream: bitrate передаётся в параметрах."""
+    """stream: bitrate is passed in the parameters."""
 
     captured: dict[str, str] = {}
 
@@ -474,7 +474,7 @@ async def test_stream_with_bitrate() -> None:
 
 @pytest.mark.asyncio
 async def test_get_cover_returns_bytes() -> None:
-    """get_cover: возвращает байты обложки."""
+    """get_cover: returns the cover bytes."""
 
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, content=b"\x89PNG\r\n", request=request)
@@ -488,7 +488,7 @@ async def test_get_cover_returns_bytes() -> None:
 
 @pytest.mark.asyncio
 async def test_get_album_returns_sub_object() -> None:
-    """get_album -> вложенный объект album."""
+    """get_album -> the nested album object."""
 
     def handler(request: httpx.Request) -> httpx.Response:
         return _json_response(
@@ -510,7 +510,7 @@ async def test_get_album_returns_sub_object() -> None:
 
 @pytest.mark.asyncio
 async def test_get_artist_returns_sub_object() -> None:
-    """get_artist -> вложенный объект artist."""
+    """get_artist -> the nested artist object."""
 
     def handler(request: httpx.Request) -> httpx.Response:
         return _json_response(
@@ -532,7 +532,7 @@ async def test_get_artist_returns_sub_object() -> None:
 
 @pytest.mark.asyncio
 async def test_get_music_directory_returns_directory() -> None:
-    """get_music_directory -> вложенный объект directory."""
+    """get_music_directory -> the nested directory object."""
 
     def handler(request: httpx.Request) -> httpx.Response:
         return _json_response(
@@ -554,7 +554,7 @@ async def test_get_music_directory_returns_directory() -> None:
 
 @pytest.mark.asyncio
 async def test_get_random_songs_with_to_year() -> None:
-    """get_random_songs: параметр toYear тоже отправляется."""
+    """get_random_songs: the toYear parameter is sent too."""
 
     captured: dict[str, str] = {}
 
@@ -573,7 +573,7 @@ async def test_get_random_songs_with_to_year() -> None:
 
 @pytest.mark.asyncio
 async def test_get_songs_by_genre_request() -> None:
-    """get_songs_by_genre: параметры genre/count/offset."""
+    """get_songs_by_genre: genre/count/offset parameters."""
 
     captured: dict[str, str] = {}
 
@@ -594,7 +594,7 @@ async def test_get_songs_by_genre_request() -> None:
 
 @pytest.mark.asyncio
 async def test_get_playlists_request() -> None:
-    """get_playlists: запрос без дополнительных параметров."""
+    """get_playlists: a request with no extra parameters."""
 
     captured: dict[str, str] = {}
 
@@ -612,7 +612,7 @@ async def test_get_playlists_request() -> None:
 
 @pytest.mark.asyncio
 async def test_get_playlist_request() -> None:
-    """get_playlist: параметр id."""
+    """get_playlist: the id parameter."""
 
     captured: dict[str, str] = {}
 
@@ -631,7 +631,7 @@ async def test_get_playlist_request() -> None:
 
 @pytest.mark.asyncio
 async def test_update_playlist_with_song_ids() -> None:
-    """update_playlist: song_ids как повторяющийся параметр songId."""
+    """update_playlist: song_ids as a repeated songId parameter."""
 
     captured: dict[str, Any] = {}
 
@@ -656,6 +656,6 @@ async def test_update_playlist_with_song_ids() -> None:
 
 @pytest.mark.asyncio
 async def test_close() -> None:
-    """close: закрывает httpx-клиент без ошибок."""
+    """close: closes the httpx client without errors."""
     api = SubsonicAPI(BASE_URL)
-    await api.close()  # не должно падать
+    await api.close()  # must not fail
