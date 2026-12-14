@@ -5,7 +5,8 @@ modified: 2026-12-06T20:00:00+05:00
 **Document version:** 0.3 (updated: providers, tags, cover cache)
 **Audience:** Architect agent, Coder agents, human contributors.
 **Project status:** pre-alpha (0.x). Architecture may still change, but
-key decisions are recorded in `docs/adr/` and marked (decided).
+key decisions are recorded in `docs/adr/` (documentation baseline:
+[ADR-0001](adr/0001-record-project-baseline.md)) and marked (decided).
 ---
 ## 1. Purpose of this document
 This is a system map, not a specification of every feature. It covers:
@@ -142,7 +143,8 @@ Briefly: async out of the box, pydantic validation, OpenAPI, minimal boilerplate
 **What it does:**
 - Accepts an intent from the HTTP layer: "get track by ID", "search  
     tracks", "open stream".
-- Picks the provider to use (when more than one is configured).
+- Picks the provider to use (when more than one is configured) — (decided)
+    [ADR-0007](adr/0007-provider-selection.md).
 - Coordinates operations: find -> download -> tag -> store in index ->  
     return to client.
 - Returns typed DTOs (`pydantic`).
@@ -175,7 +177,7 @@ class StreamService:
 **Rule:** every new operation is added to Service first, then wrapped in  
 an HTTP route. Never the other way around.
 
-### 4.3 Provider layer — (decided) [ADR-0008](adr/0008-provider-plugins.md), [ADR-0011](adr/0011-plugin-system-contract.md)
+### 4.3 Provider layer — (decided) [ADR-0008](adr/0008-provider-plugins.md), [ADR-0011](adr/0011-plugin-system-contract.md), [ADR-0012](adr/0012-provider-capabilities-as-class-attribute.md)
 **What it does:**
 - Implements the `MusicProvider` protocol for a specific source.
 - Isolates API specifics (Yandex, Subsonic, local folder).
@@ -368,8 +370,9 @@ Service always receives a fully populated `Track`.
 
 **Metadata cache:** SQLite has a `metadata_cache` table and  
 `cache_get`/`cache_set` methods with TTL (`storage.metadata_cache_ttl`,  
-default 3600 s), but the search path in `LibraryService.search` does  
-not use them yet — each request goes straight to the provider.
+default 3600 s; invalidation: [ADR-0010](adr/0010-metadata-cache-invalidation.md)),  
+but the search path in `LibraryService.search` does not use them yet — each  
+request goes straight to the provider.
 
 ### 5.2 Stream (`stream`, `download`)
 ```text
@@ -458,7 +461,8 @@ class Track(BaseModel):
 ```
 
 **Key principle:** `id` is an **opaque string** for the Subsonic  
-client. Internally it is `"<provider>:<external_id>"`. The client sees  
+client. Internally it is `"<provider>:<external_id>"`  
+([ADR-0007](adr/0007-provider-selection.md)). The client sees  
 `"yandex:123"` and does not know it is Yandex; for the client it is  
 just a track ID.
 
@@ -580,6 +584,10 @@ services:
 `python:3.12-slim`, `uv sync --no-dev`). See  
 [`docs/adr/0006-image-size.md`](adr/0006-image-size.md).
 
+**Modes:** deployment modes (`server.mode`: `standalone` / `gateway`) and  
+passthrough for unimplemented `/rest/*` endpoints — (decided)  
+[ADR-0013](adr/0013-deployment-modes-and-passthrough.md).
+
 **Where it runs:** a VPS alongside your main Subsonic server, or  
 locally (NAS), or behind a reverse proxy (Caddy/Traefik) for TLS.
 
@@ -617,22 +625,25 @@ container, one job.
 
 ## 13. Resolved and open questions
 - **Provider selection when several are configured.** (decided)  
-    ADR-0007: IDs are `provider:id`; search fans out in config order and  
-    dedupes by ISRC and metadata.
-- **One upstream fails.** (decided) ADR-0007: return partial results  
-    plus a warning; Subsonic error only when all providers fail.
+    [ADR-0007](adr/0007-provider-selection.md): IDs are `provider:id`; search  
+    fans out in config order and dedupes by ISRC and metadata.
+- **One upstream fails.** (decided)  
+    [ADR-0007](adr/0007-provider-selection.md): return partial results plus a  
+    warning; Subsonic error only when all providers fail.
 - **JSON or XML.** (decided) Both: JSON by default, XML when `f=xml`  
     (`api/routes.py`).
 - **Metadata cache.** (planned) The `metadata_cache` table and methods  
     with TTL (`SUBSHIM_STORAGE__METADATA_CACHE_TTL`, default 3600 s)  
     exist, but `LibraryService.search` does not use them yet.
 - **Provider-specific fields (`r128_gain` and similar).** (open) Not  
-    decided: store in `Track.extra: dict` or drop at the provider level.
+    decided: store in `Track.extra: dict` or drop at the provider level  
+    ([ADR-0009](adr/0009-provider-fields-in-extra.md)).
 - **Cover cache.** (decided) Implemented: files on disk  
     (`storage.cover_cache_dir`) with LRU eviction by  
     `storage.cover_cache_max_size` (512 MB); `cover_cache` table.
 - **Invalidating metadata when a provider changes a track.** (open)  
-    Not decided: TTL only, or also a hash comparison.
+    Not decided: TTL only, or also a hash comparison  
+    ([ADR-0010](adr/0010-metadata-cache-invalidation.md)).
 
 Open questions are closed by ADRs before coding the relevant part.  
 This is not a wishlist: while a question is open, the behavior related  
