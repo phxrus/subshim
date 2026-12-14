@@ -1088,3 +1088,33 @@ def test_check_stream_missing_method_fails() -> None:
     """check_stream fails when provider does not implement 'open_stream'."""
     with pytest.raises(AssertionError, match="does not implement 'open_stream'"):
         check_stream(NoOpenStreamStub)  # type: ignore[arg-type]
+
+
+# ---------------------------------------------------------------------------
+# zero-collection guard for the conformance selector
+# ---------------------------------------------------------------------------
+
+
+def test_conformance_mark_collects_at_least_one_test() -> None:
+    """The conformance selector must match at least one real test (item 125 slice 1).
+
+    Runs a nested ``--collect-only`` collection with ``-m conformance`` and
+    fails when it selects zero tests, so a future change that drops the
+    conformance marker from every test is caught instead of silently passing.
+    """
+    code = pytest.main(
+        [
+            "-m",
+            "conformance",
+            "--collect-only",
+            "-q",
+            "-o",
+            "addopts=",
+            "-p",
+            "no:cacheprovider",
+        ]
+    )
+    assert code == pytest.ExitCode.OK, (
+        "conformance selector matched no tests; item 125 slice 1 made the "
+        "conformance marker mandatory. Restore the marked conformance tests."
+    )
