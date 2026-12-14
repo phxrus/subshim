@@ -1,10 +1,10 @@
-"""Сгенерировать медиа-фикстуру для контейнерного smoke-теста (item 32).
+"""Generate a media fixture for the container smoke test (item 32).
 
-Создаёт ``<out>/Smoke Artist/Smoke Album/01 - Smoke Song.flac`` — минимальный
-валидный FLAC (STREAMINFO + VorbisComment), который читает mutagen и который
-local-провайдер отдаёт в search3/stream.
+Creates ``<out>/Smoke Artist/Smoke Album/01 - Smoke Song.flac`` - a minimal
+valid FLAC (STREAMINFO + VorbisComment) that mutagen reads and that the
+local provider serves in search3/stream.
 
-Пример: python -m smoke.make_fixture build/music
+Example: python -m smoke.make_fixture build/music
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ def _metadata_block(block_type: int, body: bytes, *, last: bool) -> bytes:
 
 
 def flac_bytes() -> bytes:
-    """Собрать валидный FLAC с тегами TITLE/ARTIST/ALBUM/TRACKNUMBER."""
+    """Build a valid FLAC with TITLE/ARTIST/ALBUM/TRACKNUMBER tags."""
     comments = _vorbis_comment(
         {
             "TITLE": TITLE,
@@ -55,13 +55,13 @@ def flac_bytes() -> bytes:
         b"fLaC"
         + _metadata_block(0, _streaminfo(), last=False)
         + _metadata_block(4, comments, last=True)
-        # Немного "аудио" данных, чтобы stream вернул непустое тело.
+        # A bit of "audio" data so that stream returns a non-empty body.
         + b"\x00" * 4096
     )
 
 
 def write_fixture(out: pathlib.Path) -> pathlib.Path:
-    """Записать фикстуру в ``out`` и вернуть путь к FLAC-файлу."""
+    """Write the fixture into ``out`` and return the path to the FLAC file."""
     track = out / ARTIST / ALBUM / f"01 - {TITLE}.flac"
     track.parent.mkdir(parents=True, exist_ok=True)
     track.write_bytes(flac_bytes())

@@ -109,9 +109,9 @@ def event_loop() -> Generator[asyncio.AbstractEventLoop, None, None]:
 
 @pytest.fixture(autouse=True)
 def _isolate_subshim_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Снять SUBSHIM_* из окружения, чтобы тесты не зависели от машины.
+    """Remove SUBSHIM_* from the environment so tests do not depend on the machine.
 
-    Настройки, нужные конкретному тесту, он ставит сам через monkeypatch.setenv.
+    A test that needs particular settings sets them itself via monkeypatch.setenv.
     """
     for key in list(os.environ):
         if key.startswith("SUBSHIM_"):
@@ -150,7 +150,7 @@ def provider_registry(mock_provider: MagicMock) -> ProviderRegistry:
 def api_storage(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> Generator[TrackIndex, None, None]:
-    """Дать API-тестам инициализированный SQLite, если тест не подменил storage."""
+    """Give API tests an initialized SQLite index unless a test replaces storage."""
     from subshim.storage.sqlite import SQLiteTrackIndex
 
     index = SQLiteTrackIndex(str(tmp_path / "api-library.db"))
