@@ -15,7 +15,7 @@ from subshim.providers.subsonic.api import SubsonicError
 
 
 class StubProvider(MusicProvider):
-    """Стаб-провайдер для тестов записи плейлистов."""
+    """Stub provider for the playlist write tests."""
 
     id = "stub"
     name = "Stub Provider"
@@ -138,7 +138,7 @@ def client(app: FastAPI) -> TestClient:
 def stub_provider(
     monkeypatch: pytest.MonkeyPatch,
 ) -> StubProvider:
-    """Подменяет провайдер в реестре на стаб."""
+    """Replace the provider in the registry with the stub."""
     import subshim.api.main as main_module
     from subshim.core.provider import ProviderRegistry
 
@@ -150,7 +150,8 @@ def stub_provider(
 
 
 def test_create_playlist(client: TestClient, stub_provider: StubProvider) -> None:
-    """createPlaylist передаёт имя и songId в провайдер и возвращает ok."""
+    """createPlaylist passes the name and songId to the provider
+    and returns ok."""
     resp = client.get(
         "/rest/createPlaylist?name=My%20Playlist&songId=track1&songId=track2"
     )
@@ -167,23 +168,23 @@ def test_create_playlist(client: TestClient, stub_provider: StubProvider) -> Non
 def test_update_playlist_not_found(
     client: TestClient, stub_provider: StubProvider
 ) -> None:
-    """updatePlaylist с неизвестным playlistId возвращает error code 70."""
+    """updatePlaylist with an unknown playlistId returns error code 70."""
     resp = client.get("/rest/updatePlaylist?playlistId=stub:unknown&name=New%20Name")
     assert resp.status_code == 200
     data = resp.json()
-    # Subsonic возвращает 200 с error внутри
+    # Subsonic returns 200 with an error inside
     assert "error" in data["subsonic-response"]
     assert data["subsonic-response"]["error"]["code"] == 70
 
 
 def test_delete_playlist(client: TestClient, stub_provider: StubProvider) -> None:
-    """deletePlaylist вызывает провайдер и возвращает ok."""
-    # Сначала создаём плейлист
+    """deletePlaylist calls the provider and returns ok."""
+    # First create the playlist
     create_resp = client.get("/rest/createPlaylist?name=To%20Delete")
     assert create_resp.status_code == 200
     created_id = stub_provider.created_playlists[0]["playlist_id"]
 
-    # Теперь удаляем
+    # Now delete it
     resp = client.get(f"/rest/deletePlaylist?id=stub:{created_id}")
     assert resp.status_code == 200
     data = resp.json()

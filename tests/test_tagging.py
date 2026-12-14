@@ -1,9 +1,9 @@
-"""Тесты записи тегов через mutagen на синтетических аудиофайлах.
+"""Tests for writing tags via mutagen on synthetic audio files.
 
-Фикстуры генерируются в тесте (base64/бинарные константы): минимально
-валидные для mutagen mp3/m4a/ogg/flac. Проверяется запись и чтение полей,
-поведение обложки (embed_cover, лимит размера), сохранение старых тегов
-и ошибка на неизвестном формате.
+The fixtures are generated in the test (base64/binary constants): mp3/m4a/ogg/flac
+that are minimally valid for mutagen. It checks writing and reading fields,
+cover behaviour (embed_cover, size limit), preservation of old tags
+and the error on an unknown format.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from subshim.adapters.tagging import read_tags
 from subshim.core.models import TrackMetadata
 from subshim.core.tagging import apply_tags
 
-COVER = b"\xff\xd8\xff\xe0" + b"\x00" * 32  # jpeg-заглушка
+COVER = b"\xff\xd8\xff\xe0" + b"\x00" * 32  # jpeg stub
 COVER_BIG = b"\xff\xd8" + b"\x00" * 4096
 
 
@@ -36,7 +36,7 @@ def _syncsafe(n: int) -> bytes:
     return bytes([(n >> 21) & 0x7F, (n >> 14) & 0x7F, (n >> 7) & 0x7F, n & 0x7F])
 
 
-# --- MP3: ID3v2.3 заголовок, размер 0, padding ---
+# --- MP3: ID3v2.3 header, size 0, padding ---
 def _mp3_data() -> bytes:
     return b"ID3\x03\x00\x00" + _syncsafe(0) + b"\x00" * 64
 
@@ -58,7 +58,7 @@ def _m4a_data() -> bytes:
     return ftyp + moov
 
 
-# --- FLAC: fLaC + STREAMINFO (последний блок, тип 0) ---
+# --- FLAC: fLaC + STREAMINFO (last block, type 0) ---
 def _flac_data() -> bytes:
     st = bytearray(34)
     st[0:2] = (4096).to_bytes(2, "big")
@@ -71,7 +71,7 @@ def _flac_data() -> bytes:
     return b"fLaC" + b"\x80" + (34).to_bytes(3, "big") + bytes(st)
 
 
-# --- OGG: OggS страница ID-заголовка (BOS) + страница комментария ---
+# --- OGG: OggS with the ID header page (BOS) + the comment page ---
 def _ogg_page(packet: bytes, serial: int, seq: int, htype: int = 0) -> bytes:
     segs = (len(packet) + 254) // 255
     laces = b"\xff" * (segs - 1) + bytes([len(packet) - 255 * (segs - 1)])
