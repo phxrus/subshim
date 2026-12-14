@@ -116,7 +116,7 @@ def _seed_starred(index: SQLiteTrackIndex, external_ids: list[str]) -> None:
 def test_starred_flag_in_get_album(
     client: TestClient, storage: SQLiteTrackIndex, provider: MagicMock
 ) -> None:
-    """Поле starred непустое только у звёздных треков альбома."""
+    """The starred field is non-empty only for the album's starred tracks."""
     # track 1 starred, track 2 not, track 3 starred
     _seed_starred(storage, ["1", "3"])
 
@@ -134,7 +134,7 @@ def test_starred_flag_in_get_album(
 def test_starred_flag_in_get_music_directory(
     client: TestClient, storage: SQLiteTrackIndex, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Поле starred непустое только у звёздных треков каталога."""
+    """The starred field is non-empty only for the directory's starred tracks."""
     _seed_starred(storage, ["1", "3"])
 
     import subshim.api.routes as routes_module
@@ -167,7 +167,7 @@ def test_starred_flag_in_get_music_directory(
 def test_batch_query_call_count_constant(
     client: TestClient, storage: SQLiteTrackIndex, provider: MagicMock
 ) -> None:
-    """Число SQL-вызовов не растёт линейно с числом треков (батч, не N+1)."""
+    """SQL call count does not grow linearly with track count (batch, not N+1)."""
 
     # Build a provider whose album returns N tracks
     def make_album(n: int) -> Album:
@@ -261,7 +261,7 @@ def test_batch_query_call_count_constant(
 def test_starred_map_empty_list(
     client: TestClient, storage: SQLiteTrackIndex, provider: MagicMock
 ) -> None:
-    """_starred_map с пустым списком не падает и не звонит в storage."""
+    """_starred_map on an empty list does not fail and does not call storage."""
     from subshim.api.routers.browse import _starred_map
 
     result = asyncio.run(_starred_map([]))

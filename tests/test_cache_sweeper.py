@@ -1,4 +1,4 @@
-"""Tests for CacheSweeper (TTL-очистка кэша скачанных треков)."""
+"""Tests for CacheSweeper (TTL cleanup of the downloaded-track cache)."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from subshim.storage.sqlite import SQLiteTrackIndex
 
 @pytest.fixture(autouse=True)
 def isolated_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Изолированный конфиг: tmp-пути, без влияния SUBSHIM_* из окружения."""
+    """Isolated config: tmp paths, unaffected by SUBSHIM_* from the environment."""
     for key in [k for k in os.environ if k.startswith("SUBSHIM_")]:
         monkeypatch.delenv(key, raising=False)
 
@@ -39,7 +39,7 @@ def isolated_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 async def storage(tmp_path: Path) -> AsyncGenerator[SQLiteTrackIndex, None]:
-    """SQLite-индекс во временной БД."""
+    """SQLite index in a temporary database."""
     index = SQLiteTrackIndex(str(tmp_path / "library.db"))
     await index.initialize()
     yield index
@@ -66,7 +66,7 @@ def _mapping(
 
 
 async def _mark_persisted(storage: SQLiteTrackIndex, external_id: str) -> None:
-    """Перевести запись в state='persisted' через upsert (сохраняет state)."""
+    """Move the record to state='persisted' via upsert (which keeps state)."""
     existing = await storage.get("mock", external_id)
     assert existing is not None
     existing.state = "persisted"
