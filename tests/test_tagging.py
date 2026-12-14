@@ -459,7 +459,32 @@ def test_read_tags_resolves_m4a_aliases_and_year(tmp_path: Path) -> None:
     assert tags.album == "Test Album"
     assert tags.genre == "Rock"
     assert tags.year == 2020
-    assert tags.track_number is None  # trkn holds a tuple, int() rejects it
+    assert tags.track_number == 3  # trkn=(3, 12) now casts to the track number
+    assert tags.disc_number == 1  # disk=(1, 2) now casts to the disc number
+
+
+@pytest.mark.parametrize("fmt", ["ogg", "m4a"])
+def test_track_number_and_cover_round_trip(
+    audio_files: dict[str, Path], fmt: str
+) -> None:
+    """Writing track/disc number + cover then reading back via read_tags() round-trips.
+
+    Vorbis writes TRACKNUMBER/DISCNUMBER and METADATA_BLOCK_PICTURE; MP4 writes
+    trkn/disk/covr. The reader must accept each writer's spelling.
+    """
+    path = audio_files[fmt]
+    meta = _metadata()
+    apply_tags(path, meta, embed_cover=True, cover_bytes=COVER)
+
+    tags = read_tags(path)
+
+    assert tags is not None
+    assert tags.has_tags
+    assert tags.track_number == 3
+    assert tags.disc_number == 1
+    assert tags.artist == "Test Artist"
+    assert tags.album_artist == "Test Album Artist"
+    assert tags.cover == COVER
 
 
 def test_read_tags_reports_unparseable_year_as_none(tmp_path: Path) -> None:
