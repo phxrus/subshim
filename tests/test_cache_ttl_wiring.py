@@ -20,7 +20,7 @@ from subshim.storage.sqlite import SQLiteTrackIndex
 def _write_config(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **top_level: Any
 ) -> None:
-    """Изолированный конфиг: tmp-пути, без SUBSHIM_* из окружения."""
+    """Isolated config: tmp paths, unaffected by SUBSHIM_* from the environment."""
     for key in [k for k in os.environ if k.startswith("SUBSHIM_")]:
         monkeypatch.delenv(key, raising=False)
 
@@ -39,7 +39,7 @@ def _write_config(
 
 @pytest.fixture(autouse=True)
 def lifespan_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Быстрый тик очистки, без реальных провайдеров, свой SQLite-индекс."""
+    """A fast cleanup tick, no real providers, its own SQLite index."""
     monkeypatch.setattr(main_module, "_CACHE_SWEEP_INTERVAL_SECONDS", 0.001)
     monkeypatch.setattr(main_module, "_load_providers", _noop)
     monkeypatch.setattr(main_module, "_check_upstreams", _noop)
@@ -50,11 +50,11 @@ def lifespan_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 async def _noop() -> None:
-    """Заглушка для startup-шагов, не относящихся к тесту."""
+    """Stub for startup steps unrelated to the test."""
 
 
 async def _run_until(app: FastAPI, event: asyncio.Event) -> None:
-    """Прогнать lifespan до первого события, затем корректно выйти."""
+    """Run the lifespan up to the first event, then exit cleanly."""
     async with main_module.lifespan(app):
         await asyncio.wait_for(event.wait(), timeout=5)
 
@@ -127,8 +127,8 @@ async def test_purge_error_does_not_break_service(
 
     monkeypatch.setattr(cache_module, "CacheSweeper", FailingSweeper)
 
-    # Исключение внутри purge_expired не должно выйти наружу
-    # (lifespan закрывается штатно).
+    # An exception inside purge_expired must not escape
+    # (the lifespan closes normally).
     await _run_until(FastAPI(), failed)
 
     assert calls >= 1
@@ -161,7 +161,7 @@ async def test_shutdown_cancels_sweeper_without_error(
     await _run_until(FastAPI(), started)
     elapsed = loop.time() - begin
 
-    # Дать шанс всплыть unhandled-исключениям из отменённой задачи.
+    # Give unhandled exceptions from the cancelled task a chance to surface.
     await asyncio.sleep(0)
 
     assert elapsed < 5
