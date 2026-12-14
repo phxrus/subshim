@@ -1,6 +1,6 @@
 """Generate a media fixture for the container smoke test (item 32).
 
-Creates ``<out>/Smoke Artist/Smoke Album/01 - Smoke Song.flac`` - a minimal
+Creates ``<out>/Fake Artist/Fake Album/01 - Fake Song.flac`` - a minimal
 valid FLAC (STREAMINFO + VorbisComment) that mutagen reads and that the
 local provider serves in search3/stream.
 
