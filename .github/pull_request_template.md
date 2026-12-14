@@ -1,14 +1,14 @@
-## Что меняется
+## What changes
 
-## Зачем
-(ссылка на issue или ADR)
+## Why
+(link to an issue or ADR)
 
-## Как проверял
-(вывод make check)
+## How I verified it
+(make check output)
 
-## Чек-лист
-- [ ] код не тронут (если PR только docs)
-- [ ] CI зелёный
-- [ ] make check прогнан локально
-- [ ] AC выполнены
-- [ ] Agent: <имя-бота> указан в теле коммита
+## Checklist
+- [ ] no code touched (when the PR is docs only)
+- [ ] CI is green
+- [ ] make check run locally
+- [ ] acceptance criteria met
+- [ ] Agent: <bot-name> named in the commit body
