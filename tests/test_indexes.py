@@ -1,4 +1,4 @@
-"""Тесты getIndexes: группировка в LibraryService и роутер."""
+"""Tests for getIndexes: grouping in LibraryService and the router."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from subshim.services.library import LibraryService
 
 
 class FakeProvider(MusicProvider):
-    """Провайдер с заранее заданным списком артистов."""
+    """Provider with a predefined list of artists."""
 
     id = "fake"
     name = "Fake"
@@ -64,7 +64,7 @@ def _library(provider: MusicProvider) -> LibraryService:
 
 
 async def test_grouping_by_first_letter() -> None:
-    """Aphex Twin, Björk, 2Pac, !!! → группы A, B, #."""
+    """Aphex Twin, Björk, 2Pac, !!! → groups A, B, #."""
     library = _library(
         FakeProvider(
             [
@@ -85,7 +85,7 @@ async def test_grouping_by_first_letter() -> None:
 
 
 async def test_sorting_groups_and_artists() -> None:
-    """Группы по алфавиту, артисты внутри группы — регистронезависимо."""
+    """Groups in alphabetical order, artists inside a group case-insensitively."""
     library = _library(
         FakeProvider(
             [
@@ -105,7 +105,7 @@ async def test_sorting_groups_and_artists() -> None:
 
 
 async def test_duplicate_artists_collapsed() -> None:
-    """Одинаковые имена схлопываются в одного артиста."""
+    """Identical names collapse into one artist."""
     library = _library(
         FakeProvider(
             [
@@ -122,14 +122,14 @@ async def test_duplicate_artists_collapsed() -> None:
 
 
 async def test_empty_library() -> None:
-    """Пустая библиотека → []."""
+    """Empty library → []."""
     assert await _library(FakeProvider()).get_indexes() == []
 
 
 async def test_provider_error_returns_empty(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Ошибка провайдера → warning и [] (не исключение)."""
+    """Provider error → a warning and [] (not an exception)."""
     import subshim.services.library as library_module
 
     logger = MagicMock()
@@ -143,7 +143,7 @@ async def test_provider_error_returns_empty(
 
 @pytest.fixture
 def app() -> FastAPI:
-    """Приложение с отключённой аутентификацией."""
+    """App with authentication disabled."""
     import subshim.api.main as main_module
 
     main_module._provider_registry = None
@@ -161,7 +161,7 @@ def app() -> FastAPI:
 def test_router_getindexes_returns_artists(
     app: FastAPI, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """GET /rest/getIndexes.view отдаёт непустой index[0].artist[]."""
+    """GET /rest/getIndexes.view returns a non-empty index[0].artist[]."""
     import subshim.api.routes as routes_module
 
     library = _library(FakeProvider([_artist("Aphex Twin"), _artist("Björk")]))
@@ -180,7 +180,7 @@ def test_router_getindexes_returns_artists(
 
 
 def test_default_get_all_artists_uses_search_all() -> None:
-    """Дефолтная реализация берёт артистов из search_all."""
+    """The default implementation takes artists from search_all."""
     from subshim.core.provider import SearchResult
 
     class SearchOnlyProvider(FakeProvider):

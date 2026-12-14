@@ -62,7 +62,7 @@ def storage(
 def _make_provider(
     get_album_list_side_effect: AsyncMock | None = None,
 ) -> MagicMock:
-    """Создать мок-провайдера с заданным поведением get_album_list."""
+    """Create a mock provider with the given get_album_list behaviour."""
     provider = MagicMock(spec=MusicProvider)
     provider.id = "mock"
     provider.get_artist = AsyncMock(
@@ -77,7 +77,7 @@ def _make_provider(
 
 @pytest.fixture
 def provider(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
-    """Мок-провайдер без альбомов (успешный пустой ответ)."""
+    """Mock provider with no albums (a successful empty response)."""
     p = _make_provider()
     registry = ProviderRegistry()
     registry.register(p)
@@ -91,8 +91,8 @@ def provider(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
 def test_provider_error_returns_api_error(
     client: TestClient, storage: SQLiteTrackIndex, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Тест A: провайдер бросает RuntimeError -> API возвращает ошибку,
-    не пустой список."""
+    """Test A: the provider raises RuntimeError -> the API returns an error,
+    not an empty list."""
     p = _make_provider(AsyncMock(side_effect=RuntimeError("upstream down")))
     registry = ProviderRegistry()
     registry.register(p)
@@ -113,8 +113,8 @@ def test_provider_error_returns_api_error(
 def test_empty_list_is_not_degraded(
     client: TestClient, storage: SQLiteTrackIndex, provider: MagicMock
 ) -> None:
-    """Тест B: провайдер возвращает [] без исключения -> degraded=False,
-    успешный ответ."""
+    """Test B: the provider returns [] without raising -> degraded=False,
+    a successful response."""
     resp = client.get("/rest/getMusicDirectory.view?id=mock:artist:artist:1&f=json")
     assert resp.status_code == 200
     data = resp.json()["subsonic-response"]
@@ -126,7 +126,7 @@ def test_empty_list_is_not_degraded(
 def test_albums_returned_healthy(
     client: TestClient, storage: SQLiteTrackIndex, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Тест C: провайдер отдаёт альбомы -> degraded=False, альбомы на месте."""
+    """Test C: the provider returns albums -> degraded=False, albums are present."""
     album = Album(
         id="mock:album:1",
         provider="mock",
@@ -160,7 +160,7 @@ def test_albums_returned_healthy(
 def test_recovered_after_one_type_failure_is_not_degraded(
     client: TestClient, storage: SQLiteTrackIndex, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Первый тип бросает, второй возвращает альбом -> ok, degraded=False."""
+    """The first type raises, the second returns an album -> ok, degraded=False."""
     album = Album(
         id="mock:album:1",
         provider="mock",
@@ -199,8 +199,8 @@ def test_recovered_after_one_type_failure_is_not_degraded(
 def test_first_type_fails_second_returns_empty_is_not_degraded(
     client: TestClient, storage: SQLiteTrackIndex, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Первый тип бросает, второй возвращает [] успешно -> ok, degraded=False,
-    child пустой."""
+    """The first type raises, the second returns [] successfully -> ok,
+    degraded=False, child empty."""
 
     async def flaky_album_list(
         list_type: str, *, size: int = 10, offset: int = 0
@@ -228,7 +228,7 @@ def test_first_type_fails_second_returns_empty_is_not_degraded(
 def test_all_types_fail_is_degraded(
     client: TestClient, storage: SQLiteTrackIndex, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Все типы бросают исключение -> failed, code=0."""
+    """All types raise an exception -> failed, code=0."""
 
     async def always_fail(
         list_type: str, *, size: int = 10, offset: int = 0
@@ -253,7 +253,7 @@ def test_all_types_fail_is_degraded(
 
 
 def test_service_level_degraded_flag() -> None:
-    """Прямая проверка LibraryService: degraded=True при отказе провайдера."""
+    """Direct LibraryService check: degraded=True when the provider fails."""
     provider = MagicMock(spec=MusicProvider)
     provider.id = "mock"
     provider.get_artist = AsyncMock(
@@ -272,7 +272,7 @@ def test_service_level_degraded_flag() -> None:
 
 
 def test_service_level_healthy_no_degradation() -> None:
-    """Прямая проверка LibraryService: degraded=False при успешном ответе."""
+    """Direct LibraryService check: degraded=False on a successful response."""
     provider = MagicMock(spec=MusicProvider)
     provider.id = "mock"
     provider.get_artist = AsyncMock(
