@@ -134,7 +134,7 @@ def test_legacy_starred_returns_starred(
 def test_star_unknown_track_creates_known_placeholder(
     client: TestClient, storage: SQLiteTrackIndex
 ) -> None:
-    """Star трека без локальной записи создаёт placeholder state='known'."""
+    """Starring a track with no local record creates a state='known' placeholder."""
     response = client.get("/rest/star?id=mock:9")
 
     assert response.status_code == 200
@@ -153,7 +153,7 @@ def test_star_unknown_track_creates_known_placeholder(
 def test_star_existing_track_keeps_path(
     client: TestClient, storage: SQLiteTrackIndex
 ) -> None:
-    """Star существующего трека не трогает local_path/state."""
+    """Starring an existing track does not touch local_path/state."""
     _seed(storage)
 
     client.get("/rest/star?id=mock:2")
@@ -171,14 +171,14 @@ def test_starred2_artist_id_format(
     app: FastAPI,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """getStarred2 отдаёт artistId с реальным ID из tracks:
+    """getStarred2 returns artistId with the real ID from tracks:
     provider:artist:{artist_id}."""
     _seed(storage)
 
     import subshim.api.main as main_module
     from subshim.api.auth import get_current_client
 
-    # Мок-провайдер резолвит артиста по реальному ID (без префикса provider:artist:)
+    # The mock provider resolves the artist by the real ID (no provider:artist: prefix)
     provider = MagicMock(spec=MusicProvider)
     provider.id = "mock"
     provider.name = "Mock Provider"
@@ -208,7 +208,7 @@ def test_starred2_artist_navigates_via_get_music_directory(
     app: FastAPI,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """artistId из getStarred2 проходит через getMusicDirectory (не None)."""
+    """artistId from getStarred2 goes through getMusicDirectory (not None)."""
     _seed(storage)
 
     import subshim.api.main as main_module
@@ -244,7 +244,8 @@ def test_starred2_artist_navigates_via_get_music_directory(
 def test_starred2_album_id_format(
     client: TestClient, storage: SQLiteTrackIndex, app: FastAPI
 ) -> None:
-    """getStarred2 отдаёт albumId с реальным ID из tracks: provider:album:{album_id}."""
+    """getStarred2 returns albumId with the real ID from tracks:
+    provider:album:{album_id}."""
     _seed(storage)
 
     from subshim.api.auth import get_current_client
@@ -263,13 +264,13 @@ def test_starred2_album_id_format(
 def test_starred2_album_navigates_via_get_music_directory(
     client: TestClient, storage: SQLiteTrackIndex, app: FastAPI
 ) -> None:
-    """albumId из getStarred2 проходит через getMusicDirectory (не None)."""
+    """albumId from getStarred2 goes through getMusicDirectory (not None)."""
     _seed(storage)
 
     import subshim.api.main as main_module
     from subshim.api.auth import get_current_client
 
-    # Мок-провайдер резолвит альбом по реальному ID
+    # The mock provider resolves the album by the real ID
     provider = MagicMock(spec=MusicProvider)
     provider.id = "mock"
     provider.name = "Mock Provider"
@@ -310,12 +311,12 @@ def test_starred2_album_navigates_via_get_music_directory(
 def test_starred2_fallback_when_ids_null(
     client: TestClient, storage: SQLiteTrackIndex, app: FastAPI
 ) -> None:
-    """Если album_id/artist_id NULL — внешний ID синтетический
-    (ограничение старых строк)."""
+    """If album_id/artist_id are NULL - the external ID is synthetic
+    (a limitation of old rows)."""
 
     async def seed_null() -> None:
         await storage.upsert(
-            _mapping("9")  # без album_id/artist_id
+            _mapping("9")  # no album_id/artist_id
         )
         await storage.update_flags("mock", "9", starred=True)
 
@@ -338,7 +339,7 @@ def test_starred2_fallback_when_ids_null(
 def test_legacy_starred_has_artist_and_album_lists(
     client: TestClient, storage: SQLiteTrackIndex
 ) -> None:
-    """Legacy getStarred тоже отдаёт artist[] и album[]."""
+    """Legacy getStarred also returns artist[] and album[]."""
     _seed(storage)
 
     response = client.get("/rest/getStarred")
