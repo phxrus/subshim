@@ -370,7 +370,7 @@ Service always receives a fully populated `Track`.
 
 **Metadata cache:** SQLite has a `metadata_cache` table and  
 `cache_get`/`cache_set` methods with TTL (`storage.metadata_cache_ttl`,  
-default 3600 s; invalidation: [ADR-0010](adr/0010-metadata-cache-invalidation.md)),  
+default 3600 s; invalidation: [ADR-0010](adr/0010-metadata-cache-invalidation.md),  
 but the search path in `LibraryService.search` does not use them yet — each  
 request goes straight to the provider.
 
