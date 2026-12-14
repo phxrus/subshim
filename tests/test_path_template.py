@@ -38,7 +38,7 @@ def test_artist_letter() -> None:
         artist="Борис Гребенщиков",
     )
     result = template.render(metadata)
-    # Cyrillic 'Б' transliterates to 'B'
+    # The leading Cyrillic letter of the artist transliterates to 'B'
     assert str(result).startswith("B/Борис Гребенщиков/")
 
 
