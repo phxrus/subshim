@@ -1,4 +1,4 @@
-"""Dedupe треков после fan-out поиска (ADR 0007 §4, item 53)."""
+"""Dedupe of tracks after a search fan-out (ADR 0007 §4, item 53)."""
 
 from __future__ import annotations
 
@@ -135,16 +135,16 @@ def test_transitive_chain_keeps_first_member() -> None:
 
 
 def test_long_chain_keeps_known_limitation() -> None:
-    """Известное ограничение: на цепочке >4 порядок входа решает исход.
+    """Known limitation: on a chain of >4 the entry order decides the outcome.
 
-    Цепочка из пяти треков, соседние пары в пределах 2 c:
+    A chain of five tracks, adjacent pairs within 2 s:
     X(200,A) — X'(202,A) — bridge(204,None) — Y'(206,None) — Y(208,B).
 
-    Полная транзитивность свернула бы всё в одну группу, но ISRC-вето
-    делит её на X(A) и Y(B). Если мост Y-группы (Y' — bridge) срабатывает
-    раньше моста X-группы (bridge — X'), реальные X и Y теряются, а остаются
-    их дубликаты. Это документ фактического поведения, а не регрессия:
-    починка — отдельная задача (см. docstring dedupe_tracks).
+    Full transitivity would collapse everything into one group, but the ISRC veto
+    splits it into X(A) and Y(B). If the Y-group bridge (Y' — bridge) fires
+    before the X-group bridge (bridge — X'), the real X and Y are lost, and their
+    duplicates remain instead. This documents actual behaviour, not a regression:
+    the fix is a separate task (see the dedupe_tracks docstring).
     """
     x = _track("x", duration=200, isrc="USABC1234567")
     x_dup = _track("x_dup", duration=202, isrc="USABC1234567")
@@ -152,13 +152,13 @@ def test_long_chain_keeps_known_limitation() -> None:
     y_dup = _track("y_dup", duration=206, isrc=None)
     y = _track("y", duration=208, isrc="USABC7654321")
 
-    # Мост Y-группы срабатывает первым: реальные X и Y выпадают.
+    # The Y-group bridge fires first: the real X and Y are dropped.
     assert [t.id for t in dedupe_tracks([y_dup, bridge, x_dup, x, y])] == [
         "y_dup:1",
         "x_dup:1",
     ]
 
-    # Для контраста: при входе X первым остаются реальные X и Y.
+    # For contrast: entering X first keeps the real X and Y.
     assert [t.id for t in dedupe_tracks([x, x_dup, bridge, y_dup, y])] == [
         "x:1",
         "y:1",
