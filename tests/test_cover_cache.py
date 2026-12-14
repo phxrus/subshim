@@ -146,7 +146,7 @@ async def test_missing_file_invalidates_row(
     data = await service.get_cover("a:1")
     assert data == JPEG
     assert providers["a"].get_cover.await_count == 2
-    # Запись пересоздана свежим промахом, файл снова на месте
+    # The entry was recreated by a fresh miss, the file is back in place
     assert await storage.cover_get(h) == str(path.resolve())
     assert path.is_file()
 
@@ -219,8 +219,8 @@ async def test_hit_updates_accessed_and_protects_from_eviction(
 
     await service.get_cover("a:1")
     await service.get_cover("a:2")
-    await service.get_cover("a:1")  # hit: 1 становится самым свежим
-    await service.get_cover("a:3")  # вытесняет LRU = 2
+    await service.get_cover("a:1")  # hit: 1 becomes the newest
+    await service.get_cover("a:3")  # evicts LRU = 2
 
     covers = Path(settings.storage.cover_cache_dir)
     h1, h2, h3 = (_hash(f"a:{i}") for i in (1, 2, 3))
