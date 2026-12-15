@@ -117,7 +117,8 @@ filterwarnings = [
 
 [tool.coverage.run]
 source = ["src/subshim"]
-omit = ["tests/*", "*/conftest.py"]
+# src/subshim/testkit/conformance.py is the conformance suite, a test module like tests/*.
+omit = ["tests/*", "*/conftest.py", "src/subshim/testkit/conformance.py"]
 
 [tool.coverage.report]
 exclude_lines = [

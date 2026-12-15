@@ -8,8 +8,8 @@ The suite ships inside the package, at :mod:`subshim.testkit.conformance`, so a
 consumer that installed the wheel runs it with ``--conformance`` and no
 checkout on disk: this plugin contributes the shipped file to collection. The
 repository keeps ``tests/test_conformance.py`` as a thin shim over the same
-module, which is why one run can reach the same test function through both
-modules; the duplicate is dropped instead of executed twice.
+module; under ``--conformance`` that shim is ignored, so the suite is collected
+once and the count stays honest.
 """
 
 from __future__ import annotations
@@ -19,21 +19,25 @@ import pathlib
 
 import pytest
 
-# The suite as shipped in the wheel. Point this at a module that does not exist
-# to prove the zero-collection guard: the plugin then contributes nothing, and
-# --conformance must fail loudly instead of passing green with no tests.
+# The suite as shipped in the wheel. When it cannot be imported, --conformance
+# fails loudly instead of passing green with no tests.
 CONFORMANCE_MODULE = "subshim.testkit.conformance"
 
 
-def _suite_file() -> pathlib.Path | None:
-    """Return the shipped suite file, or ``None`` when it cannot be located."""
+def _suite_file() -> pathlib.Path:
+    """Path of the conformance suite, which must ship inside this installation."""
     try:
         module = importlib.import_module(CONFORMANCE_MODULE)
-    except ImportError:
-        return None
+    except ImportError as exc:
+        raise pytest.UsageError(
+            f"--conformance needs the suite as {CONFORMANCE_MODULE!r}, but the "
+            f"installed subshim package does not provide it: {exc}"
+        ) from exc
     file_path = getattr(module, "__file__", None)
     if not file_path:
-        return None
+        raise pytest.UsageError(
+            f"{CONFORMANCE_MODULE!r} is not a source file; --conformance cannot run it"
+        )
     return pathlib.Path(file_path).resolve()
 
 
@@ -55,10 +59,9 @@ def _contribute_suite(config: pytest.Config) -> None:
     though its name does not match ``python_files``.
     """
     suite = _suite_file()
-    if suite is None:
-        return
     given = {pathlib.Path(argument).resolve() for argument in config.args}
-    if suite.parent in given:
+    names = {pathlib.Path(argument).name for argument in config.args}
+    if suite.parent in given or f"test_{suite.stem}.py" in names:
         return
     config.args.append(str(suite.parent))
 
@@ -67,10 +70,21 @@ def pytest_collect_file(
     file_path: pathlib.Path, parent: pytest.Collector
 ) -> pytest.Module | None:
     """Collect the shipped suite file as a test module."""
+    if not parent.config.getoption("--conformance"):
+        return None
     suite = _suite_file()
-    if suite is None or file_path.resolve() != suite:
+    if file_path.resolve() != suite:
         return None
     return pytest.Module.from_parent(parent, path=file_path)
+
+
+def pytest_ignore_collect(
+    collection_path: pathlib.Path, config: pytest.Config
+) -> bool | None:
+    """Under --conformance the checkout shim is ignored: the shipped suite runs."""
+    if not config.getoption("--conformance"):
+        return None
+    return collection_path.name == f"test_{_suite_file().stem}.py"
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -88,33 +102,9 @@ def _markexpr_selects_conformance(config: pytest.Config) -> bool:
     return isinstance(markexpr, str) and "conformance" in markexpr
 
 
-def _drop_duplicate_conformance_items(items: list[pytest.Item]) -> None:
-    """Keep one copy of each conformance test.
-
-    The suite exists twice on purpose: the wheel ships it and the checkout keeps
-    a shim over it. When a run collects both, the same function object is
-    reached through both modules, so the later copy is dropped and the
-    conformance count stays honest.
-    """
-    seen: set[tuple[object, str]] = set()
-    unique: list[pytest.Item] = []
-    for item in items:
-        function = getattr(item, "obj", None)
-        if "conformance" not in item.keywords or function is None:
-            unique.append(item)
-            continue
-        key = (function, item.name)
-        if key in seen:
-            continue
-        seen.add(key)
-        unique.append(item)
-    items[:] = unique
-
-
 def pytest_collection_modifyitems(
     config: pytest.Config, items: list[pytest.Item]
 ) -> None:
-    _drop_duplicate_conformance_items(items)
     # --conformance and -m conformance are the two truthful ways to turn the
     # gate on; without either, conformance tests are skipped so a provider's
     # normal unit-test run stays fast.
