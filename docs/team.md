@@ -126,10 +126,11 @@ Three levels, different triggers.
    files. Any other reason needs a written sentence. An incident is not
    closed while its cause or its rule is open: either the item stays open,
    or it links a follow-up item with a date.
-   Incident items carry the label `postmortem-incident` and the title prefix
-   `[postmortem-incident]`. Action items carry the label `postmortem-action`
-   and the title prefix `[postmortem-action]`. The prefix is what agents read
-   (label is not available from CLI); the label is the UI filter.
+   Incident items carry the title prefix `[postmortem-incident]`; action
+   items carry `[postmortem-action]`. This build has no label mechanism -
+   no item command sets or reads one - so the prefix is the only marker,
+   and it is what `orca bot item list` shows. If a label feature appears,
+   this convention is replaced in one edit and not kept alongside.
 
 2. Per-milestone. Trigger: milestone closing (tag pushed).
    Before the tag, Assistant collects all incidents from
