@@ -54,8 +54,11 @@ neither and must not implement-without-declaring.
   calibrates the contract.
 - The 3.5.1 deviation log does not bear on these semantics: the local run was
   clean, so no deviation drove this decision.
-- The capability table in `docs/provider-template.md` section 4 and the provider
-  API section of `CHANGELOG.md` both name the members; that text lands with the
-  capability implementation (3.5.2 slice A), not with this ADR.
+- The capability table in `docs/plugin-api.md` and the provider API section of
+  `CHANGELOG.md` both name the members; that text lands with the capability
+  implementation (3.5.2 slice A), not with this ADR.
 - The testkit gains action-capability checks that prove effects rather than the
   absence of exceptions; the shippable runner is 3.5.5.
+
+Correction (2026-12-16): the capability table lives in `docs/provider-template.md`
+section 4, not in a separate `docs/plugin-api.md`. No decision changed.
