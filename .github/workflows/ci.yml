@@ -57,6 +57,57 @@ jobs:
       - name: Build sdist and wheel
         run: uv run python -m build --outdir dist/
 
+  - name: Check distribution
+    run: uv run twine check dist/*
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Sync dependencies
+        run: uv sync --all-extras
+
+      - name: Process gates
+        run: uv run python scripts/verify_process.py
+
+      - name: Ruff lint
+        run: uv run ruff check .
+
+      - name: Ruff format
+        run: uv run ruff format --check .
+
+      - name: Mypy
+        run: uv run mypy .
+
+      - name: arch-check
+        run: uv run python -m tests.arch_check
+
+      - name: Pytest
+        # pyproject addopts carry -xvs; reset them so a full run reports
+        # every failure instead of stopping at the first one.
+        run: uv run pytest -q -o addopts='' --cov --cov-report=term-missing --cov-report=xml
+
+      - name: Diff coverage (comment-only changes ignored)
+        shell: bash
+        run: |
+          git diff origin/main...HEAD | uv run python scripts/filter_comment_only_diff.py > /tmp/filtered.diff
+          uv run diff-cover coverage.xml --diff-file /tmp/filtered.diff --fail-under=90
+
+      - name: Install build and twine
+        run: uv pip install build twine
+
+      - name: Build sdist and wheel
+        run: uv run python -m build --outdir dist/
+
       - name: Check distribution
         run: uv run twine check dist/*
 
