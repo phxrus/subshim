@@ -68,6 +68,7 @@ Copilot, Cursor, OpenCode and others) that makes changes to Subshim.
 - Integration tests may use in-memory SQLite and `TestClient`.
 - Coverage: `make coverage` must reach at least 80% across `source = ["src/subshim"]` (repo-wide).
 - Fixtures live in `tests/conftest.py`, not inside test files.
+- A test result is evidence only as a full run (`pytest -q` or `-o addopts=""`) in an environment that is named with it. A failure from a bot host shell is reported as "host shell, not CI" with its error text; it is not evidence that the repository is red.
 
 ---
 
@@ -123,13 +124,17 @@ Copilot, Cursor, OpenCode and others) that makes changes to Subshim.
 |---|---|
 | Branches | `feature/<short-desc>`, `fix/<short-desc>`, `docs/<short-desc>` |
 | Commits | Conventional Commits: `feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:` |
-| PR | One logical change. Description: what, why, how it was tested. |
+| PR | One logical change. Description: what, why, how it was tested. The PR description states the diff as `gh pr diff --stat` output, not a file list from an editor. If `git merge-base --is-ancestor origin/main HEAD` fails, rebase first and take the stat from the rebased head. |
 | Review | At least 1 approval (human or Architect agent). CI green. |
 | Merge | Squash and merge. History stays clean. |
-| CI changes | PR changing `.github/workflows/*.yml`: add `on: workflow_dispatch` to workflow; before merge run `workflow_dispatch` manually on PR branch to ensure all steps pass. Reviewer does not accept "CI check pass" on PR as proof of new CI step working. After merging any CI change check `main` for 5 minutes; if failed — revert until fixed, do not leave `main` red. |
-
+| CI changes | PR changing `.github/workflows/*.yml`: add `on: workflow_dispatch` to workflow; before merge run `workflow_dispatch` manually on PR branch to ensure all steps pass. Reviewer does not accept "CI check pass" on PR as proof of new CI step working. After merging any CI change check `main` for 5 minutes; if failed — revert until fixed, do not leave `main` red. A new or renamed CI job is not protection until it is a required status check on `main`. The PR names the owner who will add it; the work item stays open until `gh api repos/phxrus/subshim/branches/main/protection --jq '.required_status_checks.contexts'` lists the job name. |
 ---
 
+## Documentation edits
+
+A line is deleted when it is false, not when the text around it is stale. Before deleting a reference to a command, a make target or a make invocation, run it (`make -n <target>`) or read the `Makefile`. An audit verdict is either "false" with the evidence that contradicts the line, or "out of date" - and an out-of-date section is rewritten, not deleted. A PR that deletes documentation lines says why each one is false.
+
+---
 ## 10. Forbidden (hard no)
 
 - `except: pass` / `except Exception: pass` - always log or re-raise.

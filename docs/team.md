@@ -37,6 +37,10 @@ to Orchestrator.
 Fact gathering with no decisions used to be a role of its own. It was dropped  
 on 2026-12-15: gathering facts belongs to Assistant above, and mechanical edits  
 by template belong to Developer. Neither needs a separate role for it.
+A role is added with a defined work type and an exit condition. A role whose work
+has stopped is retired in one change that removes it from this file, from
+`AGENTS.md` if it appears there, and from the bot list (owner action). The
+periodic lookback compares the role list against `orca bot list`.
 
 ## Communication flow
 - Human -> Orchestrator: goals, milestone decisions, ADR proposals to  
@@ -116,6 +120,12 @@ Three levels, different triggers.
    with owner and a verification step. The incident item is not
    closed until its action items are closed or explicitly moved
    with a reason.
+   A PR or item is closed with one of: superseded, duplicate, obsolete,
+   not-a-defect, corrupted. "Corrupted" means the diff cannot be reduced to
+   the intended change, and the closure names the extra changes and their
+   files. Any other reason needs a written sentence. An incident is not
+   closed while its cause or its rule is open: either the item stays open,
+   or it links a follow-up item with a date.
    Incident items carry the label `postmortem-incident` and the title prefix
    `[postmortem-incident]`. Action items carry the label `postmortem-action`
    and the title prefix `[postmortem-action]`. The prefix is what agents read
@@ -156,6 +166,4 @@ What NOT to do:
 - Do not run the postmortem before the section is merged.
 - Do not turn it into a "list of wins".
 - Do not assign blame.
-- Do not create one giant "postmortem" document; incidents
-  live in items, analysis lives in comments, rules live in
-  files.
+- Do not fold per-incident analysis into one growing document - incidents live in items, analysis lives in comments, rules live in files. The per-milestone report is one document per milestone and is not appended to.
