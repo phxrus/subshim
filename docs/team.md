@@ -20,6 +20,8 @@ gates are green and the Reviewer has approved (see Who merges).
 **Developer** — Implements task specs. Writes code and tests. Returns a  
 completion summary to Orchestrator. Does not merge. Does not dispatch.
 
+*Environment constraint:* in workspace `C:/Users/User/.orca/bots/coder`, process spawning can fail entirely for git, python, uv, ruff, mypy, pytest and gh — every command dies with a pipe-spawn denial ("Access to the path ... pipe ... is denied"). The lane cannot branch, commit, push or run tests until the command is re-run with `danger-full-access` escalation, which is a normal per-command mechanism, not a bypass. Permanent sandbox loosening was considered and rejected (it is a security configuration change with no established boundary). Consequence for planning: a task handed to that lane can return with nothing at all; on silence, first ask which worktree it is in and whether spawning works, not whether it is working.
+
 **Reviewer** — Reviews PRs against the task spec and the architecture.  
 Returns a verdict (approve / request changes) to Orchestrator. Does not  
 merge. Does not write code. Does not dispatch.
