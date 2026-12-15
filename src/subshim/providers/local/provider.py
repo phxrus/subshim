@@ -7,9 +7,12 @@ Reads the audio file tags through the tagging adapter.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import datetime
+import os
 import pathlib
 import random
+import tempfile
 import time
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
@@ -62,6 +65,8 @@ class LocalProvider(MusicProvider):
             ProviderFeature.STREAM,
             ProviderFeature.COVER_ART,
             ProviderFeature.LIBRARY_TRACKS,
+            ProviderFeature.WRITE,
+            ProviderFeature.DELETE,
         }
     )
 
@@ -430,6 +435,46 @@ class LocalProvider(MusicProvider):
             ".wav": "audio/wav",
         }
         return mapping.get(ext, "application/octet-stream")
+
+    async def write_track(self, track_id: str, data: bytes) -> None:
+        """Replace a track's bytes; a failed write leaves the old bytes intact."""
+        path = self._resolve_track(track_id)
+        if not path.is_file():
+            raise FileNotFoundError(f"Track not found: {track_id}")
+        await asyncio.to_thread(self._replace_bytes, path, data)
+        self._cache = _IndexCache()
+
+    async def delete_track(self, track_id: str) -> None:
+        """Remove a track's file; deleting the same track twice is a no-op."""
+        path = self._resolve_track(track_id)
+        await asyncio.to_thread(path.unlink, missing_ok=True)
+        self._cache = _IndexCache()
+
+    def _resolve_track(self, track_id: str) -> pathlib.Path:
+        """Map an external_id (a relative path) to a file inside the folder."""
+        relative = track_id.split(":", 1)[1] if ":" in track_id else track_id
+        folder = self._folder.resolve()
+        path = (folder / pathlib.PurePosixPath(relative)).resolve()
+        if folder not in path.parents:
+            raise ValueError(f"Track id escapes the library folder: {track_id!r}")
+        return path
+
+    @staticmethod
+    def _replace_bytes(path: pathlib.Path, data: bytes) -> None:
+        """Write a sibling temp file, then swap it in (atomic on one volume)."""
+        handle, name = tempfile.mkstemp(dir=path.parent, prefix=".subshim-write-")
+        temp = pathlib.Path(name)
+        try:
+            with os.fdopen(handle, "wb") as stream:
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temp, path)
+        except BaseException:
+            # The write error is the one worth reporting, not a failed cleanup.
+            with contextlib.suppress(OSError):
+                temp.unlink(missing_ok=True)
+            raise
 
     async def get_cover(self, cover_id: str) -> bytes:
         """Album cover: a file in the folder first, then the embedded APIC."""
