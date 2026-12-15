@@ -9,8 +9,11 @@ from __future__ import annotations
 
 import importlib.util
 import tomllib
+from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType
+
+import pytest
 
 _SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "verify_process.py"
 
@@ -26,6 +29,19 @@ def _load_verify_process() -> ModuleType:
 
 
 VERIFY = _load_verify_process()
+
+
+@pytest.fixture(autouse=True)
+def _reset_failures() -> Iterator[None]:
+    """Reset the module-level failure accumulator around each test.
+
+    ``verify_process._failures`` is shared, mutable module state that is
+    never cleared between tests. Without this, a failing check in one test
+    permanently grows the list and makes order-dependent assertions flaky.
+    """
+    VERIFY._failures.clear()
+    yield
+    VERIFY._failures.clear()
 
 
 def test_commented_out_trigger_is_not_counted() -> None:
