@@ -96,22 +96,37 @@ Goal: manage the library, not just proxy it.
 
 Epics:
 
-- 3.1 Library Scan: content_hash, detect missing/untracked/modified, dry-run, fix.
-- 3.2 Quality Upgrade: find tracks below requested quality, replace with
+- 3.1 Library Scan - index the library, then classify every track as missing, untracked or modified.
+  - 3.1.1 ADR-0013: local library index in SQLite (schema, id strategy, rebuild).
+  - 3.1.2 index store and `library index status`.
+  - 3.1.3 content_hash definition (sha256 over the streamed bytes, with size and mtime).
+  - 3.1.4 classification: missing, untracked, modified.
+  - 3.1.5 `subshim library scan --dry-run|--fix|--json`; dry-run is the default, modified is never auto-fixed.
+  - 3.1.6 scan tests on both the local fixture and the in-memory fake provider.
+  - 3.1.7 docs: library.md and CLI reference.
+- 3.2 Quality Upgrade - replace tracks below the requested quality with a verified better copy.
+  - 3.2.1 per-provider quality model and threshold config.
+  - 3.2.2 `library upgrade --dry-run` candidate listing.
+  - 3.2.3 replace flow: download, verify, move old to trash, update index, roll back on failure.
+  - 3.2.4 trash: `<library>/.trash/`, 30-day default retention, manual purge, cron recipe in docs.
+  - 3.2.5 upgrade tests and docs.
+- 3.3 Duplicate Detection - find duplicates by isrc and content_hash, remove by a deterministic keep-best policy.
+  - 3.3.1 keys: isrc primary, content_hash secondary, fuzzy opt-in.
+  - 3.3.2 `library duplicates --by isrc|hash --json`.
+  - 3.3.3 keep-best policy and `--apply` (writes go through the trash).
+  - 3.3.4 duplicates tests and docs.
+- 3.4 Backup and Restore - export the index as jsonl, restore it, document a nightly recipe.
+  - 3.4.1 jsonl export with a versioned schema.
+  - 3.4.2 restore: add-only by default, `--overwrite`, conflict report.
+  - 3.4.3 round-trip test.
+  - 3.4.4 docs: nightly backup recipe and retention.
+- 3.5 Provider Contract Calibration - calibrate the contract against two real providers before 1.0.0 freezes it.
+  - 3.5.1 conformance run on the existing local provider, deviations logged.
+  - 3.5.2 WRITE and DELETE capabilities plus LocalProvider write methods (additive; plugin API CHANGELOG entry required).
+  - 3.5.3 Yandex pilot: conformance and deviation log.
+  - 3.5.4 deviation list to an ADR candidate for 0.4.0.
 
-&#x20; verification, move old to trash.
-
-- 3.3 Duplicate Detection: find by isrc and content_hash, keep-best strategy.
-- 3.4 Backup/Restore: export jsonl, restore, nightly backup.
-- 3.5 Provider Contract Calibration: calibrate the provider contract against
-  two real providers before it is frozen.
-  - Yandex as first pilot: implement, run through conformance, record every
-    place the contract had to be exceeded (missing field, ambiguous rule,
-    `type: ignore`).
-  - Second pilot (Zvuk or a local folder) as cross-check.
-  - Exit: both providers pass conformance with no changes in core and no
-    `type: ignore` in provider code. Deviations become a candidate list for
-    an ADR in 0.4.0.
+Implementation order is not the numeric order: 3.5 first (its write path is what 3.2 and 3.3 test against), then 3.1, then 3.2 and 3.3, then 3.4.
 
 Exit criteria: scan, upgrade, dedupe, backup work; tag v0.3.0.
 
