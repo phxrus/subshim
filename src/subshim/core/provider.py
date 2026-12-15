@@ -15,6 +15,7 @@ __all__ = [
     "ProviderRegistry",
     "SearchResult",
     "StreamHandle",
+    "UnsupportedOperation",
 ]
 
 # Artist limit for the default get_all_artists implementation.
@@ -43,6 +44,8 @@ class ProviderFeature(str, Enum):  # noqa: UP042 - StrEnum changes str() output
     PLAYLISTS = "playlists"
     STARRED = "starred"
     RATINGS = "ratings"
+    WRITE = "write"
+    DELETE = "delete"
 
 
 # Feature -> method name on the provider instance.
@@ -58,7 +61,13 @@ CAPABILITY_METHOD_MAP: dict[ProviderFeature, str | None] = {
     ProviderFeature.PLAYLISTS: "get_playlists",
     ProviderFeature.STARRED: None,
     ProviderFeature.RATINGS: None,
+    ProviderFeature.WRITE: "write_track",
+    ProviderFeature.DELETE: "delete_track",
 }
+
+
+class UnsupportedOperation(NotImplementedError):
+    """An optional provider method is not supported (a NotImplementedError)."""
 
 
 @dataclass
@@ -202,6 +211,14 @@ class MusicProvider(ABC):
         quality - the desired quality (the provider may ignore it).
         Returns an async iterator of bytes plus content-type/length.
         """
+
+    async def write_track(self, track_id: str, data: bytes) -> None:
+        """Replace a track's bytes atomically; not supported by default."""
+        raise UnsupportedOperation(f"{self.id}: write_track() is not supported")
+
+    async def delete_track(self, track_id: str) -> None:
+        """Remove a track from the library, idempotently; not supported by default."""
+        raise UnsupportedOperation(f"{self.id}: delete_track() is not supported")
 
     async def close(self) -> None:  # noqa: B027 - optional no-op hook by design
         """Close connections/resources. Called on shutdown."""
