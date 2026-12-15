@@ -11,7 +11,7 @@ green CI). The only role that can change contracts and open new milestones.
 Does not write code. Does not review diffs.
 
 **Orchestrator** — Plans and dispatches. Holds the roadmap, cuts epics into  
-task specs, assigns tasks to Developer, Junior, and Assistant, requests  
+task specs, assigns tasks to Developer and Assistant, requests  
 review from Reviewer, tracks milestone status, escalates to the human.  
 Works in two modes (Manager, Architect), both defined in its SOUL.md. Does  
 not read `src/` or `tests/`. Does not write code. Merges only when the
@@ -24,46 +24,41 @@ completion summary to Orchestrator. Does not merge. Does not dispatch.
 Returns a verdict (approve / request changes) to Orchestrator. Does not  
 merge. Does not write code. Does not dispatch.
 
-**Junior** — Gathers facts, no decisions: PR/CI status, excerpts from
-failed-run logs, running acceptance commands, raw command output. Never
-writes code or tests, never fixes what fails, never interprets results.
-Returns a completion summary to the Orchestrator.
-
-**Assistant** — Research and data gathering for Orchestrator. Collects,  
-compares, summarizes: provider docs, upstream API behavior, existing  
-issues, changelog history, compatibility notes. Does not write code or  
-specs. Does not make architectural decisions. Returns a structured summary  
+**Assistant** — Research and fact gathering for Orchestrator. Gathers facts  
+that carry no decisions: PR/CI status, excerpts from failed-run logs, raw  
+command output, running acceptance commands. Collects, compares, summarizes:  
+provider docs, upstream API behavior, existing issues, changelog history,  
+compatibility notes. Does not write code or specs. Does not interpret facts  
+into a decision or make architectural decisions. Returns a structured summary  
 to Orchestrator.
+
+Fact gathering with no decisions used to be a role of its own. It was dropped  
+on 2026-12-15: gathering facts belongs to Assistant above, and mechanical edits  
+by template belong to Developer. Neither needs a separate role for it.
 
 ## Communication flow
 - Human -> Orchestrator: goals, milestone decisions, ADR proposals to  
     accept, escalations from Orchestrator.
 - Orchestrator -> Developer: task spec.
-- Orchestrator -> Junior: fact-gathering task spec.
-- Orchestrator -> Assistant: research spec.
+- Orchestrator -> Assistant: research or fact-gathering spec.
 - Orchestrator -> Reviewer: review request (PR link plus task spec).
 - Developer -> Orchestrator: completion summary.
-- Junior -> Orchestrator: completion summary.
-- Assistant -> Orchestrator: research summary.
+- Assistant -> Orchestrator: research or fact-gathering summary.
 - Reviewer -> Orchestrator: verdict (approve or request changes).
 - Orchestrator -> Human: milestone report, escalations, ADR drafts.
 
 ## No direct edges
-- Developer does not message Junior.
 - Developer does not message Reviewer.
 - Developer does not message Assistant.
-- Junior does not message Reviewer.
-- Junior does not message Developer.
-- Junior does not message Assistant.
-- Assistant does not message Developer, Junior, or Reviewer.
-- Reviewer does not message Developer, Junior, or Assistant.
+- Assistant does not message Developer or Reviewer.
+- Reviewer does not message Developer or Assistant.
 
 If a role needs to ask another role something, it asks Orchestrator to  
 relay. Orchestrator decides whether the question reaches the other role or  
 is answered from its own context.
 
 ## Escalation to the Human
-Only Orchestrator escalates to the human. Developer, Junior, Assistant, and  
+Only Orchestrator escalates to the human. Developer, Assistant, and  
 Reviewer escalate to Orchestrator, which decides whether the matter reaches  
 the human.
 
@@ -83,8 +78,8 @@ In all other cases Orchestrator decides and proceeds.
 
 ## Who merges
 Reviewer approves. The human merges (or Orchestrator merges after Reviewer's  
-approve and green CI, per the current workflow). Developer, Junior, and  
-Assistant never merge.
+approve and green CI, per the current workflow). Developer and Assistant  
+never merge.
 
 ## When to open this file
 Open `docs/team.md` only when:
