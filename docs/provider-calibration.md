@@ -1,0 +1,190 @@
+---
+modified: 2026-12-15T19:35:00+05:00
+---
+
+# Provider calibration: the conformance suite against the installed `local` provider
+
+This is a run log, not a design note. It records one attempt to run the provider
+conformance suite against the built-in `local` provider the way an external
+consumer would run it: a wheel installed into a clean virtual environment, with
+no development dependencies and no repository on `sys.path`. It records where
+the procedure had to deviate, and where the contract and the suite disagree.
+No code, testkit or contract change is proposed here; the decision belongs to
+Epic 3.5 item 3.5.2.
+
+## Environment
+
+| | |
+|---|---|
+| Commit | `79255ef` on `phxrus/calibration-local` (same tree as `main` at run time) |
+| Version | `0.2.1.dev5` (`git describe` reported `v0.2.1-5-g79255ef`) |
+| Host | Windows 11, 10.0.26100 |
+| Interpreter | CPython 3.13.15 (`python` on `PATH`) |
+| Installer | uv 0.12.3 |
+| Run date | 2026-12-15 |
+
+## The run
+
+**1. Build the wheel.**
+
+```console
+$ git archive -o "$env:TEMP/conf35/src.zip" HEAD        # exit 0, 157 files
+$ Expand-Archive ...                                    # same tree, no `.git`
+$ $env:SETUPTOOLS_SCM_PRETEND_VERSION = "0.2.1.dev5"
+$ python -m build --wheel --no-isolation --outdir "%TEMP%/conf35/dist"
+build wheel exit: 0
+wheel: subshim-0.2.1.dev5-py3-none-any.whl 99830 bytes
+```
+
+**2. Install it into a clean virtual environment.**
+
+```console
+$ python -m venv "%TEMP%/conf35/venv"                   # exit 0
+$ uv pip install --python "%TEMP%/conf35/venv/Scripts/python.exe" \
+      "%TEMP%/conf35/dist/subshim-0.2.1.dev5-py3-none-any.whl" pytest
+install wheel + pytest exit: 0
+```
+
+The environment holds `subshim 0.2.1.dev5`, its thirteen runtime dependencies
+(`fastapi`, `uvicorn`, `pydantic`, `pydantic-settings`, `httpx`, `mutagen`,
+`structlog`, `python-multipart`, `pyyaml`, `typer`, `rich`,
+`prometheus-client`, `aiofiles`), `pytest 9.2.0` and `pip 26.2.1`. No `ruff`,
+no `mypy`, no `pytest-cov`, no `pytest-asyncio`, no `diff-cover`.
+
+```console
+$ .../venv/Scripts/python.exe -c "import subshim; print(subshim.__file__)"
+.../conf35/venv/Lib/site-packages/subshim/__init__.py
+$ .../venv/Scripts/python.exe -c "from importlib.metadata import entry_points; \
+    print([(e.name, e.value) for e in entry_points(group='subshim.providers')])"
+[('local', 'subshim.providers.local.provider:LocalProvider'),
+ ('subsonic_upstream', 'subshim.providers.subsonic.provider:SubsonicUpstreamProvider')]
+```
+
+**3. Run the conformance selector from an empty directory.**
+
+```console
+$ cd "%TEMP%/conf35/run"                                # empty, outside the checkout
+$ .../venv/Scripts/python.exe -m pytest -m conformance -q -o addopts=""
+
+no tests ran in 0.01s
+SELECTOR_EXIT=5
+
+$ .../venv/Scripts/python.exe -m pytest --conformance -q -o addopts=""
+
+no tests ran in 0.01s
+CONFORMANCE_OPTION_EXIT=5
+```
+
+Both truthful ways into the suite accept the run — `-m conformance` does not
+warn about an unknown marker and `--conformance` is not rejected — and both
+select zero tests. `pytest` exits 5, which is "no tests collected", not a
+pass and not a failure.
+
+**4. Why nothing is collected.** The plugin ships; the tests do not.
+
+```console
+$ .../venv/Scripts/python.exe -c "from importlib.metadata import entry_points; \
+    print([(e.name, e.value) for e in entry_points(group='pytest11')])"
+[('anyio', 'anyio.pytest_plugin'),
+ ('subshim-testkit', 'subshim.testkit.conformance_plugin')]
+$ .../venv/Scripts/python.exe -c "import zipfile, glob; \
+    z = zipfile.ZipFile(glob.glob('%TEMP%/conf35/dist/*.whl')[0]); \
+    print([n for n in z.namelist() if 'test' in n.lower()])"
+['subshim/testkit/__init__.py',
+ 'subshim/testkit/conformance_plugin.py',
+ 'subshim/testkit/plugin.py']
+```
+
+The wheel carries the testkit — the `provider_class` fixture, the `check_*`
+functions and the `--conformance` option — but no test module. The suite that
+calls those checks is `tests/test_conformance.py`, which `pyproject.toml` does
+not package: the distribution ships `subshim*` only
+([`pyproject.toml:5-7`](../pyproject.toml)). The project's own CI works around
+the same fact by pointing `pytest` at the file in the checkout:
+`.venv/bin/python -m pytest tests/test_conformance.py --conformance -q -o addopts=''`
+([`.github/workflows/ci.yml:231`](../.github/workflows/ci.yml)).
+
+**Control — the same suite from the source tree.** Against the same commit,
+with development extras installed:
+
+```console
+$ uv run pytest -m conformance -q -o addopts=""
+14 passed, 558 deselected, 1 warning in 7.92s       exit 0
+$ uv run pytest tests/test_conformance.py --conformance -q -o addopts=""
+14 passed, 1 warning in 5.30s                       exit 0
+```
+
+Fourteen is seven checks — `capabilities`, `search`, `get_track` idempotence,
+`open_stream`, cover art, query-sensitivity of the search sentinel, declared
+capabilities — times two providers (`local`, `subsonic_upstream`). The suite is
+real, it passes, and it can only run from the checkout.
+
+## Where this run deviated from the stated procedure
+
+| # | Deviation | Why |
+|---|---|---|
+| P1 | The wheel was built from a `git archive` export of `HEAD` in a temporary directory, not in place in the checkout | On this host a sandboxed Python process cannot create files under the checkout (`src/subshim.egg-info`, `src/subshim/_version.py`), so `uv build` and `python -m build` fail there with `PermissionError`. The exported tree is the same 157 files at the same commit. |
+| P2 | `SETUPTOOLS_SCM_PRETEND_VERSION=0.2.1.dev5` | The export has no `.git`, so `setuptools-scm` would fall back to `0.0.0`. The value is the version `git describe` yields for this commit. |
+| P3 | Built and installed with CPython 3.13.15 from `PATH`, not the uv-managed 3.12 that CI uses | The uv-managed interpreter is denied writes in the checkout on this host; CPython 3.13 is allowed. The project requires `>=3.12`, so 3.13 is supported, but this is not the interpreter CI's conformance job uses (`.github/workflows/ci.yml:203` pins `3.12`). |
+| P4 | Packages installed with `uv pip install` instead of `python -m pip install` | PyPI is not reachable from this host: `Invoke-WebRequest https://pypi.org/simple/` gave up after 10 s, and `uv pip install subshim==0.2.0` failed with `Failed to fetch https://pypi.org/simple/subshim/: operation timed out`. uv resolved the local wheel and `pytest` from its cache; no extra package was added. |
+| P5 | `-o addopts=""` on every `pytest` invocation | The project sets `addopts = "-xvs --tb=short"`; the project's own CI passes the same override in its conformance job. |
+
+None of these touches the provider, the testkit or the wheel's contents: the
+installed distribution lists exactly the files the package configuration
+declares (see step 4).
+
+## Deviations found
+
+| # | Where (file:line) | What the contract says | What the provider (or testkit) actually does |
+|---|---|---|---|
+| D1 | [`pyproject.toml:5-7`](../pyproject.toml), [`tests/test_conformance.py:37`](../tests/test_conformance.py), [`ci.yml:231`](../.github/workflows/ci.yml), [`docs/release.md:64`](release.md) | [`docs/provider-template.md:390-408`](provider-template.md) tells a provider to run its CI with `--conformance`, and [`docs/provider-template.md:448`](provider-template.md) says each provider package carries `tests/test_conformance.py`. For a built-in provider the package that would carry it is `subshim` itself. | The built-in providers' suite lives in the repository only: the installed wheel holds `subshim/testkit/*` and no test module, so `pytest -m conformance` and `pytest --conformance` collect zero tests (exit 5) against an installed `local` provider. The suite runs only from the source tree, which is exactly how the project's CI runs it. The release gate in [`docs/release.md:64`](release.md) — install the published version into a clean environment and run the conformance selector there — cannot pass for the same reason. |
+| D2 | [`src/subshim/providers/local/provider.py:434`](../src/subshim/providers/local/provider.py), [:455](../src/subshim/providers/local/provider.py) | `COVER_ART` returns `bytes \| None` ([`docs/provider-template.md:233`](provider-template.md), [:377](provider-template.md)); the testkit repeats it ([`src/subshim/testkit/plugin.py:266`](../src/subshim/testkit/plugin.py)). | `LocalProvider.get_cover` is annotated `-> bytes` and raises `FileNotFoundError` for an album without a cover. The service layer agrees with the provider ([`src/subshim/services/stream.py:209`](../src/subshim/services/stream.py)), and [`tests/test_local_provider.py:107`](../tests/test_local_provider.py) asserts the raise. The conformance check exercises a cover that exists only ([`tests/test_conformance.py:284-292`](../tests/test_conformance.py)), so the suite cannot tell which of the two contracts a provider honors. |
+| D3 | [`src/subshim/core/provider.py:57`](../src/subshim/core/provider.py), [`src/subshim/providers/local/provider.py:307`](../src/subshim/providers/local/provider.py) | `LIBRARY_TRACKS` is probed through `get_all_artists` ([`docs/provider-template.md:213-215`](provider-template.md) states the mapping). | `LocalProvider` declares `LIBRARY_TRACKS` and implements `get_all_artists`, but no track-listing method at all, so the capability check for library tracks validates an artist listing. A provider cannot violate the contract here, and the suite cannot verify track enumeration. |
+
+D1 is the finding this run was for: the selector cannot be pointed at an
+installed provider, so no calibration of a provider can be reproduced from the
+published artifact. D2 and D3 are contract gaps that the run exposed on the way:
+the suite passes while the documented return type and the implemented one are
+different, and one capability name is verified by a method with a different
+meaning.
+
+## Checked and refuted: the playlist lead
+
+The lead under test was "`LocalProvider` implements `create_playlist`,
+`update_playlist` and `delete_playlist` but declares no `PLAYLISTS` capability".
+Both halves are false at `79255ef`:
+
+```console
+$ uv run python -c "from subshim.providers.local.provider import LocalProvider as L; \
+    print(sorted(n for n in L.__dict__ if not n.startswith('__')))"
+['_abc_impl', '_content_type', '_ensure_index', '_parse_track', '_scan_folder',
+ 'capabilities', 'close', 'get_album', 'get_album_list', 'get_all_artists',
+ 'get_artist', 'get_cover', 'get_random_songs', 'get_songs_by_genre',
+ 'get_track', 'id', 'name', 'open_stream', 'search', 'search_all']
+$ uv run python -c "from subshim.providers.local.provider import LocalProvider as L; \
+    print(sorted(getattr(L, 'capabilities')))"
+['cover_art', 'get_album', 'get_artist', 'get_track', 'library_tracks',
+ 'search', 'stream']
+```
+
+`LocalProvider` has no playlist method, and it declares no `PLAYLISTS`
+capability, which is consistent: the mapping at
+[`src/subshim/core/provider.py:58`](../src/subshim/core/provider.py) requires
+`get_playlists` for that capability. Playlist writes exist only in
+`SubsonicUpstreamProvider` ([`src/subshim/providers/subsonic/provider.py:127-149`](../src/subshim/providers/subsonic/provider.py)).
+Recorded as a refutation, not as a fix.
+
+## Reproducing this run
+
+The commands in "The run" are the whole procedure. To repeat the in-repo
+control on Windows, use `scripts/check.ps1`, which runs the ordinary suite and
+then `pytest -m conformance -q` from the checkout.
+
+## What this log does not claim
+
+- That the suite is wrong. It passes for both built-in providers, and it is the
+  only automated check of the provider surface that exists.
+- That the selector should be changed, that a shipped test module should be
+  added, or that a separate harness should exist. Those are 3.5.2 decisions.
+- That `LocalProvider` is the only provider with D2-shaped behavior: this run
+  covered the installed `local` provider only.
