@@ -44,7 +44,7 @@ jobs:
         run: uv run python -m tests.arch_check
 
       - name: Pytest
-        run: uv run pytest -q -o addopts='' --cov --cov-report=term-missing --cov-report=xml
+        run: uv run pytest -q -rs -o addopts='' --cov --cov-report=term-missing --cov-report=xml
 
       - name: Diff coverage (comment-only changes ignored)
         run: |
@@ -91,7 +91,7 @@ jobs:
       - name: Pytest
         # pyproject addopts carry -xvs; reset them so a full run reports
         # every failure instead of stopping at the first one.
-        run: uv run pytest -q -o addopts='' --cov --cov-report=term-missing --cov-report=xml
+        run: uv run pytest -q -rs -o addopts='' --cov --cov-report=term-missing --cov-report=xml
 
       - name: Diff coverage (comment-only changes ignored)
         shell: bash
