@@ -108,7 +108,7 @@ Three levels, different triggers.
    with REQUEST CHANGES, red main, workflow rewritten,
    conformance selecting zero tests, a worker writing into the
    main checkout. Orchestrator records the incident as an item
-   with label `postmortem`: what happened, when, why (if known).
+   with label `postmortem-incident`: what happened, when, why (if known).
    Assistant (or Orchestrator) writes the analysis in a comment:
    lesson -> rule -> where it is recorded (SOUL / AGENTS /
    team.md / ADR). If a rule is not added, the comment says so
@@ -116,6 +116,10 @@ Three levels, different triggers.
    with owner and a verification step. The incident item is not
    closed until its action items are closed or explicitly moved
    with a reason.
+   Incident items carry the label `postmortem-incident` and the title prefix
+   `[postmortem-incident]`. Action items carry the label `postmortem-action`
+   and the title prefix `[postmortem-action]`. The prefix is what agents read
+   (label is not available from CLI); the label is the UI filter.
 
 2. Per-milestone. Trigger: milestone closing (tag pushed).
    Before the tag, Assistant collects all incidents from
