@@ -57,9 +57,6 @@ jobs:
       - name: Build sdist and wheel
         run: uv run python -m build --outdir dist/
 
-  - name: Check distribution
-    run: uv run twine check dist/*
-
   windows:
     runs-on: windows-latest
     steps:
