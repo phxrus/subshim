@@ -21,6 +21,7 @@ from __future__ import annotations
 import importlib.metadata
 import json
 import pathlib
+from collections.abc import Awaitable, Callable
 from typing import Any, cast
 
 import pytest
@@ -38,11 +39,14 @@ from subshim.testkit.conformance_plugin import (
 __all__ = [
     "CAPABILITY_METHOD_MAP",
     "check_capabilities",
+    "check_capability_methods",
     "check_cover_art",
+    "check_delete",
     "check_get_track_idempotent",
     "check_manifest",
     "check_search",
     "check_stream",
+    "check_write",
     "provider_class",
     "pytest_addoption",
     "pytest_collection_modifyitems",
@@ -134,6 +138,50 @@ def check_capabilities(cls: type[MusicProvider]) -> None:
             raise AssertionError(
                 f"{name}: declared capability {cap.value} requires method "
                 f"{method_name!r}, but provider does not implement it"
+            )
+
+
+def check_capability_methods(
+    cls: type[MusicProvider],
+    *,
+    instance: MusicProvider | None = None,
+) -> None:
+    """Every declared capability maps to a method the provider implements.
+
+    ``CAPABILITY_METHOD_MAP`` names the method a capability is probed through,
+    so a declared capability whose entry is missing, does not resolve to a
+    callable, or only reaches the ``MusicProvider`` base default is a
+    conformance failure that names both, not a skip (deviation D3 in
+    ``docs/provider-calibration.md``).
+    """
+    name = _provider_name(cls)
+    provider = instance if instance is not None else object.__new__(cls)
+    for cap in sorted(getattr(cls, "capabilities", None) or ()):
+        method_name = CAPABILITY_METHOD_MAP.get(cap)
+        if method_name is None:
+            raise AssertionError(
+                f"{name}: capability {cap.value!r} maps to no method in "
+                "CAPABILITY_METHOD_MAP"
+            )
+        method = getattr(provider, method_name, None)
+        if method is None:
+            raise AssertionError(
+                f"{name}: capability {cap.value!r} maps to {method_name!r}, "
+                "which the provider does not have"
+            )
+        if not callable(method):
+            raise AssertionError(
+                f"{name}: capability {cap.value!r} maps to {method_name!r}, "
+                "which is not callable on the provider"
+            )
+        if not any(
+            method_name in base.__dict__
+            for base in type(provider).__mro__
+            if base is not MusicProvider
+        ):
+            raise AssertionError(
+                f"{name}: capability {cap.value!r} maps to {method_name!r}, "
+                "which only the MusicProvider base defines"
             )
 
 
@@ -288,6 +336,66 @@ def check_cover_art(
         raise AssertionError(
             f"{name}: get_cover() must return bytes | None, got {type(result).__name__}"
         )
+
+
+def check_write(
+    cls: type[MusicProvider],
+    *,
+    instance: MusicProvider,
+    track_id: str,
+    data: bytes = b"conformance-write",
+) -> None:
+    """WRITE replaces a track's bytes: read them back and compare (ADR-0014)."""
+    name = _provider_name(cls)
+    import asyncio
+
+    async def _run() -> bytes:
+        await instance.write_track(track_id, data)
+        handle = await instance.open_stream(track_id)
+        return b"".join([chunk async for chunk in handle])
+
+    try:
+        read_back = asyncio.run(_run())
+    except Exception as exc:  # noqa: BLE001 - report, do not crash the harness
+        raise AssertionError(
+            f"{name}: WRITE raised {type(exc).__name__}: {exc}"
+        ) from exc
+    if read_back != data:
+        raise AssertionError(
+            f"{name}: WRITE did not replace {track_id!r}: wrote {len(data)} "
+            f"byte(s), read {len(read_back)} byte(s)"
+        )
+
+
+def check_delete(
+    cls: type[MusicProvider],
+    *,
+    instance: MusicProvider,
+    track_id: str,
+    list_tracks: Callable[[], Awaitable[list[Track]]],
+) -> None:
+    """DELETE removes a track from the provider's listing, idempotently.
+
+    ``list_tracks`` is the provider's own listing; a second delete must not
+    raise (ADR-0014).
+    """
+    name = _provider_name(cls)
+    import asyncio
+
+    async def _run() -> list[Track]:
+        await instance.delete_track(track_id)
+        after = await list_tracks()
+        await instance.delete_track(track_id)  # a second delete must not raise
+        return after
+
+    try:
+        after = asyncio.run(_run())
+    except Exception as exc:  # noqa: BLE001 - report, do not crash the harness
+        raise AssertionError(
+            f"{name}: DELETE raised {type(exc).__name__}: {exc}"
+        ) from exc
+    if any(t.id == track_id or t.id.endswith(":" + track_id) for t in after):
+        raise AssertionError(f"{name}: DELETE did not remove {track_id!r}")
 
 
 def check_manifest(cls: type[MusicProvider]) -> None:
