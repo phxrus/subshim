@@ -96,6 +96,15 @@ class RatedStub(LibraryStub):
     capabilities = frozenset({ProviderFeature.RATINGS})
 
 
+class NoOpDeleteStub(LibraryStub):
+    """Declares DELETE; delete_track() returns without removing anything."""
+
+    capabilities = frozenset({ProviderFeature.DELETE})
+
+    async def delete_track(self, track_id: str) -> None:
+        return
+
+
 class MissingMethodStub:
     """Declares WRITE with no write_track() at all."""
 
@@ -128,6 +137,13 @@ def test_write_that_raises_fails() -> None:
 def test_delete_that_raises_fails() -> None:
     with pytest.raises(AssertionError, match="DELETE raised"):
         _delete(BadStub)
+
+
+def test_delete_with_noop_method_fails() -> None:
+    p = NoOpDeleteStub()
+    with pytest.raises(AssertionError, match="did not remove"):
+        check_delete(NoOpDeleteStub, instance=p, track_id=_T, list_tracks=p.list_tracks)
+    assert _T in p.files
 
 
 def test_abc_defaults_raise_unsupported_operation() -> None:
