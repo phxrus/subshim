@@ -166,4 +166,7 @@ What NOT to do:
 - Do not run the postmortem before the section is merged.
 - Do not turn it into a "list of wins".
 - Do not assign blame.
-- Do not fold per-incident analysis into one growing document - incidents live in items, analysis lives in comments, rules live in files. The per-milestone report is one document per milestone and is not appended to.
+- Do not fold per-incident analysis into one growing document -
+  incidents live in items, analysis lives in comments, rules live in  
+  files. The per-milestone report is one document per milestone and  
+  is not appended to.

@@ -128,6 +128,7 @@ Copilot, Cursor, OpenCode and others) that makes changes to Subshim.
 | Review | At least 1 approval (human or Architect agent). CI green. |
 | Merge | Squash and merge. History stays clean. |
 | CI changes | PR changing `.github/workflows/*.yml`: add `on: workflow_dispatch` to workflow; before merge run `workflow_dispatch` manually on PR branch to ensure all steps pass. Reviewer does not accept "CI check pass" on PR as proof of new CI step working. After merging any CI change check `main` for 5 minutes; if failed — revert until fixed, do not leave `main` red. A new or renamed CI job is not protection until it is a required status check on `main`. The PR names the owner who will add it; the work item stays open until `gh api repos/phxrus/subshim/branches/main/protection --jq '.required_status_checks.contexts'` lists the job name. |
+
 ---
 
 ## Documentation edits
