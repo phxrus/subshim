@@ -35,6 +35,12 @@ Facts:
   #134 is **not** a case of untested code and must not be split or "fixed" by
   adding coverage pragmas.
 
+### 2026-12-15 — PR #187 conformance gate: wheel from repo
+
+Facts:
+- `phxrus/subshim#187` (branch `feature/conformance-ci-job`): conformance CI job now installs the wheel built from the repo checkout (`uv build --wheel --out-dir dist/` → `pip install dist/*.whl` into a clean venv), keeping `subshim-provider-yandex==0.1.0` from PyPI for entry-point discovery from the index. The contract check (`frozenset[ProviderFeature]`) and the non-zero collected/passed guard are unchanged.
+- PR #187 conformance gate: unblocked by owner decision A (job installs the wheel built from the repo); PyPI 0.2.0 `set` vs repo `frozenset` contract drift tracked in item 167, fix in 0.2.1 after 0.3.0.
+
 ## 2026-12-10 — epic 0.2.0 session (stopped at 2026-12-11 08:00 local)
 
 Autonomous run over epic 2.1 (Plugin System) and the start of 2.2 (Community
