@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
-from typing import Any, ClassVar
+from typing import Any, ClassVar, cast
 
 import pytest
 
 from subshim.core.models import StreamHandle, Track
 from subshim.core.provider import MusicProvider, ProviderFeature, UnsupportedOperation
-from subshim.testkit.plugin import check_delete, check_write
+from subshim.testkit.plugin import (
+    check_capability_methods,
+    check_delete,
+    check_write,
+)
 
 _T = "Artist/Album/01 Track.mp3"
 
@@ -80,6 +84,24 @@ class RaisingWriteStub(LibraryStub):
         raise UnsupportedOperation("not implemented")
 
 
+class NoCoverStub(LibraryStub):
+    """Declares COVER_ART without get_cover: only the ABC default exists."""
+
+    capabilities = frozenset({ProviderFeature.COVER_ART})
+
+
+class RatedStub(LibraryStub):
+    """Declares RATINGS, which CAPABILITY_METHOD_MAP does not map yet."""
+
+    capabilities = frozenset({ProviderFeature.RATINGS})
+
+
+class MissingMethodStub:
+    """Declares WRITE with no write_track() at all."""
+
+    capabilities = frozenset({ProviderFeature.WRITE})
+
+
 def _delete(stub: type[LibraryStub]) -> LibraryStub:
     p = stub()
     check_delete(stub, instance=p, track_id=_T, list_tracks=p.list_tracks)
@@ -89,6 +111,7 @@ def _delete(stub: type[LibraryStub]) -> LibraryStub:
 def test_good_fixture_passes_both_checks() -> None:
     p = LibraryStub()
     check_write(LibraryStub, instance=p, track_id=_T, data=b"new-bytes")
+    check_capability_methods(LibraryStub, instance=p)
     assert _delete(LibraryStub).files == {}
 
 
@@ -114,3 +137,25 @@ def test_abc_defaults_raise_unsupported_operation() -> None:
         asyncio.run(MusicProvider.write_track(p, _T, b"x"))
     with pytest.raises(UnsupportedOperation):
         asyncio.run(MusicProvider.delete_track(p, _T))
+
+
+def test_capability_methods_rejects_unmapped_capability() -> None:
+    with pytest.raises(AssertionError, match="'ratings' maps to no method"):
+        check_capability_methods(RatedStub)
+
+
+def test_capability_methods_rejects_abc_default() -> None:
+    with pytest.raises(AssertionError, match="'cover_art' maps to 'get_cover'"):
+        check_capability_methods(NoCoverStub)
+
+
+def test_capability_methods_rejects_missing_method() -> None:
+    with pytest.raises(AssertionError, match="'write' maps to 'write_track'"):
+        check_capability_methods(cast(type[MusicProvider], MissingMethodStub))
+
+
+def test_capability_methods_rejects_non_callable_method() -> None:
+    p = LibraryStub()
+    cast(Any, p).write_track = 42
+    with pytest.raises(AssertionError, match="not callable"):
+        check_capability_methods(LibraryStub, instance=p)

@@ -39,6 +39,7 @@ from subshim.testkit.conformance_plugin import (
 __all__ = [
     "CAPABILITY_METHOD_MAP",
     "check_capabilities",
+    "check_capability_methods",
     "check_cover_art",
     "check_delete",
     "check_get_track_idempotent",
@@ -137,6 +138,50 @@ def check_capabilities(cls: type[MusicProvider]) -> None:
             raise AssertionError(
                 f"{name}: declared capability {cap.value} requires method "
                 f"{method_name!r}, but provider does not implement it"
+            )
+
+
+def check_capability_methods(
+    cls: type[MusicProvider],
+    *,
+    instance: MusicProvider | None = None,
+) -> None:
+    """Every declared capability maps to a method the provider implements.
+
+    ``CAPABILITY_METHOD_MAP`` names the method a capability is probed through,
+    so a declared capability whose entry is missing, does not resolve to a
+    callable, or only reaches the ``MusicProvider`` base default is a
+    conformance failure that names both, not a skip (deviation D3 in
+    ``docs/provider-calibration.md``).
+    """
+    name = _provider_name(cls)
+    provider = instance if instance is not None else object.__new__(cls)
+    for cap in sorted(getattr(cls, "capabilities", None) or ()):
+        method_name = CAPABILITY_METHOD_MAP.get(cap)
+        if method_name is None:
+            raise AssertionError(
+                f"{name}: capability {cap.value!r} maps to no method in "
+                "CAPABILITY_METHOD_MAP"
+            )
+        method = getattr(provider, method_name, None)
+        if method is None:
+            raise AssertionError(
+                f"{name}: capability {cap.value!r} maps to {method_name!r}, "
+                "which the provider does not have"
+            )
+        if not callable(method):
+            raise AssertionError(
+                f"{name}: capability {cap.value!r} maps to {method_name!r}, "
+                "which is not callable on the provider"
+            )
+        if not any(
+            method_name in base.__dict__
+            for base in type(provider).__mro__
+            if base is not MusicProvider
+        ):
+            raise AssertionError(
+                f"{name}: capability {cap.value!r} maps to {method_name!r}, "
+                "which only the MusicProvider base defines"
             )
 
 
