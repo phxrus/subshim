@@ -60,3 +60,13 @@ After the workflow finishes, check:
 
 - [PyPI project page](https://pypi.org/project/subshim/) shows the new version.
 - `pip install subshim==0.2.0` installs successfully.
+
+After the publish run is green, install the published version in a clean environment (`pip install subshim==<version>`) and run the conformance selector there. The release is done when that passes and its output is linked on the release item, not when the workflow is green.
+
+## What a release PR may contain
+
+`src/subshim/_version.py` is generated at build time by setuptools-scm and is never committed; the version comes from the tag. Before approving, check that the file is absent on `origin/main` and on the head (`git ls-tree`), and that `uv build` produces the tag's version rather than a value written into a file. The CHANGELOG section goes under `## [Unreleased]`, never above it.
+
+## A tag is cut once, from a verified head
+
+Create the tag in its own step, from a green `origin/main` head, after the release PR merges and the built version is verified. Never cut it as part of a multi-PR batch. A pushed tag is never deleted or moved: if a tag is wrong, publish the next patch version. Record the tag's SHA on the release item before pushing it.
