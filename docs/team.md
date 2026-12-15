@@ -94,3 +94,64 @@ Open `docs/team.md` only when:
 
 Do not open it on every dispatch. Your own SOUL.md carries the short  
 version of the rules you need day to day.
+
+## Postmortem process
+
+Blameless: the goal is to change the system, not to assign blame.
+"Who did it" is not a question; "what made the action possible,
+why the protection did not fire, why detection was late" are.
+
+Three levels, different triggers.
+
+1. Per-incident. Trigger: any incident that required the owner
+   to intervene or that bypassed a rule — --admin merge, merge
+   with REQUEST CHANGES, red main, workflow rewritten,
+   conformance selecting zero tests, a worker writing into the
+   main checkout. Orchestrator records the incident as an item
+   with label `postmortem`: what happened, when, why (if known).
+   Assistant (or Orchestrator) writes the analysis in a comment:
+   lesson -> rule -> where it is recorded (SOUL / AGENTS /
+   team.md / ADR). If a rule is not added, the comment says so
+   with a reason. If a rule is added, an action item is created
+   with owner and a verification step. The incident item is not
+   closed until its action items are closed or explicitly moved
+   with a reason.
+
+2. Per-milestone. Trigger: milestone closing (tag pushed).
+   Before the tag, Assistant collects all incidents from
+   PROGRESS.md and items for the milestone, produces one report:
+   what broke, why, what rules were added, what was not added.
+   Exit criterion for any milestone: every postmortem action
+   item from the previous milestone is either closed or
+   explicitly moved with a reason. This is part of the exit
+   criteria, not an optional add-on.
+
+3. Periodic lookback. Trigger: scheduled, once per 1-2 weeks.
+   The hourly watch already covers drift (what changed vs what
+   the item says). The lookback covers learning: repeated
+   incidents (same class of error twice), rules that exist but
+   are not applied, silent incidents (did not require owner
+   intervention but were wrong). If a repeat is found, the
+   response is "strengthen the rule", not "be more careful".
+
+Action items: an action item is an ordinary Orca item with
+label `postmortem-action`, owner (Developer / Reviewer /
+Orchestrator / Assistant / owner), and a verification field.
+"Improve the process" is not an action item. "Add a line to
+SOUL Developer: if the task is a CI workflow edit, run
+git checkout origin/main -- <file> before editing; verification:
+next CI-edit PR has exactly one hunk" is an action item. An
+action item without verification is not closed.
+
+Record of last lookback: PROGRESS.md carries one line —
+"Postmortem: last per-milestone lookback YYYY-MM-DD; last
+periodic lookback YYYY-MM-DD; open action items: N" — so the
+next milestone can see when the process was last run.
+
+What NOT to do:
+- Do not run the postmortem before the section is merged.
+- Do not turn it into a "list of wins".
+- Do not assign blame.
+- Do not create one giant "postmortem" document; incidents
+  live in items, analysis lives in comments, rules live in
+  files.
