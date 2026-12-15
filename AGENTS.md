@@ -15,10 +15,10 @@ Copilot, Cursor, OpenCode and others) that makes changes to Subshim.
 
 | Layer | May import | Must NOT import |
 |---|---|---|
-| HTTP (`api/`) | Service, `core.models`, `core.config` | Provider, Storage, Tagger, PathTemplate, `httpx` (except in tests) |
-| Service (`services/`) | Provider (ABC), Storage (ABC), PathTemplate, `core.models`, `core.config`, `structlog` (§8 requires structured logging here) | `fastapi`, `starlette`, `pydantic_settings`, concrete providers |
-| Provider (`providers/<name>/`) | `core.provider.MusicProvider`, `core.models`, `httpx`, external SDKs | `fastapi`, Service, Storage, `core.config` |
-| Storage (`storage/`) | `core.storage.TrackIndex`, `sqlite3`, `core.models` | `fastapi`, Service, Provider, `httpx` |
+| HTTP (`src/subshim/api/`) | Service, `core.models`, `core.config` | Provider, Storage, Tagger, PathTemplate, `httpx` (except in tests) |
+| Service (`src/subshim/services/`) | Provider (ABC), Storage (ABC), PathTemplate, `core.models`, `core.config`, `structlog` (§8 requires structured logging here) | `fastapi`, `starlette`, `pydantic_settings`, concrete providers |
+| Provider (`src/subshim/providers/<name>/`) | `core.provider.MusicProvider`, `core.models`, `httpx`, external SDKs | `fastapi`, Service, Storage, `core.config` |
+| Storage (`src/subshim/storage/`) | `core.storage.TrackIndex`, `sqlite3`, `core.models` | `fastapi`, Service, Provider, `httpx` |
 | Core (`core/`) | stdlib, `pydantic`, `pydantic-settings` (only in `config.py`), the tagging adapter (`subshim.adapters.tagging`, which imports `mutagen` on core's behalf) | everything else, including all other third-party libraries |
 
 **Enforced by:** `make arch-check` (runs in CI).
@@ -27,9 +27,9 @@ Copilot, Cursor, OpenCode and others) that makes changes to Subshim.
 
 ## 2. Contracts (cannot change without an ADR)
 
-- `MusicProvider` ABC (`core/provider.py`) - method signatures
-- `Track` / `Album` / `Artist` (`core/models.py`) - fields (adding is fine; removing or renaming only via ADR)
-- `TrackIndex` ABC (`core/storage.py`)
+- `MusicProvider` ABC (`src/subshim/core/provider.py`) - method signatures
+- `Track` / `Album` / `Artist` (`src/subshim/core/models.py`) - fields (adding is fine; removing or renaming only via ADR)
+- `TrackIndex` ABC (`src/subshim/core/storage.py`)
 - `config.yaml` format (adding fields is fine; breaking fields only with a migration)
 - Subsonic response format (external contract with clients)
 - `/rest/*` endpoints
@@ -60,14 +60,14 @@ Copilot, Cursor, OpenCode and others) that makes changes to Subshim.
 |---|---|---|
 | Unit | Service methods, models, utilities, Tagger, PathTemplate | `pytest`, mocks (`unittest.mock` / `pytest-mock`) |
 | Integration | HTTP endpoints (via `TestClient`), Storage (in-memory SQLite), Provider (mock API) | `pytest`, `httpx.AsyncClient`, `sqlite3 :memory:` |
-| Contract | `MusicProvider` ABC compliance, Subsonic response schema | `pytest`, `jsonschema` |
+| Contract | `MusicProvider` ABC compliance, Subsonic response schema | `pytest` |
 
 **Rules:**
 
 - Unit tests are fast (< 100 ms), no network, no DB, no filesystem.
 - Integration tests may use in-memory SQLite and `TestClient`.
-- Coverage: `make coverage` must reach at least 80% for `core/` and `services/`.
-- Fixtures live in `tests/fixtures/`, not inside test files.
+- Coverage: `make coverage` must reach at least 80% across `source = ["src/subshim"]` (repo-wide).
+- Fixtures live in `tests/conftest.py`, not inside test files.
 
 ---
 
@@ -78,7 +78,7 @@ Copilot, Cursor, OpenCode and others) that makes changes to Subshim.
 1. Follow `docs/provider-template.md` (structure, manifest, entry point).
 2. Implement the `MusicProvider` ABC fully.
 3. Tests: `search`, `get_track`, `open_stream` against mocks.
-4. Add to `requirements-docker.txt` (for the image).
+4. Add to `pyproject.toml + uv.lock` (for the image).
 5. Do not touch the core (`core/`, `services/`, `api/`).
 
 **Updating a provider:**
@@ -90,7 +90,7 @@ Copilot, Cursor, OpenCode and others) that makes changes to Subshim.
 
 ## 6. Configuration
 
-- All settings go through `pydantic-settings` v2 (`core/config.py`).
+- All settings go through `pydantic-settings` v2 (`src/subshim/core/config.py`).
 - Secrets come **only** via `${ENV_VAR}` in YAML.
 - Validate at startup: crash with a clear message.
 - Unknown fields in YAML: warning, not an error.
@@ -126,7 +126,7 @@ Copilot, Cursor, OpenCode and others) that makes changes to Subshim.
 | PR | One logical change. Description: what, why, how it was tested. |
 | Review | At least 1 approval (human or Architect agent). CI green. |
 | Merge | Squash and merge. History stays clean. |
-| CI-изменения | PR, меняющий `.github/workflows/*.yml`: добавить `on: workflow_dispatch` в workflow; до мержa запустить `workflow_dispatch` вручную на ветке PR и убедиться, что все шаги проходят. Reviewer не принимает "CI check pass" на PR как доказательство работоспособности нового шага CI. После мержa любого CI-изменения проверить `main` в течение 5 минут; если упал — `revert` до починки, не оставлять `main` красным. |
+| CI changes | PR changing `.github/workflows/*.yml`: add `on: workflow_dispatch` to workflow; before merge run `workflow_dispatch` manually on PR branch to ensure all steps pass. Reviewer does not accept "CI check pass" on PR as proof of new CI step working. After merging any CI change check `main` for 5 minutes; if failed — revert until fixed, do not leave `main` red. |
 
 ---
 
@@ -149,7 +149,7 @@ Copilot, Cursor, OpenCode and others) that makes changes to Subshim.
 uv sync --all-extras
 
 # Lint + format + types
-make check          # ruff check + ruff format --check + mypy
+make check          # ruff check + ruff format --check + mypy + pytest
 
 # Tests
 make test           # pytest -xvs
@@ -183,17 +183,17 @@ docker build -t subshim:local .
 
 ### New endpoint
 1. Add a method to Service with unit tests.
-2. Add a route in `api/` with an integration test.
+2. Add a route in `src/subshim/api/` with an integration test.
 3. Update `docs/subsonic-api.md`.
 
 ### New provider
 1. Follow `docs/provider-template.md`.
-2. Add to `requirements-docker.txt`.
+2. Add to `pyproject.toml + uv.lock`.
 3. Integration test (mock upstream API).
 
 ### New field on Track
 1. ADR (if breaking) or simply add it.
-2. `core/models.py` plus DB migration (`storage-schema.sql` and a version bump).
+2. `src/subshim/core/models.py` plus DB migration (`storage-schema.sql` and a version bump).
 3. `docs/tag-mapping.md` (if it is written to tags).
 4. `docs/configuration.md` (if it is configurable).
 
