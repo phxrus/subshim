@@ -207,7 +207,8 @@ Declaration rules:
 - The manifest is never consulted for capabilities.
 
 `ProviderFeature` defines `SEARCH`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`,
-`STREAM`, `COVER_ART`, `LIBRARY_TRACKS`, `PLAYLISTS`, `STARRED`, and `RATINGS`.
+`STREAM`, `COVER_ART`, `LIBRARY_TRACKS`, `PLAYLISTS`, `STARRED`, `RATINGS`,
+`WRITE`, and `DELETE`.
 Declare only the ones your provider actually serves. `STARRED` and `RATINGS`
 map to `None` in `CAPABILITY_METHOD_MAP`, so declaring either one fails the
 load check; leave them out until core maps them. Note that `LIBRARY_TRACKS`
@@ -231,6 +232,8 @@ you declare `COVER_ART`.
 | `GET_ARTIST` | `async get_artist(self, artist_id: str)` | `Artist \| None` |
 | `STREAM` | `async open_stream(self, track_id: str, *, quality: Quality \| None = None)` | `StreamHandle` |
 | `COVER_ART` | `async get_cover(self, cover_id: str)` | `bytes \| None` |
+| `WRITE` | `async write_track(self, track_id: str, data: bytes)` | `None`. Declaring it promises that the provider replaces the track's bytes atomically through its own addressing, and the new content is readable back through the provider afterwards. |
+| `DELETE` | `async delete_track(self, track_id: str)` | `None`. Declaring it promises that the provider removes the track from the library, so it is no longer listed or served; a hard delete is allowed, because trash is core's business (`<library>/.trash/`, 3.2.4). |
 
 The capability names and the method names differ for streaming and cover art:
 `ProviderFeature.STREAM` maps to `open_stream`, and `ProviderFeature.COVER_ART`
@@ -238,6 +241,12 @@ maps to `get_cover`. Implement those method names, and define them on the
 provider class itself: the conformance check looks the method up in the
 class's own namespace, so a method inherited from an intermediate base class
 is not accepted.
+
+`WRITE` and `DELETE` are action capabilities, not queries: they return no
+collection, and a provider that declares one must actually perform the
+action. The conformance suite checks the effect, not the absence of an
+exception. A provider that declares neither keeps working unchanged: the ABC
+methods default to raising `UnsupportedOperation`.
 
 ### `search`
 

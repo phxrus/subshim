@@ -59,3 +59,6 @@ neither and must not implement-without-declaring.
   implementation (3.5.2 slice A), not with this ADR.
 - The testkit gains action-capability checks that prove effects rather than the
   absence of exceptions; the shippable runner is 3.5.5.
+
+Correction (2026-12-16): the capability table lives in `docs/provider-template.md`
+section 4, not in a separate `docs/plugin-api.md`. No decision changed.
