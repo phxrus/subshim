@@ -138,6 +138,17 @@ wheel, same provider, different question. A green conformance number produced by
 the first shape is not evidence for the second shape, and no wheel-only consumer
 can reproduce it today.
 
+## Scope of this result
+
+The local provider is a baseline, not the contract. It runs in-process against a
+filesystem this repository controls, so a clean run here says the contract holds
+for the provider that was written next to it - not that the contract is complete
+or that an independent implementation can satisfy it. The contract is calibrated
+on Yandex in 3.5.3, which is the run that can fail for reasons this repository
+cannot control. Until that run exists, "0 deviations" describes the local
+provider only, and the deviation list in this document is the input to that
+second run, not a verdict on the contract.
+
 ## Where this run deviated from the stated procedure
 
 | # | Deviation | Why |
