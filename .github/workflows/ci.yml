@@ -189,3 +189,53 @@ jobs:
           bash tests/smoke/container_smoke.sh || rc=$?
           docker rm -f subshim-ci
           exit "$rc"
+
+  conformance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Build the wheel from the repo checkout
+        run: |
+          rm -rf dist/
+          uv build --wheel --out-dir dist/
+
+      - name: Create clean venv and install repo wheel + external provider
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install dist/*.whl subshim-provider-yandex==0.1.0 pytest
+
+      - name: Confirm providers resolved from the index (not a path)
+        run: |
+          .venv/bin/python - <<'PY'
+          import importlib.metadata
+          eps = importlib.metadata.entry_points(group="subshim.providers")
+          for ep in eps:
+              print(f"{ep.name}: {ep.value}  module={ep.module}")
+          names = sorted(ep.name for ep in eps)
+          assert {"local", "subsonic_upstream", "yandex"}.issubset(set(names)), names
+          PY
+
+      - name: Run conformance suite against installed providers
+        run: |
+          set -e
+          .venv/bin/python -m pytest tests/test_conformance.py --conformance -q -o addopts='' > /tmp/conformance.out 2>&1
+          .venv/bin/python - <<'PY'
+          import re
+          from pathlib import Path
+          log = Path("/tmp/conformance.out").read_text()
+          m = re.search(r"(\d+) passed", log)
+          assert m, "no 'N passed' line in conformance log"
+          n = int(m.group(1))
+          assert n > 0, f"conformance collected and passed zero tests ({log.strip()!r})"
+          print(f"conformance passed: {n}")
+          PY
