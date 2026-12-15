@@ -28,9 +28,11 @@ from subshim.testkit.plugin import (
     CAPABILITY_METHOD_MAP,
     check_capabilities,
     check_cover_art,
+    check_delete,
     check_get_track_idempotent,
     check_search,
     check_stream,
+    check_write,
     provider_class,
 )
 
@@ -64,6 +66,13 @@ _MUST_ANSWER: frozenset[ProviderFeature] = frozenset(
 
 _MAY_BE_EMPTY: frozenset[ProviderFeature] = frozenset(
     {ProviderFeature.COVER_ART, ProviderFeature.PLAYLISTS}
+)
+
+# Action capabilities answer by returning or by not raising, so the answer
+# sweep cannot probe them: their effects are proven by the check_write and
+# check_delete tests below (ADR-0014).
+_ACTION: frozenset[ProviderFeature] = frozenset(
+    {ProviderFeature.WRITE, ProviderFeature.DELETE}
 )
 
 
@@ -316,12 +325,12 @@ def test_conformance_declared_capabilities(
     """Every declared capability is served by its mapped method on the live
     instance, with the data this file provides."""
     capabilities = provider.provider.capabilities
-    unclassified = capabilities - _MUST_ANSWER - _MAY_BE_EMPTY
+    unclassified = capabilities - _MUST_ANSWER - _MAY_BE_EMPTY - _ACTION
     assert not unclassified, (
         f"{provider_class.id}: unclassified capabilities "
         f"{sorted(capability.value for capability in unclassified)}"
     )
-    for capability in sorted(capabilities, key=lambda item: item.value):
+    for capability in sorted(capabilities - _ACTION, key=lambda item: item.value):
         method_name = CAPABILITY_METHOD_MAP[capability]
         assert method_name is not None, capability.value
         method = getattr(provider.provider, method_name)
@@ -343,3 +352,25 @@ def test_conformance_declared_capabilities(
                 f"but the mapped method {method_name!r} answered {value!r} for a "
                 f"real id or query, which is a stub, not an empty result"
             )
+
+
+@pytest.mark.parametrize(_PROVIDER_CLASS_FIXTURE, _BUILTIN_PROVIDERS, indirect=True)
+def test_conformance_write(provider_class: Any, provider: _ProviderUnderTest) -> None:
+    """A declared WRITE replaces bytes that read back through the provider."""
+    if ProviderFeature.WRITE not in provider.provider.capabilities:
+        pytest.skip(f"{provider_class.id}: WRITE is not declared")
+    check_write(provider_class, instance=provider.provider, track_id=provider.track_id)
+
+
+@pytest.mark.parametrize(_PROVIDER_CLASS_FIXTURE, _BUILTIN_PROVIDERS, indirect=True)
+def test_conformance_delete(provider_class: Any, provider: _ProviderUnderTest) -> None:
+    """A declared DELETE removes the track from the listing, twice over."""
+    if ProviderFeature.DELETE not in provider.provider.capabilities:
+        pytest.skip(f"{provider_class.id}: DELETE is not declared")
+    check_delete(
+        provider_class,
+        instance=provider.provider,
+        track_id=provider.track_id,
+        # An empty query matches every track: the provider's own listing.
+        list_tracks=lambda: provider.provider.search("", limit=10_000),
+    )

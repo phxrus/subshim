@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 from mutagen.flac import FLAC, Picture
@@ -170,3 +171,71 @@ async def test_untagged_file_falls_back_to_filename(tmp_path: Path) -> None:
     assert track.album == "Album"
     assert track.bitrate is None
     assert track.duration_seconds is None
+
+
+async def test_write_track_replaces_bytes(
+    provider: LocalProvider, music_root: Path
+) -> None:
+    """WRITE replaces the file and the new bytes read back through the provider."""
+    path = music_root / "Artist" / "Album" / "01 Track A.mp3"
+
+    await provider.write_track("Artist/Album/01 Track A.mp3", b"\x05" * 64)
+
+    assert path.read_bytes() == b"\x05" * 64
+    handle = await provider.open_stream("Artist/Album/01 Track A.mp3")
+    assert b"".join([chunk async for chunk in handle]) == b"\x05" * 64
+    assert handle.content_length == 64
+
+
+async def test_write_track_failure_keeps_old_bytes(
+    provider: LocalProvider, music_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed swap leaves the old content intact and no temp file behind."""
+    album = music_root / "Artist" / "Album"
+
+    def fail_swap(src: Any, dst: Any) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr("subshim.providers.local.provider.os.replace", fail_swap)
+
+    with pytest.raises(OSError):
+        await provider.write_track("Artist/Album/01 Track A.mp3", b"\x05" * 64)
+
+    assert (album / "01 Track A.mp3").read_bytes() == b"\x00" * 1024
+    assert sorted(item.name for item in album.iterdir()) == [
+        "01 Track A.mp3",
+        "02 Track B.mp3",
+        "cover.jpg",
+    ]
+
+
+async def test_write_track_rejects_missing_and_escaping_ids(
+    provider: LocalProvider, tmp_path: Path
+) -> None:
+    """A missing track raises; an id that escapes the folder is refused."""
+    with pytest.raises(FileNotFoundError):
+        await provider.write_track("Artist/Album/99 Missing.mp3", b"x")
+
+    outside = tmp_path / "outside.mp3"
+    outside.write_bytes(b"keep")
+    with pytest.raises(ValueError):
+        await provider.write_track("../outside.mp3", b"overwrite")
+    assert outside.read_bytes() == b"keep"
+
+
+async def test_delete_track_removes_and_is_idempotent(
+    provider: LocalProvider, music_root: Path
+) -> None:
+    """DELETE removes the file and the listing; a second delete does not raise."""
+    track_id = "Artist/Album/01 Track A.mp3"
+    path = music_root / "Artist" / "Album" / "01 Track A.mp3"
+    assert await provider.get_track(track_id) is not None
+
+    await provider.delete_track(track_id)
+
+    assert not path.exists()
+    assert await provider.get_track(track_id) is None
+    listed = [track.id.split(":", 1)[1] for track in await provider.search("Track")]
+    assert track_id not in listed
+
+    await provider.delete_track(track_id)
