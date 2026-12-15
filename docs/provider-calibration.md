@@ -138,6 +138,17 @@ wheel, same provider, different question. A green conformance number produced by
 the first shape is not evidence for the second shape, and no wheel-only consumer
 can reproduce it today.
 
+## Scope of this result
+
+The local provider is a baseline, not the contract. It runs in-process against a
+filesystem this repository controls, so a clean run here says the contract holds
+for the provider that was written next to it - not that the contract is complete
+or that an independent implementation can satisfy it. The contract is calibrated
+on Yandex in 3.5.3, which is the run that can fail for reasons this repository
+cannot control. Until that run exists, "0 deviations" describes the local
+provider only, and the deviation list in this document is the input to that
+second run, not a verdict on the contract.
+
 ## Where this run deviated from the stated procedure
 
 | # | Deviation | Why |
@@ -151,6 +162,20 @@ can reproduce it today.
 None of these touches the provider, the testkit or the wheel's contents: the
 installed distribution lists exactly the files the package configuration
 declares (see step 4).
+
+## What each procedure deviation turns into
+
+| # | Standing rule | Where it belongs |
+|---|---|---|
+| P1 | In a sandboxed lane, build from a `git archive` export: a sandboxed Python process cannot write under the checkout, so `uv build` and `python -m build` fail there with `PermissionError` on `src/subshim.egg-info` and `src/subshim/_version.py`. | The runner (3.5.5), not each task spec. |
+| P2 | An exported tree has no `.git`, so `setuptools-scm` yields `0.0.0`: set `SETUPTOOLS_SCM_PRETEND_VERSION` to the `git describe` value, then assert it - the version the installed package reports must match the wheel filename, or the run is void. | The runner. |
+| P3 | The interpreter was CPython 3.13. `requires-python` is `>=3.12` and the classifiers name 3.12 and 3.13, so the run stayed in policy, but every CI job and the release workflow pin 3.12. A result on 3.13 alone does not cover the supported floor, so the runner runs on 3.12 and prints the version it used. | The runner. |
+| P4 | `uv pip install` into the target venv rather than `uv sync`: the point of the run is a venv derived only from the wheel, not from the lockfile. | The runner, as a step rather than a deviation. |
+| P5 | `-o addopts=''` on every conformance invocation: the repository's default addopts carry `-xvs`, which stops at the first failure and hides the rest of the suite, so a partly failing run would look short instead of red. A collected-test count of zero is a failure, not an empty pass (D1). | The runner and any hand-run recorded in a log. |
+
+These five are the environment contract that 3.5.3 (Yandex) and the runner in
+3.5.5 inherit, and a run that cannot satisfy one records the deviation and its
+reason, as this log does.
 
 ## Deviations found
 
