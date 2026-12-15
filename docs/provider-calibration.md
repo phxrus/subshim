@@ -119,6 +119,25 @@ Fourteen is seven checks — `capabilities`, `search`, `get_track` idempotence,
 capabilities — times two providers (`local`, `subsonic_upstream`). The suite is
 real, it passes, and it can only run from the checkout.
 
+## Which of the two things this run proves
+
+Two different questions are easy to conflate here, and the difference between
+them is the deliverable, not the pass count:
+
+- **A run that installs the wheel but invokes `tests/test_conformance.py` from
+  a checkout** — the shape this project's CI uses, and the shape a parallel
+  lane used to report 14 passed with no deviations — **proves the wheel loads
+  and answers**: the installed provider is resolved through its entry point,
+  constructed from a config dict, and passes all seven checks.
+- **This run** — the same wheel installed the same way, but `pytest` started in
+  an empty directory with no checkout on `sys.path` — **proves a wheel-only
+  consumer cannot run the suite**: both selectors collect zero tests and exit 5.
+
+This log reports the second result. It does not contradict the first: same
+wheel, same provider, different question. A green conformance number produced by
+the first shape is not evidence for the second shape, and no wheel-only consumer
+can reproduce it today.
+
 ## Where this run deviated from the stated procedure
 
 | # | Deviation | Why |
@@ -140,13 +159,15 @@ declares (see step 4).
 | D1 | [`pyproject.toml:5-7`](../pyproject.toml), [`tests/test_conformance.py:37`](../tests/test_conformance.py), [`ci.yml:231`](../.github/workflows/ci.yml), [`docs/release.md:64`](release.md) | [`docs/provider-template.md:390-408`](provider-template.md) tells a provider to run its CI with `--conformance`, and [`docs/provider-template.md:448`](provider-template.md) says each provider package carries `tests/test_conformance.py`. For a built-in provider the package that would carry it is `subshim` itself. | The built-in providers' suite lives in the repository only: the installed wheel holds `subshim/testkit/*` and no test module, so `pytest -m conformance` and `pytest --conformance` collect zero tests (exit 5) against an installed `local` provider. The suite runs only from the source tree, which is exactly how the project's CI runs it. The release gate in [`docs/release.md:64`](release.md) — install the published version into a clean environment and run the conformance selector there — cannot pass for the same reason. |
 | D2 | [`src/subshim/providers/local/provider.py:434`](../src/subshim/providers/local/provider.py), [:455](../src/subshim/providers/local/provider.py) | `COVER_ART` returns `bytes \| None` ([`docs/provider-template.md:233`](provider-template.md), [:377](provider-template.md)); the testkit repeats it ([`src/subshim/testkit/plugin.py:266`](../src/subshim/testkit/plugin.py)). | `LocalProvider.get_cover` is annotated `-> bytes` and raises `FileNotFoundError` for an album without a cover. The service layer agrees with the provider ([`src/subshim/services/stream.py:209`](../src/subshim/services/stream.py)), and [`tests/test_local_provider.py:107`](../tests/test_local_provider.py) asserts the raise. The conformance check exercises a cover that exists only ([`tests/test_conformance.py:284-292`](../tests/test_conformance.py)), so the suite cannot tell which of the two contracts a provider honors. |
 | D3 | [`src/subshim/core/provider.py:57`](../src/subshim/core/provider.py), [`src/subshim/providers/local/provider.py:307`](../src/subshim/providers/local/provider.py) | `LIBRARY_TRACKS` is probed through `get_all_artists` ([`docs/provider-template.md:213-215`](provider-template.md) states the mapping). | `LocalProvider` declares `LIBRARY_TRACKS` and implements `get_all_artists`, but no track-listing method at all, so the capability check for library tracks validates an artist listing. A provider cannot violate the contract here, and the suite cannot verify track enumeration. |
+| D4 | [`README.md:69`](../README.md), [`src/subshim/api/routers/playlists.py:121`](../src/subshim/api/routers/playlists.py) | [`README.md:69`](../README.md) lists "Playlists (read and write), favourites (star/unstar), ratings, scrobble" as a server feature and names no provider. The capability map requires `get_playlists` for `PLAYLISTS` ([`src/subshim/core/provider.py:58`](../src/subshim/core/provider.py)), and the base class answers reads with an empty list and writes with `NotImplementedError` ([`src/subshim/core/provider.py:162-190`](../src/subshim/core/provider.py)). | `LocalProvider` declares none of `PLAYLISTS`, `STARRED`, `RATINGS` and implements no playlist, star or rating method, so a `local`-only deployment serves an empty playlist list and an error response on playlist write. The blanket README line holds only for `subsonic_upstream`; the text is the deviation, not the provider. |
 
 D1 is the finding this run was for: the selector cannot be pointed at an
 installed provider, so no calibration of a provider can be reproduced from the
 published artifact. D2 and D3 are contract gaps that the run exposed on the way:
 the suite passes while the documented return type and the implemented one are
 different, and one capability name is verified by a method with a different
-meaning.
+meaning. D4 is a documentation gap: the README credits the server with playlist
+read/write, favourites and ratings without naming the provider that serves them.
 
 ## Checked and refuted: the playlist lead
 
@@ -173,6 +194,11 @@ capability, which is consistent: the mapping at
 `get_playlists` for that capability. Playlist writes exist only in
 `SubsonicUpstreamProvider` ([`src/subshim/providers/subsonic/provider.py:127-149`](../src/subshim/providers/subsonic/provider.py)).
 Recorded as a refutation, not as a fix.
+
+The surviving text that implies otherwise is [`README.md:69`](../README.md)
+("Playlists (read and write), favourites (star/unstar), ratings, scrobble"),
+which names no provider; that sentence is D4, and it is the text to correct, not
+the provider.
 
 ## Reproducing this run
 
