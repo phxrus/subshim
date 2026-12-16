@@ -197,6 +197,39 @@ async def test_corrupt_db_raises(tmp_db_path: str) -> None:
         await store.close()
 
 
+@pytest.mark.asyncio
+async def test_null_root_rejected(tmp_db_path: str) -> None:
+    """Inserting a row with a NULL root must fail (ADR-0015: root TEXT NOT NULL)."""
+    store = LibraryIndexStore(tmp_db_path)
+    try:
+        await store.initialize()
+        assert store._conn is not None
+        with pytest.raises(sqlite3.IntegrityError):
+            store._conn.execute(
+                """
+                INSERT INTO library_files (
+                    root, local_path, provider, external_id, file_size, mtime_ns,
+                    content_hash, first_seen_at, last_seen_at, last_scan_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    None,
+                    "track.flac",
+                    "yandex",
+                    "x",
+                    1,
+                    1,
+                    None,
+                    "2026-01-01T00:00:00Z",
+                    "2026-01-01T00:00:00Z",
+                    1,
+                ),
+            )
+            store._conn.commit()
+    finally:
+        await store.close()
+
+
 def test_cli_index_status_empty(tmp_path: Path) -> None:
     """`library index --json` reports a fresh index with expected values."""
     db_path = tmp_path / "library-index.db"

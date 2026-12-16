@@ -98,7 +98,7 @@ class LibraryIndexStore:
             );
 
             CREATE TABLE IF NOT EXISTS library_files (
-                root TEXT CHECK (root IN ('downloads', 'persisted')),
+                root TEXT NOT NULL CHECK (root IN ('downloads', 'persisted')),
                 local_path TEXT NOT NULL,
                 provider TEXT,
                 external_id TEXT,
