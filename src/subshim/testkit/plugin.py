@@ -93,6 +93,31 @@ def _provider_name(cls: type[MusicProvider]) -> str:
     return getattr(cls, "id", cls.__name__)
 
 
+def _skip_when_transportless(
+    name: str,
+    method: str,
+    cls: type[MusicProvider],
+    instance: MusicProvider | None,
+) -> None:
+    """Skip the check when a real instance is used and the provider declares
+    no transport (W2: remote providers are judged only through a fixture).
+
+    When called without an instance (bare ``object.__new__``, as in the
+    testkit's own tests) nothing is skipped: those stubs exercise the check
+    logic directly and must not be transport-gated.
+    """
+    if instance is None:
+        return
+    if getattr(cls, "transport", None) is not None:
+        return
+    pytest.skip(
+        f"{name}: {method} check skipped: {name} declares no transport; "
+        "remote providers are judged only through a provider-supplied "
+        "transport or recorded responses, so network checks skip rather "
+        "than call the live service with an empty config (W2)"
+    )
+
+
 def _manifest_path(cls: type[MusicProvider]) -> pathlib.Path | None:
     """Locate the provider's manifest.json next to its module file."""
     module_name = getattr(cls, "__module__", None)
@@ -248,6 +273,7 @@ def check_get_track_idempotent(
     name = _provider_name(cls)
     if not hasattr(cls, "get_track"):
         raise AssertionError(f"{name}: provider does not implement 'get_track' method")
+    _skip_when_transportless(name, "get_track", cls, instance)
     provider = instance if instance is not None else object.__new__(cls)
     import asyncio
 
@@ -286,6 +312,7 @@ def check_stream(
         raise AssertionError(
             f"{name}: provider does not implement 'open_stream' method"
         )
+    _skip_when_transportless(name, "open_stream", cls, instance)
     provider = instance if instance is not None else object.__new__(cls)
     import asyncio
 
@@ -320,6 +347,7 @@ def check_cover_art(
     name = _provider_name(cls)
     if not hasattr(cls, "get_cover"):
         raise AssertionError(f"{name}: provider does not implement 'get_cover' method")
+    _skip_when_transportless(name, "get_cover", cls, instance)
     provider = instance if instance is not None else object.__new__(cls)
     import asyncio
 
@@ -347,6 +375,7 @@ def check_write(
 ) -> None:
     """WRITE replaces a track's bytes: read them back and compare (ADR-0014)."""
     name = _provider_name(cls)
+    _skip_when_transportless(name, "write", cls, instance)
     import asyncio
 
     async def _run() -> bytes:
@@ -380,6 +409,7 @@ def check_delete(
     raise (ADR-0014).
     """
     name = _provider_name(cls)
+    _skip_when_transportless(name, "delete", cls, instance)
     import asyncio
 
     async def _run() -> list[Track]:

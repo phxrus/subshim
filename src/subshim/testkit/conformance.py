@@ -379,6 +379,14 @@ def test_conformance_declared_capabilities(
 ) -> None:
     """Every declared capability is served by its mapped method on the live
     instance, with the data this file provides."""
+    if getattr(provider_class, "transport", None) is None:
+        pytest.skip(
+            f"{provider_class.id}: declared capabilities sweep skipped: "
+            f"{provider_class.id} declares no transport; remote providers are "
+            "judged only through a provider-supplied transport or recorded "
+            "responses, so the sweep skips rather than call the live service "
+            "with an empty config (W2)"
+        )
     capabilities = provider.provider.capabilities
     unclassified = capabilities - _MUST_ANSWER - _MAY_BE_EMPTY - _ACTION
     assert not unclassified, (

@@ -93,6 +93,14 @@ class MusicProvider(ABC):
     # Human-readable name
     name: ClassVar[str]
 
+    # Transport used to reach the service. ``None`` means the provider is
+    # transportless: it has no network transport and no recorded responses, so
+    # conformance network checks skip for it instead of calling a live service
+    # with an empty config (see W2 in docs/provider-deviations.md).
+    # Examples: ``"http"`` for an httpx-based upstream, ``"filesystem"`` for a
+    # local folder provider, ``None`` for a remote provider without credentials.
+    transport: ClassVar[str | None] = None
+
     @abstractmethod
     async def search(self, query: str, *, limit: int = 20) -> list[Track]:
         """Full-text search over tracks, albums and artists.

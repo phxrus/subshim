@@ -56,6 +56,8 @@ class LocalProvider(MusicProvider):
 
     id: ClassVar[str] = "local"
     name: ClassVar[str] = "Local Folder"
+    transport: ClassVar[str | None] = "filesystem"
+
     capabilities: ClassVar[frozenset[ProviderFeature]] = frozenset(
         {
             ProviderFeature.SEARCH,
