@@ -227,6 +227,7 @@ def check_search(
     name = _provider_name(cls)
     if not hasattr(cls, "search"):
         raise AssertionError(f"{name}: provider does not implement 'search' method")
+    _skip_when_transportless(name, "search", cls, instance)
     provider = instance if instance is not None else object.__new__(cls)
     import asyncio
 

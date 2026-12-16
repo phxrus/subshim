@@ -716,6 +716,52 @@ def test_check_search_missing_fields_fails() -> None:
         check_search(SearchMissingFieldsStub)
 
 
+class SearchTransportlessRaisesStub(MusicProvider):
+    """Transportless provider whose search raises; a bare-class call still fails."""
+
+    id = "test-search-transportless-raises"
+    name = "Test SearchTransportlessRaises"
+    transport: ClassVar[str | None] = None
+
+    async def search(self, query: str, *, limit: int = 20) -> list[Track]:
+        raise RuntimeError("search boom")
+
+    async def get_track(self, track_id: str) -> Track | None:
+        return None
+
+    async def get_album(self, album_id: str) -> Any:
+        return None
+
+    async def get_artist(self, artist_id: str) -> Any:
+        return None
+
+    async def open_stream(self, track_id: str, *, quality: Any = None) -> StreamHandle:
+        async def _aiter() -> AsyncIterator[bytes]:
+            yield b"x"
+
+        return StreamHandle(_aiter(), "audio/mpeg")
+
+
+def test_check_search_transportless_skips() -> None:
+    """Transportless provider with a real instance skips search offline."""
+    with pytest.raises(Skipped):
+        check_search(
+            TransportlessStub, instance=TransportlessStub(), query="Track", limit=10
+        )
+
+
+def test_check_search_transportful_does_not_skip() -> None:
+    """Transportful provider with a real instance is not transport-gated."""
+    check_search(TransportfulStub, instance=TransportfulStub(), query="Track", limit=10)
+
+
+def test_check_search_bare_class_transportless_still_fails() -> None:
+    """Bare-class call on a transportless provider is not transport-gated:
+    a search that raises still fails."""
+    with pytest.raises(AssertionError, match="search\\(\\) raised"):
+        check_search(SearchTransportlessRaisesStub)
+
+
 # ---------------------------------------------------------------------------
 # check_get_track_idempotent error branches
 # ---------------------------------------------------------------------------
