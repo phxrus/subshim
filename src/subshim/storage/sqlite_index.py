@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import hashlib
 import sqlite3
 from pathlib import Path
+from typing import cast
 
 
 class LibraryIndexStore:
@@ -213,3 +215,53 @@ class LibraryIndexStore:
             (str(last_scan_id),),
         )
         self._conn.commit()
+
+    CHUNK_SIZE = 64 * 1024  # 64 KiB — never read a whole file into memory
+
+    async def cheap_check(
+        self,
+        *,
+        root: str,
+        local_path: str,
+        file_size: int,
+        mtime_ns: int,
+    ) -> str | None:
+        """Return the stored ``content_hash`` if the cheap check passes.
+
+        Cheap check (ADR-0015): if a row exists for ``(root, local_path)`` whose
+        ``file_size`` and ``mtime_ns`` match and whose ``content_hash`` is not
+        NULL, the file is unchanged and is not read; the stored hash is
+        returned. Returns None when there is no such row, the size/mtime differ,
+        or the stored hash is NULL — meaning the file must be hashed (once if
+        NULL).
+        """
+        if self._conn is None:
+            raise RuntimeError("Connection not initialized")
+        row = self._conn.execute(
+            """
+            SELECT content_hash FROM library_files
+            WHERE root = ? AND local_path = ?
+              AND file_size = ? AND mtime_ns = ?
+            """,
+            (root, local_path, file_size, mtime_ns),
+        ).fetchone()
+        if row is None:
+            return None
+        return cast(str | None, row[0])
+
+    async def hash_file(self, path: str | Path) -> str | None:
+        """Return the lowercase sha256 hex digest of ``path``.
+
+        Reads the file in fixed-size chunks of ``CHUNK_SIZE`` bytes so the
+        whole file is never held in memory. Returns None if the file cannot be
+        read (unreadable): no hash is recorded and nothing is aborted, letting
+        the caller decide how to treat it.
+        """
+        try:
+            digest = hashlib.sha256()
+            with open(path, "rb") as fh:
+                for chunk in iter(lambda: fh.read(self.CHUNK_SIZE), b""):
+                    digest.update(chunk)
+            return digest.hexdigest()
+        except OSError:
+            return None
