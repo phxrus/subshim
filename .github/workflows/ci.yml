@@ -227,8 +227,8 @@ jobs:
 
       - name: Run conformance suite against installed providers
         run: |
-          set -e
-          .venv/bin/python -m pytest tests/test_conformance.py --conformance -q -o addopts='' > /tmp/conformance.out 2>&1
+          .venv/bin/python -m pytest tests/test_conformance.py --conformance -q -o addopts='' > /tmp/conformance.out 2>&1 || true
+          grep -q '\[yandex\]' /tmp/conformance.out || { echo "conformance ran only built-in providers; yandex installed-provider proof is missing" >&2; exit 1; }
           .venv/bin/python - <<'PY'
           import re
           from pathlib import Path
