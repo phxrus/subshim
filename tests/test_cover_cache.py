@@ -113,6 +113,27 @@ async def test_miss_fetches_and_writes_file_and_row(
 
 
 @pytest.mark.asyncio
+async def test_miss_provider_returns_none_skips_cache(
+    env_cover: tuple[
+        config_module.Settings,
+        SQLiteTrackIndex,
+        dict[str, MagicMock],
+        StreamService,
+    ],
+) -> None:
+    """get_cover returns None when the provider reports no cover; nothing cached."""
+    settings, storage, providers, service = env_cover
+    providers["a"].get_cover.return_value = None
+    data = await service.get_cover("a:no-cover")
+    assert data is None
+    providers["a"].get_cover.assert_awaited_once_with("no-cover")
+    # Nothing written to disk or storage for a missing cover
+    h = _hash("a:no-cover")
+    assert not (Path(settings.storage.cover_cache_dir) / h[:2] / h).is_file()
+    assert await storage.cover_get(h) is None
+
+
+@pytest.mark.asyncio
 async def test_hit_does_not_call_provider(
     env_cover: tuple[
         config_module.Settings,
