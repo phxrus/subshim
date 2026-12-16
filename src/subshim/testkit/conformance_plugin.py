@@ -117,7 +117,11 @@ def pytest_collection_modifyitems(
     # unit-test run stays fast.
     conformance_requested = config.getoption("--conformance")
     providers = config.getoption("--provider") or []
-    run_conformance = conformance_requested or bool(providers) or _markexpr_selects_conformance(config)
+    run_conformance = (
+        conformance_requested
+        or bool(providers)
+        or _markexpr_selects_conformance(config)
+    )
     if run_conformance:
         if providers:
             keep = [
