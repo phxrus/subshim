@@ -1,5 +1,5 @@
 ---
-modified: 2026-12-16T06:09:00+05:00
+modified: 2026-12-16T17:45:43+05:00
 ---
 
 # Writing a provider
@@ -232,6 +232,7 @@ you declare `COVER_ART`.
 | `GET_ARTIST` | `async get_artist(self, artist_id: str)` | `Artist \| None` |
 | `STREAM` | `async open_stream(self, track_id: str, *, quality: Quality \| None = None)` | `StreamHandle` |
 | `COVER_ART` | `async get_cover(self, cover_id: str)` | `bytes \| None` |
+| `LIBRARY_TRACKS` | `async get_all_artists(self)` | `list[Artist]`. `LIBRARY_TRACKS` means hierarchical traversal: artist list, albums per artist, tracks per album. It does not mean a flat track listing. |
 | `WRITE` | `async write_track(self, track_id: str, data: bytes)` | `None`. Declaring it promises that the provider replaces the track's bytes atomically through its own addressing, and the new content is readable back through the provider afterwards. |
 | `DELETE` | `async delete_track(self, track_id: str)` | `None`. Declaring it promises that the provider removes the track from the library, so it is no longer listed or served; a hard delete is allowed, because trash is core's business (`<library>/.trash/`, 3.2.4). |
 
