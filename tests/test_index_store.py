@@ -635,6 +635,23 @@ async def test_hash_stability_across_two_reads(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_hash_changes_when_one_byte_changes(tmp_path: Path) -> None:
+    """Changing a single byte produces a different sha256 digest."""
+    store = LibraryIndexStore(tmp_path / "index.db")
+    try:
+        await store.initialize()
+        file_path = tmp_path / "song.flac"
+        file_path.write_bytes(b"audio bytes that should be hashed")
+        first = await store.hash_file(file_path)
+        file_path.write_bytes(b"audio bytes that should be hashd")
+        second = await store.hash_file(file_path)
+        assert first != second
+        assert second == hashlib.sha256(b"audio bytes that should be hashd").hexdigest()
+    finally:
+        await store.close()
+
+
+@pytest.mark.asyncio
 async def test_chunked_reading_file_larger_than_chunk(tmp_path: Path) -> None:
     """A file larger than CHUNK_SIZE is hashed correctly via fixed chunks."""
     store = LibraryIndexStore(tmp_path / "index.db")
