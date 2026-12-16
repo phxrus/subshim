@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import platform
@@ -10,6 +11,7 @@ import sqlite3
 import tempfile
 from collections.abc import Generator
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from typer.testing import CliRunner
@@ -452,3 +454,207 @@ def test_cli_index_status_runtime_error(
     assert result.exit_code == 1, result.output
     assert "❌" in result.output
     assert "boom" in result.output
+
+
+@pytest.mark.asyncio
+async def test_hash_stability_across_two_reads(tmp_path: Path) -> None:
+    """Reading the same file twice returns the same sha256 hex digest."""
+    store = LibraryIndexStore(tmp_path / "index.db")
+    try:
+        await store.initialize()
+        file_path = tmp_path / "song.flac"
+        file_path.write_bytes(b"audio bytes that should be hashed")
+        first = await store.hash_file(file_path)
+        second = await store.hash_file(file_path)
+        assert first == second
+        assert first == hashlib.sha256(b"audio bytes that should be hashed").hexdigest()
+    finally:
+        await store.close()
+
+
+@pytest.mark.asyncio
+async def test_hash_changes_on_content_change(tmp_path: Path) -> None:
+    """Changing file content produces a different sha256 hex digest."""
+    store = LibraryIndexStore(tmp_path / "index.db")
+    try:
+        await store.initialize()
+        file_path = tmp_path / "song.flac"
+        file_path.write_bytes(b"original content")
+        first = await store.hash_file(file_path)
+        file_path.write_bytes(b"modified content")
+        second = await store.hash_file(file_path)
+        assert first != second
+    finally:
+        await store.close()
+
+
+@pytest.mark.asyncio
+async def test_cheap_check_skips_read_when_size_and_mtime_match(
+    tmp_path: Path,
+) -> None:
+    """A matching size+mtime row returns the stored hash without reading the file."""
+    store = LibraryIndexStore(tmp_path / "index.db")
+    try:
+        await store.initialize()
+        file_path = tmp_path / "song.flac"
+        file_path.write_bytes(b"audio bytes")
+        stat = file_path.stat()
+        expected = hashlib.sha256(b"audio bytes").hexdigest()
+        await store.upsert_file(
+            root="downloads",
+            local_path="song.flac",
+            file_size=stat.st_size,
+            mtime_ns=stat.st_mtime_ns,
+            provider="yandex",
+            external_id="ext-1",
+            content_hash=expected,
+            first_seen_at="2026-01-01T00:00:00Z",
+            last_seen_at="2026-01-01T00:00:00Z",
+            last_scan_id=1,
+        )
+
+        read_count = 0
+        original_open = open
+
+        def counting_open(path, mode="rb", *args, **kwargs):
+            nonlocal read_count
+            if str(path) == str(file_path) and mode == "rb":
+                read_count += 1
+            return original_open(path, mode, *args, **kwargs)
+
+        with mock.patch("subshim.storage.sqlite_index.open", counting_open):
+            result = await store.cheap_check(
+                root="downloads",
+                local_path="song.flac",
+                file_size=stat.st_size,
+                mtime_ns=stat.st_mtime_ns,
+            )
+        assert result == expected
+        assert read_count == 0
+    finally:
+        await store.close()
+
+
+@pytest.mark.asyncio
+async def test_cheap_check_returns_none_on_null_hash(tmp_path: Path) -> None:
+    """A NULL content_hash means the file must be hashed once."""
+    store = LibraryIndexStore(tmp_path / "index.db")
+    try:
+        await store.initialize()
+        file_path = tmp_path / "song.flac"
+        file_path.write_bytes(b"audio bytes")
+        stat = file_path.stat()
+        await store.upsert_file(
+            root="downloads",
+            local_path="song.flac",
+            file_size=stat.st_size,
+            mtime_ns=stat.st_mtime_ns,
+            provider="yandex",
+            external_id="ext-1",
+            content_hash=None,
+            first_seen_at="2026-01-01T00:00:00Z",
+            last_seen_at="2026-01-01T00:00:00Z",
+            last_scan_id=1,
+        )
+
+        result = await store.cheap_check(
+            root="downloads",
+            local_path="song.flac",
+            file_size=stat.st_size,
+            mtime_ns=stat.st_mtime_ns,
+        )
+        assert result is None
+    finally:
+        await store.close()
+
+
+@pytest.mark.asyncio
+async def test_cheap_check_rehashes_when_size_or_mtime_differs(
+    tmp_path: Path,
+) -> None:
+    """A differing size or mtime returns None so the file gets hashed."""
+    store = LibraryIndexStore(tmp_path / "index.db")
+    try:
+        await store.initialize()
+        file_path = tmp_path / "song.flac"
+        file_path.write_bytes(b"audio bytes")
+        stat = file_path.stat()
+        expected = hashlib.sha256(b"audio bytes").hexdigest()
+        await store.upsert_file(
+            root="downloads",
+            local_path="song.flac",
+            file_size=stat.st_size,
+            mtime_ns=stat.st_mtime_ns,
+            provider="yandex",
+            external_id="ext-1",
+            content_hash=expected,
+            first_seen_at="2026-01-01T00:00:00Z",
+            last_seen_at="2026-01-01T00:00:00Z",
+            last_scan_id=1,
+        )
+
+        # Same content but different mtime -> cheap check does not skip.
+        result = await store.cheap_check(
+            root="downloads",
+            local_path="song.flac",
+            file_size=stat.st_size,
+            mtime_ns=stat.st_mtime_ns + 1_000_000,
+        )
+        assert result is None
+
+        # Different size -> cheap check does not skip.
+        result = await store.cheap_check(
+            root="downloads",
+            local_path="song.flac",
+            file_size=stat.st_size + 1,
+            mtime_ns=stat.st_mtime_ns,
+        )
+        assert result is None
+
+        # Unknown path -> None.
+        result = await store.cheap_check(
+            root="downloads",
+            local_path="missing.flac",
+            file_size=0,
+            mtime_ns=0,
+        )
+        assert result is None
+    finally:
+        await store.close()
+
+
+@pytest.mark.asyncio
+async def test_chunked_reading_file_larger_than_chunk(tmp_path: Path) -> None:
+    """A file larger than CHUNK_SIZE is hashed correctly via fixed chunks."""
+    store = LibraryIndexStore(tmp_path / "index.db")
+    try:
+        await store.initialize()
+        chunk = store.CHUNK_SIZE
+        # Larger than one chunk to force multiple read iterations.
+        content = b"A" * (chunk + 1024)
+        file_path = tmp_path / "big.flac"
+        file_path.write_bytes(content)
+        result = await store.hash_file(file_path)
+        assert result == hashlib.sha256(content).hexdigest()
+    finally:
+        await store.close()
+
+
+@pytest.mark.asyncio
+async def test_unreadable_file_records_no_hash_and_does_not_abort(
+    tmp_path: Path,
+) -> None:
+    """An unreadable file returns None instead of raising."""
+    store = LibraryIndexStore(tmp_path / "index.db")
+    try:
+        await store.initialize()
+
+        class BoomOpen:
+            def __call__(self, *args, object_mode: str = "rb", **kwargs):
+                raise OSError("unreadable")
+
+        with mock.patch("subshim.storage.sqlite_index.open", BoomOpen()):
+            result = await store.hash_file(tmp_path / "missing.flac")
+        assert result is None
+    finally:
+        await store.close()
