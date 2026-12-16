@@ -239,3 +239,147 @@ then `pytest -m conformance -q` from the checkout.
   added, or that a separate harness should exist. Those are 3.5.2 decisions.
 - That `LocalProvider` is the only provider with D2-shaped behavior: this run
   covered the installed `local` provider only.
+
+## 3.5.3 Yandex pilot
+
+**Scope of this result.** This run proves the installed wheel can serve the
+conformance suite to a wheel-only consumer: `subshim/testkit/conformance.py`
+now ships in the package, `--conformance` collected 18 tests (nine checks ×
+`local` and `subsonic_upstream`), 16 passed, 2 skipped, exit 0, with no checkout
+on `sys.path`. That is the question 3.5.1 answered negatively (zero tests,
+exit 5); this run answers it positively. It does **not** prove anything about
+`yandex`: the suite's provider list is fixed to `["local", "subsonic_upstream"]`
+(`src/subshim/testkit/conformance.py:45`), its `provider` fixture `pytest.fail`s
+for any other id (`:255`), and no Yandex API call was made — no OAuth token, no
+network fixture. `yandex` is registered as an entry point
+(`subshim_provider_yandex.provider:YandexProvider`, version `0.1.2` from PyPI)
+but no check ran against it. Yandex conformance requires adding fixture wiring
+(a config dict and real ids) to the suite and running it against the provider,
+which is outside this run. Until then, the deviations below describe the suite's
+coverage boundary — not a verdict on `yandex`.
+
+### Environment
+
+| | |
+|---|---|
+| Commit | `3094129` on `pilot/3.5.3-yandex` (tree = `origin/main` at run time) |
+| Version | `0.2.1.dev15` (`git describe` reported `v0.2.1-15-g3094129`) |
+| Host | Windows 11, 10.0.26100 |
+| Interpreter | CPython 3.12.11 (`uv python install 3.12`; `3.13.15` also on `PATH`, unused) |
+| Installer | uv 0.12.3 |
+| Run date | 2026-12-16 |
+
+### The run
+
+**1. Build the wheel from a `git archive` export.**
+
+```console
+$ git archive -o "$env:TEMP/conf353/src.zip" origin/main   # exit 0, 157 files
+$ Expand-Archive ...                                       # same tree, no `.git`
+$ $env:SETUPTOOLS_SCM_PRETEND_VERSION = "0.2.1.dev15"
+$ python -m build --wheel --outdir "%TEMP%/conf353/dist"
+build wheel exit: 0
+wheel: subshim-0.2.1.dev15-py3-none-any.whl 106609 bytes
+```
+
+Assert: the installed package reports `0.2.1.dev15`, equal to the wheel filename
+(`importlib.metadata.version("subshim")` → `0.2.1.dev15`).
+
+**2. Install into a clean virtual environment (CPython 3.12, the CI pin).**
+
+```console
+$ uv python install 3.12                          # CPython 3.12.11
+$ uv venv --python 3.12 "%TEMP%/conf353/venv"
+$ uv pip install --python "...\python.exe" \
+      "%TEMP%/conf353/dist/subshim-0.2.1.dev15-py3-none-any.whl" \
+      pytest \
+      subshim-provider-yandex==0.1.2
+install exit: 0
+```
+
+The environment holds `subshim 0.2.1.dev15` (from the wheel file, not PyPI),
+`pytest 9.2.0`, and `subshim-provider-yandex 0.1.2` from PyPI. Entry points:
+
+```console
+[('local', 'subshim.providers.local.provider:LocalProvider'),
+ ('subsonic_upstream', 'subshim.providers.subsonic.provider:SubsonicUpstreamProvider'),
+ ('yandex', 'subshim_provider_yandex.provider:YandexProvider')]
+```
+
+**3. Run the conformance selector from an empty directory.**
+
+```console
+$ cd "%TEMP%/conf353/run"                       # empty, outside both repos
+$ ...\venv\Scripts\python.exe -m pytest --conformance -v -o addopts=""
+```
+
+```
+platform win32 -- Python 3.12.11, pytest-9.2.0, pluggy-1.7.0
+plugins: anyio-4.16.0, subshim-0.2.1.dev15
+collected 18 items
+
+conformance.py::test_conformance_capabilities[local] PASSED
+conformance.py::test_conformance_capabilities[subsonic_upstream] PASSED
+conformance.py::test_conformance_search[local] PASSED
+conformance.py::test_conformance_search[subsonic_upstream] PASSED
+conformance.py::test_conformance_get_track_idempotent[local] PASSED
+conformance.py::test_conformance_get_track_idempotent[subsonic_upstream] PASSED
+conformance.py::test_conformance_open_stream[local] PASSED
+conformance.py::test_conformance_open_stream[subsonic_upstream] PASSED
+conformance.py::test_conformance_cover_art[local] PASSED
+conformance.py::test_conformance_cover_art[subsonic_upstream] PASSED
+conformance.py::test_conformance_search_sentinel_is_query_sensitive[local] PASSED
+conformance.py::test_conformance_search_sentinel_is_query_sensitive[subsonic_upstream] PASSED
+conformance.py::test_conformance_declared_capabilities[local] PASSED
+conformance.py::test_conformance_declared_capabilities[subsonic_upstream] PASSED
+conformance.py::test_conformance_write[local] PASSED
+conformance.py::test_conformance_write[subsonic_upstream] SKIPPED (subsonic_upstream: WRITE is not declared)
+conformance.py::test_conformance_delete[local] PASSED
+conformance.py::test_conformance_delete[subsonic_upstream] SKIPPED (subsonic_upstream: DELETE is not declared)
+
+======================== 16 passed, 2 skipped in ~5s ========================
+EXITCODE=0
+```
+
+### Results
+
+| | |
+|---|---|
+| Collected | 18 items (9 checks × `local`, `subsonic_upstream`) |
+| Passed | 16 |
+| Skipped | 2 — both `subsonic_upstream`: "WRITE is not declared" (`conformance.py:361`), "DELETE is not declared" (`conformance.py:369`) |
+| Exit code | 0 |
+
+Skip classification: "capability not declared" — `subsonic_upstream` declares neither
+`WRITE` nor `DELETE`, and `yandex` declares neither either. Expected skips,
+consistent with the capability map (`src/subshim/core/provider.py`), not bugs.
+No check was collected for `yandex` at all (D1 below), so there are no yandex
+passes or failures to report.
+
+### Where this run deviated from the stated procedure
+
+| # | Deviation | Why |
+|---|---|---|
+| P1 | Wheel built from a `git archive` export of `origin/main` in `%TEMP%`, not in place in the checkout | A sandboxed Python process cannot write under the checkout (`src/subshim.egg-info`, `src/subshim/_version.py`); the exported tree is the same files at the same commit. |
+| P2 | `SETUPTOOLS_SCM_PRETEND_VERSION=0.2.1.dev15` | The export has no `.git`, so `setuptools-scm` would fall back to `0.0.0`. The value is `git describe` normalized to PEP 440 (`v0.2.1-15-g3094129` → `0.2.1.dev15`). Asserted: installed version `0.2.1.dev15` == wheel filename. |
+| P3 | CPython 3.12.11 via `uv python install 3.12` | Matches the CI interpreter pin (`.github/workflows/ci.yml` pins `3.12`). `3.13.15` on `PATH` was not used; this is in policy, noted for the record. |
+| P4 | `uv pip install` of the wheel, `pytest`, and `subshim-provider-yandex==0.1.2` from PyPI into a clean venv | PyPI was reachable this run; the provider was installed from PyPI (`0.1.2`), not from the read-only local reference checkout. |
+| P5 | `-o addopts=''` on the conformance invocation | The repository default `addopts` carries `-xvs`, which stops at the first failure; CI passes the same override in its conformance job. |
+
+### Deviations found
+
+| # | Where | What the contract says | What actually happens | Class |
+|---|---|---|---|---|
+| D1 | `src/subshim/testkit/conformance.py:45,255` | Any provider installed into the environment is conformance-testable via `--conformance` | The suite parametrizates only `local` and `subsonic_upstream`; the `provider` fixture `pytest.fail`s for any other id. `yandex` (`0.1.2` from PyPI) is registered as an entry point but no check ran against it — no Yandex API call was made in this run. | Contract gap / runner limitation: the suite does not discover installed providers; each provider needs fixture wiring (config dict, real ids, and a transport that does not require the provider's OAuth credentials). |
+| D2 | `YandexProvider.capabilities` and `get_album` (read-only reference checkout `C:/Workspaces/subshim-provider-yandex/src/subshim_provider_yandex/provider.py:33-41,287-290`) | `GET_ALBUM` is in `_MUST_ANSWER` (`conformance.py:56-65`): a declared capability must answer with data | `YandexProvider` declares `GET_ALBUM` but `get_album` returns `None` (stubbed until `0.2.0` per its own comment). If wired into the suite, `check_get_album` would fail on the empty answer. | Provider bug: declared capability not implemented (pending `0.2.0`). |
+| D3 | `conformance.py:361,369` | `WRITE`/`DELETE` checks run for any provider declaring them | `subsonic_upstream` declares neither; both checks skip with "… is not declared". | Expected skip (capability not declared), not a bug. |
+
+### What this log does not claim
+
+- That `yandex` passes or fails conformance: no check ran against it.
+- That the suite should auto-discover installed providers or that its fixture should be generic: those are suite-design questions, not deviations from the shipped behavior.
+- That `LocalProvider`/`subsonic_upstream` results transfer to `yandex`: same wheel, different provider, different question.
+
+### Reproducing this run
+
+The commands in "The run" are the whole procedure. PyPI must be reachable (it was this run); `subshim-provider-yandex==0.1.2` is installed from PyPI and the reference checkout at `C:/Workspaces/subshim-provider-yandex` is read-only and was not installed from.
