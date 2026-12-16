@@ -236,6 +236,7 @@ jobs:
           # Known yandex 0.1.x conformance failures (installed-provider canary).
           # Delete an id when the provider fixes it; a stale line makes the job red.
           ALLOWLIST = {
+              "tests/test_conformance.py::test_conformance_search[yandex]": "yandex 0.1.x: live search() call against yandex API fails from CI runner",
               "tests/test_conformance.py::test_conformance_capabilities[yandex]": "yandex 0.1.x: capabilities not declared as frozenset[ProviderFeature]",
               "tests/test_conformance.py::test_conformance_get_track_idempotent[yandex]": "yandex 0.1.x: get_track not implemented",
               "tests/test_conformance.py::test_conformance_open_stream[yandex]": "yandex 0.1.x: open_stream not implemented",
