@@ -229,11 +229,18 @@ def test_pytest_addoption_registers_conformance_option() -> None:
     """--conformance option is registered on the parser."""
     parser = MagicMock()
     plugin.pytest_addoption(parser)
-    parser.addoption.assert_called_once_with(
+    parser.addoption.assert_any_call(
         "--conformance",
         action="store_true",
         default=False,
         help="Run conformance tests for providers (skipped otherwise)",
+    )
+    parser.addoption.assert_any_call(
+        "--provider",
+        action="append",
+        default=None,
+        help="Run conformance tests only for the named provider entry point "
+        "(repeatable; implies --conformance)",
     )
 
 
@@ -251,7 +258,7 @@ def test_pytest_collection_modifyitems_skips_conformance_items_without_flag() ->
 def test_pytest_collection_modifyitems_keeps_conformance_items_with_flag() -> None:
     """Items tagged 'conformance' are NOT skipped when --conformance is present."""
     config = MagicMock()
-    config.getoption.return_value = True
+    config.getoption.side_effect = lambda name: True if name == "--conformance" else []
     config.option = MagicMock(markexpr="")
     item = MagicMock()
     item.keywords = {"conformance": True}
@@ -389,7 +396,7 @@ def test_ignore_collect_skips_the_checkout_shim_only_with_the_flag() -> None:
 def test_conformance_flag_with_no_conformance_test_fails_loudly() -> None:
     """--conformance that collects nothing exits non-zero, naming the flag."""
     config = MagicMock()
-    config.getoption.return_value = True
+    config.getoption.side_effect = lambda name: True if name == "--conformance" else []
     config.option = MagicMock(markexpr="")
     with pytest.raises(pytest.exit.Exception) as raised:
         conformance_plugin.pytest_collection_modifyitems(config, [])
