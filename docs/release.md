@@ -61,7 +61,19 @@ After the workflow finishes, check:
 - [PyPI project page](https://pypi.org/project/subshim/) shows the new version.
 - `pip install subshim==0.2.0` installs successfully.
 
-After the publish run is green, install the published version in a clean environment (`pip install subshim==<version>`) and run the conformance selector there. The release is done when that passes and its output is linked on the release item, not when the workflow is green.
+After the publish run is green, install the published version with the testkit
+extra in a clean environment that holds no checkout of this project
+(`pip install "subshim[testkit]==<version>"`), then run the conformance selector
+there from any directory:
+
+```bash
+pytest --conformance -v -o addopts=''
+```
+
+Exit 0 is the gate. The release is done when that passes and its output is
+linked on the release item, not when the workflow is green. The provider guide
+explains what the run proves and what its other exit codes mean:
+[provider-template.md](provider-template.md#5-conformance-testing-with-the-testkit-extra).
 
 ## What a release PR may contain
 
