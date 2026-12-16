@@ -97,7 +97,7 @@ Goal: manage the library, not just proxy it.
 Epics:
 
 - 3.1 Library Scan - index the library, then classify every track as missing, untracked or modified.
-  - 3.1.1 ADR-0015 (planned): local library index in SQLite (schema, id strategy, rebuild).
+  - 3.1.1 ADR-0015: local library index in SQLite (schema, id strategy, rebuild).
   - 3.1.2 index store and `library index status`.
   - 3.1.3 content_hash definition (sha256 over the streamed bytes, with size and mtime).
   - 3.1.4 classification: missing, untracked, modified.
