@@ -9,6 +9,7 @@ fails; a stub whose get_track is not idempotent fails.
 from __future__ import annotations
 
 import builtins
+import importlib
 import importlib.metadata
 import json
 import pathlib
@@ -18,6 +19,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+import subshim.testkit.conformance_plugin as conformance_plugin
 import subshim.testkit.plugin as plugin
 from subshim.core.models import StreamHandle, Track
 from subshim.core.provider import MusicProvider, ProviderFeature
@@ -277,6 +279,122 @@ def test_pytest_collection_modifyitems_ignores_non_conformance_items() -> None:
     item.keywords = {}
     plugin.pytest_collection_modifyitems(config, [item])
     item.add_marker.assert_not_called()
+
+
+def test_conformance_plugin_reimports_under_coverage() -> None:
+    """The entry point is imported before coverage starts, so reload it here."""
+    assert importlib.reload(conformance_plugin) is conformance_plugin
+
+
+def test_suite_file_points_at_the_shipped_suite() -> None:
+    """_suite_file returns the suite module living in the installed package."""
+    suite = conformance_plugin._suite_file()
+    assert suite.name == "conformance.py"
+    assert suite.is_file()
+
+
+def test_suite_file_names_the_module_when_the_import_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A missing suite module is a usage error that names the module."""
+    monkeypatch.setattr(
+        conformance_plugin, "CONFORMANCE_MODULE", "subshim.testkit.no_such_suite"
+    )
+    with pytest.raises(pytest.UsageError, match="subshim.testkit.no_such_suite"):
+        conformance_plugin._suite_file()
+
+
+def test_suite_file_rejects_a_module_without_a_source_file(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A module with no __file__ cannot be collected, and the error says so."""
+    monkeypatch.setattr(conformance_plugin, "CONFORMANCE_MODULE", "sys")
+    with pytest.raises(pytest.UsageError, match="is not a source file"):
+        conformance_plugin._suite_file()
+
+
+def test_contribute_suite_adds_the_suite_directory() -> None:
+    """--conformance turns the shipped suite directory into a collection arg."""
+    config = MagicMock()
+    config.args = []
+    conformance_plugin._contribute_suite(config)
+    assert config.args == [str(conformance_plugin._suite_file().parent)]
+
+
+def test_contribute_suite_does_not_repeat_a_given_directory() -> None:
+    """A directory already passed on the command line is not added twice."""
+    config = MagicMock()
+    config.args = [str(conformance_plugin._suite_file().parent)]
+    conformance_plugin._contribute_suite(config)
+    assert config.args == [str(conformance_plugin._suite_file().parent)]
+
+
+def test_contribute_suite_leaves_an_explicit_shim_alone() -> None:
+    """The checkout shim already collects the suite, so nothing is injected."""
+    shim = f"tests/test_{conformance_plugin._suite_file().stem}.py"
+    config = MagicMock()
+    config.args = [shim]
+    conformance_plugin._contribute_suite(config)
+    assert config.args == [shim]
+
+
+def test_configure_contributes_the_suite_when_conformance_is_requested() -> None:
+    """pytest_configure wires the marker and, with --conformance, the suite."""
+    config = MagicMock()
+    config.args = []
+    config.getoption.return_value = True
+    conformance_plugin.pytest_configure(config)
+    config.addinivalue_line.assert_called_once()
+    assert config.args == [str(conformance_plugin._suite_file().parent)]
+
+
+def test_collect_file_ignores_files_without_the_flag() -> None:
+    """Without --conformance no file is collected as the suite."""
+    parent = MagicMock()
+    parent.config.getoption.return_value = False
+    other = pathlib.Path("other.py")
+    assert conformance_plugin.pytest_collect_file(other, parent) is None
+
+
+def test_collect_file_collects_only_the_shipped_suite(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The suite file becomes a module; any other file is left alone."""
+    parent = MagicMock()
+    parent.config.getoption.return_value = True
+    suite = conformance_plugin._suite_file()
+    other = pathlib.Path("other.py")
+    assert conformance_plugin.pytest_collect_file(other, parent) is None
+    module = MagicMock(spec=pytest.Module)
+    monkeypatch.setattr(
+        pytest.Module,
+        "from_parent",
+        classmethod(lambda cls, parent, path, **kwargs: module),
+    )
+    assert conformance_plugin.pytest_collect_file(suite, parent) is module
+
+
+def test_ignore_collect_skips_the_checkout_shim_only_with_the_flag() -> None:
+    """The shim would collect the suite a second time, so it is ignored."""
+    config = MagicMock()
+    config.getoption.return_value = True
+    shim = pathlib.Path("tests/test_conformance.py")
+    assert conformance_plugin.pytest_ignore_collect(shim, config) is True
+    other = pathlib.Path("tests/other.py")
+    assert conformance_plugin.pytest_ignore_collect(other, config) is False
+    config.getoption.return_value = False
+    assert conformance_plugin.pytest_ignore_collect(shim, config) is None
+
+
+def test_conformance_flag_with_no_conformance_test_fails_loudly() -> None:
+    """--conformance that collects nothing exits non-zero, naming the flag."""
+    config = MagicMock()
+    config.getoption.return_value = True
+    config.option = MagicMock(markexpr="")
+    with pytest.raises(pytest.exit.Exception) as raised:
+        conformance_plugin.pytest_collection_modifyitems(config, [])
+    assert raised.value.returncode == pytest.ExitCode.NO_TESTS_COLLECTED
+    assert "--conformance" in str(raised.value)
 
 
 # ---------------------------------------------------------------------------
