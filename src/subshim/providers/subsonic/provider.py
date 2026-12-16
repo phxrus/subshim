@@ -23,6 +23,7 @@ class SubsonicUpstreamProvider(MusicProvider):
 
     id: ClassVar[str] = "subsonic_upstream"
     name: ClassVar[str] = "Subsonic Upstream"
+    transport: ClassVar[str | None] = "http"
     capabilities: ClassVar[frozenset[ProviderFeature]] = frozenset(
         {
             ProviderFeature.SEARCH,
