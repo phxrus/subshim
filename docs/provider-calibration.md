@@ -1,5 +1,5 @@
 ---
-modified: 2026-12-15T19:35:00+05:00
+modified: 2026-12-16T09:50:00+05:00
 ---
 
 # Provider calibration: the conformance suite against the installed `local` provider
@@ -10,7 +10,9 @@ consumer would run it: a wheel installed into a clean virtual environment, with
 no development dependencies and no repository on `sys.path`. It records where
 the procedure had to deviate, and where the contract and the suite disagree.
 No code, testkit or contract change is proposed here; the decision belongs to
-Epic 3.5 item 3.5.2.
+Epic 3.5 item 3.5.2. Every deviation these logs record is brought together,
+with its classification and the open contract questions, in
+[provider-deviations.md](provider-deviations.md).
 
 ## Environment
 
