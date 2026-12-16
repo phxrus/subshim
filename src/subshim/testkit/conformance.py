@@ -13,6 +13,7 @@ Run with ``uv run pytest -m conformance`` (or ``--conformance``).
 from __future__ import annotations
 
 import asyncio
+import importlib.metadata
 import inspect
 import pathlib
 from collections.abc import Awaitable
@@ -42,7 +43,23 @@ pytestmark = pytest.mark.conformance
 # with pytest, which then resolves the name at runtime.
 _PROVIDER_CLASS_FIXTURE = provider_class.__name__
 
-_BUILTIN_PROVIDERS = ["local", "subsonic_upstream"]
+
+def _installed_provider_names() -> list[str]:
+    """Every installed ``subshim.providers`` entry point name, sorted for stable ids.
+
+    Only entry point *names* are read here; classes are resolved lazily by the
+    ``provider_class`` fixture, so collection never crashes on a provider whose
+    code cannot be imported.
+    """
+    return sorted(
+        ep.name
+        for ep in importlib.metadata.entry_points(group="subshim.providers")
+    )
+
+
+# Providers under test: every installed ``subshim.providers`` entry point, so the
+# suite exercises third-party providers (e.g. yandex) alongside the built-ins.
+_PROVIDERS = _installed_provider_names()
 
 # A query no fixture contains: search returning tracks for it would mean the
 # provider (or its mocked transport) ignores the query, which would make the
@@ -252,27 +269,52 @@ def provider(
                 "get_playlists": (),
             },
         )
-    pytest.fail(f"provider fixture has no wiring for {provider_class.id!r}")
+    # Generic construction for any other installed provider (e.g. yandex).
+    # Built with an empty config the way the service builds providers; the
+    # provider must not raise at construction with no credentials.
+    name = getattr(provider_class, "id", provider_class.__name__)
+    try:
+        provider_instance = provider_class({})
+    except Exception as exc:  # noqa: BLE001 - surface per-provider, not a crash
+        pytest.fail(
+            f"provider fixture: could not construct {name!r} from an empty "
+            f"config: {type(exc).__name__}: {exc}"
+        )
+    return _ProviderUnderTest(
+        provider_class=provider_class,
+        provider=provider_instance,
+        track_id="",
+        cover_id="",
+        method_args={
+            "search": ("Track",),
+            "get_track": ("track-1",),
+            "get_album": ("album-1",),
+            "get_artist": ("artist-1",),
+            "open_stream": ("track-1",),
+            "get_cover": ("album-1",),
+            "get_all_artists": (),
+        },
+    )
 
 
 # --- The contract checks ---------------------------------------------------
 
 
-@pytest.mark.parametrize(_PROVIDER_CLASS_FIXTURE, _BUILTIN_PROVIDERS, indirect=True)
+@pytest.mark.parametrize(_PROVIDER_CLASS_FIXTURE, _PROVIDERS, indirect=True, ids=_PROVIDERS)
 def test_conformance_capabilities(provider_class: Any) -> None:
     """capabilities is a frozenset and every declared capability maps to a method
     defined on the provider class."""
     check_capabilities(provider_class)
 
 
-@pytest.mark.parametrize(_PROVIDER_CLASS_FIXTURE, _BUILTIN_PROVIDERS, indirect=True)
+@pytest.mark.parametrize(_PROVIDER_CLASS_FIXTURE, _PROVIDERS, indirect=True, ids=_PROVIDERS)
 def test_conformance_search(provider_class: Any, provider: _ProviderUnderTest) -> None:
     """search runs against the live provider and returns list[Track] with
     non-empty id and provider."""
     check_search(provider_class, instance=provider.provider, query="Track", limit=10)
 
 
-@pytest.mark.parametrize(_PROVIDER_CLASS_FIXTURE, _BUILTIN_PROVIDERS, indirect=True)
+@pytest.mark.parametrize(_PROVIDER_CLASS_FIXTURE, _PROVIDERS, indirect=True, ids=_PROVIDERS)
 def test_conformance_get_track_idempotent(
     provider_class: Any, provider: _ProviderUnderTest
 ) -> None:
@@ -282,7 +324,7 @@ def test_conformance_get_track_idempotent(
     )
 
 
-@pytest.mark.parametrize(_PROVIDER_CLASS_FIXTURE, _BUILTIN_PROVIDERS, indirect=True)
+@pytest.mark.parametrize(_PROVIDER_CLASS_FIXTURE, _PROVIDERS, indirect=True, ids=_PROVIDERS)
 def test_conformance_open_stream(
     provider_class: Any, provider: _ProviderUnderTest
 ) -> None:
@@ -290,7 +332,7 @@ def test_conformance_open_stream(
     check_stream(provider_class, instance=provider.provider, track_id=provider.track_id)
 
 
-@pytest.mark.parametrize(_PROVIDER_CLASS_FIXTURE, _BUILTIN_PROVIDERS, indirect=True)
+@pytest.mark.parametrize(_PROVIDER_CLASS_FIXTURE, _PROVIDERS, indirect=True, ids=_PROVIDERS)
 def test_conformance_cover_art(
     provider_class: Any, provider: _ProviderUnderTest
 ) -> None:
@@ -300,7 +342,7 @@ def test_conformance_cover_art(
     )
 
 
-@pytest.mark.parametrize(_PROVIDER_CLASS_FIXTURE, _BUILTIN_PROVIDERS, indirect=True)
+@pytest.mark.parametrize(_PROVIDER_CLASS_FIXTURE, _PROVIDERS, indirect=True, ids=_PROVIDERS)
 def test_conformance_search_sentinel_is_query_sensitive(
     provider_class: Any, provider: _ProviderUnderTest
 ) -> None:
@@ -318,7 +360,7 @@ def test_conformance_search_sentinel_is_query_sensitive(
     )
 
 
-@pytest.mark.parametrize(_PROVIDER_CLASS_FIXTURE, _BUILTIN_PROVIDERS, indirect=True)
+@pytest.mark.parametrize(_PROVIDER_CLASS_FIXTURE, _PROVIDERS, indirect=True, ids=_PROVIDERS)
 def test_conformance_declared_capabilities(
     provider_class: Any, provider: _ProviderUnderTest
 ) -> None:
@@ -354,7 +396,7 @@ def test_conformance_declared_capabilities(
             )
 
 
-@pytest.mark.parametrize(_PROVIDER_CLASS_FIXTURE, _BUILTIN_PROVIDERS, indirect=True)
+@pytest.mark.parametrize(_PROVIDER_CLASS_FIXTURE, _PROVIDERS, indirect=True, ids=_PROVIDERS)
 def test_conformance_write(provider_class: Any, provider: _ProviderUnderTest) -> None:
     """A declared WRITE replaces bytes that read back through the provider."""
     if ProviderFeature.WRITE not in provider.provider.capabilities:
@@ -362,7 +404,7 @@ def test_conformance_write(provider_class: Any, provider: _ProviderUnderTest) ->
     check_write(provider_class, instance=provider.provider, track_id=provider.track_id)
 
 
-@pytest.mark.parametrize(_PROVIDER_CLASS_FIXTURE, _BUILTIN_PROVIDERS, indirect=True)
+@pytest.mark.parametrize(_PROVIDER_CLASS_FIXTURE, _PROVIDERS, indirect=True, ids=_PROVIDERS)
 def test_conformance_delete(provider_class: Any, provider: _ProviderUnderTest) -> None:
     """A declared DELETE removes the track from the listing, twice over."""
     if ProviderFeature.DELETE not in provider.provider.capabilities:
