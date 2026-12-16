@@ -404,6 +404,48 @@ def test_conformance_flag_with_no_conformance_test_fails_loudly() -> None:
     assert "--conformance" in str(raised.value)
 
 
+def test_pytest_collection_modifyitems_provider_filters_to_named_provider() -> None:
+    """--provider keeps only conformance items matching that entry point."""
+    config = MagicMock()
+    config.getoption.side_effect = lambda name: (
+        False
+        if name == "--conformance"
+        else ["yandex"]
+        if name == "--provider"
+        else None
+    )
+    config.option = MagicMock(markexpr="")
+    matching = MagicMock()
+    matching.keywords = {"conformance": True}
+    matching.nodeid = "test_conformance.py::test_foo[yandex]"
+    other = MagicMock()
+    other.keywords = {"conformance": True}
+    other.nodeid = "test_conformance.py::test_foo[spotify]"
+    items: list[Any] = [matching, other]
+    conformance_plugin.pytest_collection_modifyitems(config, items)
+    assert items == [matching]
+
+
+def test_pytest_collection_modifyitems_provider_with_no_match_exits() -> None:
+    """--provider that matches nothing exits with NO_TESTS_COLLECTED."""
+    config = MagicMock()
+    config.getoption.side_effect = lambda name: (
+        False
+        if name == "--conformance"
+        else ["yandex"]
+        if name == "--provider"
+        else None
+    )
+    config.option = MagicMock(markexpr="")
+    item = MagicMock()
+    item.keywords = {"conformance": True}
+    item.nodeid = "test_conformance.py::test_foo[spotify]"
+    with pytest.raises(pytest.exit.Exception) as raised:
+        conformance_plugin.pytest_collection_modifyitems(config, [item])
+    assert raised.value.returncode == pytest.ExitCode.NO_TESTS_COLLECTED
+    assert "--provider" in str(raised.value)
+
+
 # ---------------------------------------------------------------------------
 # check_capabilities error branches
 # ---------------------------------------------------------------------------
