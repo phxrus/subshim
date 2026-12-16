@@ -134,6 +134,14 @@ async def get_cover_art(
             status_code=500,
         )
 
+    if cover_bytes is None:
+        return JSONResponse(
+            content=SubsonicErrorResponse(
+                error=SubsonicError(code=70, message="Cover art not available")
+            ).model_dump(),
+            status_code=404,
+        )
+
     content_type = guess_image_content_type(cover_bytes)
     if content_type == "application/octet-stream":
         # Subsonic clients expect a valid image/*; unknown data is treated as jpeg

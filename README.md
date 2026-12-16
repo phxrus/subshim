@@ -66,7 +66,7 @@ fetch a track, how to save it, and what to name the file.
 - ☑ Tag writing (`ID3v2.4` / `Vorbis` / `MP4`) via mutagen on download  
     (`tagging.enabled`; cover embedding controlled by `tagging.embed_cover`).
 - ☑ SQLite index of downloaded tracks (replaces .mappings.json), local library.
-- ☑ Playlists (read and write), favourites (star/unstar), ratings, scrobble.
+- ☑ Playlists (read and write), favourites (star/unstar), ratings, scrobble — declared by providers that support them (`subsonic_upstream` declares playlists); `LocalProvider` declares none of these.
 - ☑ On-disk cover cache: files at `<dir>/<hash[:2]>/<hash>` with  
     LRU eviction by size limit (`storage.cover_cache_dir`,  
     `storage.cover_cache_max_size`, default 512 MB).

@@ -476,8 +476,12 @@ class LocalProvider(MusicProvider):
                 temp.unlink(missing_ok=True)
             raise
 
-    async def get_cover(self, cover_id: str) -> bytes:
-        """Album cover: a file in the folder first, then the embedded APIC."""
+    async def get_cover(self, cover_id: str) -> bytes | None:
+        """Album cover: a file in the folder first, then the embedded APIC.
+
+        Returns ``None`` when the album has no cover art; callers surface that
+        as absent (for example an HTTP 404) rather than an error.
+        """
         await self._ensure_index()
         album_rel = cover_id.split(":", 1)[1] if ":" in cover_id else cover_id
         album_dir = self._folder / pathlib.PurePosixPath(album_rel)
@@ -497,7 +501,7 @@ class LocalProvider(MusicProvider):
                     if tags is not None and tags.cover is not None:
                         return tags.cover
 
-        raise FileNotFoundError(f"Cover not found for album: {cover_id}")
+        return None
 
     async def close(self) -> None:
         """Release resources (nothing to do for the local provider)."""

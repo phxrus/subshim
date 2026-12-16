@@ -842,14 +842,14 @@ class NoGetCoverStub(MusicProvider):
         return StreamHandle(_aiter(), "audio/mpeg")
 
 
-def test_check_cover_art_no_method_fails() -> None:
-    """Fails when provider does not override get_cover
-    (base raises NotImplementedError)."""
-    # get_cover is defined on MusicProvider (raises NotImplementedError),
-    # so hasattr() is True; the 'not hasattr' branch is unreachable for
-    # MusicProvider subclasses. This test exercises the exception path instead.
-    with pytest.raises(AssertionError, match="get_cover\\(\\) raised"):
-        check_cover_art(NoGetCoverStub)
+def test_check_cover_art_base_default_returns_none() -> None:
+    """Not overriding get_cover() returns None (missing cover is valid per C2).
+
+    MusicProvider.get_cover() now defaults to returning None instead of
+    raising NotImplementedError, so a provider that does not override it
+    passes check_cover_art (it simply has no cover for the id).
+    """
+    check_cover_art(NoGetCoverStub)
 
 
 class GetCoverRaisesStub(MusicProvider):
@@ -918,6 +918,39 @@ def test_check_cover_art_not_bytes_fails() -> None:
     """Fails when get_cover() does not return bytes | None."""
     with pytest.raises(AssertionError, match="must return bytes"):
         check_cover_art(GetCoverNotBytesStub)
+
+
+class GetCoverReturnsNoneStub(MusicProvider):
+    """get_cover() returns None: no cover for the id."""
+
+    id = "test-cover-none"
+    name = "Test CoverReturnsNone"
+
+    async def search(self, query: str, *, limit: int = 20) -> list[Track]:
+        return []
+
+    async def get_track(self, track_id: str) -> Track | None:
+        return None
+
+    async def get_album(self, album_id: str) -> Any:
+        return None
+
+    async def get_artist(self, artist_id: str) -> Any:
+        return None
+
+    async def open_stream(self, track_id: str, *, quality: Any = None) -> StreamHandle:
+        async def _aiter() -> AsyncIterator[bytes]:
+            yield b"x"
+
+        return StreamHandle(_aiter(), "audio/mpeg")
+
+    async def get_cover(self, cover_id: str) -> bytes | None:
+        return None
+
+
+def test_check_cover_art_none_passes() -> None:
+    """Passes when get_cover() returns None (missing cover is valid)."""
+    check_cover_art(GetCoverReturnsNoneStub)
 
 
 # ---------------------------------------------------------------------------

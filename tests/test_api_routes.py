@@ -211,6 +211,22 @@ def test_get_cover_art_not_found(
     assert data["status"] == "failed"
 
 
+def test_get_cover_art_none_returns_404(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test /rest/getCoverArt returns 404 when provider reports no cover (None)."""
+    import subshim.api.routes as routes_module
+
+    mock_stream = MagicMock()
+    mock_stream.get_cover = AsyncMock(return_value=None)
+    monkeypatch.setattr(routes_module, "get_stream", lambda: mock_stream)
+
+    response = client.get("/rest/getCoverArt?id=mock:123")
+    assert response.status_code == 404
+    data = response.json()
+    assert data["status"] == "failed"
+
+
 def test_get_album_list(client: TestClient) -> None:
     """Test /rest/getAlbumList endpoint (stub)."""
     response = client.get("/rest/getAlbumList")

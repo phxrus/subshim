@@ -206,7 +206,7 @@ class StreamService:
 
         return StreamHandle(file_iterator(), content_type, content_length)
 
-    async def get_cover(self, cover_id: str) -> bytes:
+    async def get_cover(self, cover_id: str) -> bytes | None:
         """Get cover art by ID, caching it on disk.
 
         Behavior:
@@ -214,6 +214,8 @@ class StreamService:
         2. Record exists but the file does not — delete the record and ask the provider.
         3. Miss — query the provider, write the file and the record (with LRU eviction).
         4. `cover_cache_dir` is empty — proxy without caching.
+
+        Returns ``None`` when the provider has no cover for ``cover_id``.
         """
         provider, external_id = self._resolve_provider(cover_id)
 
@@ -236,6 +238,8 @@ class StreamService:
 
         # Not in the cache — ask the provider
         cover_bytes = await provider.get_cover(external_id)
+        if cover_bytes is None:
+            return None
 
         try:
             await self._store_cover(
