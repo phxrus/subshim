@@ -27,6 +27,7 @@ class LibraryStub(MusicProvider):
     capabilities: ClassVar[frozenset[ProviderFeature]] = frozenset(
         {ProviderFeature.WRITE, ProviderFeature.DELETE}
     )
+    transport: ClassVar[str | None] = "filesystem"
     files: dict[str, bytes]
 
     def __init__(self) -> None:

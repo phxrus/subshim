@@ -14,10 +14,11 @@ import importlib.metadata
 import json
 import pathlib
 from collections.abc import AsyncIterator
-from typing import Any
+from typing import Any, ClassVar
 from unittest.mock import MagicMock
 
 import pytest
+from _pytest.outcomes import Skipped
 
 import subshim.testkit.conformance_plugin as conformance_plugin
 import subshim.testkit.plugin as plugin
@@ -1288,6 +1289,119 @@ def test_check_stream_missing_method_fails() -> None:
     """check_stream fails when provider does not implement 'open_stream'."""
     with pytest.raises(AssertionError, match="does not implement 'open_stream'"):
         check_stream(NoOpenStreamStub)  # type: ignore[arg-type]
+
+
+# ---------------------------------------------------------------------------
+# _skip_when_transportless (W2)
+# ---------------------------------------------------------------------------
+
+
+class TransportfulStub(MusicProvider):
+    """Declares a transport; must never skip when called with an instance."""
+
+    id = "test-transportful"
+    name = "Test Transportful"
+    transport: ClassVar[str | None] = "http"
+    capabilities: frozenset[ProviderFeature] = frozenset(
+        {ProviderFeature.SEARCH, ProviderFeature.GET_TRACK}
+    )
+
+    async def search(self, query: str, *, limit: int = 20) -> list[Track]:
+        return []
+
+    async def get_track(self, track_id: str) -> Track | None:
+        return None
+
+    async def get_album(self, album_id: str) -> Any:
+        return None
+
+    async def get_artist(self, artist_id: str) -> Any:
+        return None
+
+    async def open_stream(self, track_id: str, *, quality: Any = None) -> StreamHandle:
+        async def _aiter() -> AsyncIterator[bytes]:
+            yield b"x"
+
+        return StreamHandle(_aiter(), "audio/mpeg")
+
+
+class TransportlessStub(MusicProvider):
+    """Declares no transport; must skip when called with an instance."""
+
+    id = "test-transportless"
+    name = "Test Transportless"
+    transport: ClassVar[str | None] = None
+    capabilities: frozenset[ProviderFeature] = frozenset(
+        {ProviderFeature.SEARCH, ProviderFeature.GET_TRACK}
+    )
+
+    async def search(self, query: str, *, limit: int = 20) -> list[Track]:
+        return []
+
+    async def get_track(self, track_id: str) -> Track | None:
+        return None
+
+    async def get_album(self, album_id: str) -> Any:
+        return None
+
+    async def get_artist(self, artist_id: str) -> Any:
+        return None
+
+    async def open_stream(self, track_id: str, *, quality: Any = None) -> StreamHandle:
+        async def _aiter() -> AsyncIterator[bytes]:
+            yield b"x"
+
+        return StreamHandle(_aiter(), "audio/mpeg")
+
+
+class BareClassStub(MusicProvider):
+    """Declares no transport; called as a bare class (no instance) so must not
+    skip — nothing is transport-gated without a real instance."""
+
+    id = "test-bare-class"
+    name = "Test BareClass"
+    transport: ClassVar[str | None] = None
+    capabilities: frozenset[ProviderFeature] = frozenset(
+        {ProviderFeature.SEARCH, ProviderFeature.GET_TRACK}
+    )
+
+    async def search(self, query: str, *, limit: int = 20) -> list[Track]:
+        return []
+
+    async def get_track(self, track_id: str) -> Track | None:
+        return None
+
+    async def get_album(self, album_id: str) -> Any:
+        return None
+
+    async def get_artist(self, artist_id: str) -> Any:
+        return None
+
+    async def open_stream(self, track_id: str, *, quality: Any = None) -> StreamHandle:
+        async def _aiter() -> AsyncIterator[bytes]:
+            yield b"x"
+
+        return StreamHandle(_aiter(), "audio/mpeg")
+
+
+def test_skip_when_transportless_transportful_does_not_skip() -> None:
+    """A transportful provider called with an instance is not skipped."""
+    plugin._skip_when_transportless(
+        "test", "write", TransportfulStub, TransportfulStub()
+    )
+
+
+def test_skip_when_transportless_transportless_skips() -> None:
+    """A transportless provider called with an instance raises Skipped."""
+    with pytest.raises(Skipped):
+        plugin._skip_when_transportless(
+            "test", "write", TransportlessStub, TransportlessStub()
+        )
+
+
+def test_skip_when_transportless_no_instance_does_not_skip() -> None:
+    """A bare-class call with no instance is never transport-gated."""
+    plugin._skip_when_transportless("test", "write", BareClassStub, None)
 
 
 # ---------------------------------------------------------------------------
