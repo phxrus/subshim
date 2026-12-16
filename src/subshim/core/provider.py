@@ -197,9 +197,13 @@ class MusicProvider(ABC):
         """Delete a playlist; not supported by default."""
         raise NotImplementedError
 
-    async def get_cover(self, cover_id: str) -> bytes:
-        """Get the cover art (artwork) by its external ID."""
-        raise NotImplementedError
+    async def get_cover(self, cover_id: str) -> bytes | None:
+        """Get the cover art (artwork) by its external ID.
+
+        Returns ``None`` when the provider has no cover for ``cover_id``;
+        the caller decides how to surface that (for example an HTTP 404).
+        """
+        return None
 
     @abstractmethod
     async def open_stream(

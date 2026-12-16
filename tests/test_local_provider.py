@@ -106,12 +106,11 @@ async def test_open_stream(provider: LocalProvider) -> None:
 
 
 async def test_get_cover(provider: LocalProvider) -> None:
-    """get_cover returns the cover.jpg bytes; an album without a cover raises."""
+    """get_cover returns the cover.jpg bytes; an album without a cover returns None."""
     cover = await provider.get_cover("local:Artist/Album")
     assert cover == b"cover-bytes"
 
-    with pytest.raises(FileNotFoundError):
-        await provider.get_cover("local:Artist/Album2")
+    assert await provider.get_cover("local:Artist/Album2") is None
 
 
 async def test_get_album_list_newest(provider: LocalProvider) -> None:
