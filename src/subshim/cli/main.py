@@ -27,6 +27,12 @@ plugins_app = typer.Typer(
 )
 app.add_typer(plugins_app, name="plugins")
 
+library_app = typer.Typer(
+    name="library",
+    help="Library index management",
+)
+app.add_typer(library_app, name="library")
+
 
 @app.command()
 def serve(
@@ -368,6 +374,82 @@ def preview_path(
     except ValueError as exc:
         raise typer.BadParameter(str(exc)) from exc
     console.print(str(rendered))
+
+
+@library_app.command(name="index")
+def library_index(
+    db: Annotated[
+        Path | None,
+        typer.Option(
+            "--db",
+            "-d",
+            help="Path to the library index database",
+        ),
+    ] = None,
+    json: Annotated[
+        bool,
+        typer.Option(
+            "--json",
+            "-j",
+            help="Emit machine-readable JSON instead of the table",
+        ),
+    ] = False,
+) -> None:
+    """Show library index status (schema, counts, last scan)."""
+    asyncio.run(_library_index(db, json=json))
+
+
+async def _library_index(db_path: Path | None, json: bool = False) -> None:
+    from subshim.core.config import default_data_dir
+    from subshim.storage.sqlite_index import LibraryIndexStore
+
+    path = Path(db_path) if db_path else Path(default_data_dir()) / "library-index.db"
+
+    store = LibraryIndexStore(path)
+    try:
+        await store.initialize()
+    except RuntimeError as exc:
+        console.print(f"[red]❌ {exc}[/red]")
+        sys.exit(1)
+
+    total = await store.total_count()
+    downloads = await store.root_count("downloads")
+    persisted = await store.root_count("persisted")
+    last_scan = await store.last_scan_id()
+    user_version = await store.user_version()
+
+    status = {
+        "path": str(path),
+        "exists": True,
+        "user_version": user_version,
+        "expected_version": LibraryIndexStore.USER_VERSION,
+        "total": total,
+        "downloads": downloads,
+        "persisted": persisted,
+        "last_scan_id": last_scan,
+    }
+
+    if json:
+        console.print_json(data=status)
+    else:
+        table = Table(title="Library index status")
+        table.add_column("Key", style="cyan", overflow="fold")
+        table.add_column("Value", style="green", overflow="fold")
+
+        table.add_row("Path", str(path))
+        table.add_row("Exists", "yes")
+        table.add_row("user_version", str(user_version))
+        table.add_row("Expected version", str(LibraryIndexStore.USER_VERSION))
+        table.add_row("Total files", str(total))
+        table.add_row("Downloads", str(downloads))
+        table.add_row("Persisted", str(persisted))
+        table.add_row(
+            "Last scan id",
+            str(last_scan) if last_scan is not None else "—",
+        )
+
+        console.print(table)
+    await store.close()
 
 
 def main() -> None:

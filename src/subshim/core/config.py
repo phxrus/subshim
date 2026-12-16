@@ -308,6 +308,24 @@ def find_config_file() -> Path | None:
     return None
 
 
+def default_data_dir(
+    env: Mapping[str, str] | None = None, home: Path | None = None
+) -> str:
+    """Resolve the data_dir fallback without validating full Settings.
+
+    Mirrors the data_dir default logic used by load_config, but avoids
+    pydantic validation so commands like ``library index`` work with zero
+    upstreams configured.
+    """
+    env = env or os.environ
+    data_dir = env.get("SUBSHIM_DATA_DIR")
+    if data_dir:
+        return data_dir.rstrip("/")
+    if platform.system() == "Windows":
+        return _windows_data_dir(data_dir=None, env=env, home=home)
+    return "/data"
+
+
 def _load_yaml_config(config_path: Path | None = None) -> dict[str, Any]:
     """Load the config from a YAML file."""
     if config_path is None:
