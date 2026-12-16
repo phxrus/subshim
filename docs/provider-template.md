@@ -1,5 +1,5 @@
 ---
-modified: 2026-12-13T01:05:00+05:00
+modified: 2026-12-16T06:09:00+05:00
 ---
 
 # Writing a provider
@@ -327,39 +327,60 @@ release an HTTP client or other resource.
 
 ## 5. Conformance testing with the `testkit` extra
 
-The conformance suite is the pytest plugin `subshim-testkit`, which ships
-inside the `subshim` package (registered as a `pytest11` entry point). Install
-the `testkit` extra, which adds the pytest dependencies it needs:
+The conformance suite ships inside the `subshim` distribution as the pytest
+plugin `subshim-testkit` (a `pytest11` entry point); there is no separate
+`subshim-testkit` package to install. Nothing from this repository has to be on
+disk: install the `testkit` extra into a virtual environment.
 
 ```bash
-pip install "subshim[testkit]>=0.2.0"
+python -m venv .venv
+.venv/bin/pip install "subshim[testkit]>=0.3.0"
+source .venv/bin/activate
 ```
 
-For a uv-managed provider project, declare it as a dev extra and sync
-everything:
+From 0.3.0 on the wheel carries the suite. The 0.2.1 wheel carries the plugin
+but not the tests, so the selector there collects nothing and exits 5.
 
-```toml
-[project.optional-dependencies]
-testkit = ["subshim[testkit]>=0.2.0"]
-```
+Then, from any directory, with no checkout of this project:
 
 ```bash
-uv sync --all-extras
+pytest --conformance -v -o addopts=''
 ```
 
-The plugin registers the `--conformance` option. Conformance tests are
-ordinary pytest tests marked with `pytest.mark.conformance`; without the flag
-they are skipped, so a provider's normal unit-test run stays fast. Run them
-with:
+`-o addopts=''` clears whatever `addopts` the current `pyproject.toml`
+contributes. In this repository they carry `-xvs`, which stops at the first
+failure and hides the rest of the run. Conformance tests are ordinary pytest
+tests marked with `pytest.mark.conformance`, so without the flag they are
+skipped and a provider's normal unit-test run stays fast.
 
-```bash
-uv run pytest --conformance
-```
+Read the exit code before the output:
 
-That is the exact command your CI must run (section 6) and the command the
-reference template runs, so use it locally too.
+- `0` — the run passed: no collected check failed, and any skip was a
+  capability the provider does not declare (below).
+- `1` — at least one collected check failed; the output names the provider and
+  the expectation.
+- `4` — `--conformance` was passed but the installed package does not provide
+  the suite module; the message names the module it looked for
+  (`subshim.testkit.conformance`).
+- `5` — the selector was passed and nothing was collected; the message names
+  `--conformance`.
 
-The testkit exposes a `provider_class` fixture that resolves a provider from
+Exit 4 and exit 5 say nothing about a provider's behaviour: the suite could not
+be loaded, or no test was collected. Neither is a pass, and a run that collects
+nothing never passes.
+
+A skip means the provider did not declare that capability, so the check does
+not apply to it. It is not a pass and not a failure: the suite judges a
+provider on the capabilities it declares. In the wheel-only run above,
+`subsonic_upstream` skips `WRITE` and `DELETE` because it declares neither;
+`local` passes both.
+
+Passing that run is a baseline, not a verdict. It runs the checks against the
+providers the wheel ships, `local` and `subsonic_upstream`, so it proves the
+runner and the contract agree there; an entry point installed beside them is
+not part of that run. The checks judge the provider they run against, on the
+capabilities that provider declares. To be judged, yours has to be that
+provider: the testkit exposes a `provider_class` fixture that resolves one from
 the installed `subshim.providers` entry points. Parametrize it indirectly, by
 entry-point name:
 
@@ -367,9 +388,29 @@ entry-point name:
 pytestmark = pytest.mark.parametrize("provider_class", ["myprovider"], indirect=True)
 ```
 
-The reference template parametrizes it with the class object instead
+Name that module yourself, for example `tests/test_provider_conformance.py`.
+Under `--conformance` a file named `test_conformance.py` is treated as this
+repository's checkout shim and is not collected during a directory walk, so a
+provider that copies that filename is never checked while the run still goes
+green.
+
+The reference template parametrizes the fixture with the class object instead
 (`[ExampleProvider]`). Passing the entry-point name also proves that the name
 resolves at runtime, so prefer it.
+
+For a uv-managed provider project, declare the extra and sync everything:
+
+```toml
+[project.optional-dependencies]
+testkit = ["subshim[testkit]>=0.3.0"]
+```
+
+```bash
+uv sync --all-extras
+uv run pytest --conformance
+```
+
+That is the exact command your CI must run (section 6); use it locally too.
 
 The checks and what they actually verify:
 
