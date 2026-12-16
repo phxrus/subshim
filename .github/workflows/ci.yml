@@ -235,26 +235,17 @@ jobs:
 
           # Known yandex 0.1.x conformance failures (installed-provider canary).
           # Delete an id when the provider fixes it; a stale line makes the job red.
-          # W2 added _skip_when_transportless, but these four still fail from CI
-          # (they still hit the network / still misdeclare), so they are restored
-          # to the allowlist, one comment line per id naming the W2 fix:
-          # - get_track_idempotent[yandex]: W2 _skip_when_transportless skips network check
-          # - open_stream[yandex]: W2 _skip_when_transportless skips network check
-          # - cover_art[yandex]: W2 _skip_when_transportless skips network check
-          # - declared_capabilities[yandex]: W2 _skip_when_transportless skips network check
+          # Removed under W2: these four skip for a transportless provider so they
+          # no longer fail and must not stay in the allowlist:
+          # removed: test_conformance_get_track_idempotent[yandex] - skips under W2 (no transport)
+          # removed: test_conformance_open_stream[yandex] - skips under W2 (no transport)
+          # removed: test_conformance_cover_art[yandex] - skips under W2 (no transport)
+          # removed: test_conformance_declared_capabilities[yandex] - skips under W2 (no transport)
           # The search rows are kept: P7 makes search run offline; W2 does not
           # change search, so yandex's live search calls still fail from CI and
           # remain allowlisted. The capabilities row is kept: yandex still
           # declares capabilities incorrectly (structural, not transport-related).
           ALLOWLIST = {
-              # get_track_idempotent[yandex]: W2 _skip_when_transportless skips network check
-              "tests/test_conformance.py::test_conformance_get_track_idempotent[yandex]": "yandex 0.1.x: get_track idempotency still hits yandex network",
-              # open_stream[yandex]: W2 _skip_when_transportless skips network check
-              "tests/test_conformance.py::test_conformance_open_stream[yandex]": "yandex 0.1.x: open_stream still hits yandex network",
-              # cover_art[yandex]: W2 _skip_when_transportless skips network check
-              "tests/test_conformance.py::test_conformance_cover_art[yandex]": "yandex 0.1.x: cover art still hits yandex network",
-              # declared_capabilities[yandex]: W2 _skip_when_transportless skips network check
-              "tests/test_conformance.py::test_conformance_declared_capabilities[yandex]": "yandex 0.1.x: declared capabilities still mismatch",
               "tests/test_conformance.py::test_conformance_search[yandex]": "yandex 0.1.x: live search() call against yandex API fails from CI runner",
               "tests/test_conformance.py::test_conformance_capabilities[yandex]": "yandex 0.1.x: capabilities not declared as frozenset[ProviderFeature]",
               "tests/test_conformance.py::test_conformance_search_sentinel_is_query_sensitive[yandex]": "yandex 0.1.x: search sentinel query-sensitivity not implemented",
