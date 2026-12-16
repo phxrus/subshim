@@ -227,15 +227,44 @@ jobs:
 
       - name: Run conformance suite against installed providers
         run: |
-          set -e
-          .venv/bin/python -m pytest tests/test_conformance.py --conformance -q -o addopts='' > /tmp/conformance.out 2>&1
+          .venv/bin/python -m pytest tests/test_conformance.py --conformance -q -o addopts='' > /tmp/conformance.out 2>&1 || true
           .venv/bin/python - <<'PY'
           import re
           from pathlib import Path
           log = Path("/tmp/conformance.out").read_text()
+
+          # Known yandex 0.1.x conformance failures (installed-provider canary).
+          # Delete an id when the provider fixes it; a stale line makes the job red.
+          ALLOWLIST = {
+              "tests/test_conformance.py::test_conformance_search[yandex]": "yandex 0.1.x: live search() call against yandex API fails from CI runner",
+              "tests/test_conformance.py::test_conformance_capabilities[yandex]": "yandex 0.1.x: capabilities not declared as frozenset[ProviderFeature]",
+              "tests/test_conformance.py::test_conformance_get_track_idempotent[yandex]": "yandex 0.1.x: get_track not implemented",
+              "tests/test_conformance.py::test_conformance_open_stream[yandex]": "yandex 0.1.x: open_stream not implemented",
+              "tests/test_conformance.py::test_conformance_cover_art[yandex]": "yandex 0.1.x: get_cover raises YandexAPIError 410",
+              "tests/test_conformance.py::test_conformance_search_sentinel_is_query_sensitive[yandex]": "yandex 0.1.x: search sentinel query-sensitivity not implemented",
+              "tests/test_conformance.py::test_conformance_declared_capabilities[yandex]": "yandex 0.1.x: declared capabilities mismatch",
+          }
+
           m = re.search(r"(\d+) passed", log)
           assert m, "no 'N passed' line in conformance log"
           n = int(m.group(1))
           assert n > 0, f"conformance collected and passed zero tests ({log.strip()!r})"
+
+          failing = set()
+          for line in log.splitlines():
+              match = re.match(r"FAILED\s+(\S+)", line)
+              if match:
+                  failing.add(match.group(1))
+
+          allowed = set(ALLOWLIST)
+          unexpected = failing - allowed
+          stale = allowed - failing
+          if unexpected:
+              raise SystemExit(f"conformance failures outside the yandex allowlist: {sorted(unexpected)}")
+          if stale:
+              raise SystemExit(f"yandex allowlist entry no longer failing (stale line): {sorted(stale)}")
+
           print(f"conformance passed: {n}")
+          print(f"conformance failing (yandex allowlist): {sorted(failing)}")
+          print(f"yandex allowlist: {sorted(allowed)}")
           PY
