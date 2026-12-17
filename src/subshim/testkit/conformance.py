@@ -27,6 +27,7 @@ from subshim.core.provider import ProviderFeature
 from subshim.providers.subsonic.api import SubsonicAPI
 from subshim.testkit.plugin import (
     CAPABILITY_METHOD_MAP,
+    _skip_when_transportless,
     check_capabilities,
     check_cover_art,
     check_delete,
@@ -361,6 +362,9 @@ def test_conformance_search_sentinel_is_query_sensitive(
     fixture's tracks, and a query no fixture contains finds none. Without the
     second half a provider that ignores the query would pass the sweep's SEARCH
     check without searching."""
+    _skip_when_transportless(
+        provider_class.id, "search", provider_class, provider.provider
+    )
     (sentinel,) = provider.method_args["search"]
     hits = asyncio.run(_resolve(provider.provider.search(sentinel, limit=10)))
     misses = asyncio.run(_resolve(provider.provider.search(_NO_SUCH_QUERY, limit=10)))
