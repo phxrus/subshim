@@ -777,9 +777,10 @@ def test_fake_lacks_library_tracks_while_scan_still_exits_zero(tmp_path: Path) -
     """fake declares no LIBRARY_TRACKS; local does. Scan never consults
     provider capabilities (ADR-0015), so the gap causes no degradation:
     identical classification and exit code 0 for both providers."""
+    from smoke.fake_provider import FakeProvider
+
     from subshim.core.provider import ProviderFeature
     from subshim.providers.local.provider import LocalProvider
-    from smoke.fake_provider import FakeProvider
 
     local_caps = getattr(LocalProvider, "capabilities", None) or set()
     fake_caps = getattr(FakeProvider, "capabilities", None) or set()
@@ -849,8 +850,9 @@ def test_fake_lacks_library_tracks_while_scan_still_exits_zero(tmp_path: Path) -
 
 def test_scan_exit_code_zero_per_provider(tmp_path: Path) -> None:
     """``library scan`` exits 0 against both local and fake providers."""
-    from subshim.providers.local.provider import LocalProvider
     from smoke.fake_provider import FakeProvider
+
+    from subshim.providers.local.provider import LocalProvider
 
     for _provider_cls, provider_id in (
         (LocalProvider, "local"),
