@@ -29,7 +29,9 @@ DOWNLOADS = "downloads"
 PERSISTED = "persisted"
 
 
-async def _seed_library_db(lib_db: Path, paths: list[str]) -> None:
+async def _seed_library_db(
+    lib_db: Path, paths: list[str], *, provider: str = "test"
+) -> None:
     """Create library.db with the real SQLiteTrackIndex holding expected paths."""
     track_index = SQLiteTrackIndex(str(lib_db))
     try:
@@ -37,8 +39,8 @@ async def _seed_library_db(lib_db: Path, paths: list[str]) -> None:
         for local_path in paths:
             await track_index.upsert(
                 TrackMapping(
-                    provider="test",
-                    external_id="ext-" + local_path.replace("/", "_"),
+                    provider=provider,
+                    external_id=f"ext-{provider}-{local_path.replace('/', '_')}",
                     local_path=local_path,
                     title="t",
                     artist="a",
@@ -53,6 +55,8 @@ async def _seed_library_db(lib_db: Path, paths: list[str]) -> None:
 async def _seed_index_db(
     index_db: Path,
     rows: list[tuple[str, str, int, int, str | None]],
+    *,
+    provider: str = "test",
 ) -> None:
     """Seed library-index.db via LibraryIndexStore."""
     store = LibraryIndexStore(str(index_db))
@@ -64,8 +68,8 @@ async def _seed_index_db(
                 local_path=local_path,
                 file_size=size,
                 mtime_ns=mtime,
-                provider="test",
-                external_id="ext-" + local_path.replace("/", "_"),
+                provider=provider,
+                external_id=f"ext-{provider}-{local_path.replace('/', '_')}",
                 content_hash=hash_,
                 first_seen_at="2026-01-01T00:00:00Z",
                 last_seen_at="2026-01-01T00:00:00Z",
@@ -676,3 +680,208 @@ def test_dry_run_and_fix_are_rejected(tmp_path: Path) -> None:
     )
     assert result.exit_code != 0, result.output
     assert "cannot be used together" in result.output
+
+
+def _expected_rows(provider: str) -> list[tuple[str, str, int, int, str | None]]:
+    """Observed index rows: keep, missing(rooted), modified, extra(untracked)."""
+    keep_size = len(b"keep bytes")
+    keep_mtime = 1_700_000_000_000_000_000
+    keep_hash = hashlib.sha256(b"keep bytes").hexdigest()
+    old_hash = hashlib.sha256(b"old bytes").hexdigest()
+    extra_size = len(b"extra bytes")
+    extra_mtime = 1_700_000_000_000_001_000
+    extra_hash = hashlib.sha256(b"extra bytes").hexdigest()
+    return [
+        (DOWNLOADS, "keep/track.flac", keep_size, keep_mtime, keep_hash),
+        (DOWNLOADS, "missing/track.flac", 5, 1, "abc"),
+        (DOWNLOADS, "modified/track.flac", len(b"old bytes"), 1, old_hash),
+        (DOWNLOADS, "extra/track.flac", extra_size, extra_mtime, extra_hash),
+    ]
+
+
+async def _setup_scan_fixture(tmp_path: Path, provider: str) -> Path:
+    """Write files, seed library.db and library-index.db for one provider."""
+    downloads = tmp_path / DOWNLOADS
+    _write_file(downloads, "keep/track.flac", b"keep bytes")
+    _write_file(downloads, "modified/track.flac", b"new bytes")
+    _write_file(downloads, "extra/track.flac", b"extra bytes")
+
+    lib_db = tmp_path / "library.db"
+    await _seed_library_db(
+        lib_db,
+        ["keep/track.flac", "missing/track.flac", "modified/track.flac"],
+        provider=provider,
+    )
+    index_db = tmp_path / "library-index.db"
+    await _seed_index_db(index_db, _expected_rows(provider), provider=provider)
+    return index_db
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider", ["local", "fake"])
+async def test_scan_each_class_per_provider(tmp_path: Path, provider: str) -> None:
+    """One missing, one untracked and one modified entry, asserted separately."""
+    persisted = tmp_path / PERSISTED
+    index_db = await _setup_scan_fixture(tmp_path, provider)
+
+    captured: dict[str, object] = {}
+
+    def emit_json(data: object) -> None:
+        if isinstance(data, dict):
+            captured.update(data)
+
+    await _run_scan(
+        tmp_path,
+        json_out=True,
+        downloads_dir=tmp_path / DOWNLOADS,
+        persisted_dir=persisted,
+        lib_db=tmp_path / "library.db",
+        index_db=index_db,
+        emit_json=emit_json,
+    )
+
+    assert captured["missing"] == [
+        {"kind": "missing", "local_path": "missing/track.flac", "root": DOWNLOADS}
+    ]
+    assert captured["untracked"] == [
+        {"kind": "untracked", "local_path": "extra/track.flac", "root": DOWNLOADS}
+    ]
+    assert captured["modified"] == [
+        {"kind": "modified", "local_path": "modified/track.flac", "root": DOWNLOADS}
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider", ["local", "fake"])
+async def test_dry_run_row_counts_stable_per_provider(
+    tmp_path: Path, provider: str
+) -> None:
+    """Dry-run writes nothing: index row counts before and after are equal."""
+    persisted = tmp_path / PERSISTED
+    index_db = await _setup_scan_fixture(tmp_path, provider)
+
+    before = await _index_rows(index_db)
+    await _run_scan(
+        tmp_path,
+        downloads_dir=tmp_path / DOWNLOADS,
+        persisted_dir=persisted,
+        lib_db=tmp_path / "library.db",
+        index_db=index_db,
+    )
+    after = await _index_rows(index_db)
+    assert before == after
+    assert len(before) == len(after) == 4
+
+
+def test_fake_lacks_library_tracks_while_scan_still_exits_zero(tmp_path: Path) -> None:
+    """fake declares no LIBRARY_TRACKS; local does. Scan never consults
+    provider capabilities (ADR-0015), so the gap causes no degradation:
+    identical classification and exit code 0 for both providers."""
+    from subshim.core.provider import ProviderFeature
+    from subshim.providers.local.provider import LocalProvider
+    from smoke.fake_provider import FakeProvider
+
+    local_caps = getattr(LocalProvider, "capabilities", None) or set()
+    fake_caps = getattr(FakeProvider, "capabilities", None) or set()
+
+    assert ProviderFeature.LIBRARY_TRACKS in local_caps
+    assert ProviderFeature.LIBRARY_TRACKS not in fake_caps
+
+    downloads = tmp_path / DOWNLOADS
+    _write_file(downloads, "track.flac", b"track bytes")
+
+    lib_db = tmp_path / "library.db"
+    index_db = tmp_path / "library-index.db"
+    size = (downloads / "track.flac").stat().st_size
+    mtime = (downloads / "track.flac").stat().st_mtime_ns
+    digest = hashlib.sha256(b"track bytes").hexdigest()
+
+    captured_local: dict[str, object] = {}
+    captured_fake: dict[str, object] = {}
+
+    def emit_local(data: object) -> None:
+        if isinstance(data, dict):
+            captured_local.update(data)
+
+    def emit_fake(data: object) -> None:
+        if isinstance(data, dict):
+            captured_fake.update(data)
+
+    async def run_both() -> None:
+        await _seed_library_db(lib_db, ["track.flac"], provider="local")
+        await _seed_index_db(
+            index_db,
+            [(DOWNLOADS, "track.flac", size, mtime, digest)],
+            provider="local",
+        )
+        await _run_scan(
+            tmp_path,
+            json_out=True,
+            downloads_dir=downloads,
+            persisted_dir=tmp_path / PERSISTED,
+            lib_db=lib_db,
+            index_db=index_db,
+            emit_json=emit_local,
+        )
+        await _seed_library_db(lib_db, ["track.flac"], provider="fake")
+        await _seed_index_db(
+            index_db,
+            [(DOWNLOADS, "track.flac", size, mtime, digest)],
+            provider="fake",
+        )
+        await _run_scan(
+            tmp_path,
+            json_out=True,
+            downloads_dir=downloads,
+            persisted_dir=tmp_path / PERSISTED,
+            lib_db=lib_db,
+            index_db=index_db,
+            emit_json=emit_fake,
+        )
+
+    asyncio.run(run_both())
+
+    assert captured_local == captured_fake
+    assert captured_local["missing"] == []
+    assert captured_local["untracked"] == []
+    assert captured_local["modified"] == []
+
+
+def test_scan_exit_code_zero_per_provider(tmp_path: Path) -> None:
+    """``library scan`` exits 0 against both local and fake providers."""
+    from subshim.providers.local.provider import LocalProvider
+    from smoke.fake_provider import FakeProvider
+
+    for _provider_cls, provider_id in (
+        (LocalProvider, "local"),
+        (FakeProvider, "fake"),
+    ):
+        downloads = tmp_path / DOWNLOADS
+        _write_file(downloads, "track.flac", b"track bytes")
+        lib_db = tmp_path / f"library-{provider_id}.db"
+        index_db = tmp_path / f"library-index-{provider_id}.db"
+        size = (downloads / "track.flac").stat().st_size
+        mtime = (downloads / "track.flac").stat().st_mtime_ns
+        digest = hashlib.sha256(b"track bytes").hexdigest()
+
+        asyncio.run(_seed_library_db(lib_db, ["track.flac"], provider=provider_id))
+        asyncio.run(
+            _seed_index_db(
+                index_db,
+                [(DOWNLOADS, "track.flac", size, mtime, digest)],
+                provider=provider_id,
+            )
+        )
+
+        result = runner.invoke(
+            app,
+            [
+                "library",
+                "scan",
+                "--db",
+                str(index_db),
+                "--library-db",
+                str(lib_db),
+            ],
+        )
+        assert result.exit_code == 0, f"{provider_id}: {result.output}"
