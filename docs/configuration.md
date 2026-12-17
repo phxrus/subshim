@@ -353,16 +353,24 @@ storage:
 ```
 
 ---
-## Planned library keys (0.3.0)
+## Library policies (0.3.0)
 
-Two library policies are set for milestone 0.3.0. The code does not read them
-yet: the quality model lands with 3.2.1 and the trash with 3.2.4, so treat
-them as planned defaults, not as behaviour you can rely on today.
+Two library policies are set for milestone 0.3.0. The quality threshold is read
+today; the trash still lands with the replace flow at 3.2.4, so treat only that
+part as planned behaviour, not as something you can rely on today.
 
-`library.min_quality` is a string value such as `MP3_320`, the same form as the
-Yandex provider's `quality` setting; the default is `MP3_320`. After 3.2.1 the
-quality upgrade replaces a track below this threshold only when a better copy
-is verified.
+`library.min_quality` is a quality threshold for library tracks, and it is off
+until you set it: while the key is absent, no track is an upgrade candidate,
+not even one far below `MP3_320`. The recommended value is `MP3_320`, the same
+form as the Yandex provider's `quality` setting. The accepted names are
+`MP3_128`, `MP3_192`, `MP3_256`, `MP3_320`, `AAC_64`, `AAC_192`, `AAC_256`,
+`FLAC` and `LOSSLESS`; they are matched case-insensitively, and any other value
+fails startup with a `ValueError` that names `library.min_quality`.
+
+Setting the key produces candidates, not actions: a track that ranks below the
+threshold becomes a candidate for upgrade, and nothing is replaced or
+downloaded because of it. A track at or above the threshold, or one whose
+quality the provider does not report, is never a candidate.
 
 ```yaml
 library:
