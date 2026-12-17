@@ -1,5 +1,5 @@
 ---
-modified: 2026-12-16T17:45:43+05:00
+modified: 2026-12-17T19:10:00+05:00
 ---
 
 # Provider contract deviations
@@ -35,15 +35,16 @@ suite, its packaging or the procedure it documents is wrong),
 (the text is wrong), `accepted behaviour` (the contract working as written).
 
 Versions and evidence: 3.5.1 ran `0.2.1.dev5` on CPython 3.13; 3.5.3 ran
-`0.2.1.dev15` on CPython 3.12.11 with `subshim-provider-yandex 0.1.2`; the
-merged CI pins `subshim-provider-yandex==0.1.0`. In the merged run 49719865036,
-16 checks pass, the seven `[yandex]` ids below fail, and four skip
-(WRITE/DELETE for `subsonic_upstream` and `yandex`). The CI step writes pytest
-output to `/tmp/conformance.out` and asserts a pass count, so its failure text
-is not in the job log; the messages quoted for P2-P5 come from a local
-reproduction with the merged suite and the same provider version. Locally
-`search` passes and the other six fail; the CI run allowlists `search` too, so
-the allowlist has seven ids and the local set has six.
+`0.2.1.dev15` on CPython 3.12.11 with `subshim-provider-yandex 0.1.2`; the job
+that produced run 49719865036 pinned `subshim-provider-yandex==0.1.0`, and it
+installs `0.2.0` since #220 (`3978469`). In the merged run 49719865036, 16
+checks pass, the seven `[yandex]` ids below fail, and four skip (WRITE/DELETE
+for `subsonic_upstream` and `yandex`). The CI step writes pytest output to
+`/tmp/conformance.out` and asserts a pass count, so its failure text is not in
+the job log; the messages quoted for P2-P5 come from a local reproduction with
+the merged suite and the same provider version. Locally `search` passes and the
+other six fail; run 49719865036's allowlist also carried `search`, so it held
+seven ids while the local set held six.
 
 ## Register
 
@@ -67,56 +68,90 @@ the allowlist has seven ids and the local set has six.
 
 P7 is reclassified as W4 — decided by Orchestrator 2026-12-16, confirmed by owner 2026-12-17; owner record: item 248/253.
 
-## The CI allowlist
+## The CI allowlist (removed)
 
-`.github/workflows/ci.yml:236-245` carries an `ALLOWLIST` of seven `[yandex]`
-ids — `search` (P7), `capabilities` (P1), `get_track_idempotent` (P2),
-`open_stream` (P3), `cover_art` (P4), `search_sentinel_is_query_sensitive`
-(P5) and `declared_capabilities` (P6) — each with a one-line reason. The job
-fails if a failure falls outside the list, and it also fails if an allowlisted
-id stops failing ("stale line"), so a fixed check cannot leave its exception
-behind silently.
+The conformance job carried an `ALLOWLIST` in `.github/workflows/ci.yml`: seven
+`[yandex]` ids — `search` (P7), `capabilities` (P1), `get_track_idempotent`
+(P2), `open_stream` (P3), `cover_art` (P4),
+`search_sentinel_is_query_sensitive` (P5) and `declared_capabilities` (P6) —
+each with a one-line reason. The step failed if a failure fell outside the
+list, and it also failed if a listed id stopped failing ("stale line"), so a
+fixed check could not leave its exception behind silently. The reasons were the
+list's own text and several were inaccurate (`get_track` and `open_stream` are
+implemented in Yandex 0.1.x, and the sentinel failure is a closed event loop,
+not missing query sensitivity), so the decisions in this register are the
+record that replaced them.
 
-The allowlist is held until the Yandex provider release that fixes the
-provider-side checks it names (`0.2.0`), the testkit fix that makes `search`
-offline (P7), or the decisions in this register land where a check is weakened
-instead. The owner is **Orchestrator**, who deletes each line with the release,
-the testkit fix or the decision. An allowlist still present two weeks after it
-landed is an incident, not a routine state: #206 merged on 2026-12-16, so the
-limit is 2026-12-30. The reasons in the list are the list's own text; several
-are inaccurate (`get_track` and `open_stream` are implemented in Yandex
-0.1.x, and the sentinel failure is a closed event loop, not missing query
-sensitivity), so the decisions in this register are the record that replaces
-them. The lifetime is written down because a green CI carrying an old
-exception is invisible until someone asks why it is there.
+It is gone. #220 (merged as `3978469`, 2026-12-17) installs
+`subshim-provider-yandex==0.2.0` and keeps no list: the `ALLOWLIST` dict and
+the allowed/unexpected/stale logic are deleted, so any failing conformance
+check now fails the step. On that head the job reported
+`test_conformance_capabilities[yandex] PASSED` and `17 passed, 10 skipped`
+(run 50059488456).
+
+Why it could go: every id had a decision, so none needed an exception. Six were
+reclassified as weakens of the checks — P2, P3, P4 and P6 under W2 (#210), and
+P5 with P7 under W4 (#212) — so a provider without a transport or recorded
+responses skips those six instead of failing them, and `search` runs offline.
+The seventh, `capabilities` (P1), was fixed in the provider: 0.2.0 declares
+`frozenset` as
+[ADR-0012](adr/0012-provider-capabilities-as-class-attribute.md) requires and
+no longer declares `GET_ALBUM`, which closes Y2 (tag `v0.2.0`, run 50053938243).
+Item 245 held the list to a 2026-12-30 deadline; the last line went on
+2026-12-17.
+
+What replaces it: nothing that silences a check. A failing check now fails the
+job, and the answer to "this check should be an exception" is a weaken — a row
+in this register plus a decision backed by an ADR (the 0.4.0 one this register
+feeds), recording who decided it and why, next to the testkit change that makes
+the check correct. A new weaken never becomes a returning allowlist entry:
+re-adding one would rebuild a mechanism that was removed once every id it held
+had a decision, and it would hide the next failure behind an exception again.
+So a reader who thinks a check should be allowlisted writes that register row
+and an ADR-backed decision instead.
+
+A skip is not a pass. Run 50059488456 reported `10 skipped` beside its
+`17 passed`. Six of the ten are the checks that need a transport or recorded
+responses (P2-P7); the other four are the WRITE/DELETE checks of the two
+providers that declare neither, which
+[ADR-0014](adr/0014-provider-write-delete-capabilities.md) lets a provider skip
+(Y3). None of them ran, so none says anything about the provider. A weaken row
+records that a check does not run and who decided that; it does not record that
+the provider works.
+
+Rows Y1, P1 and P7, and the W2 and W4 decisions, name the list as it stood on
+2026-12-16 with run 49719865036. That text is the record of those runs, not a
+description of the job today.
 
 ## The epic exit criterion today
 
-Met through the second branch. The criterion is: either Yandex passes
+Met through both branches. The criterion is: either Yandex passes
 conformance, or every deviation has an explicit accepted decision on record.
 As of 2026-12-17 the second branch holds: every row carries a decision, the
 weaken decisions W1-W4 are accepted — W1-W3 by the owner on 2026-12-16, W4 decided by the Orchestrator on 2026-12-16 and confirmed by the owner on 2026-12-17 — and the decision column
-has no row waiting on anyone. The first branch does not hold: seven
-`[yandex]` ids are still allowlisted, and they come off as the testkit fixes
-land (P7's offline search, the W2 and W3 rewrites) and as Yandex 0.2.0
-ships (P1 and Y2; item 246). The one accept whose text is not in place yet is
-Y3, whose README line is item 246's work. The ADR remains a 0.4.0
+has no row waiting on anyone. The first branch holds as well: on #220's head
+the conformance job ran `subshim-provider-yandex==0.2.0` with no allowlist and
+passed — `17 passed, 10 skipped`, with
+`test_conformance_capabilities[yandex] PASSED` (run 50059488456); the ten skips
+are the weaken decisions above, not passes. The one accept whose text is not in
+place yet is Y3, whose README line is item 246's work. The ADR remains a 0.4.0
 deliverable; this register is not it.
 
 ## What happens next
 
 - Item 246, *subshim-provider-yandex 0.2.0: fix the conformance failures the
-  register confirms (due 2026-12-30)*, carries the Yandex-side fixes — P1
-  (frozenset), Y2 (get_album) — and the pending WRITE/DELETE record; it is
-  blocked by this register and unblocks when this PR merges.
+  register confirms (due 2026-12-30)*, carried the Yandex-side fixes — P1
+  (frozenset) and Y2, closed by dropping the `GET_ALBUM` declaration — and both
+  shipped in 0.2.0; the WRITE/DELETE record it also owed is Y3's README line.
 - Item 245, *Yandex CI allowlist: keep it expiring, owner Orchestrator,
-  deadline 2026-12-30*, is the deadline for deleting the allowlist lines; it
-  is the same date as the incident limit above.
-- The testkit fix for P7 removes `search` from the allowlist when it lands; a
-  line whose check stops failing must be deleted in the same change, because
-  the job fails on a stale line.
-- W1-W4 are accepted (W1-W3 by the owner 2026-12-16; W4 decided by the Orchestrator 2026-12-16, confirmed by the owner 2026-12-17); the suite rewrite for P2-P6 and P5
-  follows, and their allowlist lines go with it.
+  deadline 2026-12-30*, is closed: #220 (`3978469`) deleted the last line on
+  2026-12-17, ahead of the deadline.
+- The P7 offline fix landed in #212, and the checks for P2-P6 and P5 now skip a
+  provider without a transport or recorded responses (#210, #212); the
+  allowlist lines that cleared went with them, and none is left to delete.
+- W1-W4 are accepted (W1-W3 by the owner 2026-12-16; W4 decided by the Orchestrator 2026-12-16, confirmed by the owner 2026-12-17); a new weaken
+  needs a register row and an ADR-backed decision, not a returning allowlist
+  entry.
 
 ## Owner decisions (accepted 2026-12-16; W4 confirmed 2026-12-17)
 
@@ -191,7 +226,13 @@ Contract text (decided by Orchestrator 2026-12-16, confirmed by owner 2026-12-17
 - 3.5.1 and 3.5.3 run logs: [provider-calibration.md](provider-calibration.md).
 - [PR #206](https://github.com/phxrus/subshim/pull/206) (merged as `c05a072`)
   and its [run 49719865036](https://github.com/phxrus/subshim/actions/runs/49719865036).
+- The removal of the allowlist:
+  [#220](https://github.com/phxrus/subshim/pull/220) (merged as `3978469`) and
+  [run 50059488456](https://github.com/phxrus/subshim/actions/runs/50059488456);
+  the Yandex release, tag `v0.2.0`,
+  [run 50053938243](https://github.com/phxrus/subshim-provider-yandex/actions/runs/50053938243).
 - [ADR-0012](adr/0012-provider-capabilities-as-class-attribute.md),
   [ADR-0014](adr/0014-provider-write-delete-capabilities.md).
-- [Provider guide](provider-template.md), sections 4 and 5; the allowlist is
-  `.github/workflows/ci.yml:236-245`.
+- [Provider guide](provider-template.md), sections 4 and 5; the conformance job
+  is the step *Run conformance suite against installed providers* in
+  `.github/workflows/ci.yml`.
