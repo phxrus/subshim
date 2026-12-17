@@ -368,9 +368,7 @@ def test_scan_cli_invoke_with_db_and_library_db(tmp_path: Path) -> None:
     mtime = (downloads / "track.flac").stat().st_mtime_ns
     digest = hashlib.sha256(b"track bytes").hexdigest()
     asyncio.run(
-        _seed_index_db(
-            index_db, [(DOWNLOADS, "track.flac", size, mtime, digest)]
-        )
+        _seed_index_db(index_db, [(DOWNLOADS, "track.flac", size, mtime, digest)])
     )
 
     result = runner.invoke(
@@ -396,9 +394,7 @@ def test_scan_uses_default_data_dir_and_settings(
 
     from subshim.core import config as cfg
 
-    monkeypatch.setattr(
-        cfg, "default_data_dir", lambda *args, **kwargs: str(tmp_path)
-    )
+    monkeypatch.setattr(cfg, "default_data_dir", lambda *args, **kwargs: str(tmp_path))
 
     real_get_settings = cfg.get_settings
 
@@ -539,9 +535,7 @@ async def test_fix_store_conn_none_raises(
     monkeypatch.setattr(LibraryIndexStore, "initialize", noop_init)
 
     with pytest.raises(RuntimeError, match="Connection not initialized"):
-        await _library_scan(
-            db_path=index_db, library_db=lib_db, fix=True
-        )
+        await _library_scan(db_path=index_db, library_db=lib_db, fix=True)
 
 
 @pytest.mark.asyncio
