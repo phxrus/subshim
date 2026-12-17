@@ -212,7 +212,7 @@ jobs:
         run: |
           python -m venv .venv
           .venv/bin/python -m pip install --upgrade pip
-          .venv/bin/python -m pip install dist/*.whl subshim-provider-yandex==0.1.0 pytest
+          .venv/bin/python -m pip install dist/*.whl subshim-provider-yandex==0.2.0 pytest
 
       - name: Confirm providers resolved from the index (not a path)
         run: |
@@ -227,50 +227,26 @@ jobs:
 
       - name: Run conformance suite against installed providers
         run: |
-          .venv/bin/python -m pytest tests/test_conformance.py --conformance -q -o addopts='' > /tmp/conformance.out 2>&1 || true
+          # No allowlist: any failing conformance check fails this step. The seven
+          # [yandex] ids allowlisted here until yandex 0.2.0 (P1-P7, cleared by the
+          # W2/W3/W4 testkit rewrites and the provider release) are recorded in
+          # docs/provider-deviations.md.
+          rc=0
+          .venv/bin/python -m pytest tests/test_conformance.py --conformance -v -o addopts='' > /tmp/conformance.out 2>&1 || rc=$?
+          cat /tmp/conformance.out
           .venv/bin/python - <<'PY'
           import re
           from pathlib import Path
           log = Path("/tmp/conformance.out").read_text()
 
-          # Known yandex 0.1.x conformance failures (installed-provider canary).
-          # Delete an id when the provider fixes it; a stale line makes the job red.
-          # Removed under W2: these four skip for a transportless provider so they
-          # no longer fail and must not stay in the allowlist:
-          # removed: test_conformance_get_track_idempotent[yandex] - skips under W2 (no transport)
-          # removed: test_conformance_open_stream[yandex] - skips under W2 (no transport)
-          # removed: test_conformance_cover_art[yandex] - skips under W2 (no transport)
-          # removed: test_conformance_declared_capabilities[yandex] - skips under W2 (no transport)
-          # Removed under P7: search skips for transportless providers so these
-          # no longer fail and must not stay in the allowlist:
-          # removed: tests/test_conformance.py::test_conformance_search[yandex] - skips under W4 (P7 reclassified)
-          # removed: tests/test_conformance.py::test_conformance_search_sentinel_is_query_sensitive[yandex] - skips under W4 (P7 reclassified)
-          # capabilities stays allowlisted: yandex still declares capabilities
-          # incorrectly (structural, not transport-related).
-          ALLOWLIST = {
-              "tests/test_conformance.py::test_conformance_capabilities[yandex]": "yandex 0.1.x: capabilities not declared as frozenset[ProviderFeature]",
-          }
-
           m = re.search(r"(\d+) passed", log)
           assert m, "no 'N passed' line in conformance log"
-          n = int(m.group(1))
-          assert n > 0, f"conformance collected and passed zero tests ({log.strip()!r})"
+          assert int(m.group(1)) > 0, f"conformance collected and passed zero tests ({log.strip()!r})"
 
-          failing = set()
-          for line in log.splitlines():
-              match = re.match(r"FAILED\s+(\S+)", line)
-              if match:
-                  failing.add(match.group(1))
+          failed = [line for line in log.splitlines() if line.startswith("FAILED ")]
+          if failed:
+              raise SystemExit("conformance failures:\n" + "\n".join(failed))
 
-          allowed = set(ALLOWLIST)
-          unexpected = failing - allowed
-          stale = allowed - failing
-          if unexpected:
-              raise SystemExit(f"conformance failures outside the yandex allowlist: {sorted(unexpected)}")
-          if stale:
-              raise SystemExit(f"yandex allowlist entry no longer failing (stale line): {sorted(stale)}")
-
-          print(f"conformance passed: {n}")
-          print(f"conformance failing (yandex allowlist): {sorted(failing)}")
-          print(f"yandex allowlist: {sorted(allowed)}")
+          print(f"conformance passed: {m.group(1)}")
           PY
+          exit "$rc"
