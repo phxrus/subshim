@@ -8,9 +8,12 @@ and never touches library files.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import json
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 from typer.testing import CliRunner
@@ -350,3 +353,261 @@ async def test_command_is_registered(tmp_path: Path) -> None:
     result = runner.invoke(app, ["library", "--help"])
     assert result.exit_code == 0
     assert "scan" in result.output
+
+
+def test_scan_cli_invoke_with_db_and_library_db(tmp_path: Path) -> None:
+    """``library scan --db ... --library-db ...`` exercises line 498."""
+    downloads = tmp_path / DOWNLOADS
+    persisted = tmp_path / PERSISTED
+    _write_file(downloads, "track.flac", b"track bytes")
+
+    lib_db = tmp_path / "library.db"
+    asyncio.run(_seed_library_db(lib_db, ["track.flac"]))
+
+    index_db = tmp_path / "library-index.db"
+    size = (downloads / "track.flac").stat().st_size
+    mtime = (downloads / "track.flac").stat().st_mtime_ns
+    digest = hashlib.sha256(b"track bytes").hexdigest()
+    asyncio.run(
+        _seed_index_db(
+            index_db, [(DOWNLOADS, "track.flac", size, mtime, digest)]
+        )
+    )
+
+    result = runner.invoke(
+        app,
+        [
+            "library",
+            "scan",
+            "--db",
+            str(index_db),
+            "--library-db",
+            str(lib_db),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert "track.flac" not in result.output or "untracked" not in result.output
+
+
+def test_scan_uses_default_data_dir_and_settings(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Lines 520–533: default index path from default_data_dir and settings paths."""
+    import asyncio as _asyncio
+
+    from subshim.core import config as cfg
+
+    monkeypatch.setattr(
+        cfg, "default_data_dir", lambda *args, **kwargs: str(tmp_path)
+    )
+
+    real_get_settings = cfg.get_settings
+
+    def fake_get_settings() -> Any:
+        settings = real_get_settings()
+        settings.storage.sqlite_path = str(tmp_path / "library.db")
+        settings.download.downloads_dir = str(tmp_path / DOWNLOADS)
+        settings.download.persisted_dir = str(tmp_path / PERSISTED)
+        return settings
+
+    monkeypatch.setattr(cfg, "get_settings", fake_get_settings)
+
+    lib_db = tmp_path / "library.db"
+    _asyncio.run(_seed_library_db(lib_db, ["track.flac"]))
+    _write_file(tmp_path / DOWNLOADS, "track.flac", b"track bytes")
+
+    index_db = tmp_path / "library-index.db"
+    size = (tmp_path / DOWNLOADS / "track.flac").stat().st_size
+    mtime = (tmp_path / DOWNLOADS / "track.flac").stat().st_mtime_ns
+    digest = hashlib.sha256(b"track bytes").hexdigest()
+    _asyncio.run(
+        _seed_index_db(index_db, [(DOWNLOADS, "track.flac", size, mtime, digest)])
+    )
+
+    _asyncio.run(_library_scan(db_path=index_db, library_db=lib_db))
+
+    result = runner.invoke(
+        app, ["library", "scan", "--db", str(index_db), "--library-db", str(lib_db)]
+    )
+    assert result.exit_code == 0
+
+
+def test_store_initialize_raises_exits_one(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Lines 538–540: LibraryIndexStore.initialize raising -> exit_code 1 and ❌."""
+    from subshim.storage.sqlite_index import LibraryIndexStore
+
+    async def boom(self: LibraryIndexStore) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(LibraryIndexStore, "initialize", boom)
+
+    result = runner.invoke(app, ["library", "scan", "--db", str(tmp_path / "x.db")])
+    assert result.exit_code == 1
+    assert "❌" in result.output
+
+
+@pytest.mark.asyncio
+async def test_track_index_conn_none_raises(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Line 545: SQLiteTrackIndex.initialize leaving _conn None -> RuntimeError."""
+    from subshim.storage.sqlite import SQLiteTrackIndex
+
+    lib_db = tmp_path / "library.db"
+    await _seed_library_db(lib_db, ["track.flac"])
+    index_db = tmp_path / "library-index.db"
+
+    async def noop_init(self: SQLiteTrackIndex) -> None:
+        self._conn = None
+
+    monkeypatch.setattr(SQLiteTrackIndex, "initialize", noop_init)
+
+    with pytest.raises(RuntimeError, match="Connection not initialized"):
+        await _library_scan(db_path=index_db, library_db=lib_db)
+
+
+@pytest.mark.asyncio
+async def test_store_conn_none_after_init_raises(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Line 555: LibraryIndexStore.initialize leaving _conn None -> RuntimeError."""
+    from subshim.storage.sqlite_index import LibraryIndexStore
+
+    lib_db = tmp_path / "library.db"
+    await _seed_library_db(lib_db, ["track.flac"])
+    index_db = tmp_path / "library-index.db"
+
+    async def noop_init(self: LibraryIndexStore) -> None:
+        self._conn = None
+
+    monkeypatch.setattr(LibraryIndexStore, "initialize", noop_init)
+
+    with pytest.raises(RuntimeError, match="Connection not initialized"):
+        await _library_scan(db_path=index_db, library_db=lib_db)
+
+
+@pytest.mark.asyncio
+async def test_json_emit_json_capsys(tmp_path: Path, capsys: Any) -> None:
+    """Line 601: --json with emit_json=None prints JSON via console.print_json."""
+    downloads = tmp_path / DOWNLOADS
+    persisted = tmp_path / PERSISTED
+    _write_file(downloads, "track.flac", b"track bytes")
+
+    lib_db = tmp_path / "library.db"
+    await _seed_library_db(lib_db, ["track.flac", "absent.flac"])
+
+    size = (downloads / "track.flac").stat().st_size
+    mtime = (downloads / "track.flac").stat().st_mtime_ns
+    digest = hashlib.sha256(b"track bytes").hexdigest()
+
+    index_db = tmp_path / "library-index.db"
+    await _seed_index_db(index_db, [(DOWNLOADS, "track.flac", size, mtime, digest)])
+
+    await _run_scan(
+        tmp_path,
+        json_out=True,
+        downloads_dir=downloads,
+        persisted_dir=persisted,
+        lib_db=lib_db,
+        index_db=index_db,
+    )
+
+    data = json.loads(capsys.readouterr().out)
+    assert data["schema_version"] == 1
+    assert data["missing"] == [
+        {"kind": "missing", "local_path": "absent.flac", "root": None}
+    ]
+    assert data["untracked"] == []
+    assert data["modified"] == []
+
+
+@pytest.mark.asyncio
+async def test_fix_store_conn_none_raises(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Line 624: --fix with store._conn None -> RuntimeError."""
+    from subshim.storage.sqlite_index import LibraryIndexStore
+
+    lib_db = tmp_path / "library.db"
+    await _seed_library_db(lib_db, ["track.flac"])
+    index_db = tmp_path / "library-index.db"
+
+    async def noop_init(self: LibraryIndexStore) -> None:
+        self._conn = None
+
+    monkeypatch.setattr(LibraryIndexStore, "initialize", noop_init)
+
+    with pytest.raises(RuntimeError, match="Connection not initialized"):
+        await _library_scan(
+            db_path=index_db, library_db=lib_db, fix=True
+        )
+
+
+@pytest.mark.asyncio
+async def test_fix_deletes_missing_rooted_rows(tmp_path: Path) -> None:
+    """Lines 629–635: missing entry with root set -> row deleted from index."""
+    downloads = tmp_path / DOWNLOADS
+    persisted = tmp_path / PERSISTED
+    _write_file(downloads, "track.flac", b"track bytes")
+
+    lib_db = tmp_path / "library.db"
+    await _seed_library_db(lib_db, ["track.flac"])
+
+    index_db = tmp_path / "library-index.db"
+    await _seed_index_db(
+        index_db,
+        [
+            (DOWNLOADS, "gone.flac", 5, 1, "abc"),
+        ],
+    )
+
+    await _run_scan(
+        tmp_path,
+        fix=True,
+        downloads_dir=downloads,
+        persisted_dir=persisted,
+        lib_db=lib_db,
+        index_db=index_db,
+    )
+
+    assert await _index_rows(index_db) == []
+
+
+@pytest.mark.asyncio
+async def test_fix_reports_fixed_count(tmp_path: Path, capsys: Any) -> None:
+    """Line 645: >=1 deletable row prints '🔧 Fixed ...' with fixed>0."""
+    downloads = tmp_path / DOWNLOADS
+    persisted = tmp_path / PERSISTED
+    _write_file(downloads, "keep.flac", b"keep bytes")
+
+    lib_db = tmp_path / "library.db"
+    await _seed_library_db(lib_db, ["keep.flac"])
+
+    size = (downloads / "keep.flac").stat().st_size
+    mtime = (downloads / "keep.flac").stat().st_mtime_ns
+    digest = hashlib.sha256(b"keep bytes").hexdigest()
+
+    index_db = tmp_path / "library-index.db"
+    await _seed_index_db(
+        index_db,
+        [
+            (DOWNLOADS, "keep.flac", size, mtime, digest),
+            (DOWNLOADS, "gone.flac", 5, 1, "abc"),
+        ],
+    )
+
+    await _run_scan(
+        tmp_path,
+        fix=True,
+        downloads_dir=downloads,
+        persisted_dir=persisted,
+        lib_db=lib_db,
+        index_db=index_db,
+    )
+
+    out = capsys.readouterr().out
+    assert "🔧 Fixed" in out
+    assert "Fixed 1 index row(s)" in out
+    assert await _index_rows(index_db) == [(DOWNLOADS, "keep.flac")]
