@@ -243,8 +243,8 @@ jobs:
           # removed: test_conformance_declared_capabilities[yandex] - skips under W2 (no transport)
           # Removed under P7: search skips for transportless providers so these
           # no longer fail and must not stay in the allowlist:
-          # removed: tests/test_conformance.py::test_conformance_search[yandex] - P7: search skips for transportless providers
-          # removed: tests/test_conformance.py::test_conformance_search_sentinel_is_query_sensitive[yandex] - P7: search skips for transportless providers
+          # removed: tests/test_conformance.py::test_conformance_search[yandex] - skips under W4 (P7 reclassified)
+          # removed: tests/test_conformance.py::test_conformance_search_sentinel_is_query_sensitive[yandex] - skips under W4 (P7 reclassified)
           # capabilities stays allowlisted: yandex still declares capabilities
           # incorrectly (structural, not transport-related).
           ALLOWLIST = {

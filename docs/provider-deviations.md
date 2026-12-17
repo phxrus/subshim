@@ -65,6 +65,8 @@ the allowlist has seven ids and the local set has six.
 | P6 | merged run, `test_conformance_declared_capabilities[yandex]`; [`conformance.py:377-410`](../src/subshim/testkit/conformance.py) | Every declared `_MUST_ANSWER` capability answers through its mapped method with the data the fixture provides. | The sweep fails first at `cover_art`: `get_cover` raises `YandexAPIError: Cover error 410` (P4); the loop would then reach `get_album`, which returns `None` (Y2). | The run is red at the first declared capability; the same check is what will expose Y2 once the transport is fixed, so the two must be fixed together. | testkit bug; provider bug latent (Y2) | weaken — the sweep runs the same live calls; with W2's transport it exercises Y2, which 0.2.0 fixes (owner, 2026-12-16). | Testkit; W2 rewrite; Yandex 0.2.0 for Y2. |
 | P7 | merged run, `test_conformance_search[yandex]`; the allowlist line `ci.yml:239` | `search(query, limit)` returns tracks; a conformance check must run offline, so a provider's search is judged against recorded responses, not the live service. | CI fails the check on the live `search()` call; the local reproduction with the same wheel and provider passes it. | The seventh allowlisted id: CI is green only because the failure is listed, and the reason string says the live call fails from the runner. The failure says nothing about the provider: any check that needs the internet is broken for CI, a plane or a firewall. | testkit bug | fix — the testkit must run `search` offline against recorded fixtures (Orchestrator). | Testkit; before the allowlist deadline. |
 
+P7 is reclassified as W4 — decided by Orchestrator 2026-12-16, confirmed by owner 2026-12-17; owner record: item 248/253.
+
 ## The CI allowlist
 
 `.github/workflows/ci.yml:236-245` carries an `ALLOWLIST` of seven `[yandex]`
@@ -92,8 +94,8 @@ exception is invisible until someone asks why it is there.
 
 Met through the second branch. The criterion is: either Yandex passes
 conformance, or every deviation has an explicit accepted decision on record.
-As of 2026-12-16 the second branch holds: every row carries a decision, the
-weaken decisions W1-W3 are the owner's and accepted, and the decision column
+As of 2026-12-17 the second branch holds: every row carries a decision, the
+weaken decisions W1-W4 are accepted — W1-W3 by the owner on 2026-12-16, W4 decided by the Orchestrator on 2026-12-16 and confirmed by the owner on 2026-12-17 — and the decision column
 has no row waiting on anyone. The first branch does not hold: seven
 `[yandex]` ids are still allowlisted, and they come off as the testkit fixes
 land (P7's offline search, the W2 and W3 rewrites) and as Yandex 0.2.0
@@ -113,12 +115,12 @@ deliverable; this register is not it.
 - The testkit fix for P7 removes `search` from the allowlist when it lands; a
   line whose check stops failing must be deleted in the same change, because
   the job fails on a stale line.
-- W1-W3 are accepted (2026-12-16); the suite rewrite for P2-P6 and P5
+- W1-W4 are accepted (W1-W3 by the owner 2026-12-16; W4 decided by the Orchestrator 2026-12-16, confirmed by the owner 2026-12-17); the suite rewrite for P2-P6 and P5
   follows, and their allowlist lines go with it.
 
-## Owner decisions (accepted 2026-12-16)
+## Owner decisions (accepted 2026-12-16; W4 confirmed 2026-12-17)
 
-The owner accepted W1, W2 and W3 on 2026-12-16; they are decisions, not
+The owner accepted W1, W2 and W3 on 2026-12-16 and W4 on 2026-12-17 (decided by the Orchestrator on 2026-12-16); they are decisions, not
 proposals. Each entry names the contract text it fixes and the evidence on
 both sides; the fix and accept rows above are the Orchestrator's and are
 already decided.
@@ -171,6 +173,18 @@ one event loop; a client bound to the first loop is not reused across loops."
   requiring loop-agnostic providers would move the work into every provider.
 - Why weaken, not fix: the per-check loops, not the provider, cause the
   failure, and changing the suite is cheaper than changing every provider.
+
+### W4 (P7). `search` runs offline against recorded fixtures.
+
+Contract text (decided by Orchestrator 2026-12-16, confirmed by owner 2026-12-17): "A conformance run judges `search` against recorded fixtures run offline; without a provider-supplied transport the check skips rather than calls the live service."
+
+- Decision: weaken — the testkit must run `search` offline against recorded fixtures, but no transport means recorded fixtures cannot be run, so the check skips rather than fails. The P7 row keeps its recorded fix decision; W4 is the landing decision.
+- Reason: the failing check is CI's live search() call, not the provider — any check that needs the internet is broken for CI, a plane or a firewall.
+- Decider: Orchestrator, 2026-12-16; confirmed by owner, 2026-12-17 (owner record: item 248/253).
+- Destination: Testkit; before the allowlist deadline — the offline search fix lands there, and the P7 allowlist line is deleted with it.
+- For: same class as P7 — a test that reaches the network from CI is a broken test, and the local reproduction passes.
+- Against: a skip hides real search failures until the offline fix lands.
+- Why weaken, not fix: the offline fix cannot be verified without a transport; weakening removes the stale allowlist line now and schedules the fix.
 
 ## Sources
 
