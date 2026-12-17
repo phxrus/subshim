@@ -353,6 +353,29 @@ storage:
 ```
 
 ---
+## Planned library keys (0.3.0)
+
+Two library policies are set for milestone 0.3.0. The code does not read them
+yet: the quality model lands with 3.2.1 and the trash with 3.2.4, so treat
+them as planned defaults, not as behaviour you can rely on today.
+
+`library.min_quality` is a string value such as `MP3_320`, the same form as the
+Yandex provider's `quality` setting; the default is `MP3_320`. After 3.2.1 the
+quality upgrade replaces a track below this threshold only when a better copy
+is verified.
+
+```yaml
+library:
+  min_quality: "MP3_320"
+```
+
+After 3.2.4 the quality upgrade moves the replaced file to `<library>/.trash/`
+instead of deleting it. Default retention is 30 days and configurable; the key
+for it lands with the feature. Automatic purging is **not** built in: it is a
+documentation recipe (a cron job), and the manual command is
+`subshim library trash purge`.
+
+---
 ## Validation rules
 
 1. **Required fields**: at least one `upstream`, at least one `client`.  
