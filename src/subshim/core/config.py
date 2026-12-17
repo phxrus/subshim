@@ -10,6 +10,13 @@ import yaml
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from subshim.core.quality import QUALITY_NAMES, quality_rank
+
+#: Documented default for ``library.min_quality`` (see docs/configuration.md).
+#: It is the value a written config uses, not an implicit threshold: an absent
+#: key stays absent and never makes a track an upgrade candidate.
+DEFAULT_MIN_QUALITY = "MP3_320"
+
 
 class ServerConfig(BaseSettings):
     host: str = "0.0.0.0"
@@ -94,6 +101,27 @@ class DownloadConfig(BaseSettings):
     persisted_dir: str = "downloads-persisted"
 
 
+class LibraryConfig(BaseSettings):
+    """Library policies (docs/configuration.md, milestone 0.3.0)."""
+
+    # Unset (the default) means the threshold is not configured: nothing is an
+    # upgrade candidate. Read through `core.quality.is_upgrade_candidate`.
+    min_quality: str | None = None
+
+    @field_validator("min_quality", mode="after")
+    @classmethod
+    def validate_min_quality(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        name = v.strip().upper()
+        if quality_rank(name) is None:
+            known = ", ".join(sorted(QUALITY_NAMES))
+            raise ValueError(
+                f"library.min_quality must be a known quality name ({known}), got {v!r}"
+            )
+        return name
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -112,6 +140,7 @@ class Settings(BaseSettings):
     tagging: TaggingConfig = Field(default_factory=TaggingConfig)
     download: DownloadConfig = Field(default_factory=DownloadConfig)
     enrichment: EnrichmentConfig = Field(default_factory=EnrichmentConfig)
+    library: LibraryConfig = Field(default_factory=LibraryConfig)
 
     # Flat env variables for quick setup without YAML
     upstream_type: str | None = None
