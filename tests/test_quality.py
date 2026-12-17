@@ -1,10 +1,29 @@
-"""Tests for the per-provider quality model and its common comparison."""
+"""Tests for the per-provider quality model and the `library.min_quality` threshold."""
 
 from __future__ import annotations
 
+from pathlib import Path
+from typing import Any
+
 import pytest
 
-from subshim.core.quality import TrackQuality, is_upgrade_candidate, quality_rank
+from subshim.core.config import DEFAULT_MIN_QUALITY, Settings
+from subshim.core.quality import (
+    QUALITY_NAMES,
+    TrackQuality,
+    is_upgrade_candidate,
+    quality_rank,
+)
+
+DOCS = Path(__file__).resolve().parents[1] / "docs" / "configuration.md"
+MINIMAL: dict[str, Any] = {
+    "upstreams": [{"name": "t", "type": "local", "default": True}],
+    "clients": [{"username": "u", "password": "p"}],
+}
+
+
+def _settings(**overrides: Any) -> Settings:
+    return Settings(**MINIMAL, **overrides, _env_file=None)  # type: ignore[call-arg]
 
 
 def test_no_threshold_means_no_candidates() -> None:
@@ -62,3 +81,39 @@ def test_provider_name_translates_into_the_shared_space() -> None:
     assert TrackQuality.from_quality_name("mp3_320").rank() == shared.rank()
     assert TrackQuality.from_quality_name("FLAC").is_lossless
     assert TrackQuality.from_quality_name("nope").rank() is None
+
+
+def test_documentation_promises_what_the_code_ships() -> None:
+    """The merged doc names the key and its default, and the code agrees."""
+    doc = DOCS.read_text(encoding="utf-8")
+    assert "library.min_quality" in doc
+    assert f"`{DEFAULT_MIN_QUALITY}`" in doc
+    assert DEFAULT_MIN_QUALITY in QUALITY_NAMES
+
+
+def test_unset_threshold_yields_no_candidates() -> None:
+    """Without the key, nothing is a candidate, even below the documented default."""
+    below_default = TrackQuality(bitrate=128_000, codec="mp3", container="mp3")
+    assert quality_rank(DEFAULT_MIN_QUALITY) is not None
+    for settings in (_settings(), _settings(library={})):
+        assert settings.library.min_quality is None
+        assert (
+            is_upgrade_candidate(below_default, settings.library.min_quality) is False
+        )
+
+
+def test_threshold_from_config_is_compared() -> None:
+    """A configured threshold is read from config and compared in one place."""
+    settings = _settings(library={"min_quality": "mp3_256"})
+    threshold = settings.library.min_quality
+    assert threshold == "MP3_256"
+    assert is_upgrade_candidate(TrackQuality(bitrate=192_000, codec="mp3"), threshold)
+    assert not is_upgrade_candidate(
+        TrackQuality(bitrate=256_000, codec="mp3"), threshold
+    )
+
+
+def test_unknown_config_value_is_rejected_at_startup() -> None:
+    """A typo in the key crashes with a clear message instead of silence."""
+    with pytest.raises(ValueError, match="library.min_quality"):
+        _settings(library={"min_quality": "MP3_999"})
