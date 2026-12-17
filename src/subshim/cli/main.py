@@ -480,6 +480,17 @@ def library_scan(
             ),
         ),
     ] = False,
+    dry_run: Annotated[
+        bool,
+        typer.Option(
+            "--dry-run",
+            help=(
+                "Report missing, untracked and modified entries without "
+                "writing anything (the default). Cannot be combined with "
+                "--fix."
+            ),
+        ),
+    ] = False,
     json: Annotated[
         bool,
         typer.Option(
@@ -494,7 +505,17 @@ def library_scan(
     Dry-run is the default: report missing, untracked and modified entries
     without writing anything. ``--fix`` is index-only: it removes stale index
     rows and never renames, deletes or tags a file in the library.
+
+    ``--dry-run`` and ``--fix`` are mutually exclusive: the combination is
+    rejected with a non-zero exit because dry-run must never write while
+    --fix must write.
     """
+    if dry_run and fix:
+        console.print(
+            "[red]❌ --dry-run and --fix cannot be used together: "
+            "--dry-run reports without writing; --fix writes index rows.[/red]"
+        )
+        sys.exit(1)
     asyncio.run(_library_scan(db, library_db=library_db, fix=fix, json=json))
 
 

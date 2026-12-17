@@ -604,3 +604,75 @@ async def test_fix_reports_fixed_count(tmp_path: Path, capsys: Any) -> None:
     assert "🔧 Fixed" in out
     assert "Fixed 1 index row(s)" in out
     assert await _index_rows(index_db) == [(DOWNLOADS, "keep.flac")]
+
+
+def test_dry_run_flag_reports_without_writing(tmp_path: Path) -> None:
+    """``--dry-run`` is explicit and writes nothing: index rows stay in place."""
+    downloads = tmp_path / DOWNLOADS
+    _write_file(downloads, "track.flac", b"track bytes")
+
+    lib_db = tmp_path / "library.db"
+    asyncio.run(_seed_library_db(lib_db, ["track.flac"]))
+
+    index_db = tmp_path / "library-index.db"
+    size = (downloads / "track.flac").stat().st_size
+    mtime = (downloads / "track.flac").stat().st_mtime_ns
+    digest = hashlib.sha256(b"track bytes").hexdigest()
+    asyncio.run(
+        _seed_index_db(index_db, [(DOWNLOADS, "track.flac", size, mtime, digest)])
+    )
+
+    before = runner.invoke(
+        app,
+        ["library", "scan", "--db", str(index_db), "--library-db", str(lib_db)],
+    )
+    assert before.exit_code == 0, before.output
+    rows_before = asyncio.run(_index_rows(index_db))
+
+    after = runner.invoke(
+        app,
+        [
+            "library",
+            "scan",
+            "--db",
+            str(index_db),
+            "--library-db",
+            str(lib_db),
+            "--dry-run",
+        ],
+    )
+    assert after.exit_code == 0, after.output
+    assert asyncio.run(_index_rows(index_db)) == rows_before
+
+
+def test_dry_run_and_fix_are_rejected(tmp_path: Path) -> None:
+    """``--dry-run`` with ``--fix`` is rejected with a non-zero exit code."""
+    downloads = tmp_path / DOWNLOADS
+    _write_file(downloads, "track.flac", b"track bytes")
+
+    lib_db = tmp_path / "library.db"
+    asyncio.run(_seed_library_db(lib_db, ["track.flac"]))
+
+    index_db = tmp_path / "library-index.db"
+    size = (downloads / "track.flac").stat().st_size
+    mtime = (downloads / "track.flac").stat().st_mtime_ns
+    digest = hashlib.sha256(b"track bytes").hexdigest()
+    asyncio.run(
+        _seed_index_db(index_db, [(DOWNLOADS, "track.flac", size, mtime, digest)])
+    )
+
+    result = runner.invoke(
+        app,
+        [
+            "library",
+            "scan",
+            "--db",
+            str(index_db),
+            "--library-db",
+            str(lib_db),
+            "--dry-run",
+            "--fix",
+        ],
+    )
+    assert result.exit_code != 0, result.output
+    assert "cannot be used together" in result.output
