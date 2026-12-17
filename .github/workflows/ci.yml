@@ -208,6 +208,51 @@ jobs:
           rm -rf dist/
           uv build --wheel --out-dir dist/
 
+      # Acceptance criteria 1 and 2, from a clean environment: the testkit
+      # extra alone is enough to run the shipped suite, and a selector that
+      # collects nothing still exits non-zero.
+      - name: Clean venv with the testkit extra, no checkout on disk
+        run: |
+          WHEEL=$(ls dist/*.whl)
+          python -m venv .venv-extra
+          .venv-extra/bin/python -m pip install --upgrade pip
+          .venv-extra/bin/python -m pip install "${WHEEL}[testkit]"
+          PY="$GITHUB_WORKSPACE/.venv-extra/bin/python"
+          work=$(mktemp -d)
+          cd "$work"
+
+          echo "--- pytest --conformance (nothing from the checkout is on disk) ---"
+          "$PY" -m pytest --conformance -q
+
+          echo "--- --collect-only collects the suite that ships in the wheel ---"
+          "$PY" -m pytest --conformance --collect-only -q > /tmp/collect.out 2>&1
+          cat /tmp/collect.out
+          grep -q "conformance.py::test_conformance_" /tmp/collect.out
+
+          echo "--- a selector that collects nothing must exit 5, not 0 ---"
+          set +e
+          "$PY" -m pytest -m conformance --collect-only -q
+          rc=$?
+          set -e
+          if [ "$rc" -ne 5 ]; then
+            echo "zero collected exited $rc, expected 5: an empty run must not pass"
+            exit 1
+          fi
+
+      # Acceptance criterion 3: the testkit is an extra, not a dependency.
+      - name: Plain install does not pull pytest
+        run: |
+          WHEEL=$(ls dist/*.whl)
+          python -m venv .venv-plain
+          .venv-plain/bin/python -m pip install --upgrade pip
+          .venv-plain/bin/python -m pip install "$WHEEL"
+          .venv-plain/bin/python -c "import subshim"
+          if .venv-plain/bin/python -c "import pytest" 2>/dev/null; then
+            echo "a plain install pulled pytest: the testkit is not optional"
+            exit 1
+          fi
+          echo "plain install: subshim imports, pytest is absent"
+
       - name: Create clean venv and install repo wheel + external provider
         run: |
           python -m venv .venv
