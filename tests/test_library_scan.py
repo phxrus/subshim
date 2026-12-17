@@ -358,7 +358,6 @@ async def test_command_is_registered(tmp_path: Path) -> None:
 def test_scan_cli_invoke_with_db_and_library_db(tmp_path: Path) -> None:
     """``library scan --db ... --library-db ...`` exercises line 498."""
     downloads = tmp_path / DOWNLOADS
-    persisted = tmp_path / PERSISTED
     _write_file(downloads, "track.flac", b"track bytes")
 
     lib_db = tmp_path / "library.db"
