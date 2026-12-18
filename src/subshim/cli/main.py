@@ -15,6 +15,8 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
+from subshim.core.provider import ProviderRegistry
+
 app = typer.Typer(
     name="subshim",
     help="Subshim - thin Subsonic proxy to external music sources",
@@ -451,6 +453,142 @@ async def _library_index(db_path: Path | None, json: bool = False) -> None:
 
         console.print(table)
     await store.close()
+
+
+@library_app.command(name="upgrade")
+def library_upgrade(
+    db: Annotated[
+        Path | None,
+        typer.Option(
+            "--db",
+            "-d",
+            help="Path to the library index database",
+        ),
+    ] = None,
+    json: Annotated[
+        bool,
+        typer.Option(
+            "--json",
+            "-j",
+            help="Emit machine-readable JSON instead of the table",
+        ),
+    ] = False,
+) -> None:
+    """Find library tracks below ``library.min_quality`` that can be upgraded.
+
+    Dry-run is the only mode: it reports candidates without writing anything.
+    When ``library.min_quality`` is not set it prints ``min_quality is not set``
+    and lists no candidates (never the whole library).
+    """
+    asyncio.run(_library_upgrade(db, json=json))
+
+
+async def _library_upgrade(
+    db_path: Path | None = None,
+    *,
+    json: bool = False,
+    registry: ProviderRegistry | None = None,
+) -> None:
+    from subshim.core.config import default_data_dir, get_settings
+    from subshim.core.quality import (
+        TrackQuality,
+        is_upgrade_candidate,
+        quality_rank,
+    )
+    from subshim.storage.sqlite import SQLiteTrackIndex
+
+    settings = get_settings()
+    min_quality = settings.library.min_quality
+
+    result: dict[str, Any] = {
+        "schema_version": 1,
+        "min_quality": min_quality,
+        "candidates": [],
+    }
+
+    if min_quality is None:
+        if json:
+            console.print_json(data=result)
+        else:
+            table = Table(title="Library upgrade")
+            table.add_column("Message", style="cyan", overflow="fold")
+            table.add_row("min_quality is not set")
+            console.print(table)
+        return
+
+    if registry is None:
+        registry = ProviderRegistry()
+
+    if db_path is None:
+        db_path = Path(default_data_dir()) / "library-index.db"
+
+    index = SQLiteTrackIndex(str(db_path))
+    await index.initialize()
+    try:
+        tracks = await index.search()
+    finally:
+        await index.close()
+
+    limit = quality_rank(min_quality)
+    if limit is None:
+        return
+    targets = registry.search_targets()
+
+    candidates: list[dict[str, Any]] = []
+    for track in tracks:
+        current = TrackQuality.from_quality_name(track.downloaded_quality)
+        if not is_upgrade_candidate(current, min_quality):
+            continue
+        # Search providers for a copy that meets the threshold.
+        query = f"{track.artist} {track.title}".strip()
+        better_found = False
+        for provider in targets:
+            found = await provider.search(query, limit=5)
+            for hit in found:
+                hit_quality = TrackQuality(
+                    bitrate=hit.bitrate,
+                    codec=hit.codec,
+                )
+                hit_rank = hit_quality.rank()
+                if hit_rank is not None and hit_rank >= limit:
+                    better_found = True
+                    break
+            if better_found:
+                break
+        candidates.append(
+            {
+                "provider": track.provider,
+                "external_id": track.external_id,
+                "local_path": track.local_path,
+                "current_quality": track.downloaded_quality,
+                "threshold": min_quality,
+                "upgrade_available": better_found,
+            }
+        )
+
+    result["candidates"] = candidates
+
+    if json:
+        console.print_json(data=result)
+        return
+
+    table = Table(title="Library upgrade")
+    table.add_column("Provider", style="cyan", overflow="fold")
+    table.add_column("External id", style="green", overflow="fold")
+    table.add_column("Local path", style="yellow", overflow="fold")
+    table.add_column("Current quality", style="magenta", overflow="fold")
+    table.add_column("Threshold", style="magenta", overflow="fold")
+    table.add_column("Upgrade available", style="red", overflow="fold")
+    for entry in candidates:
+        table.add_row(
+            entry["provider"],
+            entry["external_id"],
+            entry["local_path"] or "—",
+            entry["current_quality"],
+            entry["threshold"],
+            "yes" if entry["upgrade_available"] else "no",
+        )
+    console.print(table)
 
 
 @library_app.command(name="scan")
