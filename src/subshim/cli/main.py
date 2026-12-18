@@ -17,6 +17,8 @@ from rich.table import Table
 
 from subshim.core.provider import ProviderRegistry
 
+_RESULT_FIELDS = "provider external_id local_path candidate status error".split()
+
 app = typer.Typer(
     name="subshim",
     help="Subshim - thin Subsonic proxy to external music sources",
@@ -38,6 +40,12 @@ app.add_typer(library_app, name="library")
 
 backup_app = typer.Typer(name="backup", help="Library index backup")
 library_app.add_typer(backup_app, name="backup")
+
+trash_app = typer.Typer(
+    name="trash",
+    help="Library trash management",
+)
+library_app.add_typer(trash_app, name="trash")
 
 
 @app.command()
@@ -486,14 +494,28 @@ def library_upgrade(
             help="Emit machine-readable JSON instead of the table",
         ),
     ] = False,
+    apply: bool = typer.Option(False, "--apply", help="Fetch and replace upgrades"),
+    max_candidates: int = typer.Option(20, "--max-candidates", help="Search cap"),
 ) -> None:
     """Find library tracks below ``library.min_quality`` that can be upgraded.
 
-    Dry-run is the only mode: it reports candidates without writing anything.
-    When ``library.min_quality`` is not set it prints ``min_quality is not set``
-    and lists no candidates (never the whole library).
+    Dry run by default. With ``--apply`` each candidate's better copy is
+    fetched, replaced and indexed; one failed track does not stop the rest.
+    Search is bounded by ``--max-candidates``. When ``library.min_quality`` is
+    not set it prints ``min_quality is not set`` and lists no candidates.
     """
-    asyncio.run(_library_upgrade(config, db, json=json))
+    if max_candidates < 1:
+        console.print("[red]Error: --max-candidates must be at least 1[/red]")
+        sys.exit(1)
+    asyncio.run(
+        _library_upgrade(
+            config,
+            db,
+            json=json,
+            apply=apply,
+            max_candidates=max_candidates,
+        )
+    )
 
 
 async def _library_upgrade(
@@ -501,6 +523,8 @@ async def _library_upgrade(
     db_path: Path | None = None,
     *,
     json: bool = False,
+    apply: bool = False,
+    max_candidates: int = 20,
     registry: ProviderRegistry | None = None,
 ) -> None:
     from subshim.core.config import default_data_dir, get_settings, load_config
@@ -509,7 +533,9 @@ async def _library_upgrade(
         is_upgrade_candidate,
         quality_rank,
     )
+    from subshim.services.upgrade_apply import UpgradeCandidate, apply_candidate
     from subshim.storage.sqlite import SQLiteTrackIndex
+    from subshim.storage.sqlite_index import LibraryIndexStore
 
     load_config(config)
     settings = get_settings()
@@ -553,13 +579,16 @@ async def _library_upgrade(
     targets = registry.search_targets()
 
     candidates: list[dict[str, Any]] = []
+    matches: list[tuple[Any, Any] | None] = []
     for track in tracks:
+        if len(candidates) >= max_candidates:
+            break
         current = TrackQuality.from_quality_name(track.downloaded_quality)
         if not is_upgrade_candidate(current, min_quality):
             continue
         # Search providers for a copy that meets the threshold.
         query = f"{track.artist} {track.title}".strip()
-        better_found = False
+        match: tuple[Any, Any] | None = None
         for provider in targets:
             found = await provider.search(query, limit=5)
             for hit in found:
@@ -569,9 +598,9 @@ async def _library_upgrade(
                 )
                 hit_rank = hit_quality.rank()
                 if hit_rank is not None and hit_rank >= limit:
-                    better_found = True
+                    match = (provider, hit)
                     break
-            if better_found:
+            if match is not None:
                 break
         candidates.append(
             {
@@ -580,11 +609,51 @@ async def _library_upgrade(
                 "local_path": track.local_path,
                 "current_quality": track.downloaded_quality,
                 "threshold": min_quality,
-                "upgrade_available": better_found,
+                "upgrade_available": match is not None,
             }
         )
+        matches.append(match)
 
     result["candidates"] = candidates
+
+    if apply:
+        index_store = LibraryIndexStore(Path(default_data_dir()) / "library-index.db")
+        await index_store.initialize()
+        summary = {"applied": 0, "failed": 0, "skipped": 0}
+        try:
+            for entry, match in zip(candidates, matches, strict=True):
+                entry.update(candidate=None, status="skipped", error=None)
+                if match is not None:
+                    provider, hit = match
+                    track_id = hit.id.removeprefix(f"{provider.id}:")
+                    kind = type(provider).__name__
+                    identity = f"provider={provider.id}/{kind}, track={track_id}"
+                    entry["candidate"] = identity
+                    root = "downloads"
+                    if await aiofiles.os.path.exists(
+                        Path(settings.download.persisted_dir) / entry["local_path"]
+                    ):
+                        root = "persisted"
+                    candidate = UpgradeCandidate(
+                        library_root=root,
+                        library_local_path=entry["local_path"],
+                        provider=provider,
+                        provider_track_id=track_id,
+                    )
+                    try:
+                        await apply_candidate(candidate, index_store=index_store)
+                    except Exception as exc:  # noqa: BLE001 - continue per track
+                        entry["status"] = "failed"
+                        error = str(exc)
+                        entry["error"] = (
+                            error if identity in error else f"{error} ({identity})"
+                        )
+                    else:
+                        entry["status"] = "applied"
+                summary[entry["status"]] += 1
+        finally:
+            await index_store.close()
+        result["summary"] = summary
 
     if json:
         console.print_json(data=result)
@@ -594,6 +663,18 @@ async def _library_upgrade(
     table.add_column("Provider", style="cyan", overflow="fold")
     table.add_column("External id", style="green", overflow="fold")
     table.add_column("Local path", style="yellow", overflow="fold")
+    if apply:
+        table.add_column("Candidate", style="blue", overflow="fold")
+        table.add_column("Status", style="magenta", overflow="fold")
+        table.add_column("Error", style="red", overflow="fold")
+        for row in candidates:
+            table.add_row(*(row[field] or "—" for field in _RESULT_FIELDS))
+        console.print(table)
+        console.print(
+            f"Applied: {summary['applied']}, Failed: {summary['failed']}, "
+            f"Skipped: {summary['skipped']}"
+        )
+        return
     table.add_column("Current quality", style="magenta", overflow="fold")
     table.add_column("Threshold", style="magenta", overflow="fold")
     table.add_column("Upgrade available", style="red", overflow="fold")
@@ -924,6 +1005,122 @@ async def _library_backup_export(
         await fh.write("\n".join(lines) + "\n")
     console.print(f"Exported {len(records)} record(s) to {output}")
     return records
+
+
+@trash_app.command(name="purge")
+def library_trash_purge(
+    config: Annotated[
+        Path,
+        typer.Option(
+            "--config",
+            "-c",
+            help="Path to the configuration file",
+            exists=True,
+            readable=True,
+        ),
+    ] = Path("./config.yaml"),
+    dry_run: Annotated[
+        bool,
+        typer.Option(
+            "--dry-run",
+            help=(
+                "Report trash entries older than the retention without "
+                "deleting anything (the default). Cannot be combined with "
+                "--yes."
+            ),
+        ),
+    ] = False,
+    yes: Annotated[
+        bool,
+        typer.Option(
+            "--yes",
+            help=(
+                "Delete trash entries older than library.trash_retention_days. "
+                "Without this flag the command only reports (dry run)."
+            ),
+        ),
+    ] = False,
+    json: Annotated[
+        bool,
+        typer.Option(
+            "--json",
+            "-j",
+            help="Emit machine-readable JSON instead of the table",
+        ),
+    ] = False,
+) -> None:
+    """Purge trash entries older than ``library.trash_retention_days``.
+
+    Trash lives in ``<library>/.trash/`` for the ``downloads`` and
+    ``persisted`` roots. Dry-run is the default: a plain run or ``--dry-run``
+    reports what would be deleted and removes nothing. ``--yes`` is required
+    to delete, and cannot be combined with ``--dry-run``.
+    """
+    if dry_run and yes:
+        console.print(
+            "[red]Error: --dry-run and --yes cannot be used together: "
+            "--dry-run reports without deleting; --yes deletes.[/red]"
+        )
+        sys.exit(1)
+    asyncio.run(_library_trash_purge(config, dry_run=not yes, json=json))
+
+
+async def _library_trash_purge(
+    config: Path,
+    *,
+    dry_run: bool = True,
+    json: bool = False,
+    roots: dict[str, Path] | None = None,
+    emit_json: Callable[[object], None] | None = None,
+) -> None:
+    from subshim.core.config import get_settings, load_config
+    from subshim.services.trash import purge_trash
+
+    load_config(config)
+    settings = get_settings()
+    if roots is None:
+        roots = {
+            "downloads": Path(settings.download.downloads_dir),
+            "persisted": Path(settings.download.persisted_dir),
+        }
+    result = await purge_trash(
+        roots, settings.library.trash_retention_days, dry_run=dry_run
+    )
+    payload = {
+        "schema_version": 1,
+        "dry_run": result.dry_run,
+        "retention_days": result.retention_days,
+        "purged": [
+            {"root": e.root, "path": e.path, "age_days": e.age_days}
+            for e in result.purged
+        ],
+        "kept": [
+            {"root": e.root, "path": e.path, "age_days": e.age_days}
+            for e in result.kept
+        ],
+    }
+    if json:
+        if emit_json is not None:
+            emit_json(payload)
+        else:
+            console.print_json(data=payload)
+        return
+
+    table = Table(title="Library trash purge")
+    table.add_column("Root", style="cyan", overflow="fold")
+    table.add_column("Path", style="green", overflow="fold")
+    table.add_column("Age (days)", style="yellow", overflow="fold")
+    table.add_column("Action", style="magenta", overflow="fold")
+    action = "would purge" if result.dry_run else "purged"
+    for entry in result.purged:
+        table.add_row(entry.root, entry.path, f"{entry.age_days:.1f}", action)
+    for entry in result.kept:
+        table.add_row(entry.root, entry.path, f"{entry.age_days:.1f}", "kept")
+    console.print(table)
+    if result.dry_run:
+        console.print(
+            "[yellow]Dry run: nothing deleted. Re-run with --yes to delete.[/yellow]"
+        )
 
 
 def main() -> None:

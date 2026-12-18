@@ -201,3 +201,83 @@ command.
 The classification never consults provider capabilities (ADR-0015): it reads
 the two databases and the files they name. A provider that does not declare
 `LIBRARY_TRACKS` therefore produces the same report as one that does.
+
+## Quality upgrade (`library upgrade`)
+
+`subshim library upgrade` lists tracks below `library.min_quality` that a
+provider can supply in a better quality. Without `--apply` it is a dry run and
+writes nothing.
+
+```bash
+subshim library upgrade --config /etc/subshim/config.yaml --apply
+```
+
+| Option | Default | What it does |
+|---|---|---|
+| `--apply` | off | Fetch each candidate's better copy with `apply_candidate` (one `open_stream` into a `.part` temp file, verified, then handed to `replace_track`) and update the library index. Without it, only list candidates. |
+| `--max-candidates N` | `20` | Bound on the search: at most `N` tracks below the threshold are searched, so each provider is asked at most `N` times before any write. Must be at least 1. |
+| `--json` / `-j` | off | Emit the report/results as JSON. |
+
+With `--apply`, one row per candidate is printed with the supplying provider
+type and track identity (`provider=<id>/<Type>, track=<id>`) and a status of
+`applied`, `failed` or `skipped`. A failed track is reported with its identity
+and the run continues with the next candidate. `skipped` counts candidates
+whose search found no better copy (`upgrade_available` is `no`); tracks past
+the `--max-candidates` cap are not searched or counted. The run ends with a
+closing summary line:
+
+```text
+Applied: 2, Failed: 1, Skipped: 3
+```
+
+In JSON the same run adds `candidate`, `status` and `error` to each entry in
+`candidates`, plus `summary` (`applied`, `failed`, `skipped`).
+
+## Trash
+
+The quality upgrade moves the replaced file to `<library>/.trash/` instead of
+deleting it. Each library root has its own trash directory:
+`downloads/.trash/` and `persisted/.trash/`, preserving the path relative to
+the root (`downloads/.trash/Artist/Album/01 - Track.flac`).
+
+`library.trash_retention_days` in `config.yaml` sets the retention in days. The
+default is `30`; `0` keeps the trash forever and disables deletion. Age is
+measured from the file's mtime inside the trash, and the cut is strict: an
+entry strictly older than the retention is purged, while one exactly
+`trash_retention_days` old is kept. Only files inside a root's `.trash/`
+directory are ever considered; the library itself is never touched.
+
+Automatic purging is **not** built in: schedule the manual command with cron
+(or any scheduler) if you want retention enforced. The command is a dry run
+unless `--yes` is given, so a cron line has to pass it explicitly:
+
+```cron
+# Every night at 03:15 UTC: delete trash entries older than the retention.
+15 3 * * * docker exec subshim subshim library trash purge --config /config/config.yaml --yes
+```
+
+### `subshim library trash purge`
+
+```bash
+subshim library trash purge --dry-run --json
+subshim library trash purge --yes
+```
+
+| Option | Default | What it does |
+|---|---|---|
+| `--config` / `-c` | `config.yaml` | Path to the configuration file, which must exist. The library roots and `library.trash_retention_days` are read from it. |
+| `--dry-run` | on | Report entries older than the retention and delete nothing. This is also what a plain `purge` does. Cannot be combined with `--yes`. |
+| `--yes` | off | Delete the expired trash entries. Without it the command never writes. |
+| `--json` / `-j` | off | Emit the result as JSON instead of a table. |
+| `--help` | | Print the same options and exit. |
+
+The JSON output carries `schema_version`, `dry_run`, `retention_days`, and the
+`purged` and `kept` arrays; each entry names its `root`, `path` (relative to the
+trash directory) and `age_days`. In a dry run `purged` lists the entries that
+`--yes` would delete.
+
+| Code | When |
+|---|---|
+| `0` | The sweep finished (dry run or not). |
+| `1` | `--dry-run` and `--yes` were given together. |
+| `2` | The command line itself is wrong: an unknown option, or a `--config` path that does not exist. |

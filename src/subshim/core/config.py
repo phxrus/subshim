@@ -17,6 +17,9 @@ from subshim.core.quality import QUALITY_NAMES, quality_rank
 #: key stays absent and never makes a track an upgrade candidate.
 DEFAULT_MIN_QUALITY = "MP3_320"
 
+#: Default retention for ``<library>/.trash/`` (roadmap 3.2.4).
+DEFAULT_TRASH_RETENTION_DAYS = 30
+
 
 class ServerConfig(BaseSettings):
     host: str = "0.0.0.0"
@@ -108,6 +111,10 @@ class LibraryConfig(BaseSettings):
     # upgrade candidate. Read through `core.quality.is_upgrade_candidate`.
     min_quality: str | None = None
 
+    # Trash entries older than this many days are removed by `library trash
+    # purge`. 0 disables deletion: trash is kept forever.
+    trash_retention_days: int = DEFAULT_TRASH_RETENTION_DAYS
+
     @field_validator("min_quality", mode="after")
     @classmethod
     def validate_min_quality(cls, v: str | None) -> str | None:
@@ -120,6 +127,16 @@ class LibraryConfig(BaseSettings):
                 f"library.min_quality must be a known quality name ({known}), got {v!r}"
             )
         return name
+
+    @field_validator("trash_retention_days", mode="after")
+    @classmethod
+    def validate_trash_retention_days(cls, v: int) -> int:
+        if v < 0:
+            raise ValueError(
+                "library.trash_retention_days must be non-negative "
+                "(0 keeps trash forever)"
+            )
+        return v
 
 
 class Settings(BaseSettings):
