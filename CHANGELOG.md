@@ -4,8 +4,43 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-19
+
 ### Added
-- Provider API: `ProviderFeature.WRITE` and `ProviderFeature.DELETE` are additive members (ADR-0014, `docs/adr/0014-provider-write-delete-capabilities.md`). A provider that declares neither keeps working unchanged, because the new `MusicProvider` ABC methods default to raising `UnsupportedOperation`.
+- Provider API: `ProviderFeature.WRITE` and `ProviderFeature.DELETE` are additive members (ADR-0014, `docs/adr/0014-provider-write-delete-capabilities.md`). A provider that declares neither keeps working unchanged, because the new `MusicProvider` ABC methods default to raising `UnsupportedOperation`. Conformance checks cover declared write and delete capabilities, and the local provider implements both: PR #199, PR #202.
+- Local library index in SQLite (`<data_dir>/library-index.db`): `subshim library index` shows the index status (schema, counts, last scan) (ADR-0015, `docs/adr/0015-local-library-index.md`): PR #209, PR #211.
+- Content hash for library files: size and mtime are compared first, and the file is hashed with streaming sha256 only when they differ: PR #213.
+- `subshim library scan` classifies library entries as missing, untracked or modified. It is a dry run by default, `--fix` deletes stale index rows and never library files, and `--json` emits the report as JSON: PR #219, PR #224.
+- Per-provider quality model and common quality comparison: PR #217.
+- `library.min_quality` config key, off until set (recommended `MP3_320`): PR #221.
+- `subshim library upgrade` lists tracks below `library.min_quality` that a provider can supply in better quality: dry run by default, `--json`. With `--apply`, each candidate is fetched, verified and swapped in through `replace_track`, with the search bounded by `--max-candidates` (default 20): PR #227, PR #233, PR #239.
+- Replaced files move to `<library>/.trash/` instead of being deleted; `library.trash_retention_days` sets retention (default 30, `0` keeps trash forever): PR #236, the retention sweep is PR #237, and `subshim library trash purge` (dry run by default, `--yes`, `--json`) is PR #238.
+- `subshim library backup export` writes the local library index as versioned JSON Lines (schema version 1): PR #234.
+- `subshim library backup restore` rebuilds the index from an export: add-only by default with a conflict report, and `--overwrite` replaces matching rows: PR #241.
+- The conformance suite ships inside the `subshim` package as the `subshim-testkit` pytest plugin (`--conformance`), installed with the `subshim[testkit]` extra and runnable against installed providers outside a checkout: PR #203, PR #204, PR #216.
+- Conformance runs against installed providers discovered through their entry points, with `--provider` to filter: PR #206.
+- Tests: library backup export/restore round-trip (PR #242), library scan against both the local fixture and the in-memory fake provider (PR #226), and failure-point tests for `library upgrade --apply` (PR #240).
+
+### Changed
+- Conformance checks that need a network transport skip for providers without one instead of calling the live service with an empty config: PR #210.
+- The conformance `search` check runs offline against recorded fixtures: PR #212.
+- The conformance CI job drops the Yandex allowlist and installs `subshim-provider-yandex==0.2.0`: PR #220.
+- CI proves the `subshim[testkit]` extra from a clean virtual environment: PR #216.
+
+### Fixed
+- Cover art follows the provider guide: `get_cover` returns `bytes | None`, and a missing cover answers 404 instead of an error: PR #208.
+- `library scan` loads the config before settings, so explicit database paths still work: PR #228.
+- CLI error paths print `Error` instead of an emoji, and the index store is closed when a scan fails: PR #230.
+- `replace_track` rollback logic and trash parent directory creation: PR #231.
+
+### Documentation
+- ADR-0014 (provider write and delete capabilities): PR #196, and the provider capability documentation: PR #200.
+- Provider calibration run logs for the installed local provider and the Yandex pilot, and the provider contract deviations register with accepted decisions: PR #197, PR #198, PR #205, PR #207, PR #222.
+- Provider guide updates for the testkit extra and running the conformance suite from an installed wheel: PR #204.
+- Library documentation: shipped `library scan` output, upgrade and trash commands, backup and restore, and the nightly backup recipe with retention (Windows Task Scheduler and cron): PR #229, PR #234, PR #238, PR #241, PR #243.
+- Configuration documentation: `library.min_quality` opt-in threshold and the 0.3.0 library policies: PR #215, PR #223.
+- Release procedure in `docs/release.md`, including the conformance release gate and what a release PR may contain: PR #191.
+- Postmortem process in `docs/team.md` and `AGENTS.md` (with wording fixes), the command-evidence rule for repository-settings claims, the 200-line limit escape, the task-level 0.3.0 milestone with exit criteria, and the decision to keep backup in 0.3.0 and defer duplicate detection to 0.4.0: PR #190, PR #192, PR #193, PR #194, PR #195, PR #201, PR #225, PR #232.
 
 ## [0.2.1] - 2026-12-15
 
