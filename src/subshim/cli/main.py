@@ -569,6 +569,7 @@ async def _library_scan(
     roots = {"downloads": downloads_dir, "persisted": persisted_dir}
 
     store = LibraryIndexStore(index_path)
+    track_index = None
     try:
         await store.initialize()
     except RuntimeError as exc:
@@ -591,7 +592,6 @@ async def _library_scan(
                 "SELECT DISTINCT local_path FROM tracks"
             ).fetchall()
         ]
-        await track_index.close()
 
         if store._conn is None:
             raise RuntimeError("Connection not initialized")
@@ -689,6 +689,8 @@ async def _library_scan(
             console.print(f"[yellow]{message}[/yellow]")
     finally:
         await store.close()
+        if track_index is not None:
+            await track_index.close()
 
 
 def main() -> None:

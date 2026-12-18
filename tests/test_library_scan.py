@@ -759,52 +759,83 @@ async def test_fix_reports_fixed_count(tmp_path: Path, capsys: Any) -> None:
     assert await _index_rows(index_db) == [(DOWNLOADS, "keep.flac")]
 
 
-def test_scan_cp1251_output_exits_zero(tmp_path: Path) -> None:
-    """Scan printing a Cyrillic filename under PYTHONIOENCODING=cp1251 exits 0.
+@pytest.mark.asyncio
+async def test_scan_cp1251_output_exits_zero(tmp_path: Path) -> None:
+    """Scan under PYTHONIOENCODING=cp1251 with a stale Cyrillic row exits 0
 
-    The console must emit the Cyrillic local path encoded as cp1251 without
+    and fixes stale index rows (4 -> 2), emitting a readable success line.
+
+    The console prints the Cyrillic local path encoded as cp1251 without
     crashing on the Windows console code page; capture bytes and decode as
-    cp1251, then assert exit code 0 and that the name survived round-trip.
+    cp1251, then assert exit code 0, that the name survived round-trip, and
+    that --fix removed the two stale rows leaving the two tracked rows.
     """
     downloads = tmp_path / DOWNLOADS
     persisted = tmp_path / PERSISTED
     cyrillic_name = "песня.flac"
 
-    _write_file(downloads, cyrillic_name, b"keep bytes")
+    # Two real, tracked files on disk.
+    _write_file(downloads, "keep1.flac", b"keep bytes 1")
+    _write_file(downloads, "keep2.flac", b"keep bytes 2")
 
     lib_db = tmp_path / "library.db"
-    asyncio.run(_seed_library_db(lib_db, [cyrillic_name]))
+    await _seed_library_db(lib_db, ["keep1.flac", "keep2.flac"])
 
-    # Index store holds no rows for this name: expected-but-not-observed => MISSING,
-    # which is printed so the Cyrillic name round-trips through the cp1251 console.
+    # Index holds 4 rows: 2 matching + 2 stale (one is the Cyrillic name).
     index_db = tmp_path / "library-index.db"
+    rows: list[tuple[str, str, int, int, str | None]] = []
+    for name in ("keep1.flac", "keep2.flac"):
+        p = downloads / name
+        st = p.stat()
+        rows.append(
+            (
+                DOWNLOADS,
+                name,
+                st.st_size,
+                st.st_mtime_ns,
+                hashlib.sha256(p.read_bytes()).hexdigest(),
+            )
+        )
+    rows.append((DOWNLOADS, "stale1.flac", 999, 888, "deadbeef"))
+    rows.append((DOWNLOADS, cyrillic_name, 777, 666, "beefdead"))
+    await _seed_index_db(index_db, rows)
 
-    script = tmp_path / "run_scan_cp1251.py"
-    script.write_text(
-        "import asyncio, sys\n"
-        "from pathlib import Path\n"
-        "from subshim.cli.main import _library_scan\n"
-        "asyncio.run(_library_scan(\n"
-        "    Path(sys.argv[1]),\n"
-        "    library_db=Path(sys.argv[2]),\n"
-        "    downloads_dir=Path(sys.argv[3]),\n"
-        "    persisted_dir=Path(sys.argv[4]),\n"
-        "))\n",
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        yaml.safe_dump(
+            {
+                "upstreams": [
+                    {"name": "test", "type": "local", "default": True, "priority": 10},
+                ],
+                "clients": [
+                    {"username": "testuser", "password": "testpass"},
+                ],
+                "storage": {"sqlite_path": str(lib_db)},
+                "download": {
+                    "downloads_dir": str(downloads),
+                    "persisted_dir": str(persisted),
+                },
+            }
+        ),
         encoding="utf-8",
     )
 
     env = dict(os.environ)
     env["PYTHONIOENCODING"] = "cp1251"
-    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
-
     result = subprocess.run(
         [
             sys.executable,
-            str(script),
+            "-m",
+            "subshim.cli.main",
+            "library",
+            "scan",
+            "--config",
+            str(config),
+            "--db",
             str(index_db),
+            "--library-db",
             str(lib_db),
-            str(downloads),
-            str(persisted),
+            "--fix",
         ],
         env=env,
         capture_output=True,
@@ -812,9 +843,86 @@ def test_scan_cp1251_output_exits_zero(tmp_path: Path) -> None:
     stdout = result.stdout.decode("cp1251")
     stderr = result.stderr.decode("cp1251", errors="replace")
     assert result.returncode == 0, f"scan exited {result.returncode}; stderr={stderr!r}"
+    assert "Fixed 2 index row(s)" in stdout, f"success line missing: {stdout!r}"
     assert cyrillic_name in stdout, (
         f"Cyrillic name missing from cp1251 output: {stdout!r}"
     )
+    # Stale rows removed, tracked rows kept: 4 -> 2.
+    assert await _index_rows(index_db) == [
+        (DOWNLOADS, "keep1.flac"),
+        (DOWNLOADS, "keep2.flac"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_library_scan_closes_track_index_on_classify_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If classify_library raises mid-scan, the track_index handle is closed.
+
+    Regression test for the connection leak: track_index.close() must run in
+    the same finally as store.close() so an exception between open and close
+    cannot leave a leaked SQLite handle.
+    """
+    from subshim.services import library_classify as classify_mod
+    from subshim.storage import sqlite as sqlite_mod
+
+    downloads = tmp_path / DOWNLOADS
+    persisted = tmp_path / PERSISTED
+    downloads.mkdir()
+    persisted.mkdir()
+    _write_file(downloads, "track.flac", b"keep bytes")
+
+    lib_db = tmp_path / "library.db"
+    await _seed_library_db(lib_db, ["track.flac"])
+    index_db = tmp_path / "library-index.db"
+    p = downloads / "track.flac"
+    st = p.stat()
+    await _seed_index_db(
+        index_db,
+        [
+            (
+                DOWNLOADS,
+                "track.flac",
+                st.st_size,
+                st.st_mtime_ns,
+                hashlib.sha256(b"keep bytes").hexdigest(),
+            )
+        ],
+    )
+
+    captured: dict[str, object] = {}
+
+    class TrackingIndex(SQLiteTrackIndex):
+        def __init__(self, *args: Any, **kwargs: Any):
+            super().__init__(*args, **kwargs)
+            captured["instance"] = self
+
+        async def close(self) -> None:
+            captured["closed"] = True
+            return await super().close()
+
+    monkeypatch.setattr(sqlite_mod, "SQLiteTrackIndex", TrackingIndex)
+
+    async def boom(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("classify blew up")
+
+    monkeypatch.setattr(classify_mod, "classify_library", boom)
+
+    with pytest.raises(RuntimeError, match="classify blew up"):
+        await _library_scan(
+            db_path=index_db,
+            library_db=lib_db,
+            fix=False,
+            downloads_dir=downloads,
+            persisted_dir=persisted,
+        )
+
+    instance = captured.get("instance")
+    assert instance is not None
+    assert isinstance(instance, SQLiteTrackIndex)
+    assert captured.get("closed") is True
+    assert instance._conn is None
 
 
 def test_dry_run_flag_reports_without_writing(tmp_path: Path) -> None:
