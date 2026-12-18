@@ -453,7 +453,7 @@ def test_cli_index_status_runtime_error(
     db_path = tmp_path / "library-index.db"
     result = runner.invoke(app, ["library", "index", "--db", str(db_path), "--json"])
     assert result.exit_code == 1, result.output
-    assert "❌" in result.output
+    assert "Error:" in result.output
     assert "boom" in result.output
 
 

@@ -75,7 +75,7 @@ def _python_code_part(line: str) -> str | None:
     text = _strip_ending(line)
     try:
         tokens = list(tokenize.tokenize(io.BytesIO((text + "\n").encode()).readline))
-    except (tokenize.TokenError, SyntaxError):
+    except (tokenize.TokenError, SyntaxError, UnicodeEncodeError):
         return None
     code_tokens: list[tokenize.TokenInfo] = []
     comment_column: int | None = None
