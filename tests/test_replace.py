@@ -8,6 +8,8 @@ Covers:
 4. Failure between trash move and index update: old restored from trash,
    new removed from library path, index unchanged.
 5. Second run over already-moved track does not raise (old already gone).
+6. Double fault after the swap: the restore fails too, so the raised error
+   names both faults and the path where the old bytes are stranded.
 """
 
 from __future__ import annotations
@@ -742,3 +744,96 @@ async def test_rollback_leftover_unlink_oserror_logged(
 
     # Unlink failed: leftover new file remains
     assert new_path.exists()
+
+
+@pytest.mark.asyncio
+async def test_restore_failure_after_swap_is_raised_with_the_stranded_path(
+    tmp_settings: Path,
+    index_store: LibraryIndexStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The double fault reaches the caller instead of stopping at the log.
+
+    The old file is in the trash, the index update fails, and restoring the
+    old file fails too, so the library path ends up empty while the index row
+    still points at it. The raised error names both faults and the stranded
+    location, and carries the outcome for a programmatic caller.
+    """
+    downloads = Path(get_settings().download.downloads_dir)
+    old_content = b"old-track-data"
+    new_content = b"new-track-data-replacement"
+
+    old_path = downloads / "artist" / "old.mp3"
+    _write_file(old_path, old_content)
+    old_mtime_ns = old_path.stat().st_mtime_ns
+
+    new_tmp = tmp_settings / "new_tmp.mp3"
+    _write_file(new_tmp, new_content)
+
+    await _seed_index_row(
+        index_store,
+        root="downloads",
+        local_path="artist/old.mp3",
+        provider="test",
+        external_id="ext-1",
+        file_size=len(old_content),
+        mtime_ns=old_mtime_ns,
+        content_hash=_sha256(old_content),
+    )
+
+    real_move = shutil.move
+    moves: list[tuple[str, str]] = []
+
+    def move_failing_on_restore(src: str, dst: str) -> str:
+        moves.append((src, dst))
+        # 1: old -> trash, 2: new -> library, 3: the restore back from trash.
+        if len(moves) == 3:
+            raise OSError("restore refused")
+        return real_move(src, dst)
+
+    monkeypatch.setattr(shutil, "move", move_failing_on_restore)
+
+    async def boom_upsert(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("index write failed")
+
+    monkeypatch.setattr(index_store, "upsert_file", boom_upsert)
+
+    trashed_path = downloads / ".trash" / "artist" / "old.mp3"
+    with pytest.raises(ReplaceError) as excinfo:
+        await replace_track(
+            new_temp_path=new_tmp,
+            expected_size=len(new_content),
+            expected_hash=_sha256(new_content),
+            library_root="downloads",
+            library_local_path="artist/old.mp3",
+            index_store=index_store,
+        )
+
+    error = excinfo.value
+    assert len(moves) == 3  # the restore really was attempted and failed
+    # Both faults and the stranded location are in the message a caller reads
+    assert "Failed to update index" in str(error)
+    assert "Rollback also failed" in str(error)
+    assert str(trashed_path) in str(error)
+    assert isinstance(error.__cause__, ReplaceError)
+    # The outcome is machine-readable as well
+    assert error.rollback is not None
+    assert error.rollback.old_restored is False
+    assert error.rollback.stranded_at == trashed_path
+    # The old bytes survived in the trash, and the library path is empty
+    assert trashed_path.read_bytes() == old_content
+    assert not old_path.exists()
+    # The index row still describes the old file and was not touched
+    conn = index_store._conn
+    assert conn is not None
+    row = conn.execute(
+        """
+        SELECT file_size, content_hash, mtime_ns
+        FROM library_files
+        WHERE root = 'downloads' AND local_path = 'artist/old.mp3'
+        """,
+    ).fetchone()
+    assert row is not None
+    assert row[0] == len(old_content)
+    assert row[1] == _sha256(old_content)
+    assert row[2] == old_mtime_ns

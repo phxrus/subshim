@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import shutil
+from dataclasses import dataclass
 from pathlib import Path
 
 import structlog
@@ -23,8 +24,37 @@ from subshim.storage.sqlite_index import LibraryIndexStore
 logger = structlog.get_logger()
 
 
+@dataclass(frozen=True)
+class RollbackOutcome:
+    """What the rollback achieved after a failed replace.
+
+    ``old_restored`` True means the old file is back at the library path, so
+    the library looks exactly as it did before the attempt and the caller can
+    report the original failure and leave it at that.
+
+    ``old_restored`` False with ``stranded_at`` set is the double fault: the
+    old bytes are still in the trash at ``stranded_at``, the library path
+    holds nothing, and the index row still points at it. A caller must not
+    treat the library as intact: it should surface ``stranded_at`` so the file
+    is recovered by hand.
+    """
+
+    old_restored: bool
+    stranded_at: Path | None = None
+
+
 class ReplaceError(RuntimeError):
-    """Raised when track replacement fails at any stage."""
+    """Raised when track replacement fails at any stage.
+
+    ``rollback`` is filled in when the failure happened after the swap had
+    started, and it says what the rollback managed to do. A caller that sees
+    ``rollback.old_restored`` False must report the stranded file, not just
+    the original error.
+    """
+
+    def __init__(self, *args: object, rollback: RollbackOutcome | None = None) -> None:
+        super().__init__(*args)
+        self.rollback = rollback
 
 
 async def replace_track(
@@ -142,10 +172,11 @@ async def replace_track(
         except Exception as e:
             raise ReplaceError(f"Failed to update index: {e}") from e
 
-    except Exception:
+    except Exception as exc:
         # 5. Rollback: restore old from trash, remove new from library
+        outcome: RollbackOutcome | None = None
         if trash_move_done:
-            await _rollback_trash_move(
+            outcome = await _rollback_trash_move(
                 trashed_path=trashed_path,
                 old_path=old_path,
                 new_path=new_path,
@@ -166,6 +197,23 @@ async def replace_track(
                     path=str(old_path),
                     error=str(e),
                 )
+
+        if outcome is not None and not outcome.old_restored:
+            # Double fault: the old bytes are not back at the library path, so
+            # a caller that only sees the original error would believe the
+            # library is intact. Name both failures and say where the bytes
+            # are, and keep the outcome on the exception for programmatic use.
+            where = (
+                f"the old file is still in the trash at {outcome.stranded_at}"
+                if outcome.stranded_at is not None
+                else "the old file is in neither the library path nor the trash"
+            )
+            raise ReplaceError(
+                f"{exc}. Rollback also failed: {where}, {old_path} no longer "
+                f"holds the track, and the index row still points at it - "
+                f"recover the file by hand",
+                rollback=outcome,
+            ) from exc
 
         # Re-raise the original error
         raise
@@ -244,9 +292,15 @@ async def _rollback_trash_move(
     old_path: Path,
     new_path: Path,
     new_moved_to_library: bool = False,
-) -> None:
-    """Restore old file from trash and remove new file from library."""
+) -> RollbackOutcome:
+    """Restore old file from trash and remove new file from library.
+
+    Returns what was achieved. A failed restore is reported in the outcome
+    instead of being only logged: that is the one rollback step whose failure
+    leaves the old bytes somewhere other than the library path.
+    """
     old_restored = False
+    stranded_at: Path | None = None
     # 1. Move old file back from trash to original location
     if trashed_path.exists():
         try:
@@ -260,6 +314,7 @@ async def _rollback_trash_move(
                 old=str(old_path),
             )
         except OSError as e:
+            stranded_at = trashed_path
             logger.error(
                 "failed to restore old file from trash during rollback",
                 trashed=str(trashed_path),
@@ -299,3 +354,5 @@ async def _rollback_trash_move(
                     path=str(new_path),
                     error=str(e),
                 )
+
+    return RollbackOutcome(old_restored=old_restored, stranded_at=stranded_at)
