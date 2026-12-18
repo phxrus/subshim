@@ -455,6 +455,16 @@ async def _library_index(db_path: Path | None, json: bool = False) -> None:
 
 @library_app.command(name="scan")
 def library_scan(
+    config: Annotated[
+        Path,
+        typer.Option(
+            "--config",
+            "-c",
+            help="Path to the configuration file",
+            exists=True,
+            readable=True,
+        ),
+    ] = Path("./config.yaml"),
     db: Annotated[
         Path | None,
         typer.Option(
@@ -516,6 +526,10 @@ def library_scan(
             "--dry-run reports without writing; --fix writes index rows.[/red]"
         )
         sys.exit(1)
+    from subshim.core.config import get_settings, load_config
+
+    load_config(config)
+    get_settings()
     asyncio.run(_library_scan(db, library_db=library_db, fix=fix, json=json))
 
 

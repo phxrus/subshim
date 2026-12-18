@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from typer.testing import CliRunner
 
 from subshim.cli.main import _library_scan, app
@@ -98,6 +99,21 @@ def _write_file(root: Path, local_path: str, data: bytes) -> None:
     path = root / local_path
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
+
+
+def _write_config(tmp_path: Path) -> Path:
+    """Write a minimal valid config to tmp_path/config.yaml and return its path."""
+    config_data = {
+        "upstreams": [
+            {"name": "test", "type": "local", "default": True, "priority": 10},
+        ],
+        "clients": [
+            {"username": "testuser", "password": "testpass"},
+        ],
+    }
+    config = tmp_path / "config.yaml"
+    config.write_text(yaml.safe_dump(config_data), encoding="utf-8")
+    return config
 
 
 async def _run_scan(
@@ -375,11 +391,86 @@ def test_scan_cli_invoke_with_db_and_library_db(tmp_path: Path) -> None:
         _seed_index_db(index_db, [(DOWNLOADS, "track.flac", size, mtime, digest)])
     )
 
+    config = _write_config(tmp_path)
     result = runner.invoke(
         app,
         [
             "library",
             "scan",
+            "--config",
+            str(config),
+            "--db",
+            str(index_db),
+            "--library-db",
+            str(lib_db),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert "track.flac" not in result.output or "untracked" not in result.output
+
+
+def test_scan_cli_requires_load_config_before_settings(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """``library scan`` loads config itself; the session fixture must not be relied on.
+
+    Reproduces the real CLI path: load_config() has not been called, so
+    subshim.core.config.settings is None and get_settings() would raise
+    RuntimeError("Config not loaded...") unless the command loads it first.
+
+    Fails if the load_config() call is removed from library_scan: then
+    _library_scan() calls get_settings() on the unloaded module state and the
+    command exits non-zero.
+
+    Does not rely on the session-autouse fixture in tests/conftest.py: the
+    module-level settings are reset before invoking the app.
+    """
+    from subshim.core import config as cfg
+
+    # Reset module-level settings so no prior load_config() (e.g. from another
+    # test or the session fixture) leaks into this run.
+    monkeypatch.setattr(cfg, "settings", None)
+
+    # Write a minimal valid config so load_config() succeeds.
+    config_data = {
+        "upstreams": [
+            {"name": "test", "type": "local", "default": True, "priority": 10},
+        ],
+        "clients": [
+            {"username": "testuser", "password": "testpass"},
+        ],
+        "storage": {
+            "sqlite_path": str(tmp_path / "library.db"),
+        },
+        "download": {
+            "downloads_dir": str(tmp_path / DOWNLOADS),
+            "persisted_dir": str(tmp_path / PERSISTED),
+        },
+    }
+    config = tmp_path / "config.yaml"
+    config.write_text(yaml.safe_dump(config_data), encoding="utf-8")
+
+    downloads = tmp_path / DOWNLOADS
+    _write_file(downloads, "track.flac", b"track bytes")
+
+    lib_db = tmp_path / "library.db"
+    asyncio.run(_seed_library_db(lib_db, ["track.flac"]))
+
+    index_db = tmp_path / "library-index.db"
+    size = (downloads / "track.flac").stat().st_size
+    mtime = (downloads / "track.flac").stat().st_mtime_ns
+    digest = hashlib.sha256(b"track bytes").hexdigest()
+    asyncio.run(
+        _seed_index_db(index_db, [(DOWNLOADS, "track.flac", size, mtime, digest)])
+    )
+
+    result = runner.invoke(
+        app,
+        [
+            "library",
+            "scan",
+            "--config",
+            str(config),
             "--db",
             str(index_db),
             "--library-db",
@@ -425,8 +516,19 @@ def test_scan_uses_default_data_dir_and_settings(
 
     _asyncio.run(_library_scan(db_path=index_db, library_db=lib_db))
 
+    config = _write_config(tmp_path)
     result = runner.invoke(
-        app, ["library", "scan", "--db", str(index_db), "--library-db", str(lib_db)]
+        app,
+        [
+            "library",
+            "scan",
+            "--config",
+            str(config),
+            "--db",
+            str(index_db),
+            "--library-db",
+            str(lib_db),
+        ],
     )
     assert result.exit_code == 0
 
@@ -442,7 +544,11 @@ def test_store_initialize_raises_exits_one(
 
     monkeypatch.setattr(LibraryIndexStore, "initialize", boom)
 
-    result = runner.invoke(app, ["library", "scan", "--db", str(tmp_path / "x.db")])
+    config = _write_config(tmp_path)
+    result = runner.invoke(
+        app,
+        ["library", "scan", "--config", str(config), "--db", str(tmp_path / "x.db")],
+    )
     assert result.exit_code == 1
     assert "❌" in result.output
 
@@ -626,9 +732,19 @@ def test_dry_run_flag_reports_without_writing(tmp_path: Path) -> None:
         _seed_index_db(index_db, [(DOWNLOADS, "track.flac", size, mtime, digest)])
     )
 
+    config = _write_config(tmp_path)
     before = runner.invoke(
         app,
-        ["library", "scan", "--db", str(index_db), "--library-db", str(lib_db)],
+        [
+            "library",
+            "scan",
+            "--config",
+            str(config),
+            "--db",
+            str(index_db),
+            "--library-db",
+            str(lib_db),
+        ],
     )
     assert before.exit_code == 0, before.output
     rows_before = asyncio.run(_index_rows(index_db))
@@ -638,6 +754,8 @@ def test_dry_run_flag_reports_without_writing(tmp_path: Path) -> None:
         [
             "library",
             "scan",
+            "--config",
+            str(config),
             "--db",
             str(index_db),
             "--library-db",
@@ -665,11 +783,14 @@ def test_dry_run_and_fix_are_rejected(tmp_path: Path) -> None:
         _seed_index_db(index_db, [(DOWNLOADS, "track.flac", size, mtime, digest)])
     )
 
+    config = _write_config(tmp_path)
     result = runner.invoke(
         app,
         [
             "library",
             "scan",
+            "--config",
+            str(config),
             "--db",
             str(index_db),
             "--library-db",
@@ -880,6 +1001,8 @@ def test_scan_exit_code_zero_per_provider(tmp_path: Path) -> None:
             [
                 "library",
                 "scan",
+                "--config",
+                str(_write_config(tmp_path)),
                 "--db",
                 str(index_db),
                 "--library-db",
