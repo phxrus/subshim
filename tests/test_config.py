@@ -7,8 +7,9 @@ import sys
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
-from subshim.core.config import Settings, _windows_data_dir
+from subshim.core.config import LibraryConfig, Settings, _windows_data_dir
 
 
 def test_env_only_upstream_and_client(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -296,3 +297,16 @@ def test_windows_data_dir_localappdata_absent_falls_back_to_home() -> None:
 def test_windows_data_dir_explicit_data_dir_wins() -> None:
     """Explicit SUBSHIM_DATA_DIR is returned unchanged."""
     assert _windows_data_dir(data_dir="/custom/data", env={}) == "/custom/data"
+
+
+def test_config_trash_retention_defaults_to_30_days() -> None:
+    """Absent library.trash_retention_days means the 30-day default."""
+    assert LibraryConfig().trash_retention_days == 30
+    assert LibraryConfig(trash_retention_days=0).trash_retention_days == 0
+    assert LibraryConfig(trash_retention_days=7).trash_retention_days == 7
+
+
+def test_config_trash_retention_rejects_negative() -> None:
+    """A negative retention fails validation and names the key."""
+    with pytest.raises(ValidationError, match="library.trash_retention_days"):
+        LibraryConfig(trash_retention_days=-1)
