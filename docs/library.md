@@ -216,7 +216,7 @@ updating the library index. The two modes side by side:
 |---|---|---|
 | Searches providers | yes | yes |
 | Opens provider streams | no | yes |
-| Writes `.part-*` temp files | no | yes (cleaned up on any failure) |
+| Writes `.part-*` temp files | no | yes (cleaned up on download/verify failure; left in place if replacing the library file fails) |
 | Moves library files | no | yes |
 | Updates library index | no | yes |
 | Writes to `downloads/` or `persisted/` | no | yes |
