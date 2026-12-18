@@ -378,7 +378,9 @@ library:
 ```
 
 After 3.2.4 the quality upgrade moves the replaced file to `<library>/.trash/`
-instead of deleting it. Default retention is 30 days and configurable; the key
+instead of deleting it. Applying an upgrade fetches the new bytes from a
+provider that declares `STREAM` into a sibling `<destination>.part-<suffix>`
+file and hands the verified temp file to `replace_track`. Default retention is 30 days and configurable; the key
 for it lands with the feature. Automatic purging is **not** built in: it is a
 documentation recipe (a cron job), and the manual command is
 `subshim library trash purge`.
