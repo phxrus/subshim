@@ -582,3 +582,116 @@ async def test_apply_search_is_bounded_by_max_candidates(
         registry=FakeRegistry(provider),
     )
     assert provider.search_calls == 3
+
+
+class WrongSizeProvider(ApplyProvider):
+    """Provider whose declared ``content_length`` exceeds the yielded bytes."""
+
+    async def open_stream(
+        self, track_id: str, *, quality: Quality | None = None
+    ) -> StreamHandle:
+        if track_id in self.fail:
+            raise RuntimeError("upstream down")
+
+        async def gen() -> AsyncIterator[bytes]:
+            yield self.data
+
+        return StreamHandle(gen(), "audio/mpeg", len(self.data) + 999)
+
+
+@pytest.mark.asyncio
+async def test_apply_download_failure_keeps_old_file_and_no_part_leftover(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """open_stream failure: old file intact, no .part-* leftover."""
+    cfg, downloads = _apply_config(tmp_path)
+    monkeypatch.setenv("SUBSHIM_DATA_DIR", str(tmp_path))
+    lib_db = tmp_path / "library.db"
+    await _seed_track(lib_db, "artist/bad.mp3")
+    track_file = downloads / "artist" / "bad.mp3"
+    track_file.parent.mkdir(parents=True, exist_ok=True)
+    track_file.write_bytes(b"old")
+
+    provider = ApplyProvider([_flac_hit("bad-1")], b"new", fail={"bad-1"})
+    captured: dict[str, Any] = {}
+    monkeypatch.setattr(
+        main_module.console, "print_json", lambda data: captured.update(data)
+    )
+
+    await _library_upgrade(
+        cfg, db_path=lib_db, json=True, apply=True, registry=FakeRegistry(provider)
+    )
+
+    assert captured["summary"] == {"applied": 0, "failed": 1, "skipped": 0}
+    failed = captured["candidates"][0]
+    assert failed["status"] == "failed"
+    assert "open_stream failed" in failed["error"]
+    assert track_file.read_bytes() == b"old"
+    assert list(downloads.glob("**/*.part-*")) == []
+
+
+@pytest.mark.asyncio
+async def test_apply_size_mismatch_keeps_old_file_and_cleans_temp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """size mismatch: old file intact, temp cleaned."""
+    cfg, downloads = _apply_config(tmp_path)
+    monkeypatch.setenv("SUBSHIM_DATA_DIR", str(tmp_path))
+    lib_db = tmp_path / "library.db"
+    await _seed_track(lib_db, "artist/bad.mp3")
+    track_file = downloads / "artist" / "bad.mp3"
+    track_file.parent.mkdir(parents=True, exist_ok=True)
+    track_file.write_bytes(b"old")
+
+    provider = WrongSizeProvider([_flac_hit("bad-1")], b"new")
+    captured: dict[str, Any] = {}
+    monkeypatch.setattr(
+        main_module.console, "print_json", lambda data: captured.update(data)
+    )
+
+    await _library_upgrade(
+        cfg, db_path=lib_db, json=True, apply=True, registry=FakeRegistry(provider)
+    )
+
+    assert captured["summary"] == {"applied": 0, "failed": 1, "skipped": 0}
+    failed = captured["candidates"][0]
+    assert failed["status"] == "failed"
+    assert "size mismatch" in failed["error"]
+    assert track_file.read_bytes() == b"old"
+    assert list(downloads.glob("**/*.part-*")) == []
+
+
+@pytest.mark.asyncio
+async def test_apply_move_failure_keeps_old_file_and_surfaces_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """move failure: old file intact, error surfaced."""
+    cfg, downloads = _apply_config(tmp_path)
+    monkeypatch.setenv("SUBSHIM_DATA_DIR", str(tmp_path))
+    lib_db = tmp_path / "library.db"
+    await _seed_track(lib_db, "artist/bad.mp3")
+    track_file = downloads / "artist" / "bad.mp3"
+    track_file.parent.mkdir(parents=True, exist_ok=True)
+    track_file.write_bytes(b"old")
+
+    provider = ApplyProvider([_flac_hit("bad-1")], b"new")
+
+    def boom(*args: object, **kwargs: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr("subshim.services.replace.shutil.move", boom)
+
+    captured: dict[str, Any] = {}
+    monkeypatch.setattr(
+        main_module.console, "print_json", lambda data: captured.update(data)
+    )
+
+    await _library_upgrade(
+        cfg, db_path=lib_db, json=True, apply=True, registry=FakeRegistry(provider)
+    )
+
+    assert captured["summary"] == {"applied": 0, "failed": 1, "skipped": 0}
+    failed = captured["candidates"][0]
+    assert failed["status"] == "failed"
+    assert "Failed to move old file to trash" in failed["error"]
+    assert track_file.read_bytes() == b"old"
