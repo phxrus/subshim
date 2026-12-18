@@ -8,7 +8,7 @@ import sys
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 
 import aiofiles
 import typer
@@ -35,6 +35,9 @@ library_app = typer.Typer(
     help="Library index management",
 )
 app.add_typer(library_app, name="library")
+
+backup_app = typer.Typer(name="backup", help="Library index backup")
+library_app.add_typer(backup_app, name="backup")
 
 
 @app.command()
@@ -844,6 +847,83 @@ async def _library_scan(
         await store.close()
         if track_index is not None:
             await track_index.close()
+
+
+LIBRARY_EXPORT_SCHEMA_VERSION = 1
+_LIBRARY_EXPORT_FIELDS = (
+    "root local_path provider external_id file_size mtime_ns "
+    "content_hash first_seen_at last_seen_at last_scan_id"
+).split()
+
+
+def parse_library_export(text: str) -> list[dict[str, Any]]:
+    """Parse a library index jsonl export, refusing any other schema version."""
+    lines = text.splitlines()
+    if not lines:
+        raise ValueError("Empty library export: missing schema_version header")
+    header = json.loads(lines[0])
+    version = header.get("schema_version") if isinstance(header, dict) else None
+    if version != LIBRARY_EXPORT_SCHEMA_VERSION:
+        raise ValueError(f"Unsupported library export schema_version {version!r}")
+    records: list[dict[str, Any]] = []
+    for line in lines[1:]:
+        record = json.loads(line)
+        if not isinstance(record, dict):
+            raise ValueError("Record is not an object")
+        records.append(record)
+    return records
+
+
+@backup_app.command(name="export")
+def library_backup_export(
+    output: Annotated[
+        Path,
+        typer.Option("--output", "-o", help="Path to write the jsonl export"),
+    ],
+    db: Annotated[
+        Path | None,
+        typer.Option("--db", "-d", help="Path to the library index database"),
+    ] = None,
+) -> None:
+    """Export the library index as versioned jsonl (one record per line)."""
+    asyncio.run(_library_backup_export(output, db))
+
+
+async def _library_backup_export(
+    output: Path,
+    db_path: Path | None = None,
+) -> list[dict[str, Any]]:
+    from subshim.core.config import default_data_dir
+    from subshim.storage.sqlite_index import LibraryIndexStore
+
+    path = Path(db_path) if db_path else Path(default_data_dir()) / "library-index.db"
+    store = LibraryIndexStore(path)
+    try:
+        await store.initialize()
+    except RuntimeError as exc:
+        console.print(f"[red]Error: {exc}[/red]")
+        sys.exit(1)
+    try:
+        conn = cast(Any, store._conn)
+        rows = conn.execute(
+            "SELECT root, local_path, provider, external_id, file_size, mtime_ns, "
+            "content_hash, first_seen_at, last_seen_at, last_scan_id "
+            "FROM library_files ORDER BY root, local_path"
+        ).fetchall()
+        records = [
+            {field: row[field] for field in _LIBRARY_EXPORT_FIELDS} for row in rows
+        ]
+    finally:
+        await store.close()
+
+    lines = [
+        json.dumps({"schema_version": LIBRARY_EXPORT_SCHEMA_VERSION}),
+        *(json.dumps(record, ensure_ascii=False) for record in records),
+    ]
+    async with aiofiles.open(output, "w", encoding="utf-8", newline="\n") as fh:
+        await fh.write("\n".join(lines) + "\n")
+    console.print(f"Exported {len(records)} record(s) to {output}")
+    return records
 
 
 def main() -> None:
