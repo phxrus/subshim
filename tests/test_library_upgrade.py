@@ -8,6 +8,7 @@ without writing anything. ``library.min_quality`` absent prints
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 from pathlib import Path
 from typing import Any
@@ -320,3 +321,69 @@ def test_upgrade_cli_loads_config_before_settings(
     assert data["schema_version"] == 1
     assert data["min_quality"] == "LOSSLESS"
     assert [c["local_path"] for c in data["candidates"]] == ["low.mp3"]
+
+
+@pytest.mark.asyncio
+async def test_min_quality_absent_non_json_prints_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``library upgrade`` without min_quality prints a message in table mode.
+
+    Covers the non-JSON branch: min_quality is None, so it returns before
+    touching the database; db_path is intentionally not passed.
+    """
+    config_path = tmp_path / "config.yaml"
+    _write_config(config_path)  # no library.min_quality -> None
+    load_config(config_path)
+
+    buf = io.StringIO()
+    import subshim.cli.main as main_module
+
+    monkeypatch.setattr(main_module.console, "file", buf)
+
+    await _library_upgrade(config_path, json=False)
+
+    assert "min_quality is not set" in buf.getvalue()
+
+
+@pytest.mark.asyncio
+async def test_non_json_renders_candidate_table(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``library upgrade`` renders the candidate table in table mode.
+
+    Passes db_path=None so the default data_dir path is used (SUBSHIM_DATA_DIR
+    points at tmp_path), covering the default-db branch and the table render.
+    """
+    lib_db = tmp_path / "library-index.db"
+    await _seed_track(lib_db, "low.mp3", downloaded_quality="MP3_128")
+
+    config_path = tmp_path / "config.yaml"
+    _write_config(config_path, "library:\n  min_quality: LOSSLESS")
+    load_config(config_path)
+
+    better = [
+        Track(
+            id="fake:1",
+            provider="fake",
+            title="t",
+            artist="a",
+            bitrate=0,
+            codec="flac",
+        )
+    ]
+    provider = FakeProvider(better)
+    registry = FakeRegistry(provider)
+
+    monkeypatch.setenv("SUBSHIM_DATA_DIR", str(tmp_path))
+
+    buf = io.StringIO()
+    import subshim.cli.main as main_module
+
+    main_module.console.file = buf
+
+    await _library_upgrade(config_path, db_path=None, json=False, registry=registry)
+
+    output = buf.getvalue()
+    assert "low.mp3" in output
+    assert "yes" in output

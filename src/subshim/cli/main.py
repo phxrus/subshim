@@ -542,6 +542,9 @@ async def _library_upgrade(
         await index.close()
 
     limit = quality_rank(min_quality)
+    # min_quality is validated by LibraryConfig.validate_min_quality to be either
+    # None (handled above) or a known quality name, so quality_rank never
+    # returns None here; this is a defensive guard only.
     if limit is None:
         return
     targets = registry.search_targets()
