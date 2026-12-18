@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 - Provider API: `ProviderFeature.WRITE` and `ProviderFeature.DELETE` are additive members (ADR-0014, `docs/adr/0014-provider-write-delete-capabilities.md`). A provider that declares neither keeps working unchanged, because the new `MusicProvider` ABC methods default to raising `UnsupportedOperation`.
+- Library trash retention (3.2.4): `library.trash_retention_days` (default 30, `0` keeps forever) and `subshim library trash purge [--dry-run|--yes] [--json]`, which deletes `downloads/.trash/` and `persisted/.trash/` entries older than the retention and is a dry run unless `--yes` is passed.
 
 ## [0.2.1] - 2026-12-15
 

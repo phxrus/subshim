@@ -355,9 +355,8 @@ storage:
 ---
 ## Library policies (0.3.0)
 
-Two library policies are set for milestone 0.3.0. The quality threshold is read
-today; the trash still lands with the replace flow at 3.2.4, so treat only that
-part as planned behaviour, not as something you can rely on today.
+Two library policies are set for milestone 0.3.0: the quality threshold and the
+trash retention. Both are read today.
 
 `library.min_quality` is a quality threshold for library tracks, and it is off
 until you set it: while the key is absent, no track is an upgrade candidate,
@@ -375,15 +374,21 @@ quality the provider does not report, is never a candidate.
 ```yaml
 library:
   min_quality: "MP3_320"
+  trash_retention_days: 30
 ```
 
-After 3.2.4 the quality upgrade moves the replaced file to `<library>/.trash/`
-instead of deleting it. Applying an upgrade fetches the new bytes from a
-provider that declares `STREAM` into a sibling `<destination>.part-<suffix>`
-file and hands the verified temp file to `replace_track`. Default retention is 30 days and configurable; the key
-for it lands with the feature. Automatic purging is **not** built in: it is a
-documentation recipe (a cron job), and the manual command is
-`subshim library trash purge`.
+The quality upgrade moves the replaced file to `<library>/.trash/` (one
+`.trash/` per library root, `downloads` and `persisted`) instead of deleting
+it. Applying an upgrade fetches the new bytes from a provider that declares
+`STREAM` into a sibling `<destination>.part-<suffix>` file and hands the
+verified temp file to `replace_track`. `library.trash_retention_days` sets how
+many days a trash entry is kept: the default is `30`, and `0` keeps the trash
+forever (nothing is ever auto-deleted). Negative values fail startup with a
+`ValueError` that names `library.trash_retention_days`. Automatic purging is
+**not** built in: it is a documentation recipe (a cron job, see
+[docs/library.md](library.md#trash)), and the manual command is
+`subshim library trash purge` (dry run by default, `--yes` deletes; `--json`
+prints machine-readable output).
 
 ---
 ## Validation rules
@@ -398,6 +403,8 @@ documentation recipe (a cron job), and the manual command is
 7. **`server.mode`**: only `standalone` or `gateway`. `gateway` requires at
    least one subsonic upstream configured; otherwise the process crashes with a
    clear `ValidationError`.
+8. **`library.trash_retention_days`**: not less than zero; `0` keeps trash
+   forever.
 
 ---
 

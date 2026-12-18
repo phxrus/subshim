@@ -36,6 +36,12 @@ library_app = typer.Typer(
 )
 app.add_typer(library_app, name="library")
 
+trash_app = typer.Typer(
+    name="trash",
+    help="Library trash management",
+)
+library_app.add_typer(trash_app, name="trash")
+
 
 @app.command()
 def serve(
@@ -844,6 +850,122 @@ async def _library_scan(
         await store.close()
         if track_index is not None:
             await track_index.close()
+
+
+@trash_app.command(name="purge")
+def library_trash_purge(
+    config: Annotated[
+        Path,
+        typer.Option(
+            "--config",
+            "-c",
+            help="Path to the configuration file",
+            exists=True,
+            readable=True,
+        ),
+    ] = Path("./config.yaml"),
+    dry_run: Annotated[
+        bool,
+        typer.Option(
+            "--dry-run",
+            help=(
+                "Report trash entries older than the retention without "
+                "deleting anything (the default). Cannot be combined with "
+                "--yes."
+            ),
+        ),
+    ] = False,
+    yes: Annotated[
+        bool,
+        typer.Option(
+            "--yes",
+            help=(
+                "Delete trash entries older than library.trash_retention_days. "
+                "Without this flag the command only reports (dry run)."
+            ),
+        ),
+    ] = False,
+    json: Annotated[
+        bool,
+        typer.Option(
+            "--json",
+            "-j",
+            help="Emit machine-readable JSON instead of the table",
+        ),
+    ] = False,
+) -> None:
+    """Purge trash entries older than ``library.trash_retention_days``.
+
+    Trash lives in ``<library>/.trash/`` for the ``downloads`` and
+    ``persisted`` roots. Dry-run is the default: a plain run or ``--dry-run``
+    reports what would be deleted and removes nothing. ``--yes`` is required
+    to delete, and cannot be combined with ``--dry-run``.
+    """
+    if dry_run and yes:
+        console.print(
+            "[red]Error: --dry-run and --yes cannot be used together: "
+            "--dry-run reports without deleting; --yes deletes.[/red]"
+        )
+        sys.exit(1)
+    asyncio.run(_library_trash_purge(config, dry_run=not yes, json=json))
+
+
+async def _library_trash_purge(
+    config: Path,
+    *,
+    dry_run: bool = True,
+    json: bool = False,
+    roots: dict[str, Path] | None = None,
+    emit_json: Callable[[object], None] | None = None,
+) -> None:
+    from subshim.core.config import get_settings, load_config
+    from subshim.services.trash import purge_trash
+
+    load_config(config)
+    settings = get_settings()
+    if roots is None:
+        roots = {
+            "downloads": Path(settings.download.downloads_dir),
+            "persisted": Path(settings.download.persisted_dir),
+        }
+    result = await purge_trash(
+        roots, settings.library.trash_retention_days, dry_run=dry_run
+    )
+    payload = {
+        "schema_version": 1,
+        "dry_run": result.dry_run,
+        "retention_days": result.retention_days,
+        "purged": [
+            {"root": e.root, "path": e.path, "age_days": e.age_days}
+            for e in result.purged
+        ],
+        "kept": [
+            {"root": e.root, "path": e.path, "age_days": e.age_days}
+            for e in result.kept
+        ],
+    }
+    if json:
+        if emit_json is not None:
+            emit_json(payload)
+        else:
+            console.print_json(data=payload)
+        return
+
+    table = Table(title="Library trash purge")
+    table.add_column("Root", style="cyan", overflow="fold")
+    table.add_column("Path", style="green", overflow="fold")
+    table.add_column("Age (days)", style="yellow", overflow="fold")
+    table.add_column("Action", style="magenta", overflow="fold")
+    action = "would purge" if result.dry_run else "purged"
+    for entry in result.purged:
+        table.add_row(entry.root, entry.path, f"{entry.age_days:.1f}", action)
+    for entry in result.kept:
+        table.add_row(entry.root, entry.path, f"{entry.age_days:.1f}", "kept")
+    console.print(table)
+    if result.dry_run:
+        console.print(
+            "[yellow]Dry run: nothing deleted. Re-run with --yes to delete.[/yellow]"
+        )
 
 
 def main() -> None:
