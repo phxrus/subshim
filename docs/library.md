@@ -147,6 +147,69 @@ other than `1` instead of misreading the file, and an empty index exports just
 the header line. The export is written with LF line endings and UTF-8; tests
 parse it back and compare the records to the store.
 
+## Backup restore
+
+`subshim library backup restore` rebuilds the library index from a versioned
+jsonl backup written by `subshim library backup export`. It reads the same
+schema version 1 that the export writes, sharing the validation code
+(`parse_library_export` / `parse_library_restore`) so restore never invents a
+second format.
+
+```bash
+subshim library backup restore --input /backups/library-index.jsonl
+```
+
+`--input` / `-i` is the jsonl restore file and is required. `--db` / `-d`
+overrides the index path.
+
+### Add-only default (no flag)
+
+By default nothing in the existing index is destroyed:
+
+- tracks absent from the index are added;
+- tracks that already exist are **reported as conflicts** and are NOT modified
+  and NOT re-added — nothing is resolved automatically;
+- nothing in the default path deletes or modifies existing data.
+
+Every conflict prints one line, naming `root/local_path`, and the run finishes
+with a summary line (`added`, `conflicts`):
+
+```text
+[red]Conflict:[/red] downloads/Artist/Album/01 - Track.flac already exists, skipped
+...
+Restored 3 record(s): added 2, conflicts 1 (skipped, not resolved)
+```
+
+The exit code is `0` when the file parses and the run completes, even if some
+tracks were skipped as conflicts. The exit code is `1` when the restore file
+cannot be read, fails JSON validation, or declares an unsupported schema
+version; and `2` for a wrong command line (unknown option, missing `--input`,
+missing `--db` path).
+
+### `--overwrite`
+
+With `--overwrite`, existing entries are replaced by the restore content:
+
+```bash
+subshim library backup restore --input /backups/library-index.jsonl --overwrite
+```
+
+The run finishes with `added` and `overwritten` counts and no conflict lines.
+Tracks absent from the index are still added; tracks that already exist are
+overwritten with the restore record's values.
+
+### Exit codes
+
+| Code | When |
+|------|------|
+| `0` | The restore ran: new entries added, conflicts skipped (or overwritten with `--overwrite`). |
+| `1` | The restore file cannot be read, is not valid JSON Lines, or declares a schema version other than `1`; also when the index database cannot be opened. |
+| `2` | The command line itself is wrong: an unknown option, or a missing required `--input`. |
+
+Nothing restores deletes existing index data: `--overwrite` replaces existing
+rows only where the restore names the same `root`/`local_path`, and never
+removes rows the restore does not mention.
+
 ## What `--fix` changes
 
 `--fix` removes `library_files` rows from the local index and adds nothing:
