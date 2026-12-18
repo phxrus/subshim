@@ -233,6 +233,42 @@ Applied: 2, Failed: 1, Skipped: 3
 In JSON the same run adds `candidate`, `status` and `error` to each entry in
 `candidates`, plus `summary` (`applied`, `failed`, `skipped`).
 
+### Dry run vs real run
+
+`library upgrade` without `--apply` is a dry run: it only reads the databases
+and the files they name and prints the candidate list. Nothing is written, no
+provider stream is opened, and no library file is moved or replaced. With
+`--apply`, each candidate is fetched into a `.part-*` temp file, verified
+against its declared size and hash, and swapped into place by `replace_track`,
+updating the library index. The two modes side by side:
+
+| | Dry run (`--apply` omitted) | Real run (`--apply`) |
+|---|---|---|
+| Searches providers | yes | yes |
+| Opens provider streams | no | yes |
+| Writes `.part-*` temp files | no | yes (cleaned up on download/verify failure; left in place if replacing the library file fails) |
+| Moves library files | no | yes |
+| Updates library index | no | yes |
+| Writes to `downloads/` or `persisted/` | no | yes |
+| Surface errors as `failed` rows | no | yes |
+
+### Failure outcomes
+
+When `--apply` hits an error on one candidate, that candidate's row is marked
+`failed` with its `error`, and the run continues with the next candidate; the
+summary closes with `applied`, `failed`, `skipped`. A failure never leaves the
+library in a worse state:
+
+- **Download failure** (`open_stream` raises `StreamFetchError`): old file
+  stays intact; no `.part-*` temp file is left behind.
+- **Verification failure** (size/hash mismatch → `StreamSizeMismatchError`):
+  old file stays intact; the temp file is cleaned up.
+- **Move failure** (`replace_track` cannot move the old file to trash): old
+  file stays intact; the error is surfaced and rollback is attempted. In a
+  double fault (old moved to trash but the new file cannot land), the old file
+  is stranded in `.trash/` and the library path is empty — the library never
+  holds a partial or corrupt replacement.
+
 ## Trash
 
 The quality upgrade moves the replaced file to `<library>/.trash/` instead of
