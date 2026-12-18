@@ -1007,6 +1007,135 @@ async def _library_backup_export(
     return records
 
 
+def parse_library_restore(text: str) -> list[dict[str, Any]]:
+    """Parse a library index jsonl restore file, reusing the export schema.
+
+    Restore shares the versioned jsonl schema from 3.4.1, so validation is
+    delegated to ``parse_library_export`` rather than inventing a second format.
+    """
+    return parse_library_export(text)
+
+
+@backup_app.command(name="restore")
+def library_backup_restore(
+    input: Annotated[
+        Path,
+        typer.Option(
+            "--input",
+            "-i",
+            help="Path to the versioned jsonl restore file",
+        ),
+    ],
+    db: Annotated[
+        Path | None,
+        typer.Option(
+            "--db",
+            "-d",
+            help="Path to the library index database",
+        ),
+    ] = None,
+    overwrite: Annotated[
+        bool,
+        typer.Option(
+            "--overwrite",
+            help="Replace existing index entries with the restore content. "
+            "Without it, existing entries are reported as conflicts and skipped.",
+        ),
+    ] = False,
+) -> None:
+    """Restore the library index from a versioned jsonl backup.
+
+    Default (add-only): tracks absent from the index are added; tracks that
+    already exist are reported as conflicts and are NOT modified. Nothing in
+    the default path deletes or modifies existing data. With --overwrite,
+    existing entries are replaced by the restore content.
+    """
+    asyncio.run(_library_backup_restore(input, db, overwrite))
+
+
+async def _library_backup_restore(
+    input: Path,
+    db_path: Path | None = None,
+    overwrite: bool = False,
+) -> None:
+    from subshim.core.config import default_data_dir
+    from subshim.storage.sqlite_index import LibraryIndexStore
+
+    path = Path(db_path) if db_path else Path(default_data_dir()) / "library-index.db"
+    store = LibraryIndexStore(path)
+    try:
+        await store.initialize()
+    except RuntimeError as exc:
+        console.print(f"[red]Error: {exc}[/red]")
+        sys.exit(1)
+
+    try:
+        records = parse_library_restore(input.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        console.print(f"[red]Error: {exc}[/red]")
+        await store.close()
+        sys.exit(1)
+
+    try:
+        conn = cast(Any, store._conn)
+        added = 0
+        conflicts: list[tuple[str, str]] = []
+        overwritten = 0
+        for record in records:
+            root = str(record["root"])
+            local_path = str(record["local_path"])
+            row = conn.execute(
+                "SELECT 1 FROM library_files WHERE root = ? AND local_path = ?",
+                (root, local_path),
+            ).fetchone()
+            if row is None:
+                await store.upsert_file(
+                    root=root,
+                    local_path=local_path,
+                    file_size=int(record["file_size"]),
+                    mtime_ns=int(record["mtime_ns"]),
+                    provider=record.get("provider"),
+                    external_id=record.get("external_id"),
+                    content_hash=record.get("content_hash"),
+                    first_seen_at=str(record["first_seen_at"]),
+                    last_seen_at=str(record["last_seen_at"]),
+                    last_scan_id=int(record["last_scan_id"]),
+                )
+                added += 1
+            elif overwrite:
+                await store.upsert_file(
+                    root=root,
+                    local_path=local_path,
+                    file_size=int(record["file_size"]),
+                    mtime_ns=int(record["mtime_ns"]),
+                    provider=record.get("provider"),
+                    external_id=record.get("external_id"),
+                    content_hash=record.get("content_hash"),
+                    first_seen_at=str(record["first_seen_at"]),
+                    last_seen_at=str(record["last_seen_at"]),
+                    last_scan_id=int(record["last_scan_id"]),
+                )
+                overwritten += 1
+            else:
+                conflicts.append((root, local_path))
+                console.print(
+                    f"[red]Conflict:[/red] {root}/{local_path} already exists, skipped"
+                )
+    finally:
+        await store.close()
+
+    if overwrite:
+        console.print(
+            f"Restored {len(records)} record(s): added {added}, "
+            f"overwritten {overwritten}"
+        )
+    else:
+        console.print(
+            f"Restored {len(records)} record(s): added {added}, "
+            f"conflicts {len(conflicts)} (skipped, not resolved)"
+        )
+
+
 @trash_app.command(name="purge")
 def library_trash_purge(
     config: Annotated[
