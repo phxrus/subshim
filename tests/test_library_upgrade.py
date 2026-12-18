@@ -8,18 +8,22 @@ without writing anything. ``library.min_quality`` absent prints
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import io
 import json
+import sqlite3
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 from typer.testing import CliRunner
 
+import subshim.cli.main as main_module
 from subshim.cli.main import _library_upgrade, app
 from subshim.core.config import load_config
 from subshim.core.models import Quality, StreamHandle, Track
-from subshim.core.provider import MusicProvider, ProviderRegistry
+from subshim.core.provider import MusicProvider, ProviderFeature, ProviderRegistry
 from subshim.core.storage import TrackMapping
 from subshim.storage.sqlite import SQLiteTrackIndex
 
@@ -475,3 +479,106 @@ async def test_dry_run_invoke_no_provider_writes(
     assert provider.write_calls == []
     # Still produces normal output: the dry run reports candidates, nothing more.
     assert "low.mp3" in buf.getvalue()
+
+
+class ApplyProvider(FakeProvider):
+    capabilities = frozenset({ProviderFeature.STREAM})
+
+    def __init__(
+        self, hits: list[Track], data: bytes, *, fail: set[str] | None = None
+    ) -> None:
+        super().__init__(hits)
+        self.data, self.fail = data, fail or set()
+        self.search_calls = 0
+
+    async def search(self, query: str, *, limit: int = 20) -> list[Track]:
+        self.search_calls += 1
+        if not self._tracks:
+            return []
+        return [self._tracks[(self.search_calls - 1) % len(self._tracks)]]
+
+    async def open_stream(
+        self, track_id: str, *, quality: Quality | None = None
+    ) -> StreamHandle:
+        if track_id in self.fail:
+            raise RuntimeError("upstream down")
+
+        async def gen() -> AsyncIterator[bytes]:
+            yield self.data
+
+        return StreamHandle(gen(), "audio/mpeg", len(self.data))
+
+
+def _apply_config(tmp_path: Path) -> tuple[Path, Path]:
+    downloads = tmp_path / "downloads"
+    downloads.mkdir()
+    cfg = tmp_path / "config.yaml"
+    _write_config(
+        cfg,
+        "library:\n  min_quality: LOSSLESS\n"
+        f"download:\n  downloads_dir: '{downloads.as_posix()}'\n"
+        f"  persisted_dir: '{(tmp_path / 'persisted').as_posix()}'",
+    )
+    return cfg, downloads
+
+
+def _flac_hit(track_id: str) -> Track:
+    return Track(
+        id=f"fake:{track_id}", provider="fake", title="", artist="", codec="flac"
+    )
+
+
+@pytest.mark.asyncio
+async def test_apply_replaces_and_continues_after_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg, downloads = _apply_config(tmp_path)
+    monkeypatch.setenv("SUBSHIM_DATA_DIR", str(tmp_path))
+    lib_db = tmp_path / "library.db"
+    for name in ("a.mp3", "b.mp3"):
+        await _seed_track(lib_db, f"artist/{name}")
+        path = downloads / "artist" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"old")
+    provider = ApplyProvider(
+        [_flac_hit("bad-1"), _flac_hit("good-2")], b"new", fail={"bad-1"}
+    )
+    captured: dict[str, Any] = {}
+    monkeypatch.setattr(
+        main_module.console, "print_json", lambda data: captured.update(data)
+    )
+    await _library_upgrade(
+        cfg, db_path=lib_db, json=True, apply=True, registry=FakeRegistry(provider)
+    )
+
+    assert captured["summary"] == {"applied": 1, "failed": 1, "skipped": 0}
+    applied, failed = sorted(captured["candidates"], key=lambda r: r["status"])
+    assert failed["candidate"] == "provider=fake/ApplyProvider, track=bad-1"
+    assert failed["candidate"] in failed["error"]
+    assert (downloads / applied["local_path"]).read_bytes() == b"new"
+    assert (downloads / failed["local_path"]).read_bytes() == b"old"
+    conn = sqlite3.connect(tmp_path / "library-index.db")
+    assert conn.execute(
+        "SELECT content_hash FROM library_files WHERE local_path = ?",
+        (applied["local_path"],),
+    ).fetchone() == (hashlib.sha256(b"new").hexdigest(),)
+
+
+@pytest.mark.asyncio
+async def test_apply_search_is_bounded_by_max_candidates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg, _ = _apply_config(tmp_path)
+    monkeypatch.setenv("SUBSHIM_DATA_DIR", str(tmp_path))
+    lib_db = tmp_path / "library.db"
+    for index in range(5):
+        await _seed_track(lib_db, f"artist/t{index}.mp3")
+    provider = ApplyProvider([], b"unused")
+    await _library_upgrade(
+        cfg,
+        db_path=lib_db,
+        apply=True,
+        max_candidates=3,
+        registry=FakeRegistry(provider),
+    )
+    assert provider.search_calls == 3
