@@ -1,6 +1,6 @@
 ---
 
-modified: 2026-12-13T00:00:00+05:00
+modified: 2026-12-18T00:00:00+05:00
 
 ---
 
@@ -8,7 +8,7 @@ modified: 2026-12-13T00:00:00+05:00
 
 Project version: 0.2.0
 
-Roadmap version: 2026-12-13
+Roadmap version: 2026-12-18
 
 Milestone order is strict. Do not start the next milestone until the
 
@@ -110,12 +110,7 @@ Epics:
   - 3.2.3 replace flow: download, verify, move old to trash, update index, roll back on failure.
   - 3.2.4 trash: `<library>/.trash/`, 30-day default retention, manual purge, cron recipe in docs.
   - 3.2.5 upgrade tests and docs.
-- 3.3 Duplicate Detection (deferred to 0.4.0) - find duplicates by isrc and content_hash, remove by a deterministic keep-best policy.
-  - 3.3.1 keys: isrc primary, content_hash secondary, fuzzy opt-in.
-  - 3.3.2 `library duplicates --by isrc|hash --json`.
-  - 3.3.3 keep-best policy and `--apply` (writes go through the trash).
-  - 3.3.4 duplicates tests and docs.
-- 3.4 Backup and Restore (deferred to 0.4.0) - export the index as jsonl, restore it, document a nightly recipe.
+- 3.4 Backup and Restore - export the index as jsonl, restore it, document a nightly recipe.
   - 3.4.1 jsonl export with a versioned schema.
   - 3.4.2 restore: add-only by default, `--overwrite`, conflict report.
   - 3.4.3 round-trip test.
@@ -126,9 +121,9 @@ Epics:
   - 3.5.3 Yandex pilot: conformance and deviation log.
   - 3.5.4 deviation list to an ADR candidate for 0.4.0.
 
-Implementation order is not the numeric order: 3.5 first (its write path is what 3.2 tests against), then 3.1, then 3.2. Duplicate detection (3.3) and backup (3.4) are deferred to 0.4.0.
+Implementation order is not the numeric order: 3.5 first (its write path is what 3.2 tests against), then 3.1, then 3.2. Backup (3.4) ships in 0.3.0; duplicate detection is deferred to 0.4.0 as epic 4.6.
 
-Exit criteria: scan and upgrade work; dedupe and backup deferred to 0.4.0; tag v0.3.0.
+Exit criteria: scan, upgrade and backup work; dedupe is deferred to 0.4.0; tag v0.3.0.
 
 ## Milestone 0.4.0 - Advanced Integration (3-4 weeks)
 
@@ -153,8 +148,13 @@ Epics:
     and approved, deprecation SLA.
   - Contract test in core CI: an ABC change without an ADR and without a
     version bump fails the build.
+- 4.6 Duplicate Detection - find duplicates by isrc and content_hash, remove by a deterministic keep-best policy.
+  - 4.6.1 keys: isrc primary, content_hash secondary, fuzzy opt-in.
+  - 4.6.2 `library duplicates --by isrc|hash --json`.
+  - 4.6.3 keep-best policy and `--apply` (writes go through the trash).
+  - 4.6.4 duplicates tests and docs.
 
-Exit criteria: playlist sync, lyrics, CLI work, dedupe and backup; tag v0.4.0.
+Exit criteria: playlist sync, lyrics, CLI work, dedupe; tag v0.4.0.
 
 ## Milestone 1.0.0 - Public Release (4-6 weeks)
 
