@@ -505,7 +505,8 @@ line in `docs/configuration.md`.
 
 ### 7.4 New adapter (CLI, MCP) — MCP planned, CLI done
 **CLI is implemented:** `subshim serve`, `subshim migrate-mappings`,  
-`subshim version` (`src/subshim/cli/main.py`).  
+`subshim version` (`src/subshim/cli/main.py`), [`subshim library scan`](library.md)  
+and [`subshim library index`](library.md).  
 **MCP adapter is (planned):** a new module using the `Service` layer directly.  
 **Why it is cheap:** the Service layer does not know about HTTP — see ADR-0002.
 
