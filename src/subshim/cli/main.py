@@ -147,14 +147,14 @@ async def _migrate_mappings(
     console.print(f"[blue]📖 Reading {input_path}...[/blue]")
 
     if not input_path.exists():
-        console.print(f"[red]❌ File not found: {input_path}[/red]")
+        console.print(f"[red]Error: File not found: {input_path}[/red]")
         sys.exit(1)
 
     async with aiofiles.open(input_path, encoding="utf-8") as f:
         data = json.loads(await f.read())
 
     if data.get("version") != 1:
-        console.print(f"[red]❌ Unsupported version: {data.get('version')}[/red]")
+        console.print(f"[red]Error: Unsupported version: {data.get('version')}[/red]")
         sys.exit(1)
 
     tracks = data.get("tracks", [])
@@ -223,7 +223,7 @@ async def _migrate_mappings(
 
         except Exception as e:  # noqa: BLE001 - one bad track must not abort the whole migration
             console.print(
-                f"[red]  ❌ Error in track {track_data.get('externalId')}: {e}[/red]"
+                f"[red]  Error in track {track_data.get('externalId')}: {e}[/red]"
             )
             errors += 1
 
@@ -410,7 +410,7 @@ async def _library_index(db_path: Path | None, json: bool = False) -> None:
     try:
         await store.initialize()
     except RuntimeError as exc:
-        console.print(f"[red]❌ {exc}[/red]")
+        console.print(f"[red]Error: {exc}[/red]")
         sys.exit(1)
 
     total = await store.total_count()
@@ -485,8 +485,9 @@ def library_scan(
         typer.Option(
             "--fix",
             help=(
-                "Rewrite index rows only (remove stale rows); never touch the "
-                "library. Modified entries are never auto-fixed."
+                "Delete stale index rows for missing and untracked entries "
+                "only; never touch the library. Modified entries are never "
+                "auto-fixed."
             ),
         ),
     ] = False,
@@ -522,7 +523,7 @@ def library_scan(
     """
     if dry_run and fix:
         console.print(
-            "[red]❌ --dry-run and --fix cannot be used together: "
+            "[red]Error: --dry-run and --fix cannot be used together: "
             "--dry-run reports without writing; --fix writes index rows.[/red]"
         )
         sys.exit(1)
@@ -571,116 +572,123 @@ async def _library_scan(
     try:
         await store.initialize()
     except RuntimeError as exc:
-        console.print(f"[red]❌ {exc}[/red]")
+        console.print(f"[red]Error: {exc}[/red]")
         sys.exit(1)
 
     track_index = SQLiteTrackIndex(str(lib_path))
-    await track_index.initialize()
-    if track_index._conn is None:
-        raise RuntimeError("Connection not initialized")
-    expected = [
-        str(row["local_path"])
-        for row in track_index._conn.execute(
-            "SELECT DISTINCT local_path FROM tracks"
-        ).fetchall()
-    ]
-    await track_index.close()
+    try:
+        try:
+            await track_index.initialize()
+        except RuntimeError as exc:
+            console.print(f"[red]Error: {exc}[/red]")
+            sys.exit(1)
+        if track_index._conn is None:
+            await track_index.close()
+            raise RuntimeError("Connection not initialized")
+        expected = [
+            str(row["local_path"])
+            for row in track_index._conn.execute(
+                "SELECT DISTINCT local_path FROM tracks"
+            ).fetchall()
+        ]
+        await track_index.close()
 
-    if store._conn is None:
-        raise RuntimeError("Connection not initialized")
-    observed_rows = store._conn.execute(
-        "SELECT root, local_path, file_size, mtime_ns, content_hash FROM library_files"
-    ).fetchall()
-    observed = [
-        IndexedFile(
-            root=str(row["root"]),
-            local_path=str(row["local_path"]),
-            file_size=int(row["file_size"]),
-            mtime_ns=int(row["mtime_ns"]),
-            content_hash=row["content_hash"],
-        )
-        for row in observed_rows
-    ]
-
-    classification = await classify_library(
-        expected=expected,
-        observed=observed,
-        roots=roots,
-        hash_file=store.hash_file,
-    )
-
-    missing = [
-        {"kind": "missing", "local_path": f.local_path, "root": f.root}
-        for f in classification.of(FileClass.MISSING)
-    ]
-    untracked = [
-        {"kind": "untracked", "local_path": f.local_path, "root": f.root}
-        for f in classification.of(FileClass.UNTRACKED)
-    ]
-    modified = [
-        {"kind": "modified", "local_path": f.local_path, "root": f.root}
-        for f in classification.of(FileClass.MODIFIED)
-    ]
-
-    result = {
-        "schema_version": 1,
-        "missing": missing,
-        "untracked": untracked,
-        "modified": modified,
-    }
-
-    if json:
-        if emit_json is not None:
-            emit_json(result)
-        else:
-            console.print_json(data=result)
-    else:
-        table = Table(title="Library scan")
-        table.add_column("Class", style="cyan", overflow="fold")
-        table.add_column("Local path", style="green", overflow="fold")
-        table.add_column("Root", style="yellow", overflow="fold")
-
-        def render(findings: list[dict[str, Any]]) -> None:
-            for entry in findings:
-                table.add_row(
-                    entry["kind"],
-                    entry["local_path"],
-                    entry["root"] or "—",
-                )
-
-        render(missing)
-        render(untracked)
-        render(modified)
-        console.print(table)
-
-    fixed = 0
-    if fix:
         if store._conn is None:
             raise RuntimeError("Connection not initialized")
-        # Missing entries whose indexed row's file is gone from disk (root set)
-        # are stale index rows: remove them. Missing entries never indexed
-        # (root None) cannot be added to the index without observing the file.
-        for entry in missing:
-            if entry["root"] is not None:
+        observed_rows = store._conn.execute(
+            "SELECT root, local_path, file_size, mtime_ns, content_hash "
+            "FROM library_files"
+        ).fetchall()
+        observed = [
+            IndexedFile(
+                root=str(row["root"]),
+                local_path=str(row["local_path"]),
+                file_size=int(row["file_size"]),
+                mtime_ns=int(row["mtime_ns"]),
+                content_hash=row["content_hash"],
+            )
+            for row in observed_rows
+        ]
+
+        classification = await classify_library(
+            expected=expected,
+            observed=observed,
+            roots=roots,
+            hash_file=store.hash_file,
+        )
+
+        missing = [
+            {"kind": "missing", "local_path": f.local_path, "root": f.root}
+            for f in classification.of(FileClass.MISSING)
+        ]
+        untracked = [
+            {"kind": "untracked", "local_path": f.local_path, "root": f.root}
+            for f in classification.of(FileClass.UNTRACKED)
+        ]
+        modified = [
+            {"kind": "modified", "local_path": f.local_path, "root": f.root}
+            for f in classification.of(FileClass.MODIFIED)
+        ]
+
+        result = {
+            "schema_version": 1,
+            "missing": missing,
+            "untracked": untracked,
+            "modified": modified,
+        }
+
+        if json:
+            if emit_json is not None:
+                emit_json(result)
+            else:
+                console.print_json(data=result)
+        else:
+            table = Table(title="Library scan")
+            table.add_column("Class", style="cyan", overflow="fold")
+            table.add_column("Local path", style="green", overflow="fold")
+            table.add_column("Root", style="yellow", overflow="fold")
+
+            def render(findings: list[dict[str, Any]]) -> None:
+                for entry in findings:
+                    table.add_row(
+                        entry["kind"],
+                        entry["local_path"],
+                        entry["root"] or "—",
+                    )
+
+            render(missing)
+            render(untracked)
+            render(modified)
+            console.print(table)
+
+        fixed = 0
+        if fix:
+            if store._conn is None:
+                raise RuntimeError("Connection not initialized")
+            # Missing entries whose indexed row's file is gone from disk (root set)
+            # are stale index rows: remove them. Missing entries never indexed
+            # (root None) cannot be added to the index without observing the file.
+            for entry in missing:
+                if entry["root"] is not None:
+                    store._conn.execute(
+                        "DELETE FROM library_files WHERE root = ? AND local_path = ?",
+                        (entry["root"], entry["local_path"]),
+                    )
+                    store._conn.commit()
+                    fixed += 1
+            # Untracked entries are index rows the library does not expect: remove them.
+            for entry in untracked:
                 store._conn.execute(
                     "DELETE FROM library_files WHERE root = ? AND local_path = ?",
                     (entry["root"], entry["local_path"]),
                 )
                 store._conn.commit()
                 fixed += 1
-        # Untracked entries are index rows the library does not expect: remove them.
-        for entry in untracked:
-            store._conn.execute(
-                "DELETE FROM library_files WHERE root = ? AND local_path = ?",
-                (entry["root"], entry["local_path"]),
-            )
-            store._conn.commit()
-            fixed += 1
-        # Modified entries are never auto-fixed (ADR-0015 / roadmap 3.1.5).
-        message = f"🔧 Fixed {fixed} index row(s); modified entries left as-is."
-        console.print(f"[yellow]{message}[/yellow]")
-
-    await store.close()
+            # Modified entries are never auto-fixed (ADR-0015 / roadmap 3.1.5).
+            message = f"Fixed {fixed} index row(s); modified entries left as-is."
+            console.print(f"[yellow]{message}[/yellow]")
+    finally:
+        await store.close()
 
 
 def main() -> None:

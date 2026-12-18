@@ -11,6 +11,9 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
+import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -536,7 +539,7 @@ def test_scan_uses_default_data_dir_and_settings(
 def test_store_initialize_raises_exits_one(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Lines 538–540: LibraryIndexStore.initialize raising -> exit_code 1 and ❌."""
+    """Lines 538–540: LibraryIndexStore.initialize raising -> exit_code 1 and Error."""
     from subshim.storage.sqlite_index import LibraryIndexStore
 
     async def boom(self: LibraryIndexStore) -> None:
@@ -550,7 +553,47 @@ def test_store_initialize_raises_exits_one(
         ["library", "scan", "--config", str(config), "--db", str(tmp_path / "x.db")],
     )
     assert result.exit_code == 1
-    assert "❌" in result.output
+    assert "Error" in result.output
+
+
+def test_library_index_store_init_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``library index``: LibraryIndexStore.initialize raising -> exit 1 and
+    Error (line 413)."""
+    from subshim.storage.sqlite_index import LibraryIndexStore
+
+    async def boom(self: LibraryIndexStore) -> None:
+        raise RuntimeError("index boom")
+
+    monkeypatch.setattr(LibraryIndexStore, "initialize", boom)
+
+    index_db = tmp_path / "library-index.db"
+    result = runner.invoke(app, ["library", "index", "--db", str(index_db)])
+    assert result.exit_code == 1
+    assert "Error" in result.output
+
+
+@pytest.mark.asyncio
+async def test_track_index_init_error_exits(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """SQLiteTrackIndex.initialize raising -> Error printed and exit 1
+    (lines 582-584)."""
+    from subshim.storage.sqlite import SQLiteTrackIndex
+
+    lib_db = tmp_path / "library.db"
+    await _seed_library_db(lib_db, ["track.flac"])
+    index_db = tmp_path / "library-index.db"
+
+    async def boom(self: SQLiteTrackIndex) -> None:
+        raise RuntimeError("track index boom")
+
+    monkeypatch.setattr(SQLiteTrackIndex, "initialize", boom)
+
+    with pytest.raises(SystemExit):
+        await _library_scan(db_path=index_db, library_db=lib_db)
 
 
 @pytest.mark.asyncio
@@ -680,7 +723,7 @@ async def test_fix_deletes_missing_rooted_rows(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_fix_reports_fixed_count(tmp_path: Path, capsys: Any) -> None:
-    """Line 645: >=1 deletable row prints '🔧 Fixed ...' with fixed>0."""
+    """Line 645: >=1 deletable row prints 'Fixed ...' with fixed>0."""
     downloads = tmp_path / DOWNLOADS
     persisted = tmp_path / PERSISTED
     _write_file(downloads, "keep.flac", b"keep bytes")
@@ -711,9 +754,67 @@ async def test_fix_reports_fixed_count(tmp_path: Path, capsys: Any) -> None:
     )
 
     out = capsys.readouterr().out
-    assert "🔧 Fixed" in out
+    assert "Fixed" in out
     assert "Fixed 1 index row(s)" in out
     assert await _index_rows(index_db) == [(DOWNLOADS, "keep.flac")]
+
+
+def test_scan_cp1251_output_exits_zero(tmp_path: Path) -> None:
+    """Scan printing a Cyrillic filename under PYTHONIOENCODING=cp1251 exits 0.
+
+    The console must emit the Cyrillic local path encoded as cp1251 without
+    crashing on the Windows console code page; capture bytes and decode as
+    cp1251, then assert exit code 0 and that the name survived round-trip.
+    """
+    downloads = tmp_path / DOWNLOADS
+    persisted = tmp_path / PERSISTED
+    cyrillic_name = "песня.flac"
+
+    _write_file(downloads, cyrillic_name, b"keep bytes")
+
+    lib_db = tmp_path / "library.db"
+    asyncio.run(_seed_library_db(lib_db, [cyrillic_name]))
+
+    # Index store holds no rows for this name: expected-but-not-observed => MISSING,
+    # which is printed so the Cyrillic name round-trips through the cp1251 console.
+    index_db = tmp_path / "library-index.db"
+
+    script = tmp_path / "run_scan_cp1251.py"
+    script.write_text(
+        "import asyncio, sys\n"
+        "from pathlib import Path\n"
+        "from subshim.cli.main import _library_scan\n"
+        "asyncio.run(_library_scan(\n"
+        "    Path(sys.argv[1]),\n"
+        "    library_db=Path(sys.argv[2]),\n"
+        "    downloads_dir=Path(sys.argv[3]),\n"
+        "    persisted_dir=Path(sys.argv[4]),\n"
+        "))\n",
+        encoding="utf-8",
+    )
+
+    env = dict(os.environ)
+    env["PYTHONIOENCODING"] = "cp1251"
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(script),
+            str(index_db),
+            str(lib_db),
+            str(downloads),
+            str(persisted),
+        ],
+        env=env,
+        capture_output=True,
+    )
+    stdout = result.stdout.decode("cp1251")
+    stderr = result.stderr.decode("cp1251", errors="replace")
+    assert result.returncode == 0, f"scan exited {result.returncode}; stderr={stderr!r}"
+    assert cyrillic_name in stdout, (
+        f"Cyrillic name missing from cp1251 output: {stdout!r}"
+    )
 
 
 def test_dry_run_flag_reports_without_writing(tmp_path: Path) -> None:
