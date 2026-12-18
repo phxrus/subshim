@@ -457,6 +457,16 @@ async def _library_index(db_path: Path | None, json: bool = False) -> None:
 
 @library_app.command(name="upgrade")
 def library_upgrade(
+    config: Annotated[
+        Path,
+        typer.Option(
+            "--config",
+            "-c",
+            help="Path to the configuration file",
+            exists=True,
+            readable=True,
+        ),
+    ] = Path("./config.yaml"),
     db: Annotated[
         Path | None,
         typer.Option(
@@ -480,16 +490,17 @@ def library_upgrade(
     When ``library.min_quality`` is not set it prints ``min_quality is not set``
     and lists no candidates (never the whole library).
     """
-    asyncio.run(_library_upgrade(db, json=json))
+    asyncio.run(_library_upgrade(config, db, json=json))
 
 
 async def _library_upgrade(
+    config: Path,
     db_path: Path | None = None,
     *,
     json: bool = False,
     registry: ProviderRegistry | None = None,
 ) -> None:
-    from subshim.core.config import default_data_dir, get_settings
+    from subshim.core.config import default_data_dir, get_settings, load_config
     from subshim.core.quality import (
         TrackQuality,
         is_upgrade_candidate,
@@ -497,6 +508,7 @@ async def _library_upgrade(
     )
     from subshim.storage.sqlite import SQLiteTrackIndex
 
+    load_config(config)
     settings = get_settings()
     min_quality = settings.library.min_quality
 

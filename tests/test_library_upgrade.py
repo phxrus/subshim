@@ -7,17 +7,22 @@ without writing anything. ``library.min_quality`` absent prints
 
 from __future__ import annotations
 
+import asyncio
+import json
 from pathlib import Path
 from typing import Any
 
 import pytest
+from typer.testing import CliRunner
 
-from subshim.cli.main import _library_upgrade
+from subshim.cli.main import _library_upgrade, app
 from subshim.core.config import load_config
 from subshim.core.models import Quality, StreamHandle, Track
 from subshim.core.provider import MusicProvider, ProviderRegistry
 from subshim.core.storage import TrackMapping
 from subshim.storage.sqlite import SQLiteTrackIndex
+
+runner = CliRunner()
 
 _CONFIG = (
     "upstreams:\n"
@@ -120,7 +125,7 @@ async def test_min_quality_absent_prints_and_no_candidates(
 
     monkeypatch.setattr(main_module.console, "print_json", fake_print_json)
 
-    await _library_upgrade(db_path=lib_db, json=True)
+    await _library_upgrade(config_path, db_path=lib_db, json=True)
 
     assert captured.get("min_quality") is None
     assert captured.get("candidates") == []
@@ -162,7 +167,7 @@ async def test_below_threshold_candidates_searched(
 
     monkeypatch.setattr(main_module.console, "print_json", fake_print_json)
 
-    await _library_upgrade(db_path=lib_db, json=True, registry=registry)
+    await _library_upgrade(config_path, db_path=lib_db, json=True, registry=registry)
 
     candidates = captured.get("candidates")
     assert candidates is not None
@@ -195,7 +200,7 @@ async def test_at_or_above_threshold_not_candidates(
 
     monkeypatch.setattr(main_module.console, "print_json", fake_print_json)
 
-    await _library_upgrade(db_path=lib_db, json=True, registry=registry)
+    await _library_upgrade(config_path, db_path=lib_db, json=True, registry=registry)
 
     assert captured.get("candidates") == []
 
@@ -224,7 +229,7 @@ async def test_unknown_quality_not_a_candidate(
 
     monkeypatch.setattr(main_module.console, "print_json", fake_print_json)
 
-    await _library_upgrade(db_path=lib_db, json=True, registry=registry)
+    await _library_upgrade(config_path, db_path=lib_db, json=True, registry=registry)
 
     assert captured.get("candidates") == []
 
@@ -264,7 +269,54 @@ async def test_json_shape_schema_version(
 
     monkeypatch.setattr(main_module.console, "print_json", fake_print_json)
 
-    await _library_upgrade(db_path=lib_db, json=True, registry=registry)
+    await _library_upgrade(config_path, db_path=lib_db, json=True, registry=registry)
 
     assert captured.get("schema_version") == 1
     assert captured.get("min_quality") == "LOSSLESS"
+
+
+def test_upgrade_cli_loads_config_before_settings(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """``library upgrade`` loads config itself; the session fixture is not relied on.
+
+    Reproduces the real CLI path: load_config() has not been called, so
+    subshim.core.config.settings is None and get_settings() would raise
+    RuntimeError("Config not loaded...") unless the command loads it first.
+
+    Fails if the load_config() call is removed from library_upgrade: then the
+    command exits non-zero.
+
+    Does not rely on the session-autouse fixture in tests/conftest.py: the
+    module-level settings are reset before invoking the app.
+    """
+    from subshim.core import config as cfg
+
+    # Reset module-level settings so no prior load_config() (e.g. from another
+    # test or the session fixture) leaks into this run.
+    monkeypatch.setattr(cfg, "settings", None)
+
+    # Write a minimal valid config so load_config() succeeds.
+    config = tmp_path / "config.yaml"
+    _write_config(config, "library:\n  min_quality: LOSSLESS")
+
+    lib_db = tmp_path / "library.db"
+    asyncio.run(_seed_track(lib_db, "low.mp3", downloaded_quality="MP3_128"))
+
+    result = runner.invoke(
+        app,
+        [
+            "library",
+            "upgrade",
+            "--config",
+            str(config),
+            "--db",
+            str(lib_db),
+            "--json",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)
+    assert data["schema_version"] == 1
+    assert data["min_quality"] == "LOSSLESS"
+    assert [c["local_path"] for c in data["candidates"]] == ["low.mp3"]
