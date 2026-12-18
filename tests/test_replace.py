@@ -14,13 +14,20 @@ from __future__ import annotations
 
 import hashlib
 import os
+import shutil
 from collections.abc import AsyncGenerator
 from pathlib import Path
 
 import pytest
 
+import subshim.services.replace as replace_mod
 from subshim.core.config import get_settings, load_config
-from subshim.services.replace import ReplaceError, replace_track
+from subshim.services.replace import (
+    ReplaceError,
+    _rollback_trash_move,
+    _update_index_after_replace,
+    replace_track,
+)
 from subshim.storage.sqlite_index import LibraryIndexStore
 
 
@@ -377,3 +384,361 @@ async def test_new_file_not_found_raises(
             library_local_path="artist/old.mp3",
             index_store=index_store,
         )
+
+
+@pytest.mark.asyncio
+async def test_invalid_library_root_raises_valueerror(
+    tmp_settings: Path,
+    index_store: LibraryIndexStore,
+) -> None:
+    """Invalid library_root raises ValueError before any file operation."""
+    new_tmp = tmp_settings / "new_tmp.mp3"
+    _write_file(new_tmp, b"data")
+
+    with pytest.raises(ValueError, match="Invalid library root"):
+        await replace_track(
+            new_temp_path=new_tmp,
+            expected_size=4,
+            expected_hash=_sha256(b"data"),
+            library_root="bogus",
+            library_local_path="artist/old.mp3",
+            index_store=index_store,
+        )
+
+
+@pytest.mark.asyncio
+async def test_hash_file_none_on_new_file_raises(
+    tmp_settings: Path,
+    index_store: LibraryIndexStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Unreadable new file (hash None) -> ReplaceError before any move."""
+    new_content = b"new-track-data-replacement"
+    new_tmp = tmp_settings / "new_tmp.mp3"
+    _write_file(new_tmp, new_content)
+
+    await _seed_index_row(
+        index_store,
+        root="downloads",
+        local_path="artist/old.mp3",
+        provider="test",
+        external_id="ext-1",
+        file_size=len(new_content),
+        mtime_ns=0,
+        content_hash=_sha256(new_content),
+    )
+
+    async def hash_none(path: Path) -> None:
+        return None
+
+    monkeypatch.setattr(replace_mod, "_hash_file", hash_none)
+
+    with pytest.raises(ReplaceError, match="Cannot read new file"):
+        await replace_track(
+            new_temp_path=new_tmp,
+            expected_size=len(new_content),
+            expected_hash=_sha256(new_content),
+            library_root="downloads",
+            library_local_path="artist/old.mp3",
+            index_store=index_store,
+        )
+
+
+@pytest.mark.asyncio
+async def test_trash_mkdir_oserror_raises(
+    tmp_settings: Path,
+    index_store: LibraryIndexStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Trash directory creation failure -> ReplaceError, library unchanged."""
+    downloads = Path(get_settings().download.downloads_dir)
+    old_content = b"old-track-data"
+    old_path = downloads / "artist" / "old.mp3"
+    _write_file(old_path, old_content)
+    new_content = b"new-track-data-replacement"
+    new_tmp = tmp_settings / "new_tmp.mp3"
+    _write_file(new_tmp, new_content)
+
+    await _seed_index_row(
+        index_store,
+        root="downloads",
+        local_path="artist/old.mp3",
+        provider="test",
+        external_id="ext-1",
+        file_size=len(old_content),
+        mtime_ns=old_path.stat().st_mtime_ns,
+        content_hash=_sha256(old_content),
+    )
+
+    def mkdir_boom(*args: object, **kwargs: object) -> None:
+        raise OSError("cannot create directory")
+
+    monkeypatch.setattr(Path, "mkdir", mkdir_boom)
+
+    with pytest.raises(ReplaceError, match="Cannot create trash directory"):
+        await replace_track(
+            new_temp_path=new_tmp,
+            expected_size=len(new_content),
+            expected_hash=_sha256(new_content),
+            library_root="downloads",
+            library_local_path="artist/old.mp3",
+            index_store=index_store,
+        )
+
+
+@pytest.mark.asyncio
+async def test_trash_move_oserror_raises(
+    tmp_settings: Path,
+    index_store: LibraryIndexStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Old file move to trash failure -> ReplaceError, library unchanged."""
+    downloads = Path(get_settings().download.downloads_dir)
+    old_content = b"old-track-data"
+    old_path = downloads / "artist" / "old.mp3"
+    _write_file(old_path, old_content)
+    new_content = b"new-track-data-replacement"
+    new_tmp = tmp_settings / "new_tmp.mp3"
+    _write_file(new_tmp, new_content)
+
+    await _seed_index_row(
+        index_store,
+        root="downloads",
+        local_path="artist/old.mp3",
+        provider="test",
+        external_id="ext-1",
+        file_size=len(old_content),
+        mtime_ns=old_path.stat().st_mtime_ns,
+        content_hash=_sha256(old_content),
+    )
+
+    def move_boom(*args: object, **kwargs: object) -> None:
+        raise OSError("move failed")
+
+    monkeypatch.setattr(shutil, "move", move_boom)
+
+    with pytest.raises(ReplaceError, match="Failed to move old file to trash"):
+        await replace_track(
+            new_temp_path=new_tmp,
+            expected_size=len(new_content),
+            expected_hash=_sha256(new_content),
+            library_root="downloads",
+            library_local_path="artist/old.mp3",
+            index_store=index_store,
+        )
+
+    # Library unchanged: old still in place, new temp still present
+    assert old_path.exists()
+    assert old_path.read_bytes() == old_content
+    assert new_tmp.exists()
+
+
+@pytest.mark.asyncio
+async def test_new_file_move_oserror_raises(
+    tmp_settings: Path,
+    index_store: LibraryIndexStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """New file move to library failure -> ReplaceError, temp file intact."""
+    new_content = b"new-track-data-replacement"
+    new_tmp = tmp_settings / "new_tmp.mp3"
+    _write_file(new_tmp, new_content)
+    # Old file does not exist: new-file addition path.
+
+    await _seed_index_row(
+        index_store,
+        root="downloads",
+        local_path="artist/old.mp3",
+        provider="test",
+        external_id="ext-1",
+        file_size=0,
+        mtime_ns=0,
+        content_hash="",
+    )
+
+    def move_boom(*args: object, **kwargs: object) -> None:
+        raise OSError("move failed")
+
+    monkeypatch.setattr(shutil, "move", move_boom)
+
+    with pytest.raises(ReplaceError, match="Failed to move new file to library path"):
+        await replace_track(
+            new_temp_path=new_tmp,
+            expected_size=len(new_content),
+            expected_hash=_sha256(new_content),
+            library_root="downloads",
+            library_local_path="artist/old.mp3",
+            index_store=index_store,
+        )
+
+    # Temp file still present (move failed before consuming it)
+    assert new_tmp.exists()
+
+
+@pytest.mark.asyncio
+async def test_rollback_unlink_oserror_logged_not_raised(
+    tmp_settings: Path,
+    index_store: LibraryIndexStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Rollback unlink failure is logged, not raised; original error propagates."""
+    downloads = Path(get_settings().download.downloads_dir)
+    new_content = b"new-track-data-replacement"
+    new_tmp = tmp_settings / "new_tmp.mp3"
+    _write_file(new_tmp, new_content)
+    old_path = downloads / "artist" / "old.mp3"  # does not exist
+
+    await _seed_index_row(
+        index_store,
+        root="downloads",
+        local_path="artist/old.mp3",
+        provider="test",
+        external_id="ext-1",
+        file_size=len(new_content),
+        mtime_ns=0,
+        content_hash=_sha256(new_content),
+    )
+
+    async def boom_upsert(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("index write failed")
+
+    monkeypatch.setattr(index_store, "upsert_file", boom_upsert)
+
+    original_unlink = Path.unlink
+
+    def unlink_raise(self: Path) -> None:
+        if self == old_path:
+            raise OSError("unlink failed")
+        original_unlink(self)
+
+    monkeypatch.setattr(Path, "unlink", unlink_raise)
+
+    with pytest.raises(ReplaceError, match="Failed to update index"):
+        await replace_track(
+            new_temp_path=new_tmp,
+            expected_size=len(new_content),
+            expected_hash=_sha256(new_content),
+            library_root="downloads",
+            library_local_path="artist/old.mp3",
+            index_store=index_store,
+        )
+
+
+@pytest.mark.asyncio
+async def test_index_update_hash_none_raises(
+    tmp_settings: Path,
+    index_store: LibraryIndexStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cannot hash the replaced file during index update -> ReplaceError."""
+    downloads = Path(get_settings().download.downloads_dir)
+    old_content = b"old-track-data"
+    old_path = downloads / "artist" / "old.mp3"
+    _write_file(old_path, old_content)
+    new_content = b"new-track-data-replacement"
+    new_tmp = tmp_settings / "new_tmp.mp3"
+    _write_file(new_tmp, new_content)
+
+    await _seed_index_row(
+        index_store,
+        root="downloads",
+        local_path="artist/old.mp3",
+        provider="test",
+        external_id="ext-1",
+        file_size=len(old_content),
+        mtime_ns=old_path.stat().st_mtime_ns,
+        content_hash=_sha256(old_content),
+    )
+
+    new_hash = _sha256(new_content)
+
+    async def hash_conditional(path: Path) -> str | None:
+        if path == old_path:
+            return None
+        return new_hash
+
+    monkeypatch.setattr(replace_mod, "_hash_file", hash_conditional)
+
+    with pytest.raises(ReplaceError, match="Cannot hash file for index update"):
+        await replace_track(
+            new_temp_path=new_tmp,
+            expected_size=len(new_content),
+            expected_hash=new_hash,
+            library_root="downloads",
+            library_local_path="artist/old.mp3",
+            index_store=index_store,
+        )
+
+
+@pytest.mark.asyncio
+async def test_update_index_file_not_found_raises(
+    tmp_settings: Path,
+    index_store: LibraryIndexStore,
+) -> None:
+    """Index update on a missing file raises FileNotFoundError."""
+    with pytest.raises(FileNotFoundError, match="File not found for indexing"):
+        await _update_index_after_replace(
+            index_store=index_store,
+            library_root="downloads",
+            library_local_path="artist/x.mp3",
+            file_path=tmp_settings / "nonexistent.mp3",
+        )
+
+
+@pytest.mark.asyncio
+async def test_rollback_restore_oserror_logged(
+    tmp_settings: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Rollback restore-from-trash failure is logged, not raised."""
+    downloads = Path(get_settings().download.downloads_dir)
+    old_path = downloads / "artist" / "old.mp3"  # does not exist
+    trashed_path = downloads / ".trash" / "artist" / "old.mp3"
+    _write_file(trashed_path, b"old-content")
+
+    def move_boom(*args: object, **kwargs: object) -> None:
+        raise OSError("restore move failed")
+
+    monkeypatch.setattr(shutil, "move", move_boom)
+
+    # Must not raise; the OSError is logged and swallowed.
+    await _rollback_trash_move(
+        trashed_path=trashed_path,
+        old_path=old_path,
+        new_path=tmp_settings / "new.mp3",
+    )
+
+    # Restore failed: old not restored, trash still holds the file
+    assert not old_path.exists()
+    assert trashed_path.exists()
+
+
+@pytest.mark.asyncio
+async def test_rollback_leftover_unlink_oserror_logged(
+    tmp_settings: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Rollback leftover new-file unlink failure is logged, not raised."""
+    downloads = Path(get_settings().download.downloads_dir)
+    old_path = downloads / "artist" / "old.mp3"  # does not exist
+    new_path = tmp_settings / "leftover.mp3"
+    _write_file(new_path, b"new-content")
+
+    original_unlink = Path.unlink
+
+    def unlink_raise(self: Path) -> None:
+        if self == new_path:
+            raise OSError("leftover unlink failed")
+        original_unlink(self)
+
+    monkeypatch.setattr(Path, "unlink", unlink_raise)
+
+    await _rollback_trash_move(
+        trashed_path=downloads / ".trash" / "artist" / "x.mp3",  # does not exist
+        old_path=old_path,
+        new_path=new_path,
+        new_moved_to_library=True,
+    )
+
+    # Unlink failed: leftover new file remains
+    assert new_path.exists()
