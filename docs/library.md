@@ -171,3 +171,34 @@ command.
 The classification never consults provider capabilities (ADR-0015): it reads
 the two databases and the files they name. A provider that does not declare
 `LIBRARY_TRACKS` therefore produces the same report as one that does.
+
+## Quality upgrade (`library upgrade`)
+
+`subshim library upgrade` lists tracks below `library.min_quality` that a
+provider can supply in a better quality. Without `--apply` it is a dry run and
+writes nothing.
+
+```bash
+subshim library upgrade --config /etc/subshim/config.yaml --apply
+```
+
+| Option | Default | What it does |
+|---|---|---|
+| `--apply` | off | Fetch each candidate's better copy with `apply_candidate` (one `open_stream` into a `.part` temp file, verified, then handed to `replace_track`) and update the library index. Without it, only list candidates. |
+| `--max-candidates N` | `20` | Bound on the search: at most `N` tracks below the threshold are searched, so each provider is asked at most `N` times before any write. Must be at least 1. |
+| `--json` / `-j` | off | Emit the report/results as JSON. |
+
+With `--apply`, one row per candidate is printed with the supplying provider
+type and track identity (`provider=<id>/<Type>, track=<id>`) and a status of
+`applied`, `failed` or `skipped`. A failed track is reported with its identity
+and the run continues with the next candidate. `skipped` counts candidates
+whose search found no better copy (`upgrade_available` is `no`); tracks past
+the `--max-candidates` cap are not searched or counted. The run ends with a
+closing summary line:
+
+```text
+Applied: 2, Failed: 1, Skipped: 3
+```
+
+In JSON the same run adds `candidate`, `status` and `error` to each entry in
+`candidates`, plus `summary` (`applied`, `failed`, `skipped`).
