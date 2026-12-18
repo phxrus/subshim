@@ -210,6 +210,104 @@ Nothing restores deletes existing index data: `--overwrite` replaces existing
 rows only where the restore names the same `root`/`local_path`, and never
 removes rows the restore does not mention.
 
+## Nightly backup
+
+Neither `library backup export` nor `library backup restore` schedules itself.
+A nightly export leaves one dated snapshot of the local library index, and one
+jsonl file is all a restore needs: there is no sidecar, WAL file or database
+copy to keep with it.
+
+Both recipes below write one file per night, named
+`library-index-YYYY-MM-DD.jsonl` (for example
+`library-index-2026-12-18.jsonl`), into a `subshim-backups` directory. Both
+create the directory first: the export writes to an existing directory only
+and fails with `FileNotFoundError` when the parent folder is missing. A second
+export on the same day overwrites that day's file.
+
+### Windows (Task Scheduler)
+
+Create the folder `%USERPROFILE%\subshim-backups` and save this wrapper as
+`backup.ps1` in it:
+
+```powershell
+New-Item -ItemType Directory -Force -Path "$env:USERPROFILE\subshim-backups" | Out-Null
+subshim library backup export --output "$env:USERPROFILE\subshim-backups\library-index-$(Get-Date -Format 'yyyy-MM-dd').jsonl"
+```
+
+Register it to run every night at 03:30:
+
+```bat
+schtasks /create /tn "Subshim nightly library backup" /sc daily /st 03:30 /tr "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"%USERPROFILE%\subshim-backups\backup.ps1\""
+```
+
+The same task in the Task Scheduler GUI: Create Basic Task, Daily, 03:30,
+Start a program with program `powershell.exe` and arguments
+`-NoProfile -ExecutionPolicy Bypass -File "C:\Users\<you>\subshim-backups\backup.ps1"`.
+
+The backups land in `%USERPROFILE%\subshim-backups\`, one
+`library-index-2026-12-18.jsonl` per day. The export reads
+`<data_dir>\library-index.db` unless `--db` is passed; `<data_dir>` comes from
+`SUBSHIM_DATA_DIR` (the default is `%LOCALAPPDATA%\Subshim` on Windows). If
+the index is elsewhere, pass `--db` in the script or set `SUBSHIM_DATA_DIR`,
+and use the full path to `subshim.exe` if `subshim` is not on the account's
+`PATH`.
+
+### Linux (cron)
+
+```cron
+# Every night at 03:30: export the library index to a dated jsonl file.
+30 3 * * * mkdir -p "$HOME/subshim-backups" && subshim library backup export --output "$HOME/subshim-backups/library-index-$(date +\%F).jsonl"
+```
+
+The backups land in `$HOME/subshim-backups/`, one
+`library-index-2026-12-18.jsonl` per day. cron runs with a minimal `PATH`
+(`/usr/bin:/bin`), so use the absolute path to `subshim` if it is installed
+elsewhere. `--db` and `SUBSHIM_DATA_DIR` work as on Windows; on Linux the
+default `<data_dir>` is `/data`. The `\%` is escaped because cron reads an
+unescaped `%` as a newline.
+
+When Subshim runs in Docker with the `docker-compose.yml` volume
+`./data:/data`, write into that mount from the host cron instead:
+
+```cron
+30 3 * * * docker exec subshim sh -c 'mkdir -p /data/backups && subshim library backup export --output /data/backups/library-index-$(date +\%F).jsonl'
+```
+
+The host then finds the file at `./data/backups/library-index-2026-12-18.jsonl`.
+
+### Retention
+
+Keep 30 nightly files (about a month). Because the jsonl holds the whole index
+and a restore needs only that file, pruning an old snapshot loses nothing
+except the ability to roll back further than the window. The window is the
+safety net against a bad restore or a bad index state: if tonight's export or
+a restore goes wrong, the previous nights are still on disk. Thirty dailies is
+a starting point; keep more if you want a longer history and fewer if disk
+space matters.
+
+Restoring with the default add-only mode is safe to re-run against the same
+nightly file: rows that already exist are reported as conflicts and left
+alone, and only absent rows are added. `--overwrite` is the opt-in
+replacement, so keep older files before using it.
+
+Prune files older than 30 days on the same schedule, for example:
+
+```cron
+# Linux: delete snapshots older than 30 days (after the 03:30 export).
+35 3 * * * find "$HOME/subshim-backups" -name 'library-index-*.jsonl' -mtime +30 -delete
+```
+
+```powershell
+# Windows: delete snapshots older than 30 days.
+Get-ChildItem "$env:USERPROFILE\subshim-backups\library-index-*.jsonl" |
+    Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-30) } |
+    Remove-Item
+```
+
+To rebuild the index from any of these files, follow
+[Backup restore](#backup-restore) above and point `--input` at the dated jsonl
+file you want to restore.
+
 ## What `--fix` changes
 
 `--fix` removes `library_files` rows from the local index and adds nothing:
