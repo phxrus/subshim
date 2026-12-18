@@ -202,3 +202,52 @@ Applied: 2, Failed: 1, Skipped: 3
 
 In JSON the same run adds `candidate`, `status` and `error` to each entry in
 `candidates`, plus `summary` (`applied`, `failed`, `skipped`).
+
+## Trash
+
+The quality upgrade moves the replaced file to `<library>/.trash/` instead of
+deleting it. Each library root has its own trash directory:
+`downloads/.trash/` and `persisted/.trash/`, preserving the path relative to
+the root (`downloads/.trash/Artist/Album/01 - Track.flac`).
+
+`library.trash_retention_days` in `config.yaml` sets the retention in days. The
+default is `30`; `0` keeps the trash forever and disables deletion. Age is
+measured from the file's mtime inside the trash, and the cut is strict: an
+entry strictly older than the retention is purged, while one exactly
+`trash_retention_days` old is kept. Only files inside a root's `.trash/`
+directory are ever considered; the library itself is never touched.
+
+Automatic purging is **not** built in: schedule the manual command with cron
+(or any scheduler) if you want retention enforced. The command is a dry run
+unless `--yes` is given, so a cron line has to pass it explicitly:
+
+```cron
+# Every night at 03:15 UTC: delete trash entries older than the retention.
+15 3 * * * docker exec subshim subshim library trash purge --config /config/config.yaml --yes
+```
+
+### `subshim library trash purge`
+
+```bash
+subshim library trash purge --dry-run --json
+subshim library trash purge --yes
+```
+
+| Option | Default | What it does |
+|---|---|---|
+| `--config` / `-c` | `config.yaml` | Path to the configuration file, which must exist. The library roots and `library.trash_retention_days` are read from it. |
+| `--dry-run` | on | Report entries older than the retention and delete nothing. This is also what a plain `purge` does. Cannot be combined with `--yes`. |
+| `--yes` | off | Delete the expired trash entries. Without it the command never writes. |
+| `--json` / `-j` | off | Emit the result as JSON instead of a table. |
+| `--help` | | Print the same options and exit. |
+
+The JSON output carries `schema_version`, `dry_run`, `retention_days`, and the
+`purged` and `kept` arrays; each entry names its `root`, `path` (relative to the
+trash directory) and `age_days`. In a dry run `purged` lists the entries that
+`--yes` would delete.
+
+| Code | When |
+|---|---|
+| `0` | The sweep finished (dry run or not). |
+| `1` | `--dry-run` and `--yes` were given together. |
+| `2` | The command line itself is wrong: an unknown option, or a `--config` path that does not exist. |
