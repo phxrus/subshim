@@ -133,10 +133,15 @@ renamed, deleted or retagged, and a dry run leaves every row in place. The
 table is printed before any row is removed, so it still shows the entries the
 fix is about to delete.
 
-> **Placeholder - the success line.** After the row removals the command prints
-> one line on stdout that counts them. That line is being rewritten: today it
-> cannot be printed on a non-UTF-8 console, which turns a completed fix into a
-> reported failure. The exact wording will be pasted here once the fix lands.
+After the row removals the command prints one line on stdout that counts them:
+
+```text
+Fixed 1 index row(s); modified entries left as-is.
+```
+
+The number is the index rows deleted in that run, so a run with nothing to
+delete prints `Fixed 0 index row(s); modified entries left as-is.` The line is
+plain ASCII: it prints unchanged on a cp1251 console, and the run still exits 0.
 
 ## Why `modified` is never auto-fixed
 
@@ -157,7 +162,7 @@ command.
 
 | Code | When |
 |---|---|
-| `0` | The scan finished. Findings are a normal result, and a `--fix` that completes also exits 0. |
+| `0` | The scan finished. Findings are a normal result, and a `--fix` that removes rows exits 0, with its count line printed on a cp1251 console too. |
 | `1` | `--dry-run` and `--fix` were given together, or the local index could not be opened. |
 | `2` | The command line itself is wrong: an unknown option, or a `--config` path that does not exist. |
 
