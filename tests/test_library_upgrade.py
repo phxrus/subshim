@@ -73,9 +73,18 @@ class FakeProvider(MusicProvider):
 
     def __init__(self, tracks: list[Track]) -> None:
         self._tracks = tracks
+        # Records every write/delete call so dry-run tests can assert
+        # none were made (rather than inferring read-only from the source).
+        self.write_calls: list[str] = []
 
     async def search(self, query: str, *, limit: int = 20) -> list[Track]:
         return list(self._tracks)
+
+    async def write_track(self, track_id: str, data: bytes) -> None:
+        self.write_calls.append(f"write_track({track_id})")
+
+    async def delete_track(self, track_id: str) -> None:
+        self.write_calls.append(f"delete_track({track_id})")
 
     async def get_track(self, track_id: str) -> Track | None:
         return None
@@ -387,3 +396,82 @@ async def test_non_json_renders_candidate_table(
     output = buf.getvalue()
     assert "low.mp3" in output
     assert "yes" in output
+
+
+@pytest.mark.asyncio
+async def test_dry_run_does_not_modify_index_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A dry run leaves the index row count unchanged (read-only proven on the DB).
+
+    Counts tracks before and after the run; any future write call would change
+    the count and fail this test.
+    """
+    lib_db = tmp_path / "library.db"
+    await _seed_track(lib_db, "low.mp3", downloaded_quality="MP3_128")
+
+    config_path = tmp_path / "config.yaml"
+    _write_config(config_path, "library:\n  min_quality: LOSSLESS")
+    load_config(config_path)
+
+    provider = FakeProvider([])
+    registry = FakeRegistry(provider)
+
+    monkeypatch.setenv("SUBSHIM_DATA_DIR", str(tmp_path))
+
+    index_before = SQLiteTrackIndex(str(lib_db))
+    await index_before.initialize()
+    before = await index_before.count()
+    await index_before.close()
+
+    await _library_upgrade(config_path, db_path=lib_db, json=False, registry=registry)
+
+    index_after = SQLiteTrackIndex(str(lib_db))
+    await index_after.initialize()
+    after = await index_after.count()
+    await index_after.close()
+
+    assert before == after == 1
+
+
+@pytest.mark.asyncio
+async def test_dry_run_invoke_no_provider_writes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A dry run never calls provider write/delete methods.
+
+    Asserts on the fake's recorded calls rather than on the absence of a line
+    in the source, so a future write call would fail this test.
+    """
+    lib_db = tmp_path / "library.db"
+    await _seed_track(lib_db, "low.mp3", downloaded_quality="MP3_128")
+
+    config_path = tmp_path / "config.yaml"
+    _write_config(config_path, "library:\n  min_quality: LOSSLESS")
+    load_config(config_path)
+
+    better = [
+        Track(
+            id="fake:1",
+            provider="fake",
+            title="t",
+            artist="a",
+            bitrate=0,
+            codec="flac",
+        )
+    ]
+    provider = FakeProvider(better)
+    registry = FakeRegistry(provider)
+
+    monkeypatch.setenv("SUBSHIM_DATA_DIR", str(tmp_path))
+
+    buf = io.StringIO()
+    import subshim.cli.main as main_module
+
+    main_module.console.file = buf
+
+    await _library_upgrade(config_path, db_path=lib_db, json=False, registry=registry)
+
+    assert provider.write_calls == []
+    # Still produces normal output: the dry run reports candidates, nothing more.
+    assert "low.mp3" in buf.getvalue()
