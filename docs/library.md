@@ -117,6 +117,36 @@ that no observation ever named, so there is no root to print.
 `root` is `null` when no observation names one. The three arrays are always
 present, empty when the class found nothing.
 
+## Backup export
+
+`subshim library backup export` writes the local library index
+(`<data_dir>/library-index.db`) as JSON Lines so a later restore can rebuild
+the index in a fresh database.
+
+```bash
+subshim library backup export --output /backups/library-index.jsonl
+```
+
+`--db` / `-d` overrides the index path; `--output` / `-o` is the destination
+file and is required. The schema version is the integer `1` and comes first as
+a header line; every following line is one flat record from `library_files`,
+sorted by `root, local_path`, with no nested values:
+
+```jsonl
+{"schema_version": 1}
+{"root": "downloads", "local_path": "Artist/Album/01 - Track.flac", "provider": "yandex", "external_id": "ext-1", "file_size": 1234, "mtime_ns": 1000000000, "content_hash": "abc", "first_seen_at": "2026-01-01T00:00:00Z", "last_seen_at": "2026-01-01T00:00:00Z", "last_scan_id": 7}
+```
+
+Nullable fields (`provider`, `external_id`, `content_hash`) are `null` when
+unset. The shared track fields (`provider`, `external_id`, `local_path`,
+`file_size`, `content_hash`) have the meanings fixed in ADR-0015; `root`,
+`mtime_ns`, `first_seen_at`, `last_seen_at` and `last_scan_id` are index-only
+fields carried so a restore can rebuild the cache. A change to an index-only
+field bumps only the index `user_version`. A reader refuses any schema version
+other than `1` instead of misreading the file, and an empty index exports just
+the header line. The export is written with LF line endings and UTF-8; tests
+parse it back and compare the records to the store.
+
 ## What `--fix` changes
 
 `--fix` removes `library_files` rows from the local index and adds nothing:
