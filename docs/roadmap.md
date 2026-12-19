@@ -125,16 +125,13 @@ Implementation order is not the numeric order: 3.5 first (its write path is what
 
 Exit criteria: scan, upgrade and backup work; dedupe is deferred to 0.4.0; tag v0.3.0.
 
-## Milestone 0.4.0 - Advanced Integration (3-4 weeks)
+## Milestone 0.4.0 - Plugin API v1.0 and Library Maintenance (3-4 weeks)
 
-Goal: connect to the outside world.
+Goal: freeze the provider contract as a versioned public API and finish the CLI adapter and duplicate detection.
 
 Epics:
 
-- 4.1 Playlist Sync: config, diff, m3u8, auto_update.
-- 4.2 Lyrics: LRCLIB client, .lrc files, optional embedding into tags.
 - 4.3 CLI Adapter: search, download, status, diagnose via the Service layer.
-- 4.4 MCP Server (optional): tools from OpenAPI, audit log.
 - 4.5 Plugin API v1.0: freeze the provider contract as a versioned public
   API.
   - Freeze `MusicProvider` ABC as plugin_api v1.0;
@@ -154,7 +151,21 @@ Epics:
   - 4.6.3 keep-best policy and `--apply` (writes go through the trash).
   - 4.6.4 duplicates tests and docs.
 
-Exit criteria: playlist sync, lyrics, CLI work, dedupe; tag v0.4.0.
+ADR-0016 (contract semantics W1-W3: LIBRARY_TRACKS hierarchical traversal, transport-based judging, one event loop per provider) lands as a docs PR before any 0.4.0 code.
+
+Exit criteria: CLI adapter works; plugin API v1.0 frozen (versioned contract and docs/plugin-api/CHANGELOG.md, deprecation policy, stage labels, docs/plugin-governance.md, contract test in CI); duplicate detection works; tag v0.4.0.
+
+## Milestone 0.5.0 - Advanced Integration (3-4 weeks)
+
+Goal: connect to the outside world.
+
+Epics (moved out of 0.4.0 by the owner decision of 2026-12-19; epic numbers stay 4.1, 4.2, 4.4):
+
+- 4.1 Playlist Sync: config, diff, m3u8, auto_update.
+- 4.2 Lyrics: LRCLIB client, .lrc files, optional embedding into tags.
+- 4.4 MCP Server (optional): tools from OpenAPI, audit log.
+
+Exit criteria: playlist sync, lyrics, MCP server work; tag v0.5.0.
 
 ## Milestone 1.0.0 - Public Release (4-6 weeks)
 
