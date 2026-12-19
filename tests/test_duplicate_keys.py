@@ -162,7 +162,7 @@ def test_keys_invalid_raises_value_error() -> None:
     b = _track(isrc="USABC7654321", content_hash="sha256:bbb")
 
     try:
-        find_duplicate_keys([a, b], keys="fuzzy")  # type: ignore[arg-type]
+        find_duplicate_keys([a, b], keys="fuzzy")
     except ValueError as exc:
         assert "fuzzy" in str(exc)
     else:
