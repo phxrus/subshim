@@ -26,7 +26,7 @@ from typing import Any, cast
 
 import pytest
 
-from subshim.core.models import Track
+from subshim.core.models import Quality, Track
 
 # testkit imports CAPABILITY_METHOD_MAP and ProviderFeature from core;
 # it never redefines them.
@@ -43,6 +43,7 @@ __all__ = [
     "check_cover_art",
     "check_delete",
     "check_get_track_idempotent",
+    "check_lossless_fallback",
     "check_manifest",
     "check_search",
     "check_stream",
@@ -332,6 +333,51 @@ def check_stream(
         raise AssertionError(
             f"{name}: open_stream() must return an async iterator "
             f"(__aiter__/__anext__), got {type(result).__name__}"
+        )
+
+
+def check_lossless_fallback(
+    cls: type[MusicProvider],
+    *,
+    instance: MusicProvider | None = None,
+    track_id: str = "test-id",
+) -> None:
+    """Quality.LOSSLESS is a request, not a mandate.
+
+    The provider calls ``open_stream(track_id, quality=Quality.LOSSLESS)`` and
+    must return a handle whose ``content_type`` is a non-empty string without
+    raising. A provider with a lossless stream signals it via ``content_type``
+    (e.g. ``audio/flac``); a provider without one falls back to the best
+    available stream instead of raising ``UnsupportedOperation`` /
+    ``NotImplementedError``.
+    """
+    name = _provider_name(cls)
+    if not hasattr(cls, "open_stream"):
+        raise AssertionError(
+            f"{name}: provider does not implement 'open_stream' method"
+        )
+    _skip_when_transportless(name, "open_stream", cls, instance)
+    provider = instance if instance is not None else object.__new__(cls)
+    import asyncio
+
+    async def _run() -> Any:
+        handle = await provider.open_stream(track_id, quality=Quality.LOSSLESS)
+        close = getattr(handle, "close", None)
+        if callable(close):
+            await close()
+        return handle
+
+    try:
+        handle = asyncio.run(_run())
+    except Exception as exc:  # noqa: BLE001 - conformance harness must report, not crash
+        raise AssertionError(
+            f"{name}: open_stream(quality=LOSSLESS) raised {type(exc).__name__}: {exc}"
+        ) from exc
+    content_type = getattr(handle, "content_type", None)
+    if not isinstance(content_type, str) or not content_type:
+        raise AssertionError(
+            f"{name}: open_stream(quality=LOSSLESS) returned content_type "
+            f"{content_type!r}; expected a non-empty string"
         )
 
 

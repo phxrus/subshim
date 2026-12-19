@@ -22,12 +22,13 @@ from _pytest.outcomes import Skipped
 
 import subshim.testkit.conformance_plugin as conformance_plugin
 import subshim.testkit.plugin as plugin
-from subshim.core.models import StreamHandle, Track
+from subshim.core.models import Quality, StreamHandle, Track
 from subshim.core.provider import MusicProvider, ProviderFeature
 from subshim.testkit.plugin import (
     check_capabilities,
     check_cover_art,
     check_get_track_idempotent,
+    check_lossless_fallback,
     check_manifest,
     check_search,
     check_stream,
@@ -857,6 +858,129 @@ def test_check_stream_not_async_iterator_fails() -> None:
     """Fails when open_stream() does not return an async iterator."""
     with pytest.raises(AssertionError, match="async iterator"):
         check_stream(OpenStreamNotIteratorStub)
+
+
+class LosslessRaisesStub(MusicProvider):
+    """open_stream(quality=LOSSLESS) raises instead of falling back."""
+
+    id = "test-lossless-raises"
+    name = "Test LosslessRaises"
+
+    async def search(self, query: str, *, limit: int = 20) -> list[Track]:
+        return []
+
+    async def get_track(self, track_id: str) -> Track | None:
+        return None
+
+    async def get_album(self, album_id: str) -> Any:
+        return None
+
+    async def get_artist(self, artist_id: str) -> Any:
+        return None
+
+    async def open_stream(self, track_id: str, *, quality: Any = None) -> Any:
+        if quality is Quality.LOSSLESS:
+            raise RuntimeError("no lossless here")
+        return StreamHandle(_aiter_bytes(), "audio/mpeg")
+
+
+class LosslessFlacStub(MusicProvider):
+    """open_stream(quality=LOSSLESS) returns a lossless content_type."""
+
+    id = "test-lossless-flac"
+    name = "Test LosslessFlac"
+
+    async def search(self, query: str, *, limit: int = 20) -> list[Track]:
+        return []
+
+    async def get_track(self, track_id: str) -> Track | None:
+        return None
+
+    async def get_album(self, album_id: str) -> Any:
+        return None
+
+    async def get_artist(self, artist_id: str) -> Any:
+        return None
+
+    async def open_stream(self, track_id: str, *, quality: Any = None) -> StreamHandle:
+        if quality is Quality.LOSSLESS:
+            return StreamHandle(_aiter_bytes(), "audio/flac")
+        return StreamHandle(_aiter_bytes(), "audio/mpeg")
+
+
+class LosslessFallbackStub(MusicProvider):
+    """open_stream(quality=LOSSLESS) falls back to a non-lossless content_type."""
+
+    id = "test-lossless-fallback"
+    name = "Test LosslessFallback"
+
+    async def search(self, query: str, *, limit: int = 20) -> list[Track]:
+        return []
+
+    async def get_track(self, track_id: str) -> Track | None:
+        return None
+
+    async def get_album(self, album_id: str) -> Any:
+        return None
+
+    async def get_artist(self, artist_id: str) -> Any:
+        return None
+
+    async def open_stream(self, track_id: str, *, quality: Any = None) -> StreamHandle:
+        if quality is Quality.LOSSLESS:
+            return StreamHandle(_aiter_bytes(), "audio/mpeg")
+        return StreamHandle(_aiter_bytes(), "audio/mpeg")
+
+
+class LosslessEmptyContentTypeStub(MusicProvider):
+    """open_stream(quality=LOSSLESS) returns an empty content_type."""
+
+    id = "test-lossless-empty-ctype"
+    name = "Test LosslessEmptyContentType"
+
+    async def search(self, query: str, *, limit: int = 20) -> list[Track]:
+        return []
+
+    async def get_track(self, track_id: str) -> Track | None:
+        return None
+
+    async def get_album(self, album_id: str) -> Any:
+        return None
+
+    async def get_artist(self, artist_id: str) -> Any:
+        return None
+
+    async def open_stream(self, track_id: str, *, quality: Any = None) -> StreamHandle:
+        return StreamHandle(_aiter_bytes(), "")
+
+
+def _aiter_bytes() -> AsyncIterator[bytes]:
+    async def _run() -> AsyncIterator[bytes]:
+        yield b"audio-bytes"
+
+    return _run()
+
+
+def test_check_lossless_fallback_raising_fails() -> None:
+    """Raising on LOSSLESS fails, naming provider and requested quality."""
+    with pytest.raises(AssertionError, match=r"open_stream\(quality=LOSSLESS\) raised"):
+        check_lossless_fallback(LosslessRaisesStub)
+
+
+def test_check_lossless_fallback_flac_passes() -> None:
+    """audio/flac content_type on LOSSLESS passes."""
+    check_lossless_fallback(LosslessFlacStub)
+
+
+def test_check_lossless_fallback_mpeg_fallback_passes() -> None:
+    """Falling back to audio/mpeg on LOSSLESS passes."""
+    check_lossless_fallback(LosslessFallbackStub)
+
+
+def test_check_lossless_fallback_empty_content_type_fails() -> None:
+    """Empty content_type on LOSSLESS fails."""
+    with pytest.raises(AssertionError, match="content_type"):
+        check_lossless_fallback(LosslessEmptyContentTypeStub)
 
 
 # ---------------------------------------------------------------------------
