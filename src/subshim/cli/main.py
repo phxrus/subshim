@@ -6,6 +6,7 @@ import os
 import platform
 import sys
 from collections.abc import Callable
+from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, cast
@@ -15,6 +16,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
+from subshim.core.models import Quality
 from subshim.core.provider import ProviderRegistry
 
 _RESULT_FIELDS = "provider external_id local_path candidate status error".split()
@@ -254,6 +256,49 @@ def version() -> None:
     from subshim import __version__
 
     console.print(f"Subshim {__version__}")
+
+
+@app.command()
+def search(
+    query: Annotated[str, typer.Argument(help="Search query")],
+    limit: Annotated[
+        int, typer.Option("--limit", "-l", help="Maximum number of results")
+    ] = 20,
+    json: Annotated[
+        bool,
+        typer.Option("--json", "-j", help="Emit machine-readable JSON"),
+    ] = False,
+) -> None:
+    """Search the library across providers."""
+    asyncio.run(_search(query, limit=limit, json=json))
+
+
+async def _search(query: str, *, limit: int = 20, json: bool = False) -> None:
+    from subshim.api.main import get_library_service
+    from subshim.core.config import get_settings, load_config
+
+    load_config()
+    get_settings()
+
+    service = get_library_service()
+    tracks = await service.search(query, limit=limit)
+
+    if json:
+        console.print_json(data=[track.model_dump() for track in tracks])
+    else:
+        table = Table(title=f"Search: {query}")
+        table.add_column("Id", style="cyan", overflow="fold")
+        table.add_column("Provider", style="green", overflow="fold")
+        table.add_column("Title", overflow="fold")
+        table.add_column("Artist", overflow="fold")
+        for track in tracks:
+            table.add_row(
+                track.id,
+                track.provider,
+                track.title,
+                track.artist,
+            )
+        console.print(table)
 
 
 @plugins_app.command(name="list")
@@ -1250,6 +1295,56 @@ async def _library_trash_purge(
         console.print(
             "[yellow]Dry run: nothing deleted. Re-run with --yes to delete.[/yellow]"
         )
+
+
+@app.command()
+def download(
+    track_id: Annotated[
+        str,
+        typer.Argument(help="Track id (<provider>:<external_id>)"),
+    ],
+    quality: Annotated[
+        Quality | None,
+        typer.Option(
+            "--quality",
+            "-q",
+            help="Download quality (low, medium, high, lossless, unknown)",
+        ),
+    ] = None,
+    json: Annotated[
+        bool,
+        typer.Option("--json", "-j", help="Emit machine-readable JSON"),
+    ] = False,
+) -> None:
+    """Download a track and save it locally."""
+    asyncio.run(_download(track_id, quality=quality, json=json))
+
+
+async def _download(
+    track_id: str, *, quality: Quality | None = None, json: bool = False
+) -> None:
+    from subshim.api.main import get_stream_service
+    from subshim.core.config import get_settings, load_config
+
+    load_config()
+    get_settings()
+
+    service = get_stream_service()
+    mapping = await service.download_track(track_id, quality=quality)
+
+    if json:
+        console.print_json(data=asdict(mapping))
+    else:
+        table = Table(title=f"Download: {track_id}")
+        table.add_column("Field", style="cyan", overflow="fold")
+        table.add_column("Value", style="green", overflow="fold")
+        table.add_row("Provider", mapping.provider)
+        table.add_row("External id", mapping.external_id)
+        table.add_row("Local path", mapping.local_path)
+        table.add_row("State", mapping.state)
+        table.add_row("Downloaded quality", str(mapping.downloaded_quality))
+        table.add_row("Downloaded at", str(mapping.downloaded_at))
+        console.print(table)
 
 
 def main() -> None:
