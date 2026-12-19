@@ -1,6 +1,6 @@
 ---
 
-modified: 2026-12-18T00:00:00+05:00
+modified: 2026-12-19T09:40:00+05:00
 
 ---
 
@@ -151,7 +151,7 @@ Epics:
   - 4.6.3 keep-best policy and `--apply` (writes go through the trash).
   - 4.6.4 duplicates tests and docs.
 
-ADR-0016 (contract semantics W1-W3: LIBRARY_TRACKS hierarchical traversal, transport-based judging, one event loop per provider) lands as a docs PR before any 0.4.0 code.
+Contract semantics W1-W3 (LIBRARY_TRACKS hierarchical traversal, transport-based judging, one event loop per provider) are recorded in [ADR-0016](adr/0016-provider-contract-semantics.md).
 
 Exit criteria: CLI adapter works; plugin API v1.0 frozen (versioned contract and docs/plugin-api/CHANGELOG.md, deprecation policy, stage labels, docs/plugin-governance.md, contract test in CI); duplicate detection works; tag v0.4.0.
 

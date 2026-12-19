@@ -1,5 +1,5 @@
 ---
-modified: 2026-12-16T17:45:43+05:00
+modified: 2026-12-19T09:40:00+05:00
 ---
 
 # Writing a provider
@@ -213,7 +213,9 @@ Declare only the ones your provider actually serves. `STARRED` and `RATINGS`
 map to `None` in `CAPABILITY_METHOD_MAP`, so declaring either one fails the
 load check; leave them out until core maps them. Note that `LIBRARY_TRACKS`
 maps to `get_all_artists` and `PLAYLISTS` to `get_playlists`, not to methods
-with those words in the name.
+with those words in the name. `LIBRARY_TRACKS` means hierarchical traversal;
+[ADR-0016](adr/0016-provider-contract-semantics.md) records that contract
+text.
 
 ---
 
@@ -232,7 +234,7 @@ you declare `COVER_ART`.
 | `GET_ARTIST` | `async get_artist(self, artist_id: str)` | `Artist \| None` |
 | `STREAM` | `async open_stream(self, track_id: str, *, quality: Quality \| None = None)` | `StreamHandle` |
 | `COVER_ART` | `async get_cover(self, cover_id: str)` | `bytes \| None` |
-| `LIBRARY_TRACKS` | `async get_all_artists(self)` | `list[Artist]`. `LIBRARY_TRACKS` means hierarchical traversal: artist list, albums per artist, tracks per album. It does not mean a flat track listing. |
+| `LIBRARY_TRACKS` | `async get_all_artists(self)` | `list[Artist]`. `LIBRARY_TRACKS` means hierarchical traversal: artist list, albums per artist, tracks per album. It does not mean a flat track listing. See [ADR-0016](adr/0016-provider-contract-semantics.md). |
 | `WRITE` | `async write_track(self, track_id: str, data: bytes)` | `None`. Declaring it promises that the provider replaces the track's bytes atomically through its own addressing, and the new content is readable back through the provider afterwards. |
 | `DELETE` | `async delete_track(self, track_id: str)` | `None`. Declaring it promises that the provider removes the track from the library, so it is no longer listed or served; a hard delete is allowed, because trash is core's business (`<library>/.trash/`, 3.2.4). |
 
@@ -376,6 +378,12 @@ provider on the capabilities it declares. In the wheel-only run above,
 `subsonic_upstream` skips `WRITE` and `DELETE` because it declares neither;
 `local` passes both.
 
+A second reason to skip is a run without a transport: under
+[ADR-0016](adr/0016-provider-contract-semantics.md), a remote provider is
+judged only through a provider-supplied transport or recorded responses, and
+without one the network checks skip with a reason rather than fail. That skip
+is not a pass either — it records that the check did not run.
+
 Passing that run is a baseline, not a verdict. It runs the checks against the
 providers the wheel ships, `local` and `subsonic_upstream`, so it proves the
 runner and the contract agree there; an entry point installed beside them is
@@ -429,7 +437,9 @@ The checks and what they actually verify:
 
 The method checks call the provider methods with sentinel arguments on a bare
 class instance created with `object.__new__`; they validate method shape and
-return values, not a live upstream response.
+return values, not a live upstream response. A provider is constructed and
+judged on one event loop ([ADR-0016](adr/0016-provider-contract-semantics.md)):
+a client bound to the first loop is not reused across loops.
 
 ---
 

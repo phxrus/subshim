@@ -1,5 +1,5 @@
 ---
-modified: 2026-12-17T19:10:00+05:00
+modified: 2026-12-19T09:40:00+05:00
 ---
 
 # Provider contract deviations
@@ -10,7 +10,8 @@ provider-contract deviations of the 3.5.1 local run and the 3.5.3 Yandex
 pilot in [provider-calibration.md](provider-calibration.md), the Yandex
 failures that [PR #206](https://github.com/phxrus/subshim/pull/206) exercises
 (merged 2026-12-16 as `c05a072`), and the discovery gap the pilot recorded.
-It is not the ADR those decisions may become.
+It is not the ADR those decisions may become: W1, W2 and W3 are recorded as
+contract text in [ADR-0016](adr/0016-provider-contract-semantics.md).
 
 Every row carries one of exactly three decisions:
 
@@ -134,8 +135,9 @@ the conformance job ran `subshim-provider-yandex==0.2.0` with no allowlist and
 passed — `17 passed, 10 skipped`, with
 `test_conformance_capabilities[yandex] PASSED` (run 50059488456); the ten skips
 are the weaken decisions above, not passes. The one accept whose text is not in
-place yet is Y3, whose README line is item 246's work. The ADR remains a 0.4.0
-deliverable; this register is not it.
+place yet is Y3, whose README line is item 246's work. The ADR for W1, W2 and
+W3 is [ADR-0016](adr/0016-provider-contract-semantics.md); this register is not
+it.
 
 ## What happens next
 
@@ -158,7 +160,8 @@ deliverable; this register is not it.
 The owner accepted W1, W2 and W3 on 2026-12-16 and W4 on 2026-12-17 (decided by the Orchestrator on 2026-12-16); they are decisions, not
 proposals. Each entry names the contract text it fixes and the evidence on
 both sides; the fix and accept rows above are the Orchestrator's and are
-already decided.
+already decided. W1, W2 and W3 are recorded as contract text in
+[ADR-0016](adr/0016-provider-contract-semantics.md).
 
 ### W1 (C3). `LIBRARY_TRACKS` means hierarchical traversal.
 
@@ -232,7 +235,8 @@ Contract text (decided by Orchestrator 2026-12-16, confirmed by owner 2026-12-17
   the Yandex release, tag `v0.2.0`,
   [run 50053938243](https://github.com/phxrus/subshim-provider-yandex/actions/runs/50053938243).
 - [ADR-0012](adr/0012-provider-capabilities-as-class-attribute.md),
-  [ADR-0014](adr/0014-provider-write-delete-capabilities.md).
+  [ADR-0014](adr/0014-provider-write-delete-capabilities.md),
+  [ADR-0016](adr/0016-provider-contract-semantics.md).
 - [Provider guide](provider-template.md), sections 4 and 5; the conformance job
   is the step *Run conformance suite against installed providers* in
   `.github/workflows/ci.yml`.
