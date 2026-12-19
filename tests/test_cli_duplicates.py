@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 from typing import cast
 
+import pytest_mock
 from typer.testing import CliRunner
 
 from subshim.cli.main import app
@@ -213,3 +214,50 @@ def test_duplicates_two_runs_deterministic(tmp_path: Path) -> None:
     )
     assert first.exit_code == 0 and second.exit_code == 0
     assert first.output == second.output
+
+
+def test_duplicates_initialize_error(tmp_path: Path) -> None:
+    """Corrupt database: initialize() raises; exit nonzero, clean message."""
+    corrupt = tmp_path / "corrupt.db"
+    corrupt.write_bytes(b"not a sqlite database")
+    result = runner.invoke(
+        app,
+        ["library", "duplicates", "--by", "hash", "--db", str(corrupt)],
+    )
+    assert result.exit_code != 0, result.output
+    assert "Traceback" not in result.output
+    assert "Error:" in result.output
+
+
+def test_duplicates_count_error(
+    tmp_path: Path, mocker: pytest_mock.MockerFixture
+) -> None:
+    """count() raises: command exits nonzero with clean message."""
+    db_path = _make_db(tmp_path, [{"external_id": "a", "content_hash": "h1"}])
+    mocker.patch.object(
+        SQLiteTrackIndex, "count", side_effect=RuntimeError("disk gone")
+    )
+    result = runner.invoke(
+        app,
+        ["library", "duplicates", "--by", "hash", "--db", str(db_path)],
+    )
+    assert result.exit_code != 0, result.output
+    assert "Traceback" not in result.output
+    assert "Error:" in result.output
+
+
+def test_duplicates_search_error(
+    tmp_path: Path, mocker: pytest_mock.MockerFixture
+) -> None:
+    """search() raises: command exits nonzero with clean message."""
+    db_path = _make_db(tmp_path, [{"external_id": "a", "content_hash": "h1"}])
+    mocker.patch.object(
+        SQLiteTrackIndex, "search", side_effect=RuntimeError("disk gone")
+    )
+    result = runner.invoke(
+        app,
+        ["library", "duplicates", "--by", "hash", "--db", str(db_path)],
+    )
+    assert result.exit_code != 0, result.output
+    assert "Traceback" not in result.output
+    assert "Error:" in result.output

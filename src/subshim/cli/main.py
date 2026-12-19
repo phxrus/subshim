@@ -524,10 +524,10 @@ def library_duplicates(
     ),
     db: Annotated[
         Path | None,
-        typer.Option("--db", "-d", help="Path to the library index database."),
+        typer.Option("--db", "-d", help="Path to the library database."),
     ] = None,
 ) -> None:
-    """Find duplicate tracks in the library index (read-only)."""
+    """Find duplicate tracks in the library database (read-only)."""
     if by not in {"isrc", "hash"}:
         console.print(f"[red]Error: invalid --by value {by!r}; use isrc or hash[/red]")
         sys.exit(1)
@@ -539,9 +539,8 @@ async def _library_duplicates(path: Path | None, by: str, json: bool) -> None:
 
     from subshim.core.config import default_data_dir
     from subshim.core.models import Track
-    from subshim.core.provider import ProviderRegistry
     from subshim.services.duplicate_keys import find_duplicate_keys
-    from subshim.services.library import LibraryService
+    from subshim.services.library import mapping_to_track
     from subshim.storage.sqlite import SQLiteTrackIndex
 
     db_path = Path(path) if path else Path(default_data_dir()) / "library.db"
@@ -556,9 +555,6 @@ async def _library_duplicates(path: Path | None, by: str, json: bool) -> None:
     except (RuntimeError, SqliteError) as exc:
         console.print(f"[red]Error: {exc}[/red]")
         sys.exit(1)
-
-    registry = ProviderRegistry()
-    service = LibraryService(provider_registry=registry, storage=storage)
 
     try:
         await storage.count()
@@ -576,7 +572,7 @@ async def _library_duplicates(path: Path | None, by: str, json: bool) -> None:
             if not mappings:
                 break
             for mapping in mappings:
-                tracks.append(service._mapping_to_track(mapping, mapping.provider))
+                tracks.append(mapping_to_track(mapping, mapping.provider))
             offset += len(mappings)
     except (RuntimeError, SqliteError) as exc:
         await storage.close()

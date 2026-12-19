@@ -8,12 +8,44 @@ from pathlib import Path
 import structlog
 
 from subshim.core.config import get_settings
-from subshim.core.models import Album, Artist, ArtistIndex, Directory, Track
+from subshim.core.models import Album, Artist, ArtistIndex, Directory, Quality, Track
 from subshim.core.provider import MusicProvider, ProviderRegistry, SearchResult
 from subshim.core.storage import TrackIndex, TrackMapping
 from subshim.services.dedupe import dedupe_tracks
 
 logger = structlog.get_logger()
+
+
+def mapping_to_track(mapping: TrackMapping, provider_id: str) -> Track:
+    """Converts a TrackMapping from storage into a Track.
+
+    Pure conversion with no service state; used by the CLI and by
+    LibraryService._mapping_to_track.
+    """
+    return Track(
+        id=f"{provider_id}:{mapping.external_id}",
+        provider=provider_id,
+        title=mapping.title,
+        artist=mapping.artist,
+        album=mapping.album,
+        album_artist=mapping.album_artist,
+        duration_seconds=mapping.duration_seconds,
+        track_number=mapping.track_number,
+        disc_number=mapping.disc_number,
+        year=mapping.year,
+        genre=mapping.genre,
+        artist_genres=[],
+        isrc=mapping.isrc,
+        explicit=mapping.explicit,
+        cover_url=mapping.cover_url,
+        bitrate=mapping.bitrate,
+        codec=mapping.codec,
+        downloaded_quality=Quality(mapping.downloaded_quality),
+        local_path=mapping.local_path,
+        content_hash=mapping.content_hash,
+        file_size=mapping.file_size,
+        downloaded_at=mapping.downloaded_at,
+    )
 
 
 class ProviderUnavailableError(RuntimeError):
@@ -430,32 +462,7 @@ class LibraryService:
 
     def _mapping_to_track(self, mapping: TrackMapping, provider_id: str) -> Track:
         """Converts a TrackMapping from storage into a Track."""
-        from subshim.core.models import Quality
-
-        return Track(
-            id=f"{provider_id}:{mapping.external_id}",
-            provider=provider_id,
-            title=mapping.title,
-            artist=mapping.artist,
-            album=mapping.album,
-            album_artist=mapping.album_artist,
-            duration_seconds=mapping.duration_seconds,
-            track_number=mapping.track_number,
-            disc_number=mapping.disc_number,
-            year=mapping.year,
-            genre=mapping.genre,
-            artist_genres=[],
-            isrc=mapping.isrc,
-            explicit=mapping.explicit,
-            cover_url=mapping.cover_url,
-            bitrate=mapping.bitrate,
-            codec=mapping.codec,
-            downloaded_quality=Quality(mapping.downloaded_quality),
-            local_path=mapping.local_path,
-            content_hash=mapping.content_hash,
-            file_size=mapping.file_size,
-            downloaded_at=mapping.downloaded_at,
-        )
+        return mapping_to_track(mapping, provider_id)
 
     async def promote_if_needed(self, provider: str, external_id: str) -> None:
         """Move a track to the permanent folder if it is starred or rating >= threshold.
