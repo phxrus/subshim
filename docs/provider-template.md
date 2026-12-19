@@ -206,8 +206,10 @@ Declaration rules:
   makes the provider fail to load. It is not a silent skip.
 - `CAPABILITY_METHOD_MAP` maps each `ProviderFeature` to a list of method
   names. An empty list means no method implements the feature yet (for example
-  `STARRED` and `RATINGS`); declaring such a capability fails the load check
-  until core maps methods to it. `PLAYLISTS` maps to
+  `RATINGS`); declaring such a capability fails the load check until core
+  maps methods to it. `STARRED` maps to
+  `["get_starred", "star", "unstar"]`, so a provider declaring `STARRED`
+  must implement all three on its class. `PLAYLISTS` maps to
   `["get_playlists", "get_playlist"]`, so a provider declaring `PLAYLISTS`
   must implement both.
 - The manifest is never consulted for capabilities.
@@ -215,9 +217,11 @@ Declaration rules:
 `ProviderFeature` defines `SEARCH`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`,
 `STREAM`, `COVER_ART`, `LIBRARY_TRACKS`, `PLAYLISTS`, `STARRED`, `RATINGS`,
 `WRITE`, and `DELETE`.
-Declare only the ones your provider actually serves. `STARRED` and `RATINGS`
-have empty method lists in `CAPABILITY_METHOD_MAP`, so declaring either one
-fails the load check until core maps methods to them. Note that `LIBRARY_TRACKS`
+Declare only the ones your provider actually serves. `RATINGS` still has an
+empty method list in `CAPABILITY_METHOD_MAP`, so declaring it fails the load
+check; `STARRED` maps to `get_starred`, `star` and `unstar`, all of which must
+be defined on the provider class itself — inheriting the `MusicProvider`
+defaults is not enough. Note that `LIBRARY_TRACKS`
 maps to `get_all_artists` and `PLAYLISTS` to both `get_playlists` and
 `get_playlist`, not to methods with those words in the name. `LIBRARY_TRACKS` means hierarchical traversal;
 [ADR-0016](adr/0016-provider-contract-semantics.md) records that contract
@@ -243,6 +247,7 @@ you declare `COVER_ART`.
 | `LIBRARY_TRACKS` | `async get_all_artists(self)` | `list[Artist]`. `LIBRARY_TRACKS` means hierarchical traversal: artist list, albums per artist, tracks per album. It does not mean a flat track listing. See [ADR-0016](adr/0016-provider-contract-semantics.md). |
 | `WRITE` | `async write_track(self, track_id: str, data: bytes)` | `None`. Declaring it promises that the provider replaces the track's bytes atomically through its own addressing, and the new content is readable back through the provider afterwards. |
 | `DELETE` | `async delete_track(self, track_id: str)` | `None`. Declaring it promises that the provider removes the track from the library, so it is no longer listed or served; a hard delete is allowed, because trash is core's business (`<library>/.trash/`, 3.2.4). |
+| `STARRED` | `async get_starred(self)` \| `async star(self, track_id: str)` \| `async unstar(self, track_id: str)` | `list[Track]` / `None` / `None`. `get_starred` returns the tracks the user has favourited (the default returns `[]`); `star` adds and `unstar` removes a track addressed by its external ID without the provider prefix (as in `get_track`). Both are idempotent and default to raising `UnsupportedOperation`. Declaring `STARRED` requires all three methods on the provider class itself. |
 
 The capability names and the method names differ for streaming and cover art:
 `ProviderFeature.STREAM` maps to `open_stream`, and `ProviderFeature.COVER_ART`

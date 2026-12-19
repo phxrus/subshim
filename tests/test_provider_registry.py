@@ -533,7 +533,7 @@ class TestCapabilityValidation:
         from subshim.core.provider import ProviderFeature
 
         provider_class = self._make_provider_class(
-            capabilities={ProviderFeature.STARRED},
+            capabilities={ProviderFeature.RATINGS},
             has_methods=False,
         )
 
@@ -559,7 +559,7 @@ class TestCapabilityValidation:
         c = registry.get("test_provider")
         assert c is not None
         assert c.status == ProviderCandidateStatus.FAILED
-        assert c.reason == "no_mapped_method:starred"
+        assert c.reason == "no_mapped_method:ratings"
         assert c.declared_capabilities is None
 
     async def test_unknown_capability_fails(self, mocker: Any) -> None:

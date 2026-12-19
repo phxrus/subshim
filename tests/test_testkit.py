@@ -517,11 +517,11 @@ def test_check_capabilities_non_frozenset_fails() -> None:
 
 class UnknownCapabilityStub(MusicProvider):
     """Provider declaring a capability with no mapped method
-    in CAPABILITY_METHOD_MAP."""
+    in CAPABILITY_METHOD_MAP (RATINGS still maps to [])."""
 
     id = "test-unknown-cap"
     name = "Test UnknownCapability"
-    capabilities: frozenset[ProviderFeature] = frozenset({ProviderFeature.STARRED})
+    capabilities: frozenset[ProviderFeature] = frozenset({ProviderFeature.RATINGS})
 
     async def search(self, query: str, *, limit: int = 20) -> list[Track]:
         return []

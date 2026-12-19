@@ -59,7 +59,7 @@ CAPABILITY_METHOD_MAP: dict[ProviderFeature, list[str]] = {
     ProviderFeature.COVER_ART: ["get_cover"],
     ProviderFeature.LIBRARY_TRACKS: ["get_all_artists"],
     ProviderFeature.PLAYLISTS: ["get_playlists", "get_playlist"],
-    ProviderFeature.STARRED: [],
+    ProviderFeature.STARRED: ["get_starred", "star", "unstar"],
     ProviderFeature.RATINGS: [],
     ProviderFeature.WRITE: ["write_track"],
     ProviderFeature.DELETE: ["delete_track"],
@@ -231,6 +231,45 @@ class MusicProvider(ABC):
     async def delete_track(self, track_id: str) -> None:
         """Remove a track from the library, idempotently; not supported by default."""
         raise UnsupportedOperation(f"{self.id}: delete_track() is not supported")
+
+    async def get_starred(self) -> list[Track]:
+        """Tracks the user has starred/favourited at the provider.
+
+        Returns the tracks the user has marked as favourites at the provider.
+        The default implementation knows of no favourites and returns an empty
+        list; override it when the provider serves a favourites collection.
+        Declaring ``STARRED`` requires this method on the provider class
+        itself (inheriting this default is not enough).
+
+        This is a read, so an empty favourites collection never raises.
+        """
+        return []
+
+    async def star(self, track_id: str) -> None:
+        """Add a track to the user's favourites.
+
+        ``track_id`` is the external ID without the provider prefix, the same
+        addressing convention as :meth:`get_track`.
+
+        Idempotent: starring an already-starred track does not raise. The
+        default implementation raises :class:`UnsupportedOperation`; override
+        it when the provider can favourite tracks. Declaring ``STARRED``
+        requires this method on the provider class itself.
+        """
+        raise UnsupportedOperation(f"{self.id}: star() is not supported")
+
+    async def unstar(self, track_id: str) -> None:
+        """Remove a track from the user's favourites.
+
+        ``track_id`` is the external ID without the provider prefix, the same
+        addressing convention as :meth:`get_track`.
+
+        Idempotent: unstarring a track that is not starred does not raise. The
+        default implementation raises :class:`UnsupportedOperation`; override
+        it when the provider can unfavourite tracks. Declaring ``STARRED``
+        requires this method on the provider class itself.
+        """
+        raise UnsupportedOperation(f"{self.id}: unstar() is not supported")
 
     async def close(self) -> None:  # noqa: B027 - optional no-op hook by design
         """Close connections/resources. Called on shutdown."""
