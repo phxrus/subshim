@@ -223,6 +223,21 @@ or by email to the repository owner. Do not open a public issue.
 
 There is no web UI and none is planned.
 
+## Library status and diagnose
+
+Two read-only commands inspect the library index and the installation:
+
+| Command | What it does |
+|---|---|
+| `subshim status [--db <path>] [--format json\|table]` | Counts library files per root (`downloads` / `persisted`), last scan id, trash entries per root, and every provider candidate's status plus declared capabilities. Read-only; never writes to the index. |
+| `subshim diagnose [<track_id>] [--db <path>] [--local <path>]` | Without an argument: self-check of config importability, `subshim.testkit` importability, conformance command name, and provider entry points. With a track id: ordered checks against the fixture DB plus a local file (fixture DB present/valid, local file present, track in fixture DB, local file readable). Skip never fails; exit code is non-zero only on a hard fail. |
+
+```bash
+uv run subshim status --format json
+uv run subshim diagnose
+uv run subshim diagnose track:1 --db ./library-index.db --local ./track.mp3
+```
+
 ## Origin
 Subshim is a rewrite of [octo-fiesta](https://github.com/V1ck3s/octo-fiesta) from C# to Python. 
 The reasons and architectural decisions are recorded in [docs/adr/](docs/adr/).
