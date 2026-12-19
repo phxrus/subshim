@@ -190,6 +190,26 @@ def test_download_writes_mapping_table(
     assert "high" in result.output
 
 
+def test_download_track_not_found_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """download: StreamService.download_track raises ValueError -> non-zero exit,
+    error message names the failure, no traceback."""
+    _patch_settings(monkeypatch)
+    import subshim.api.main as api_mod
+
+    service = MagicMock()
+    service.download_track = AsyncMock(
+        side_effect=ValueError("Track not found: provider:ext-1")
+    )
+    monkeypatch.setattr(api_mod, "get_stream_service", lambda: service)
+
+    result = runner.invoke(app, ["download", "provider:ext-1"])
+    assert result.exit_code != 0
+    assert "Track not found" in result.output
+    assert "Traceback" not in result.output
+
+
 def test_serve_missing_config_fails(tmp_path: Path) -> None:
     """serve: missing --config -> typer exits with code 2 (exists=True)."""
     os.environ.pop("SUBSHIM_SERVER_HOST", None)

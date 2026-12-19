@@ -1335,7 +1335,14 @@ async def _download(
     get_settings()
 
     service = get_stream_service()
-    mapping = await service.download_track(track_id, quality=quality)
+    try:
+        mapping = await service.download_track(track_id, quality=quality)
+    except ValueError as exc:
+        console.print(f"[red]Error: {exc}[/red]")
+        sys.exit(1)
+    except RuntimeError as exc:
+        console.print(f"[red]Error: {exc}[/red]")
+        sys.exit(1)
 
     if json:
         console.print_json(data=asdict(mapping))
