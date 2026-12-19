@@ -326,7 +326,13 @@ async def open_stream(
 
 `StreamHandle(iterator, content_type, content_length=None)` carries the
 iterator plus the response metadata the HTTP layer needs. `quality` is a
-request; the provider may ignore it if the upstream has only one quality.
+request, not a mandate: `Quality.LOSSLESS` asks for a lossless stream, but a
+provider without one MUST return the best available stream instead of raising
+(`UnsupportedOperation` / `NotImplementedError` are not acceptable). The only
+signal of what was delivered is ``content_type`` on the returned
+``StreamHandle`` — e.g. ``audio/flac`` for a lossless stream, ``audio/mpeg``
+for a transcoded fallback. There is no codec field, no enum change, and no new
+``StreamHandle`` attribute.
 
 ### `get_cover`
 

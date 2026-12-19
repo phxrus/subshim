@@ -32,6 +32,7 @@ from subshim.testkit.plugin import (
     check_cover_art,
     check_delete,
     check_get_track_idempotent,
+    check_lossless_fallback,
     check_search,
     check_stream,
     check_write,
@@ -364,6 +365,23 @@ def test_conformance_open_stream(
 ) -> None:
     """open_stream on a real id returns an async iterator."""
     check_stream(provider_class, instance=provider.provider, track_id=provider.track_id)
+
+
+@pytest.mark.parametrize(
+    _PROVIDER_CLASS_FIXTURE, _PROVIDERS, indirect=True, ids=_PROVIDERS
+)
+def test_conformance_lossless_fallback(
+    provider_class: Any, provider: _ProviderUnderTest
+) -> None:
+    """Quality.LOSSLESS is a request: open_stream(quality=LOSSLESS) returns a
+    non-empty content_type instead of raising. Local (filesystem) has no FLAC
+    for this id so it falls back to audio/mpeg; mocked subsonic answers
+    audio/mpeg. Both exercise the fallback path without raising."""
+    check_lossless_fallback(
+        provider_class,
+        instance=provider.provider,
+        track_id=provider.track_id,
+    )
 
 
 @pytest.mark.parametrize(

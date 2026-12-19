@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Contract decision 3a (issue #248): `Quality.LOSSLESS` on `open_stream` is a
+  request, not a mandate — a provider without a lossless stream falls back to
+  the best available stream instead of raising, and signals what was delivered
+  solely through `StreamHandle.content_type` (e.g. `audio/flac` vs
+  `audio/mpeg`). No `StreamHandle`, `Quality` or `MusicProvider` change;
+  enforced by new `check_lossless_fallback` conformance check
+  (`test_conformance_lossless_fallback`, `docs/adr/0020-lossless-quality-request.md`).
 - Provider API: `ProviderFeature.LYRICS` is a new additive member; `CAPABILITY_METHOD_MAP` maps it to `["get_lyrics"]`, so a declared `LYRICS` requires `get_lyrics` on the provider class itself. `MusicProvider` gains an optional `get_lyrics(track_id)` defaulting to `None`, and the new `Lyrics`/`LyricsLine` models live in `subshim.core.models`. No provider declares `LYRICS` yet (decision 4a, issue #249): PR TBD.
 
 ### Changed
