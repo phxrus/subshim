@@ -115,6 +115,12 @@ class LibraryConfig(BaseSettings):
     # purge`. 0 disables deletion: trash is kept forever.
     trash_retention_days: int = DEFAULT_TRASH_RETENTION_DAYS
 
+    #: Duplicate detection keys. ``isrc`` and ``content_hash`` are exact and
+    #: always on; ``fuzzy`` (normalized title/artist/album) is opt-in because
+    #: it can match different recordings. Enable with ``fuzzy=True`` at the
+    #: call site or via ``SUBSHIM_LIBRARY__DUPLICATE_FUZZY=true``.
+    duplicate_fuzzy: bool = False
+
     @field_validator("min_quality", mode="after")
     @classmethod
     def validate_min_quality(cls, v: str | None) -> str | None:
