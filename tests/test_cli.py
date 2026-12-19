@@ -36,6 +36,7 @@ def test_help_lists_commands() -> None:
     assert "migrate-mappings" in result.output
     assert "version" in result.output
     assert "search" in result.output
+    assert "download" in result.output
 
 
 def _patch_library_service(
@@ -48,6 +49,29 @@ def _patch_library_service(
     service.search = AsyncMock(return_value=tracks or [])
 
     monkeypatch.setattr(api_mod, "get_library_service", lambda: service)
+
+
+def _patch_stream_service(
+    monkeypatch: pytest.MonkeyPatch, mapping: Any | None = None
+) -> None:
+    """Patch subshim.api.main.get_stream_service to return a mock service."""
+    import subshim.api.main as api_mod
+    from subshim.core.storage import TrackMapping
+
+    service = MagicMock()
+    service.download_track = AsyncMock(
+        return_value=mapping
+        or TrackMapping(
+            provider="local",
+            external_id="ext-1",
+            local_path="/data/downloads/local/ext-1.mp3",
+            state="downloaded",
+            downloaded_quality="high",
+            downloaded_at="2024-01-01T00:00:00Z",
+        )
+    )
+
+    monkeypatch.setattr(api_mod, "get_stream_service", lambda: service)
 
 
 def test_search_returns_tracks_json(
@@ -129,6 +153,41 @@ def test_search_provider_unavailable_fails(
     assert result.exit_code != 0
     assert "All search providers failed" in result.output
     assert "Traceback" not in result.output
+
+
+def test_download_writes_mapping_json(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """download: writes mapping as JSON with --json and --quality flags."""
+    _patch_settings(monkeypatch)
+    _patch_stream_service(monkeypatch)
+
+    result = runner.invoke(
+        app, ["download", "provider:ext-1", "--quality", "high", "--json"]
+    )
+    assert result.exit_code == 0
+    data = json.loads(result.output)
+    assert data["provider"] == "local"
+    assert data["external_id"] == "ext-1"
+    assert data["local_path"] == "/data/downloads/local/ext-1.mp3"
+    assert data["state"] == "downloaded"
+    assert data["downloaded_quality"] == "high"
+
+
+def test_download_writes_mapping_table(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """download: renders a table (no --json) with mapping fields."""
+    _patch_settings(monkeypatch)
+    _wide_console(monkeypatch)
+    _patch_stream_service(monkeypatch)
+
+    result = runner.invoke(app, ["download", "provider:ext-1"])
+    assert result.exit_code == 0
+    assert "local" in result.output
+    assert "ext-1" in result.output
+    assert "downloaded" in result.output
+    assert "high" in result.output
 
 
 def test_serve_missing_config_fails(tmp_path: Path) -> None:
