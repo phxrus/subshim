@@ -127,6 +127,46 @@ def test_download_writes_mapping_json(
     assert data["downloaded_quality"] == "high"
 
 
+def test_search_returns_tracks_table(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """search: renders a table (no --json) with track rows."""
+    _patch_settings(monkeypatch)
+    from subshim.core.models import Track
+
+    tracks = [
+        Track(
+            id="provider:ext-1",
+            provider="provider",
+            title="Song One",
+            artist="Artist A",
+            album="Album A",
+        ),
+    ]
+    _patch_library_service(monkeypatch, tracks)
+
+    result = runner.invoke(app, ["search", "query"])
+    assert result.exit_code == 0
+    assert "Song One" in result.output
+    assert "Artist A" in result.output
+    assert "provider:ext-1" in result.output
+
+
+def test_download_writes_mapping_table(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """download: renders a table (no --json) with mapping fields."""
+    _patch_settings(monkeypatch)
+    _patch_stream_service(monkeypatch)
+
+    result = runner.invoke(app, ["download", "provider:ext-1"])
+    assert result.exit_code == 0
+    assert "local" in result.output
+    assert "ext-1" in result.output
+    assert "downloaded" in result.output
+    assert "high" in result.output
+
+
 def test_serve_missing_config_fails(tmp_path: Path) -> None:
     """serve: missing --config -> typer exits with code 2 (exists=True)."""
     os.environ.pop("SUBSHIM_SERVER_HOST", None)
