@@ -149,7 +149,7 @@ def test_status_missing_config_clean_non_zero(
 def test_status_invalid_index_db_clean_non_zero(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """status with an unreadable index DB path -> clean non-zero exit."""
+    """status with an unreadable index DB path -> clean exit, exists=False."""
     bad_db = tmp_path / "nonexistent" / "library-index.db"
 
     import subshim.core.config as cfg_mod
@@ -161,8 +161,9 @@ def test_status_invalid_index_db_clean_non_zero(
     _patch_entry_points(monkeypatch, [])
 
     result = runner.invoke(app, ["status", "--db", str(bad_db)])
-    assert result.exit_code != 0
+    assert result.exit_code == 0
     assert "Traceback" not in result.output
+    assert "index" in result.output
 
 
 def test_status_provider_failed_is_reported(

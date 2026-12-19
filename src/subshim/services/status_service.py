@@ -8,6 +8,7 @@ sets exit codes. Nothing here touches the network or mutates anything.
 
 from __future__ import annotations
 
+import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -47,7 +48,7 @@ async def index_summary(db_path: Path | None = None) -> IndexSummary:
     store = LibraryIndexStore(path)
     try:
         await store.initialize()
-    except RuntimeError as exc:
+    except (RuntimeError, sqlite3.Error) as exc:
         return IndexSummary(
             path=str(path),
             exists=False,
