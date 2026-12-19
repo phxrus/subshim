@@ -121,7 +121,12 @@ def test_choose_winner_undated_loses_to_dated() -> None:
 
 def test_choose_winner_plain_date_no_t_is_kept() -> None:
     """A downloaded_at without ``T`` passes through _short_date unchanged."""
-    undated = _track("a", quality=Quality.HIGH, bitrate=320_000, downloaded_at="2024-01-01")
+    undated = _track(
+        "a",
+        quality=Quality.HIGH,
+        bitrate=320_000,
+        downloaded_at="2024-01-01",
+    )
     dated = _track(
         "b",
         quality=Quality.HIGH,
@@ -137,7 +142,10 @@ def test_choose_winner_plain_date_no_t_is_kept() -> None:
 async def test_apply_group_move_to_trash_failure_is_recorded_not_fatal(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """A loser whose move_to_trash fails is recorded as failed; the group still completes."""
+    """A loser whose move_to_trash fails is recorded as failed.
+
+    The group still completes.
+    """
     import subshim.services.duplicates_apply as mod
 
     calls: list[tuple] = []
