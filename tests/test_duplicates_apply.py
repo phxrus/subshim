@@ -393,10 +393,13 @@ async def test_apply_group_move_failure_recorded(tmp_path: Path) -> None:
     assert result.skipped == []
 
 
-async def test_dry_run_writes_nothing(tmp_path: Path) -> None:
-    """dry_run=True plans moves but creates no trash files and deletes nothing."""
+async def test_apply_group_absolute_local_path_loser_is_failed(tmp_path: Path) -> None:
+    """A loser with an absolute local_path is recorded as failed: nothing moved,
+    nothing deleted, and the index row stays."""
     winner = _track("keep", quality=Quality.LOSSLESS, local_path="music/keep.mp3")
-    loser = _track("drop", quality=Quality.HIGH, local_path="music/drop.mp3")
+    absolute = tmp_path / "escape.mp3"
+    absolute.write_bytes(b"audio")
+    loser = _track("drop", quality=Quality.HIGH, local_path=str(absolute))
     db_path = await _build_index(
         tmp_path,
         [
@@ -414,7 +417,7 @@ async def test_dry_run_writes_nothing(tmp_path: Path) -> None:
                 external_id="drop",
                 title="Title",
                 artist="Artist",
-                local_path="music/drop.mp3",
+                local_path=str(absolute),
                 downloaded_quality="high",
                 downloaded_at="2024-01-02T00:00:00Z",
             ),
@@ -424,11 +427,81 @@ async def test_dry_run_writes_nothing(tmp_path: Path) -> None:
     await index.initialize()
     try:
         result = await apply_group(
-            index, [winner, loser], [0, 1], library_root=tmp_path, dry_run=True
+            index, [winner, loser], [0, 1], library_root=tmp_path, dry_run=False
         )
     finally:
         await index.close()
 
-    assert len(result.applied) == 1
+    assert result.winner_index == 0
+    assert result.applied == []
+    assert result.skipped == []
+    assert len(result.failed) == 1
+    assert result.failed[0][0] == 1  # loser index
+    # The loser file was never moved outside .trash (it stays where it was).
+    assert absolute.exists()
+    # The index row for the loser still exists (delete was never reached).
+    index = SQLiteTrackIndex(str(db_path))
+    await index.initialize()
+    try:
+        assert (await index.get("provider", "drop")) is not None
+    finally:
+        await index.close()
+
+
+async def test_apply_group_dotdot_local_path_loser_is_failed(tmp_path: Path) -> None:
+    """A loser with a ..-containing local_path is recorded as failed: nothing
+    moved outside .trash, nothing deleted, index row stays."""
+    winner = _track("keep", quality=Quality.LOSSLESS, local_path="music/keep.mp3")
+    loser = _track("drop", quality=Quality.HIGH, local_path="../escape.mp3")
+    db_path = await _build_index(
+        tmp_path,
+        [
+            TrackMapping(
+                provider="provider",
+                external_id="keep",
+                title="Title",
+                artist="Artist",
+                local_path="music/keep.mp3",
+                downloaded_quality="lossless",
+                downloaded_at="2024-01-01T00:00:00Z",
+            ),
+            TrackMapping(
+                provider="provider",
+                external_id="drop",
+                title="Title",
+                artist="Artist",
+                local_path="../escape.mp3",
+                downloaded_quality="high",
+                downloaded_at="2024-01-02T00:00:00Z",
+            ),
+        ],
+    )
+    index = SQLiteTrackIndex(str(db_path))
+    await index.initialize()
+    try:
+        result = await apply_group(
+            index, [winner, loser], [0, 1], library_root=tmp_path, dry_run=False
+        )
+    finally:
+        await index.close()
+
+    assert result.winner_index == 0
+    assert result.applied == []
+    assert result.skipped == []
+    assert len(result.failed) == 1
+    assert result.failed[0][0] == 1  # loser index
+    # Nothing outside .trash was touched: no escape.mp3 at the library root.
+    assert not (tmp_path / "escape.mp3").exists()
+    assert not (tmp_path / ".trash").exists()
+    # The index row for the loser still exists (delete was never reached).
+    index = SQLiteTrackIndex(str(db_path))
+    await index.initialize()
+    try:
+        assert (await index.get("provider", "drop")) is not None
+    finally:
+        await index.close()
+
+
+async def test_dry_run_writes_nothing(tmp_path: Path) -> None:
     trash_root = tmp_path / ".trash"
     assert not trash_root.exists() or not list(trash_root.rglob("*"))

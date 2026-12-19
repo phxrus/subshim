@@ -243,3 +243,49 @@ def test_move_to_trash_keeps_incrementing_on_chain_of_collisions(
     assert dst == root / ".trash" / "music" / "track-copy2.mp3"
     assert not source.exists()
     assert dst.read_bytes() == b"audio"
+
+
+def test_move_to_trash_rejects_absolute_relative_path(tmp_path: Path) -> None:
+    """An absolute relative_path is refused before any join or move."""
+    root = tmp_path / "library"
+    source = root / "escape.mp3"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"audio")
+    outside = tmp_path / "outside.mp3"
+
+    with pytest.raises(ValueError, match="absolute path"):
+        move_to_trash(root, str(outside))
+
+    assert source.exists()
+    assert not outside.exists()
+    assert not (root / ".trash").exists()
+
+
+def test_move_to_trash_rejects_dotdot_relative_path(tmp_path: Path) -> None:
+    """A ..-containing relative_path is refused before any join or move."""
+    root = tmp_path / "library"
+    source = root / "escape.mp3"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"audio")
+
+    with pytest.raises(ValueError, match="parent traversal"):
+        move_to_trash(root, "../escape.mp3")
+
+    assert source.exists()
+    assert not (tmp_path / "escape.mp3").exists()
+    assert not (root / ".trash").exists()
+
+
+def test_move_to_trash_in_root_path_still_works(tmp_path: Path) -> None:
+    """A normal in-root relative path is moved into .trash as before."""
+    root = tmp_path / "library"
+    source = root / "music" / "track.mp3"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"audio")
+
+    src, dst = move_to_trash(root, "music/track.mp3")
+
+    assert src == source
+    assert dst == root / ".trash" / "music" / "track.mp3"
+    assert not source.exists()
+    assert dst.read_bytes() == b"audio"

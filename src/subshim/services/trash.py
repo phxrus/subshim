@@ -55,6 +55,25 @@ def trash_dir(library_root: str | Path) -> Path:
     return Path(library_root) / TRASH_DIR_NAME
 
 
+def _safe_relative_path(relative_path: str | Path) -> Path:
+    """Return ``relative_path`` as a Path, rejecting paths that escape the root.
+
+    Absolute paths and any path containing a ``..`` component would resolve
+    outside ``library_root`` (and therefore outside ``<library>/.trash/``), so
+    they are rejected before anything is joined or moved.
+    """
+    path = Path(relative_path)
+    if path.is_absolute():
+        raise ValueError(_trash_error("absolute", relative_path))
+    if ".." in path.parts:
+        raise ValueError(_trash_error("parent traversal", relative_path))
+    return path
+
+
+def _trash_error(kind: str, relative_path: str | Path) -> str:
+    return f"refusing to move {kind} path outside trash: {relative_path!r}"
+
+
 def move_to_trash(
     library_root: str | Path, relative_path: str | Path
 ) -> tuple[Path, Path]:
@@ -71,10 +90,15 @@ def move_to_trash(
     Returns:
         A tuple of ``(source, destination)`` — the original path and the path
         it was moved to (possibly renamed to avoid clobbering).
+
+    Raises:
+        ValueError: if ``relative_path`` is absolute or contains ``..``,
+            since either would escape ``<library>/.trash/``.
     """
     root = Path(library_root)
-    source = root / relative_path
-    destination = trash_dir(root) / relative_path
+    relative = _safe_relative_path(relative_path)
+    source = root / relative
+    destination = trash_dir(root) / relative
     destination.parent.mkdir(parents=True, exist_ok=True)
     if destination.exists() or destination.is_symlink():
         destination = _non_clobbering_name(destination)
