@@ -216,12 +216,15 @@ Declaration rules:
 
 `ProviderFeature` defines `SEARCH`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`,
 `STREAM`, `COVER_ART`, `LIBRARY_TRACKS`, `PLAYLISTS`, `STARRED`, `RATINGS`,
-`WRITE`, and `DELETE`.
+`WRITE`, `DELETE`, and `LYRICS`.
 Declare only the ones your provider actually serves. `RATINGS` still has an
 empty method list in `CAPABILITY_METHOD_MAP`, so declaring it fails the load
 check; `STARRED` maps to `get_starred`, `star` and `unstar`, all of which must
 be defined on the provider class itself — inheriting the `MusicProvider`
-defaults is not enough. Note that `LIBRARY_TRACKS`
+defaults is not enough. `LYRICS` maps to `get_lyrics`, which must likewise be
+defined on the provider class itself; the `MusicProvider` default returns
+`None` and is acceptable only when `LYRICS` is not declared. Note that
+`LIBRARY_TRACKS`
 maps to `get_all_artists` and `PLAYLISTS` to both `get_playlists` and
 `get_playlist`, not to methods with those words in the name. `LIBRARY_TRACKS` means hierarchical traversal;
 [ADR-0016](adr/0016-provider-contract-semantics.md) records that contract
@@ -247,6 +250,7 @@ you declare `COVER_ART`.
 | `LIBRARY_TRACKS` | `async get_all_artists(self)` | `list[Artist]`. `LIBRARY_TRACKS` means hierarchical traversal: artist list, albums per artist, tracks per album. It does not mean a flat track listing. See [ADR-0016](adr/0016-provider-contract-semantics.md). |
 | `WRITE` | `async write_track(self, track_id: str, data: bytes)` | `None`. Declaring it promises that the provider replaces the track's bytes atomically through its own addressing, and the new content is readable back through the provider afterwards. |
 | `DELETE` | `async delete_track(self, track_id: str)` | `None`. Declaring it promises that the provider removes the track from the library, so it is no longer listed or served; a hard delete is allowed, because trash is core's business (`<library>/.trash/`, 3.2.4). |
+| `LYRICS` | `async get_lyrics(self, track_id: str)` | `Lyrics | None`. Returns the synced or plain lyrics for the track addressed by its external ID without the provider prefix (as in `get_track`); returns `None` when the provider has no lyrics for it. `MusicProvider` provides a default returning `None`; override it when the provider serves a lyrics collection. Declaring `LYRICS` requires `get_lyrics` on the provider class itself. |
 | `STARRED` | `async get_starred(self)` \| `async star(self, track_id: str)` \| `async unstar(self, track_id: str)` | `list[Track]` / `None` / `None`. `get_starred` returns the tracks the user has favourited (the default returns `[]`); `star` adds and `unstar` removes a track addressed by its external ID without the provider prefix (as in `get_track`). Both are idempotent and default to raising `UnsupportedOperation`. Declaring `STARRED` requires all three methods on the provider class itself. |
 
 The capability names and the method names differ for streaming and cover art:

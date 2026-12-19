@@ -84,6 +84,7 @@ _MUST_ANSWER: frozenset[ProviderFeature] = frozenset(
 _MAY_BE_EMPTY: frozenset[ProviderFeature] = frozenset(
     {
         ProviderFeature.COVER_ART,
+        ProviderFeature.LYRICS,
         ProviderFeature.PLAYLISTS,
         ProviderFeature.STARRED,
     }
@@ -272,6 +273,7 @@ def provider(
                 "open_stream": ("Artist/Album/01 Track A.mp3",),
                 "get_cover": ("Artist/Album",),
                 "get_all_artists": (),
+                "get_lyrics": ("Artist/Album/01 Track A.mp3",),
             },
         )
     if provider_class.id == "subsonic_upstream":
@@ -289,6 +291,7 @@ def provider(
                 "get_cover": ("album-1",),
                 "get_playlists": (),
                 "get_playlist": ("playlist-1",),
+                "get_lyrics": ("track-1",),
             },
         )
     # Generic construction for any other installed provider (e.g. yandex).
@@ -315,6 +318,7 @@ def provider(
             "open_stream": ("track-1",),
             "get_cover": ("album-1",),
             "get_all_artists": (),
+            "get_lyrics": ("track-1",),
         },
     )
 

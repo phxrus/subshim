@@ -154,3 +154,17 @@ class ArtistIndex(BaseModel):
 
     name: str
     artists: list[Artist]
+
+
+class LyricsLine(BaseModel):
+    """A single line of synced or plain lyrics."""
+
+    text: str
+    start: int | None = None  # offset in milliseconds from the track start
+
+
+class Lyrics(BaseModel):
+    """Lyrics for a track."""
+
+    synced: bool = False
+    lines: list[LyricsLine] = []
