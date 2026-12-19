@@ -692,24 +692,30 @@ def library_duplicates(
     json: bool = typer.Option(
         False, "--json", "-j", help="Emit JSON instead of a table."
     ),
+    apply: bool = typer.Option(
+        False, "--apply", help="Move losers to trash and delete them from the index."
+    ),
     db: Annotated[
         Path | None,
         typer.Option("--db", "-d", help="Path to the library database."),
     ] = None,
 ) -> None:
-    """Find duplicate tracks in the library database (read-only)."""
+    """Find duplicate tracks in the library database (read-only unless --apply)."""
     if by not in {"isrc", "hash"}:
         console.print(f"[red]Error: invalid --by value {by!r}; use isrc or hash[/red]")
         sys.exit(1)
-    asyncio.run(_library_duplicates(path=db, by=by, json=json))
+    asyncio.run(_library_duplicates(path=db, by=by, json=json, apply=apply))
 
 
-async def _library_duplicates(path: Path | None, by: str, json: bool) -> None:
+async def _library_duplicates(
+    path: Path | None, by: str, json: bool, apply: bool = False
+) -> None:
     from sqlite3 import Error as SqliteError
 
     from subshim.core.config import default_data_dir
     from subshim.core.models import Track
     from subshim.services.duplicate_keys import find_duplicate_keys
+    from subshim.services.duplicates_apply import apply_all, choose_winner
     from subshim.services.library import mapping_to_track
     from subshim.storage.sqlite import SQLiteTrackIndex
 
@@ -749,21 +755,64 @@ async def _library_duplicates(path: Path | None, by: str, json: bool) -> None:
         console.print(f"[red]Error: cannot read library database: {exc}[/red]")
         sys.exit(1)
 
-    await storage.close()
-
     groups = find_duplicate_keys(tracks, keys=by)
     if not groups:
         console.print(f"No duplicates found by {by}.")
+        await storage.close()
         return
 
+    library_root = db_path.parent
+
     if json:
-        payload = {
-            "by": by,
-            "groups": [
-                {"members": [tracks[i].model_dump() for i in group]} for group in groups
-            ],
-        }
+        results = []
+        for group in groups:
+            winner_index, reason = choose_winner(tracks, group)
+            members = []
+            for idx in group:
+                member = tracks[idx].model_dump()
+                member["keep"] = idx == winner_index
+                member["reason"] = reason if idx == winner_index else None
+                member["planned_loser"] = idx != winner_index
+                members.append(member)
+            results.append(
+                {
+                    "winner": tracks[winner_index].id,
+                    "reason": reason,
+                    "members": members,
+                }
+            )
+        payload = {"by": by, "groups": results}
         console.print_json(data=payload)
+        await storage.close()
+        return
+
+    if apply:
+        applied_results = await apply_all(
+            storage, tracks, groups, library_root=library_root, dry_run=False
+        )
+        summary = {
+            "groups": len(applied_results),
+            "kept": len(applied_results),
+            "trashed": sum(len(r.applied) for r in applied_results),
+            "skipped": sum(len(r.skipped) for r in applied_results),
+            "failed": sum(len(r.failed) for r in applied_results),
+        }
+        for result in applied_results:
+            winner = tracks[result.winner_index]
+            console.print(f"[green]keep {winner.id}[/green] — {result.reason}")
+            for index, _source, destination in result.applied:
+                console.print(
+                    f"  [yellow]trash[/yellow] {tracks[index].id} -> {destination}"
+                )
+            for index in result.skipped:
+                console.print(f"  [red]skip[/red] {tracks[index].id} (no local file)")
+            for index, error in result.failed:
+                console.print(f"  [red]fail[/red] {tracks[index].id}: {error}")
+        console.print(
+            f"Kept: {summary['kept']}, trashed: {summary['trashed']}, "
+            f"skipped: {summary['skipped']}, failed: {summary['failed']}"
+        )
+        await storage.close()
         return
 
     table = Table(title=f"Duplicates by {by}")
@@ -782,6 +831,7 @@ async def _library_duplicates(path: Path | None, by: str, json: bool) -> None:
             )
         table.add_section()
     console.print(table)
+    await storage.close()
 
 
 @library_app.command(name="upgrade")
