@@ -5,7 +5,15 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import ClassVar
 
-from subshim.core.models import Album, Artist, Playlist, Quality, StreamHandle, Track
+from subshim.core.models import (
+    Album,
+    Artist,
+    Lyrics,
+    Playlist,
+    Quality,
+    StreamHandle,
+    Track,
+)
 
 __all__ = [
     "MusicProvider",
@@ -46,6 +54,7 @@ class ProviderFeature(str, Enum):  # noqa: UP042 - StrEnum changes str() output
     RATINGS = "ratings"
     WRITE = "write"
     DELETE = "delete"
+    LYRICS = "lyrics"
 
 
 # Feature -> method names on the provider instance.
@@ -63,6 +72,7 @@ CAPABILITY_METHOD_MAP: dict[ProviderFeature, list[str]] = {
     ProviderFeature.RATINGS: [],
     ProviderFeature.WRITE: ["write_track"],
     ProviderFeature.DELETE: ["delete_track"],
+    ProviderFeature.LYRICS: ["get_lyrics"],
 }
 
 
@@ -210,6 +220,18 @@ class MusicProvider(ABC):
 
         Returns ``None`` when the provider has no cover for ``cover_id``;
         the caller decides how to surface that (for example an HTTP 404).
+        """
+        return None
+
+    async def get_lyrics(self, track_id: str) -> Lyrics | None:
+        """Get the lyrics for a track by its external ID.
+
+        Returns ``None`` when the provider has no lyrics for ``track_id``;
+        the caller decides how to surface that (for example an HTTP 404).
+        The default implementation knows of no lyrics and returns ``None``;
+        override it when the provider serves a lyrics collection.
+        Declaring ``LYRICS`` requires this method on the provider class
+        itself (inheriting this default is not enough).
         """
         return None
 

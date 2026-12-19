@@ -8,7 +8,7 @@ from typing import Any, ClassVar, cast
 
 import pytest
 
-from subshim.core.models import StreamHandle, Track
+from subshim.core.models import Lyrics, StreamHandle, Track
 from subshim.core.provider import MusicProvider, ProviderFeature, UnsupportedOperation
 from subshim.testkit.plugin import (
     check_capability_methods,
@@ -260,3 +260,35 @@ def test_check_capability_methods_ratings_still_fails() -> None:
     """Declaring RATINGS, whose mapped method list is still empty, fails."""
     with pytest.raises(AssertionError, match="maps to no method"):
         check_capability_methods(RatedStub)
+
+
+class LyricsDeclaredStub(LibraryStub):
+    """Declares LYRICS and implements get_lyrics on its own class."""
+
+    capabilities = frozenset({ProviderFeature.LYRICS})
+
+    async def get_lyrics(self, track_id: str) -> Lyrics | None:
+        return Lyrics(synced=False, lines=[])
+
+
+class LyricsInheritedStub(LibraryStub):
+    """Declares LYRICS but relies on the MusicProvider.get_lyrics default."""
+
+    capabilities = frozenset({ProviderFeature.LYRICS})
+
+
+def test_check_capability_methods_lyrics_defined_passes() -> None:
+    """Declared LYRICS with get_lyrics defined on the class passes."""
+    check_capability_methods(LyricsDeclaredStub)
+
+
+def test_check_capability_methods_lyrics_abc_default_fails() -> None:
+    """Declared LYRICS with only the base default fails the check."""
+    with pytest.raises(AssertionError, match="only the MusicProvider base defines"):
+        check_capability_methods(LyricsInheritedStub)
+
+
+def test_get_lyrics_default_returns_none() -> None:
+    """The MusicProvider.get_lyrics default returns None and is acceptable."""
+    p = LibraryStub()
+    assert asyncio.run(MusicProvider.get_lyrics(p, _T)) is None

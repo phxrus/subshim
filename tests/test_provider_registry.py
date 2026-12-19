@@ -394,6 +394,7 @@ class TestProviderFeature:
         assert ProviderFeature.PLAYLISTS.value == "playlists"
         assert ProviderFeature.STARRED.value == "starred"
         assert ProviderFeature.RATINGS.value == "ratings"
+        assert ProviderFeature.LYRICS.value == "lyrics"
 
 
 class TestCapabilityValidation:

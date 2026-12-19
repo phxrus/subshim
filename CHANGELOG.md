@@ -4,6 +4,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Provider API: `ProviderFeature.LYRICS` is a new additive member; `CAPABILITY_METHOD_MAP` maps it to `["get_lyrics"]`, so a declared `LYRICS` requires `get_lyrics` on the provider class itself. `MusicProvider` gains an optional `get_lyrics(track_id)` defaulting to `None`, and the new `Lyrics`/`LyricsLine` models live in `subshim.core.models`. No provider declares `LYRICS` yet (decision 4a, issue #249): PR TBD.
+
 ### Changed
 
 - `CAPABILITY_METHOD_MAP` is now `dict[ProviderFeature, list[str]]`: `PLAYLISTS`
