@@ -53,6 +53,30 @@ periodic lookback compares the role list against `orca bot list`.
 - Reviewer -> Orchestrator: verdict (approve or request changes).
 - Orchestrator -> Human: milestone report, escalations, ADR drafts.
 
+## Sandbox sessions and orchestration replies
+Sandbox sessions (DSH/Codex on Windows) cannot do
+`orca orchestration reply`: the sandbox account has no write access to the
+Orca runtime named pipe (EPERM). This is a platform limitation of Orca, not
+a bot defect and not a process defect. Escalation does not help (the pipe
+DACL does not change).
+
+When reply fails with EPERM:
+1. Do not retry reply in a loop and do not try to "fix" the sandbox. That is
+   not the bot's zone.
+2. Return the result verbatim (the full verdict/report text) in the bot's
+   own chat, with the explicit note
+   `orca orchestration reply denied (sandbox pipe EPERM), posting verbatim`.
+3. The owner / coordinator (Orchestrator or a bot outside the sandbox)
+   publishes the result on the PR / item.
+
+If an automatic reply is required, the Reviewer/bot must run outside the
+sandbox (a separate non-isolated session). That is the owner's decision,
+not the bot's. Owner decision, 2026-12-19.
+
+This rule covers the reply channel and applies to every role. The
+Developer workspace "Environment constraint" paragraph under Roles covers a
+different symptom (process spawning in the workspace) and stays.
+
 ## No direct edges
 - Developer does not message Reviewer.
 - Developer does not message Assistant.
