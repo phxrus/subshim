@@ -516,6 +516,108 @@ async def _library_index(db_path: Path | None, json: bool = False) -> None:
     await store.close()
 
 
+@library_app.command(name="duplicates")
+def library_duplicates(
+    by: str = typer.Option("isrc", "--by", help="Duplicate key: isrc or hash."),
+    json: bool = typer.Option(
+        False, "--json", "-j", help="Emit JSON instead of a table."
+    ),
+    db: Annotated[
+        Path | None,
+        typer.Option("--db", "-d", help="Path to the library index database."),
+    ] = None,
+) -> None:
+    """Find duplicate tracks in the library index (read-only)."""
+    if by not in {"isrc", "hash"}:
+        console.print(f"[red]Error: invalid --by value {by!r}; use isrc or hash[/red]")
+        sys.exit(1)
+    asyncio.run(_library_duplicates(path=db, by=by, json=json))
+
+
+async def _library_duplicates(path: Path | None, by: str, json: bool) -> None:
+    from sqlite3 import Error as SqliteError
+
+    from subshim.core.config import default_data_dir
+    from subshim.core.models import Track
+    from subshim.core.provider import ProviderRegistry
+    from subshim.services.duplicate_keys import find_duplicate_keys
+    from subshim.services.library import LibraryService
+    from subshim.storage.sqlite import SQLiteTrackIndex
+
+    db_path = Path(path) if path else Path(default_data_dir()) / "library.db"
+
+    if not db_path.exists():
+        console.print(f"[red]Error: library database not found: {db_path}[/red]")
+        sys.exit(1)
+
+    storage = SQLiteTrackIndex(str(db_path))
+    try:
+        await storage.initialize()
+    except (RuntimeError, SqliteError) as exc:
+        console.print(f"[red]Error: {exc}[/red]")
+        sys.exit(1)
+
+    registry = ProviderRegistry()
+    service = LibraryService(provider_registry=registry, storage=storage)
+
+    try:
+        await storage.count()
+    except (RuntimeError, SqliteError) as exc:
+        await storage.close()
+        console.print(f"[red]Error: cannot read library database: {exc}[/red]")
+        sys.exit(1)
+
+    tracks: list[Track] = []
+    limit = 50
+    offset = 0
+    try:
+        while True:
+            mappings = await storage.search(query=None, limit=limit, offset=offset)
+            if not mappings:
+                break
+            for mapping in mappings:
+                tracks.append(service._mapping_to_track(mapping, mapping.provider))
+            offset += len(mappings)
+    except (RuntimeError, SqliteError) as exc:
+        await storage.close()
+        console.print(f"[red]Error: cannot read library database: {exc}[/red]")
+        sys.exit(1)
+
+    await storage.close()
+
+    groups = find_duplicate_keys(tracks, keys=by)
+    if not groups:
+        console.print(f"No duplicates found by {by}.")
+        return
+
+    if json:
+        payload = {
+            "by": by,
+            "groups": [
+                {"members": [tracks[i].model_dump() for i in group]} for group in groups
+            ],
+        }
+        console.print_json(data=payload)
+        return
+
+    table = Table(title=f"Duplicates by {by}")
+    table.add_column("Id", style="cyan", overflow="fold")
+    table.add_column("Provider", style="green")
+    table.add_column("Title", style="yellow")
+    table.add_column("Content hash", style="magenta")
+    for group in groups:
+        for idx in group:
+            track = tracks[idx]
+            table.add_row(
+                track.id,
+                track.provider or "",
+                track.title,
+                track.content_hash or "—",
+            )
+        table.add_section()
+    console.print(table)
+
+
 @library_app.command(name="upgrade")
 def library_upgrade(
     config: Annotated[
