@@ -259,6 +259,176 @@ def version() -> None:
 
 
 @app.command()
+def status(
+    db: Annotated[
+        Path | None,
+        typer.Option(
+            "--db",
+            "-d",
+            help="Path to the library index database (default: from config)",
+        ),
+    ] = None,
+    format: Annotated[
+        str,
+        typer.Option(
+            "--format",
+            "-f",
+            help="Output format: json or table",
+        ),
+    ] = "table",
+) -> None:
+    """Show read-only status of the library index and providers.
+
+    Counts library files by root, trash files per root, last scan id, and every
+    provider candidate's status with declared capabilities. Nothing mutates.
+    """
+    asyncio.run(_status(db=db, format=format))
+
+
+async def _status(db: Path | None = None, *, format: str = "table") -> None:
+    from subshim.core.config import get_settings, load_config
+
+    try:
+        load_config()
+        settings = get_settings()
+    except Exception as exc:  # noqa: BLE001 - surface config errors cleanly
+        console.print(f"[red]Error: {exc}[/red]")
+        sys.exit(1)
+
+    from subshim.services.status_service import status as status_service
+
+    payload = await status_service(db_path=db, settings=settings)
+
+    if format == "json":
+        console.print_json(
+            data={
+                "index": {
+                    "path": payload.index.path,
+                    "exists": payload.index.exists,
+                    "user_version": payload.index.user_version,
+                    "expected_version": payload.index.expected_version,
+                    "total": payload.index.total,
+                    "downloads": payload.index.downloads,
+                    "persisted": payload.index.persisted,
+                    "last_scan_id": payload.index.last_scan_id,
+                    "error": payload.index.error,
+                },
+                "trash": {
+                    "roots": payload.trash.roots,
+                    "total": payload.trash.total,
+                },
+                "providers": [
+                    {
+                        "name": p.name,
+                        "id": p.id,
+                        "source": p.source,
+                        "declared_plugin_api": p.declared_plugin_api,
+                        "status": p.status,
+                        "reason": p.reason,
+                        "error": p.error,
+                        "capabilities": p.capabilities,
+                    }
+                    for p in payload.providers
+                ],
+            }
+        )
+        return
+
+    table = Table(title="Status")
+    table.add_column("Section", style="cyan", overflow="fold")
+    table.add_column("Key", style="green", overflow="fold")
+    table.add_column("Value", overflow="fold")
+
+    idx = payload.index
+    table.add_row("index", "path", idx.path)
+    table.add_row("index", "exists", str(idx.exists))
+    table.add_row("index", "user_version", str(idx.user_version))
+    table.add_row("index", "expected_version", str(idx.expected_version))
+    table.add_row("index", "total", str(idx.total))
+    table.add_row("index", "downloads", str(idx.downloads))
+    table.add_row("index", "persisted", str(idx.persisted))
+    table.add_row("index", "last_scan_id", str(idx.last_scan_id))
+    table.add_row("index", "error", idx.error or "—")
+    for root_name, count in payload.trash.roots.items():
+        table.add_row("trash", root_name, str(count))
+    table.add_row("trash", "total", str(payload.trash.total))
+    for p in payload.providers:
+        table.add_row(
+            "provider",
+            p.name,
+            f"id={p.id or '—'} status={p.status} "
+            f"caps={','.join(p.capabilities) or '—'} reason={p.reason or '—'}",
+        )
+
+    console.print(table)
+
+
+@app.command()
+def diagnose(
+    track_id: Annotated[
+        str | None,
+        typer.Argument(help="Track id to diagnose (fixture DB + local file checks)"),
+    ] = None,
+    db: Annotated[
+        Path | None,
+        typer.Option(
+            "--db",
+            "-d",
+            help="Fixture database path for track checks",
+        ),
+    ] = None,
+    local: Annotated[
+        Path | None,
+        typer.Option(
+            "--local",
+            "-l",
+            help="Local file path for track checks",
+        ),
+    ] = None,
+) -> None:
+    """Run a self-check, or diagnose a track against fixture DB + local file.
+
+    Without an argument it checks config, testkit importability, conformance
+    command name and provider entry points. With a track id it runs ordered
+    per-track checks (fixture db, local file, db-track, local-file-content).
+    Skip never fails; exit code is non-zero only on a hard fail.
+    """
+    if track_id is None:
+        asyncio.run(_diagnose_self())
+        return
+
+    from subshim.services.diagnose_service import track_checks
+
+    result = track_checks(track_id, db_path=db, local_path=local)
+    _print_diagnose_track(result)
+    sys.exit(0 if result.all_pass else 1)
+
+
+async def _diagnose_self() -> None:
+    from subshim.services.diagnose_service import self_check
+
+    result = self_check()
+    table = Table(title="Diagnose — self-check")
+    table.add_column("Check", style="cyan", overflow="fold")
+    table.add_column("Status", style="green", overflow="fold", min_width=8)
+    table.add_column("Detail", overflow="fold")
+    for check in result.checks:
+        table.add_row(check.name, check.status, check.detail or "—")
+    console.print(table)
+    sys.exit(0 if result.all_pass else 1)
+
+
+def _print_diagnose_track(result: Any) -> None:
+    table = Table(title=f"Diagnose — track {getattr(result, 'track_id', '')}")
+    table.add_column("Check", style="cyan", overflow="fold")
+    table.add_column("Status", style="green", overflow="fold", min_width=8)
+    table.add_column("Reason", overflow="fold")
+    for check in result.checks:
+        table.add_row(check.name, check.status, check.reason or "—")
+    console.print(table)
+
+
+@app.command()
 def search(
     query: Annotated[str, typer.Argument(help="Search query")],
     limit: Annotated[
