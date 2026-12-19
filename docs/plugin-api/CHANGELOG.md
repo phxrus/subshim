@@ -24,8 +24,8 @@ A community provider declares exactly one `Provides-Extra` named
   `update_playlist`, `delete_playlist`, `get_cover`, `get_lyrics`, `write_track`,
   `delete_track`, `get_starred`, `star`, `unstar`, `close`).
 - `ProviderFeature` enum.
-- `SearchResult`, `Quality`, `StreamHandle`, `Track` dataclasses
-  (`src/subshim/core/models.py`).
+- `SearchResult` dataclass, `Quality` str Enum, `StreamHandle` plain class,
+  `Track` pydantic model (`src/subshim/core/models.py`).
 - `CAPABILITY_METHOD_MAP` per ADR 0017 (list-valued feature → method mapping).
 - Contract semantics W1–W3 per ADR 0016
   (`LIBRARY_TRACKS` hierarchical traversal, remote provider judged only through
