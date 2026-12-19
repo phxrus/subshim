@@ -36,6 +36,14 @@ from subshim.testkit.conformance_plugin import (
     pytest_collection_modifyitems,
 )
 
+# The six stage labels a manifest may carry. A manifest without `stage`
+# defaults to "stable": the provider is actively maintained and bugs are
+# fixed on a normal cadence.
+MANIFEST_STAGE_LABELS = frozenset(
+    {"stable", "beta", "experimental", "deprecated", "unmaintained", "internal"}
+)
+DEFAULT_MANIFEST_STAGE = "stable"
+
 __all__ = [
     "CAPABILITY_METHOD_MAP",
     "check_capabilities",
@@ -500,3 +508,13 @@ def check_manifest(cls: type[MusicProvider]) -> None:
             f"{name}: manifest.json must not contain a 'capabilities' key "
             f"(capabilities are declared as a class attribute per ADR 0012)"
         )
+    if "stage" in data:
+        stage = data["stage"]
+        if not isinstance(stage, str) or stage not in MANIFEST_STAGE_LABELS:
+            allowed = ", ".join(sorted(MANIFEST_STAGE_LABELS))
+            raise AssertionError(
+                f"{name}: manifest.json 'stage' is {stage!r}; must be one of {allowed}"
+            )
+    # A manifest without 'stage' defaults to DEFAULT_MANIFEST_STAGE
+    # ("stable"): the provider is actively maintained and bugs are fixed
+    # on a normal cadence.

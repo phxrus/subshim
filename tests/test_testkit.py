@@ -1160,6 +1160,83 @@ def test_check_manifest_not_dict(
         check_manifest(ConformingStub)
 
 
+def _manifest_with_stage(stage: str, tmp_path: pathlib.Path) -> pathlib.Path:
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "id": "test",
+                "name": "Test",
+                "version": "1.0",
+                "requirements": [],
+                "stage": stage,
+            }
+        ),
+        encoding="utf-8",
+    )
+    return manifest
+
+
+def test_check_manifest_accepts_all_six_stage_labels(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """check_manifest accepts each of the six stage labels."""
+    for stage in (
+        "stable",
+        "beta",
+        "experimental",
+        "deprecated",
+        "unmaintained",
+        "internal",
+    ):
+
+        def check_with_stage(cls: type[MusicProvider], stage: str = stage) -> None:
+            manifest = _manifest_with_stage(stage, tmp_path)
+            monkeypatch.setattr(
+                "subshim.testkit.plugin._manifest_path",
+                lambda cls, m=manifest: m,
+            )
+            check_manifest(cls)
+
+        check_with_stage(ConformingStub)  # should not raise
+
+
+def test_check_manifest_unknown_stage_fails_names_bad_value(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """check_manifest fails on an unknown stage, naming the bad value and the
+    six allowed labels."""
+    manifest = _manifest_with_stage("archived", tmp_path)
+    monkeypatch.setattr("subshim.testkit.plugin._manifest_path", lambda cls: manifest)
+    with pytest.raises(
+        AssertionError,
+        match=(
+            "archived.*beta.*deprecated.*experimental.*internal.*stable.*unmaintained"
+        ),
+    ):
+        check_manifest(ConformingStub)
+
+
+def test_check_manifest_missing_stage_defaults_to_stable(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """check_manifest accepts a manifest without 'stage' (defaults to stable)."""
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "id": "test",
+                "name": "Test",
+                "version": "1.0",
+                "requirements": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("subshim.testkit.plugin._manifest_path", lambda cls: manifest)
+    check_manifest(ConformingStub)  # should not raise
+
+
 # ---------------------------------------------------------------------------
 # _resolve_provider_class tests
 # ---------------------------------------------------------------------------
