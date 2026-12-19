@@ -48,21 +48,21 @@ class ProviderFeature(str, Enum):  # noqa: UP042 - StrEnum changes str() output
     DELETE = "delete"
 
 
-# Feature -> method name on the provider instance.
-# None means no method implements this feature yet.
-CAPABILITY_METHOD_MAP: dict[ProviderFeature, str | None] = {
-    ProviderFeature.SEARCH: "search",
-    ProviderFeature.GET_TRACK: "get_track",
-    ProviderFeature.GET_ALBUM: "get_album",
-    ProviderFeature.GET_ARTIST: "get_artist",
-    ProviderFeature.STREAM: "open_stream",
-    ProviderFeature.COVER_ART: "get_cover",
-    ProviderFeature.LIBRARY_TRACKS: "get_all_artists",
-    ProviderFeature.PLAYLISTS: "get_playlists",
-    ProviderFeature.STARRED: None,
-    ProviderFeature.RATINGS: None,
-    ProviderFeature.WRITE: "write_track",
-    ProviderFeature.DELETE: "delete_track",
+# Feature -> method names on the provider instance.
+# An empty list means no method implements this feature yet.
+CAPABILITY_METHOD_MAP: dict[ProviderFeature, list[str]] = {
+    ProviderFeature.SEARCH: ["search"],
+    ProviderFeature.GET_TRACK: ["get_track"],
+    ProviderFeature.GET_ALBUM: ["get_album"],
+    ProviderFeature.GET_ARTIST: ["get_artist"],
+    ProviderFeature.STREAM: ["open_stream"],
+    ProviderFeature.COVER_ART: ["get_cover"],
+    ProviderFeature.LIBRARY_TRACKS: ["get_all_artists"],
+    ProviderFeature.PLAYLISTS: ["get_playlists", "get_playlist"],
+    ProviderFeature.STARRED: [],
+    ProviderFeature.RATINGS: [],
+    ProviderFeature.WRITE: ["write_track"],
+    ProviderFeature.DELETE: ["delete_track"],
 }
 
 

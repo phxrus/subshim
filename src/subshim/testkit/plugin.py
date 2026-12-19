@@ -153,16 +153,17 @@ def check_capabilities(cls: type[MusicProvider]) -> None:
             raise AssertionError(
                 f"{name}: capability {cap!r} is not a ProviderFeature member"
             )
-        method_name = CAPABILITY_METHOD_MAP.get(cap)
-        if method_name is None:
+        method_names = CAPABILITY_METHOD_MAP.get(cap, [])
+        if not method_names:
             raise AssertionError(
                 f"{name}: capability {cap.value} has no mapped method "
                 "in CAPABILITY_METHOD_MAP"
             )
-        if method_name not in cls.__dict__:
+        missing = [mn for mn in method_names if mn not in cls.__dict__]
+        if missing:
             raise AssertionError(
-                f"{name}: declared capability {cap.value} requires method "
-                f"{method_name!r}, but provider does not implement it"
+                f"{name}: declared capability {cap.value} requires method(s) "
+                f"{missing!r}, but provider does not implement them"
             )
 
 
@@ -182,32 +183,33 @@ def check_capability_methods(
     name = _provider_name(cls)
     provider = instance if instance is not None else object.__new__(cls)
     for cap in sorted(getattr(cls, "capabilities", None) or ()):
-        method_name = CAPABILITY_METHOD_MAP.get(cap)
-        if method_name is None:
+        method_names = CAPABILITY_METHOD_MAP.get(cap, [])
+        if not method_names:
             raise AssertionError(
                 f"{name}: capability {cap.value!r} maps to no method in "
                 "CAPABILITY_METHOD_MAP"
             )
-        method = getattr(provider, method_name, None)
-        if method is None:
-            raise AssertionError(
-                f"{name}: capability {cap.value!r} maps to {method_name!r}, "
-                "which the provider does not have"
-            )
-        if not callable(method):
-            raise AssertionError(
-                f"{name}: capability {cap.value!r} maps to {method_name!r}, "
-                "which is not callable on the provider"
-            )
-        if not any(
-            method_name in base.__dict__
-            for base in type(provider).__mro__
-            if base is not MusicProvider
-        ):
-            raise AssertionError(
-                f"{name}: capability {cap.value!r} maps to {method_name!r}, "
-                "which only the MusicProvider base defines"
-            )
+        for method_name in method_names:
+            method = getattr(provider, method_name, None)
+            if method is None:
+                raise AssertionError(
+                    f"{name}: capability {cap.value!r} maps to {method_name!r}, "
+                    "which the provider does not have"
+                )
+            if not callable(method):
+                raise AssertionError(
+                    f"{name}: capability {cap.value!r} maps to {method_name!r}, "
+                    "which is not callable on the provider"
+                )
+            if not any(
+                method_name in base.__dict__
+                for base in type(provider).__mro__
+                if base is not MusicProvider
+            ):
+                raise AssertionError(
+                    f"{name}: capability {cap.value!r} maps to {method_name!r}, "
+                    "which only the MusicProvider base defines"
+                )
 
 
 def check_search(

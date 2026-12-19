@@ -4,6 +4,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- `CAPABILITY_METHOD_MAP` is now `dict[ProviderFeature, list[str]]`: `PLAYLISTS`
+  maps to `["get_playlists", "get_playlist"]` so a declared `PLAYLISTS`
+  requires both methods; `STARRED` and `RATINGS` keep empty lists until core
+  maps them (decision 1a, issue #246). The registry load check, testkit
+  capability checks, and conformance probes now check every mapped method:
+  PR #245.
+
 ## [0.3.0] - 2026-12-19
 
 ### Added
