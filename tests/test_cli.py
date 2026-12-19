@@ -1009,3 +1009,176 @@ def test_serve_windows_default_data_dir_warns(
         and "Local" in result.stderr
         and "Subshim" in result.stderr
     )
+
+
+def _write_index_db(tmp_path: Path, rows: list[dict]) -> Path:
+    """Create a library-index.db at tmp_path with the given library_files rows."""
+    import sqlite3
+
+    db = tmp_path / "library-index.db"
+    conn = sqlite3.connect(db)
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS library_files (
+            root TEXT NOT NULL CHECK (root IN ('downloads', 'persisted')),
+            local_path TEXT NOT NULL,
+            provider TEXT,
+            external_id TEXT,
+            file_size INTEGER NOT NULL,
+            mtime_ns INTEGER NOT NULL,
+            content_hash TEXT,
+            first_seen_at TEXT NOT NULL,
+            last_seen_at TEXT NOT NULL,
+            last_scan_id INTEGER NOT NULL,
+            PRIMARY KEY (root, local_path)
+        );
+        """
+    )
+    now = "2024-01-01T00:00:00Z"
+    for row in rows:
+        conn.execute(
+            "INSERT INTO library_files "
+            "(root, local_path, provider, external_id, file_size, mtime_ns, "
+            " content_hash, first_seen_at, last_seen_at, last_scan_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
+            (
+                row.get("root", "downloads"),
+                row["local_path"],
+                row.get("provider"),
+                row.get("external_id"),
+                row.get("file_size", 0),
+                row.get("mtime_ns", 0),
+                row.get("content_hash"),
+                now,
+                now,
+            ),
+        )
+    conn.commit()
+    conn.close()
+    return db
+
+
+def test_help_lists_library_duplicates_command() -> None:
+    """library --help lists the duplicates command."""
+    result = runner.invoke(app, ["library", "--help"])
+    assert result.exit_code == 0
+    assert "duplicates" in result.output
+
+
+def test_duplicates_help_lists_by_option() -> None:
+    """library duplicates --help documents --by with default isrc."""
+    result = runner.invoke(app, ["library", "duplicates", "--help"])
+    assert result.exit_code == 0
+    assert "--by" in result.output
+    assert "[default: isrc]" in result.output
+
+
+def test_duplicates_by_hash_groups_by_content_hash(tmp_path: Path) -> None:
+    # Same content hash, different provider/external_id => one group under "hash".
+    db = _write_index_db(
+        tmp_path,
+        [
+            {
+                "local_path": "a.mp3",
+                "provider": "qobuz",
+                "external_id": "ext-a",
+                "content_hash": "sha256:abc",
+            },
+            {
+                "local_path": "b.mp3",
+                "provider": "qobuz",
+                "external_id": "ext-b",
+                "content_hash": "sha256:abc",
+            },
+            {
+                "local_path": "c.mp3",
+                "provider": "tidal",
+                "external_id": "ext-c",
+                "content_hash": "sha256:def",
+            },
+        ],
+    )
+
+    result = runner.invoke(
+        app, ["library", "duplicates", "--by", "hash", "--db", str(db)]
+    )
+    assert result.exit_code == 0
+    assert "qobuz:ext-a" in result.output
+    assert "qobuz:ext-b" in result.output
+    assert "sha256:abc" in result.output
+
+
+def test_duplicates_json_shape(tmp_path: Path) -> None:
+    db = _write_index_db(
+        tmp_path,
+        [
+            {
+                "local_path": "a.mp3",
+                "provider": "qobuz",
+                "external_id": "ext-a",
+                "content_hash": "sha256:abc",
+            },
+            {
+                "local_path": "b.mp3",
+                "provider": "qobuz",
+                "external_id": "ext-b",
+                "content_hash": "sha256:abc",
+            },
+        ],
+    )
+
+    result = runner.invoke(
+        app, ["library", "duplicates", "--by", "hash", "--db", str(db), "--json"]
+    )
+    assert result.exit_code == 0
+    data = json.loads(result.output)
+    assert data["by"] == "hash"
+    assert len(data["groups"]) == 1
+    assert len(data["groups"][0]["members"]) == 2
+    ids = {m["id"] for m in data["groups"][0]["members"]}
+    assert ids == {"qobuz:ext-a", "qobuz:ext-b"}
+    assert all(m["content_hash"] == "sha256:abc" for m in data["groups"][0]["members"])
+
+
+def test_duplicates_isrc_not_stored_reports_none(tmp_path: Path) -> None:
+    # The index stores no isrc column, so --by isrc reports no duplicates.
+    db = _write_index_db(
+        tmp_path,
+        [
+            {
+                "local_path": "a.mp3",
+                "provider": "qobuz",
+                "external_id": "ext-a",
+                "content_hash": "sha256:abc",
+            },
+        ],
+    )
+
+    result = runner.invoke(
+        app, ["library", "duplicates", "--by", "isrc", "--db", str(db)]
+    )
+    assert result.exit_code == 0
+    assert "No duplicates found by isrc." in result.output
+
+
+def test_duplicates_unreadable_db_exits_nonzero_no_traceback(tmp_path: Path) -> None:
+    # A non-database file at the path makes initialize() fail before any query.
+    corrupt = tmp_path / "library-index.db"
+    corrupt.write_bytes(b"not a sqlite database")
+
+    result = runner.invoke(
+        app, ["library", "duplicates", "--by", "hash", "--db", str(corrupt)]
+    )
+    assert result.exit_code != 0
+    assert "Traceback" not in result.output
+    assert "Error" in result.output
+
+
+def test_duplicates_invalid_by_exits_nonzero(tmp_path: Path) -> None:
+    db = _write_index_db(tmp_path, [{"local_path": "a.mp3"}])
+    result = runner.invoke(
+        app, ["library", "duplicates", "--by", "fuzzy", "--db", str(db)]
+    )
+    assert result.exit_code != 0
+    assert "Traceback" not in result.output
+    assert "Error" in result.output
