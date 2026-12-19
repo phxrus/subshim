@@ -156,6 +156,17 @@ def test_abc_defaults_raise_unsupported_operation() -> None:
         asyncio.run(MusicProvider.delete_track(p, _T))
 
 
+def test_starred_abc_defaults() -> None:
+    """Undeclared STARRED uses MusicProvider defaults: get_starred returns [],
+    star() and unstar() raise UnsupportedOperation."""
+    p = LibraryStub()
+    assert asyncio.run(MusicProvider.get_starred(p)) == []
+    with pytest.raises(UnsupportedOperation):
+        asyncio.run(MusicProvider.star(p, _T))
+    with pytest.raises(UnsupportedOperation):
+        asyncio.run(MusicProvider.unstar(p, _T))
+
+
 def test_capability_methods_rejects_unmapped_capability() -> None:
     with pytest.raises(AssertionError, match="'ratings' maps to no method"):
         check_capability_methods(RatedStub)
