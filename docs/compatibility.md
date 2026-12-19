@@ -80,7 +80,8 @@ upstream they return the Subsonic error envelope instead of 404
 
 ## Plugin API compatibility
 
-Core declares `PLUGIN_API_VERSION = "1"` in `src/subshim/core/provider.py`.
+Core declares `PLUGIN_API_VERSION = "1"` in `src/subshim/core/provider.py`, frozen as contract **plugin_api v1.0** as of subshim 0.4.0 (see docs/plugin-api/CHANGELOG.md). The mapping is `plugin_api v1.0 == PLUGIN_API_VERSION == "1"`; no existing provider declaration changes.
+
 Community providers declare compatibility in their package metadata via a
 `Provides-Extra` extra named `subshim-plugin-api-<N>`, where `<N>` is the
 declared plugin API version. Core reads this at discovery time without
