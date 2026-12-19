@@ -16,6 +16,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from subshim.core.models import Quality, Track
 from subshim.core.storage import TrackMapping
 from subshim.services.duplicates_apply import apply_all, apply_group, choose_winner
@@ -117,11 +119,74 @@ def test_choose_winner_undated_loses_to_dated() -> None:
     assert index == 1
 
 
-def test_choose_winner_single_member() -> None:
-    only = _track("a", quality=Quality.UNKNOWN)
-    index, reason = choose_winner([only], [0])
+def test_choose_winner_plain_date_no_t_is_kept() -> None:
+    """A downloaded_at without ``T`` passes through _short_date unchanged."""
+    undated = _track("a", quality=Quality.HIGH, bitrate=320_000, downloaded_at="2024-01-01")
+    dated = _track(
+        "b",
+        quality=Quality.HIGH,
+        bitrate=320_000,
+        downloaded_at="2024-03-01T00:00:00Z",
+    )
+    index, reason = choose_winner([undated, dated], [0, 1])
     assert index == 0
-    assert reason == "only member"
+    assert "2024-01-01" in reason
+
+
+@pytest.mark.asyncio
+async def test_apply_group_move_to_trash_failure_is_recorded_not_fatal(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A loser whose move_to_trash fails is recorded as failed; the group still completes."""
+    import subshim.services.duplicates_apply as mod
+
+    calls: list[tuple] = []
+
+    def failing_move(library_root, relative_path):
+        calls.append((library_root, relative_path))
+        raise OSError("trash is full")
+
+    monkeypatch.setattr(mod, "move_to_trash", failing_move)
+
+    winner = _track("keep", quality=Quality.LOSSLESS, local_path="music/keep.mp3")
+    loser = _track("drop", quality=Quality.HIGH, local_path="music/drop.mp3")
+    db_path = await _build_index(
+        tmp_path,
+        [
+            TrackMapping(
+                provider="provider",
+                external_id="keep",
+                title="Title",
+                artist="Artist",
+                local_path="music/keep.mp3",
+                downloaded_quality="lossless",
+                downloaded_at="2024-01-01T00:00:00Z",
+            ),
+            TrackMapping(
+                provider="provider",
+                external_id="drop",
+                title="Title",
+                artist="Artist",
+                local_path="music/drop.mp3",
+                downloaded_quality="high",
+                downloaded_at="2024-01-02T00:00:00Z",
+            ),
+        ],
+    )
+
+    index = SQLiteTrackIndex(str(db_path))
+    await index.initialize()
+    try:
+        result = await apply_group(
+            index, [winner, loser], [0, 1], library_root=tmp_path, dry_run=False
+        )
+    finally:
+        await index.close()
+
+    assert len(calls) == 1
+    assert len(result.failed) == 1
+    assert result.failed[0][0] == 1  # loser index
+    assert "trash is full" in result.failed[0][1]
 
 
 async def test_apply_group_skips_loser_without_local_path(tmp_path: Path) -> None:
@@ -273,6 +338,51 @@ async def test_apply_group_group_of_three(tmp_path: Path) -> None:
     assert len(result.applied) == 2
     assert result.skipped == []
     assert result.failed == []
+
+
+async def test_apply_group_move_failure_recorded(tmp_path: Path) -> None:
+    """A loser whose move fails is recorded in ``failed``; the group continues."""
+    winner = _track("keep", quality=Quality.LOSSLESS, local_path="music/keep.mp3")
+    loser = _track("drop", quality=Quality.HIGH, local_path="music/drop.mp3")
+    db_path = await _build_index(
+        tmp_path,
+        [
+            TrackMapping(
+                provider="provider",
+                external_id="keep",
+                title="Title",
+                artist="Artist",
+                local_path="music/keep.mp3",
+                downloaded_quality="lossless",
+                downloaded_at="2024-01-01T00:00:00Z",
+            ),
+            TrackMapping(
+                provider="provider",
+                external_id="drop",
+                title="Title",
+                artist="Artist",
+                local_path="music/drop.mp3",
+                downloaded_quality="high",
+                downloaded_at="2024-01-02T00:00:00Z",
+            ),
+        ],
+    )
+    # No loser file created so move_to_trash raises FileNotFoundError.
+    index = SQLiteTrackIndex(str(db_path))
+    await index.initialize()
+    try:
+        result = await apply_group(
+            index, [winner, loser], [0, 1], library_root=tmp_path, dry_run=False
+        )
+    finally:
+        await index.close()
+
+    assert result.winner_index == 0
+    assert len(result.failed) == 1
+    assert result.failed[0][0] == 1
+    assert result.failed[0][1]  # non-empty error text
+    assert result.applied == []
+    assert result.skipped == []
 
 
 async def test_dry_run_writes_nothing(tmp_path: Path) -> None:

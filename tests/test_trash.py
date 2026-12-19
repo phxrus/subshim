@@ -221,3 +221,25 @@ def test_move_to_trash_non_clobbering_name_on_collision(tmp_path: Path) -> None:
     assert not source.exists()
     assert dst.read_bytes() == b"audio"
     assert existing.read_bytes() == b"previous"
+
+
+def test_move_to_trash_keeps_incrementing_on_chain_of_collisions(
+    tmp_path: Path,
+) -> None:
+    """When copy1 is also taken, move_to_trash tries copy2, copy3, ... ."""
+    root = tmp_path / "library"
+    source = root / "music" / "track.mp3"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"audio")
+
+    trash_dir = root / ".trash" / "music"
+    trash_dir.mkdir(parents=True)
+    (trash_dir / "track.mp3").write_bytes(b"previous")
+    (trash_dir / "track-copy1.mp3").write_bytes(b"copy1")
+
+    src, dst = move_to_trash(root, "music/track.mp3")
+
+    assert src == source
+    assert dst == root / ".trash" / "music" / "track-copy2.mp3"
+    assert not source.exists()
+    assert dst.read_bytes() == b"audio"

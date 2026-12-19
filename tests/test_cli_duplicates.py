@@ -45,9 +45,9 @@ async def _seed_track(index: SQLiteTrackIndex, **fields: object) -> None:
         cover_url=None,
         bitrate=None,
         codec=None,
-        downloaded_quality="unknown",
+        downloaded_quality=str(fields.get("downloaded_quality", "unknown")),
         file_size=None,
-        downloaded_at="1970-01-01T00:00:00Z",
+        downloaded_at=str(fields.get("downloaded_at", "1970-01-01T00:00:00Z")),
         updated_at=None,
     )
     await index.upsert(record)
@@ -227,6 +227,56 @@ def test_duplicates_initialize_error(tmp_path: Path) -> None:
     assert result.exit_code != 0, result.output
     assert "Traceback" not in result.output
     assert "Error:" in result.output
+
+
+def test_duplicates_apply_moves_loser_to_trash(tmp_path: Path) -> None:
+    """--apply moves the loser to .trash and prints keep/trash/summary."""
+    db_path = _make_db(
+        tmp_path,
+        [
+            {
+                "external_id": "keep",
+                "title": "Title",
+                "artist": "Artist",
+                "content_hash": "h1",
+                "local_path": "music/keep.mp3",
+                "downloaded_quality": "lossless",
+                "downloaded_at": "2024-01-01T00:00:00Z",
+            },
+            {
+                "external_id": "drop",
+                "title": "Title",
+                "artist": "Artist",
+                "content_hash": "h1",
+                "local_path": "music/drop.mp3",
+                "downloaded_quality": "high",
+                "downloaded_at": "2024-01-02T00:00:00Z",
+            },
+        ],
+    )
+    loser_file = tmp_path / "music" / "drop.mp3"
+    loser_file.parent.mkdir(parents=True)
+    loser_file.write_bytes(b"x")
+
+    result = runner.invoke(
+        app,
+        [
+            "library",
+            "duplicates",
+            "--by",
+            "hash",
+            "--apply",
+            "--db",
+            str(db_path),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert "keep local:keep" in result.output
+    assert "trash local:drop ->" in result.output
+    assert "Kept: 1, trashed: 1, skipped: 0, failed: 0" in result.output
+    assert not loser_file.exists()
+    trash_root = tmp_path / ".trash"
+    assert any("drop" in p.name for p in trash_root.rglob("*"))
 
 
 def test_duplicates_count_error(
