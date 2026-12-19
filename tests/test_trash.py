@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from subshim.services.trash import purge_trash
+from subshim.services.trash import move_to_trash, purge_trash
 
 NOW = datetime.now(UTC).replace(microsecond=0)
 DAY_NS = 86_400 * 1_000_000_000
@@ -186,3 +186,38 @@ async def test_purge_survives_prune_failure(
     assert [e.path for e in result.purged] == ["artist/old.mp3"]
     assert not old.exists()
     assert (downloads / ".trash" / "artist").exists()
+
+
+def test_move_to_trash_moves_file(tmp_path: Path) -> None:
+    """move_to_trash moves a library file into <library>/.trash/ preserving subpath."""
+    root = tmp_path / "library"
+    source = root / "music" / "track.mp3"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"audio")
+
+    src, dst = move_to_trash(root, "music/track.mp3")
+
+    assert src == source
+    assert dst == root / ".trash" / "music" / "track.mp3"
+    assert not source.exists()
+    assert dst.read_bytes() == b"audio"
+
+
+def test_move_to_trash_non_clobbering_name_on_collision(tmp_path: Path) -> None:
+    """When the destination exists, move_to_trash uses <stem>-copy<N><suffix>."""
+    root = tmp_path / "library"
+    source = root / "music" / "track.mp3"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"audio")
+
+    existing = root / ".trash" / "music" / "track.mp3"
+    existing.parent.mkdir(parents=True)
+    existing.write_bytes(b"previous")
+
+    src, dst = move_to_trash(root, "music/track.mp3")
+
+    assert src == source
+    assert dst == root / ".trash" / "music" / "track-copy1.mp3"
+    assert not source.exists()
+    assert dst.read_bytes() == b"audio"
+    assert existing.read_bytes() == b"previous"
