@@ -199,10 +199,28 @@ class PlaylistsBothStub(LibraryStub):
         return None
 
 
-class StarredDeclaredStub(LibraryStub):
-    """Declares STARRED, which CAPABILITY_METHOD_MAP maps to an empty list."""
+class StarredMissingMethodStub(LibraryStub):
+    """Declares STARRED but defines only get_starred; star/unstar are missing."""
 
     capabilities = frozenset({ProviderFeature.STARRED})
+
+    async def get_starred(self) -> list[Track]:
+        return []
+
+
+class StarredStub(LibraryStub):
+    """Declares STARRED and defines all three mapped methods."""
+
+    capabilities = frozenset({ProviderFeature.STARRED})
+
+    async def get_starred(self) -> list[Track]:
+        return []
+
+    async def star(self, track_id: str) -> None:
+        return None
+
+    async def unstar(self, track_id: str) -> None:
+        return None
 
 
 def test_check_capability_methods_playlists_missing_get_playlist_fails() -> None:
@@ -216,7 +234,18 @@ def test_check_capability_methods_playlists_both_passes() -> None:
     check_capability_methods(PlaylistsBothStub)
 
 
-def test_check_capability_methods_empty_list_fails() -> None:
-    """Declaring STARRED, whose mapped method list is empty, fails the check."""
-    with pytest.raises(AssertionError, match="no method"):
-        check_capability_methods(StarredDeclaredStub)
+def test_check_capability_methods_starred_missing_method_fails() -> None:
+    """Declared STARRED with star/unstar missing fails the check."""
+    with pytest.raises(AssertionError, match="only the MusicProvider base defines"):
+        check_capability_methods(StarredMissingMethodStub)
+
+
+def test_check_capability_methods_starred_all_passes() -> None:
+    """Declared STARRED with all three mapped methods passes the check."""
+    check_capability_methods(StarredStub)
+
+
+def test_check_capability_methods_ratings_still_fails() -> None:
+    """Declaring RATINGS, whose mapped method list is still empty, fails."""
+    with pytest.raises(AssertionError, match="maps to no method"):
+        check_capability_methods(RatedStub)

@@ -82,14 +82,25 @@ _MUST_ANSWER: frozenset[ProviderFeature] = frozenset(
 )
 
 _MAY_BE_EMPTY: frozenset[ProviderFeature] = frozenset(
-    {ProviderFeature.COVER_ART, ProviderFeature.PLAYLISTS}
+    {
+        ProviderFeature.COVER_ART,
+        ProviderFeature.PLAYLISTS,
+        ProviderFeature.STARRED,
+    }
 )
 
 # Action capabilities answer by returning or by not raising, so the answer
-# sweep cannot probe them: their effects are proven by the check_write and
-# check_delete tests below (ADR-0014).
+# sweep cannot probe them: their effects are proven by dedicated checks below
+# (ADR-0014). STARRED spans both classes: get_starred is a read probe that may
+# return an empty list, while star/unstar are actions the suite must not call
+# against a live upstream without a transport/fixture, so STARRED is kept out of
+# the answer sweep entirely.
 _ACTION: frozenset[ProviderFeature] = frozenset(
-    {ProviderFeature.WRITE, ProviderFeature.DELETE}
+    {
+        ProviderFeature.WRITE,
+        ProviderFeature.DELETE,
+        ProviderFeature.STARRED,
+    }
 )
 
 
