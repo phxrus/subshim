@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from subshim.services.trash import purge_trash
+from subshim.services.trash import move_to_trash, purge_trash
 
 NOW = datetime.now(UTC).replace(microsecond=0)
 DAY_NS = 86_400 * 1_000_000_000
@@ -186,3 +186,106 @@ async def test_purge_survives_prune_failure(
     assert [e.path for e in result.purged] == ["artist/old.mp3"]
     assert not old.exists()
     assert (downloads / ".trash" / "artist").exists()
+
+
+def test_move_to_trash_moves_file(tmp_path: Path) -> None:
+    """move_to_trash moves a library file into <library>/.trash/ preserving subpath."""
+    root = tmp_path / "library"
+    source = root / "music" / "track.mp3"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"audio")
+
+    src, dst = move_to_trash(root, "music/track.mp3")
+
+    assert src == source
+    assert dst == root / ".trash" / "music" / "track.mp3"
+    assert not source.exists()
+    assert dst.read_bytes() == b"audio"
+
+
+def test_move_to_trash_non_clobbering_name_on_collision(tmp_path: Path) -> None:
+    """When the destination exists, move_to_trash uses <stem>-copy<N><suffix>."""
+    root = tmp_path / "library"
+    source = root / "music" / "track.mp3"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"audio")
+
+    existing = root / ".trash" / "music" / "track.mp3"
+    existing.parent.mkdir(parents=True)
+    existing.write_bytes(b"previous")
+
+    src, dst = move_to_trash(root, "music/track.mp3")
+
+    assert src == source
+    assert dst == root / ".trash" / "music" / "track-copy1.mp3"
+    assert not source.exists()
+    assert dst.read_bytes() == b"audio"
+    assert existing.read_bytes() == b"previous"
+
+
+def test_move_to_trash_keeps_incrementing_on_chain_of_collisions(
+    tmp_path: Path,
+) -> None:
+    """When copy1 is also taken, move_to_trash tries copy2, copy3, ... ."""
+    root = tmp_path / "library"
+    source = root / "music" / "track.mp3"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"audio")
+
+    trash_dir = root / ".trash" / "music"
+    trash_dir.mkdir(parents=True)
+    (trash_dir / "track.mp3").write_bytes(b"previous")
+    (trash_dir / "track-copy1.mp3").write_bytes(b"copy1")
+
+    src, dst = move_to_trash(root, "music/track.mp3")
+
+    assert src == source
+    assert dst == root / ".trash" / "music" / "track-copy2.mp3"
+    assert not source.exists()
+    assert dst.read_bytes() == b"audio"
+
+
+def test_move_to_trash_rejects_absolute_relative_path(tmp_path: Path) -> None:
+    """An absolute relative_path is refused before any join or move."""
+    root = tmp_path / "library"
+    source = root / "escape.mp3"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"audio")
+    outside = tmp_path / "outside.mp3"
+
+    with pytest.raises(ValueError, match="absolute path"):
+        move_to_trash(root, str(outside))
+
+    assert source.exists()
+    assert not outside.exists()
+    assert not (root / ".trash").exists()
+
+
+def test_move_to_trash_rejects_dotdot_relative_path(tmp_path: Path) -> None:
+    """A ..-containing relative_path is refused before any join or move."""
+    root = tmp_path / "library"
+    source = root / "escape.mp3"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"audio")
+
+    with pytest.raises(ValueError, match="parent traversal"):
+        move_to_trash(root, "../escape.mp3")
+
+    assert source.exists()
+    assert not (tmp_path / "escape.mp3").exists()
+    assert not (root / ".trash").exists()
+
+
+def test_move_to_trash_in_root_path_still_works(tmp_path: Path) -> None:
+    """A normal in-root relative path is moved into .trash as before."""
+    root = tmp_path / "library"
+    source = root / "music" / "track.mp3"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"audio")
+
+    src, dst = move_to_trash(root, "music/track.mp3")
+
+    assert src == source
+    assert dst == root / ".trash" / "music" / "track.mp3"
+    assert not source.exists()
+    assert dst.read_bytes() == b"audio"

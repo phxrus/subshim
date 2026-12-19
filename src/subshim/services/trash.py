@@ -14,6 +14,7 @@ kept: only entries strictly older than the retention are purged.
 from __future__ import annotations
 
 import asyncio
+import shutil
 import stat as stat_module
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -52,6 +53,70 @@ class TrashPurgeResult:
 def trash_dir(library_root: str | Path) -> Path:
     """Return the canonical trash directory for a library root."""
     return Path(library_root) / TRASH_DIR_NAME
+
+
+def _safe_relative_path(relative_path: str | Path) -> Path:
+    """Return ``relative_path`` as a Path, rejecting paths that escape the root.
+
+    Absolute paths and any path containing a ``..`` component would resolve
+    outside ``library_root`` (and therefore outside ``<library>/.trash/``), so
+    they are rejected before anything is joined or moved.
+    """
+    path = Path(relative_path)
+    if path.is_absolute():
+        raise ValueError(_trash_error("absolute", relative_path))
+    if ".." in path.parts:
+        raise ValueError(_trash_error("parent traversal", relative_path))
+    return path
+
+
+def _trash_error(kind: str, relative_path: str | Path) -> str:
+    return f"refusing to move {kind} path outside trash: {relative_path!r}"
+
+
+def move_to_trash(
+    library_root: str | Path, relative_path: str | Path
+) -> tuple[Path, Path]:
+    """Move ``library_root / relative_path`` into ``library_root/.trash/``.
+
+    The file is moved to ``<library_root>/.trash/<relative_path>``, preserving
+    its relative subpath. When a destination already exists, a deterministic
+    non-clobbering name is used: ``<stem>-copy<N><suffix>`` (starting at N=1).
+
+    Args:
+        library_root: The library root directory.
+        relative_path: Path of the file to move, relative to ``library_root``.
+
+    Returns:
+        A tuple of ``(source, destination)`` — the original path and the path
+        it was moved to (possibly renamed to avoid clobbering).
+
+    Raises:
+        ValueError: if ``relative_path`` is absolute or contains ``..``,
+            since either would escape ``<library>/.trash/``.
+    """
+    root = Path(library_root)
+    relative = _safe_relative_path(relative_path)
+    source = root / relative
+    destination = trash_dir(root) / relative
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if destination.exists() or destination.is_symlink():
+        destination = _non_clobbering_name(destination)
+    shutil.move(str(source), str(destination))
+    return source, destination
+
+
+def _non_clobbering_name(path: Path) -> Path:
+    """Return ``<stem>-copy<N><suffix>`` with the first unused N starting at 1."""
+    stem = path.stem
+    suffix = path.suffix
+    parent = path.parent
+    counter = 1
+    while True:
+        candidate = parent / f"{stem}-copy{counter}{suffix}"
+        if not candidate.exists() and not candidate.is_symlink():
+            return candidate
+        counter += 1
 
 
 async def purge_trash(
