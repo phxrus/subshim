@@ -202,6 +202,16 @@ def _subsonic_handler(request: httpx.Request) -> httpx.Response:
             200,
             json={"subsonic-response": {"status": "ok", "playlists": {"playlist": []}}},
         )
+    if endpoint == "getPlaylist":
+        return httpx.Response(
+            200,
+            json={
+                "subsonic-response": {
+                    "status": "ok",
+                    "playlist": {"id": "playlist-1", "name": "Test", "song": []},
+                }
+            },
+        )
     return httpx.Response(404, text="not found")
 
 
@@ -267,6 +277,7 @@ def provider(
                 "open_stream": ("track-1",),
                 "get_cover": ("album-1",),
                 "get_playlists": (),
+                "get_playlist": ("playlist-1",),
             },
         )
     # Generic construction for any other installed provider (e.g. yandex).
@@ -398,27 +409,28 @@ def test_conformance_declared_capabilities(
         f"{sorted(capability.value for capability in unclassified)}"
     )
     for capability in sorted(capabilities - _ACTION, key=lambda item: item.value):
-        method_name = CAPABILITY_METHOD_MAP[capability]
-        assert method_name is not None, capability.value
-        method = getattr(provider.provider, method_name)
-        try:
-            result = method(*provider.method_args.get(method_name, ()))
-            if inspect.isawaitable(result):
-                value: Any = asyncio.run(_resolve(result))
-            else:
-                value = result
-        except Exception as exc:
-            pytest.fail(
-                f"{provider_class.id}: declared capability {capability.value} "
-                f"raised {type(exc).__name__} through mapped method "
-                f"{method_name!r}: {exc}"
-            )
-        if capability in _MUST_ANSWER:
-            assert _answers(value), (
-                f"{provider_class.id}: declares capability {capability.value} "
-                f"but the mapped method {method_name!r} answered {value!r} for a "
-                f"real id or query, which is a stub, not an empty result"
-            )
+        method_names = CAPABILITY_METHOD_MAP[capability]
+        assert method_names, capability.value
+        for method_name in method_names:
+            method = getattr(provider.provider, method_name)
+            try:
+                result = method(*provider.method_args.get(method_name, ()))
+                if inspect.isawaitable(result):
+                    value: Any = asyncio.run(_resolve(result))
+                else:
+                    value = result
+            except Exception as exc:
+                pytest.fail(
+                    f"{provider_class.id}: declared capability {capability.value} "
+                    f"raised {type(exc).__name__} through mapped method "
+                    f"{method_name!r}: {exc}"
+                )
+            if capability in _MUST_ANSWER:
+                assert _answers(value), (
+                    f"{provider_class.id}: declares capability {capability.value} "
+                    f"but the mapped method {method_name!r} answered {value!r} for a "
+                    f"real id or query, which is a stub, not an empty result"
+                )
 
 
 @pytest.mark.parametrize(

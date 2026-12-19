@@ -176,3 +176,47 @@ def test_capability_methods_rejects_non_callable_method() -> None:
     cast(Any, p).write_track = 42
     with pytest.raises(AssertionError, match="not callable"):
         check_capability_methods(LibraryStub, instance=p)
+
+
+class PlaylistsOnlyGetPlaylistsStub(LibraryStub):
+    """Declares PLAYLISTS but implements only get_playlists (get_playlist missing)."""
+
+    capabilities = frozenset({ProviderFeature.PLAYLISTS})
+
+    async def get_playlists(self) -> list[Any]:
+        return []
+
+
+class PlaylistsBothStub(LibraryStub):
+    """Declares PLAYLISTS and implements both get_playlists and get_playlist."""
+
+    capabilities = frozenset({ProviderFeature.PLAYLISTS})
+
+    async def get_playlists(self) -> list[Any]:
+        return []
+
+    async def get_playlist(self, playlist_id: str) -> Any:
+        return None
+
+
+class StarredDeclaredStub(LibraryStub):
+    """Declares STARRED, which CAPABILITY_METHOD_MAP maps to an empty list."""
+
+    capabilities = frozenset({ProviderFeature.STARRED})
+
+
+def test_check_capability_methods_playlists_missing_get_playlist_fails() -> None:
+    """Declared PLAYLISTS with get_playlist missing fails the check."""
+    with pytest.raises(AssertionError, match="get_playlist"):
+        check_capability_methods(PlaylistsOnlyGetPlaylistsStub)
+
+
+def test_check_capability_methods_playlists_both_passes() -> None:
+    """Declared PLAYLISTS with both methods passes the check."""
+    check_capability_methods(PlaylistsBothStub)
+
+
+def test_check_capability_methods_empty_list_fails() -> None:
+    """Declaring STARRED, whose mapped method list is empty, fails the check."""
+    with pytest.raises(AssertionError, match="no method"):
+        check_capability_methods(StarredDeclaredStub)

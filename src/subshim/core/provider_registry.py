@@ -156,20 +156,34 @@ class ProviderCandidateRegistry:
                             cap,
                         )
                         break
-                    method_name = CAPABILITY_METHOD_MAP.get(cap)
-                    if method_name is None or not hasattr(provider, method_name):
+                    method_names = CAPABILITY_METHOD_MAP.get(cap, [])
+                    if not method_names:
+                        candidate.status = ProviderCandidateStatus.FAILED
+                        candidate.reason = f"no_mapped_method:{cap.value}"
+                        candidate.error = (
+                            f"Provider {entry_point.name} declares capability "
+                            f"{cap.value} but the map lists no methods for it"
+                        )
+                        logger.error(
+                            "provider_no_mapped_method provider=%s capability=%s",
+                            entry_point.name,
+                            cap.value,
+                        )
+                        break
+                    missing = [mn for mn in method_names if not hasattr(provider, mn)]
+                    if missing:
                         candidate.status = ProviderCandidateStatus.FAILED
                         candidate.reason = f"missing_method:{cap.value}"
                         candidate.error = (
                             f"Provider {entry_point.name} declares capability "
-                            f"{cap.value} but has no method {method_name!r}"
+                            f"{cap.value} but has no method(s) {missing!r}"
                         )
                         logger.error(
                             "provider_missing_capability_method provider=%s "
-                            "capability=%s method=%s",
+                            "capability=%s missing=%s",
                             entry_point.name,
                             cap.value,
-                            method_name,
+                            missing,
                         )
                         break
                     declared_list.append(cap)

@@ -528,6 +528,40 @@ class TestCapabilityValidation:
         assert c.reason == "missing_method:search"
         assert c.declared_capabilities is None
 
+    async def test_capability_with_empty_method_list_fails(self, mocker: Any) -> None:
+        """A declared capability whose mapped method list is empty — load fails."""
+        from subshim.core.provider import ProviderFeature
+
+        provider_class = self._make_provider_class(
+            capabilities={ProviderFeature.STARRED},
+            has_methods=False,
+        )
+
+        ep = _make_entry_point("test_provider", load_return=provider_class)
+
+        mocker.patch(
+            "importlib.metadata.entry_points",
+            return_value=[ep],
+        )
+
+        settings = _make_settings(
+            [
+                MagicMock(
+                    type="test_provider", default=True, search_target=None, timeout=30
+                )
+            ]
+        )
+
+        registry = ProviderCandidateRegistry()
+        core_registry = MagicMock()
+        await registry.load_discovered(core_registry, settings)
+
+        c = registry.get("test_provider")
+        assert c is not None
+        assert c.status == ProviderCandidateStatus.FAILED
+        assert c.reason == "no_mapped_method:starred"
+        assert c.declared_capabilities is None
+
     async def test_unknown_capability_fails(self, mocker: Any) -> None:
         """An unknown capability — the load fails, it is not a skip."""
 

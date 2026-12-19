@@ -204,16 +204,22 @@ Declaration rules:
   capability against `CAPABILITY_METHOD_MAP` at load time.
 - A declared capability with no implemented method, or an unknown capability,
   makes the provider fail to load. It is not a silent skip.
+- `CAPABILITY_METHOD_MAP` maps each `ProviderFeature` to a list of method
+  names. An empty list means no method implements the feature yet (for example
+  `STARRED` and `RATINGS`); declaring such a capability fails the load check
+  until core maps methods to it. `PLAYLISTS` maps to
+  `["get_playlists", "get_playlist"]`, so a provider declaring `PLAYLISTS`
+  must implement both.
 - The manifest is never consulted for capabilities.
 
 `ProviderFeature` defines `SEARCH`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`,
 `STREAM`, `COVER_ART`, `LIBRARY_TRACKS`, `PLAYLISTS`, `STARRED`, `RATINGS`,
 `WRITE`, and `DELETE`.
 Declare only the ones your provider actually serves. `STARRED` and `RATINGS`
-map to `None` in `CAPABILITY_METHOD_MAP`, so declaring either one fails the
-load check; leave them out until core maps them. Note that `LIBRARY_TRACKS`
-maps to `get_all_artists` and `PLAYLISTS` to `get_playlists`, not to methods
-with those words in the name. `LIBRARY_TRACKS` means hierarchical traversal;
+have empty method lists in `CAPABILITY_METHOD_MAP`, so declaring either one
+fails the load check until core maps methods to them. Note that `LIBRARY_TRACKS`
+maps to `get_all_artists` and `PLAYLISTS` to both `get_playlists` and
+`get_playlist`, not to methods with those words in the name. `LIBRARY_TRACKS` means hierarchical traversal;
 [ADR-0016](adr/0016-provider-contract-semantics.md) records that contract
 text.
 
