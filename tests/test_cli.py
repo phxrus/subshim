@@ -8,7 +8,7 @@ import platform
 import sys
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from typer.testing import CliRunner
@@ -35,6 +35,100 @@ def test_help_lists_commands() -> None:
     assert "serve" in result.output
     assert "migrate-mappings" in result.output
     assert "version" in result.output
+    assert "search" in result.output
+
+
+def _patch_library_service(
+    monkeypatch: pytest.MonkeyPatch, tracks: list[Any] | None = None
+) -> None:
+    """Patch subshim.api.main.get_library_service to return a mock service."""
+    import subshim.api.main as api_mod
+
+    service = MagicMock()
+    service.search = AsyncMock(return_value=tracks or [])
+
+    monkeypatch.setattr(api_mod, "get_library_service", lambda: service)
+
+
+def test_search_returns_tracks_json(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """search: returns tracks as JSON with --json flag."""
+    _patch_settings(monkeypatch)
+    from subshim.core.models import Track
+
+    tracks = [
+        Track(
+            id="provider:ext-1",
+            provider="provider",
+            title="Song One",
+            artist="Artist A",
+            album="Album A",
+        ),
+        Track(
+            id="provider:ext-2",
+            provider="provider",
+            title="Song Two",
+            artist="Artist B",
+            album=None,
+        ),
+    ]
+    _patch_library_service(monkeypatch, tracks)
+
+    result = runner.invoke(app, ["search", "query", "--json"])
+    assert result.exit_code == 0
+    data = json.loads(result.output)
+    assert len(data) == 2
+    assert data[0]["id"] == "provider:ext-1"
+    assert data[0]["title"] == "Song One"
+    assert data[1]["id"] == "provider:ext-2"
+
+
+def test_search_returns_tracks_table(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """search: renders a table (no --json) with track rows."""
+    _patch_settings(monkeypatch)
+    _wide_console(monkeypatch)
+    from subshim.core.models import Track
+
+    tracks = [
+        Track(
+            id="provider:ext-1",
+            provider="provider",
+            title="Song One",
+            artist="Artist A",
+            album="Album A",
+        ),
+    ]
+    _patch_library_service(monkeypatch, tracks)
+
+    result = runner.invoke(app, ["search", "query"])
+    assert result.exit_code == 0
+    assert "Song One" in result.output
+    assert "Artist A" in result.output
+    assert "provider:ext-1" in result.output
+
+
+def test_search_provider_unavailable_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """search: LibraryService.search raises ProviderUnavailableError -> non-zero exit,
+    error message names the failure."""
+    _patch_settings(monkeypatch)
+    import subshim.api.main as api_mod
+    from subshim.services.library import ProviderUnavailableError
+
+    service = MagicMock()
+    service.search = AsyncMock(
+        side_effect=ProviderUnavailableError(["subsonic", "local"])
+    )
+    monkeypatch.setattr(api_mod, "get_library_service", lambda: service)
+
+    result = runner.invoke(app, ["search", "query"])
+    assert result.exit_code != 0
+    assert "All search providers failed" in result.output
+    assert "Traceback" not in result.output
 
 
 def test_serve_missing_config_fails(tmp_path: Path) -> None:
