@@ -170,6 +170,28 @@ the key is present. Place `manifest.json` next to `provider.py` in the
 installed package — the testkit looks for it in the provider module's
 directory.
 
+### `stage` — support stage and its promise
+
+`stage` is optional. When present it must be one of exactly
+`stable`, `beta`, `experimental`, `deprecated`, `unmaintained`, `internal`;
+any other value fails the manifest conformance check and the error names the
+bad value and the six allowed labels. A manifest without `stage` defaults to
+`stable`.
+
+The stage documents the support promise: who fixes issues and how fast.
+
+| Stage | Who fixes | How fast |
+|---|---|---|
+| `stable` | The maintainers fix bugs and security issues. | On a normal cadence; security issues are patched as soon as practical. |
+| `beta` | The maintainers fix bugs; breaking changes are still possible before the 1.0 release. | Bug fixes land on the regular cadence; breaking changes are announced in release notes. |
+| `experimental` | The maintainers fix bugs when they can; the feature may change or be removed without notice. | Best effort; fixes land when capacity allows. |
+| `deprecated` | Security fixes only; no new features or general bug fixes. | Security issues are patched on a best-effort cadence; other issues are not fixed. |
+| `unmaintained` | No one; the provider is not maintained. | No fixes are provided; migration away is recommended. |
+| `internal` | Subshim core team, for internal use only. | On the core team's cadence; not a support promise to external users. |
+
+Discovery never consults `stage`: it documents the support promise, it does
+not gate capabilities or conformance.
+
 ---
 
 ## 3. Declaring capabilities
@@ -588,7 +610,7 @@ and the pending-publisher fields.
 - [ ] `subshim>=0.2.0` is a PyPI dependency, with no VCS revision pin.
 - [ ] `subshim.providers` entry point points at the provider class.
 - [ ] Package metadata declares exactly `subshim-plugin-api-1`.
-- [ ] `manifest.json` has static metadata and no `capabilities` key.
+- [ ] `manifest.json` has static metadata, no `capabilities` key, and an optional `stage` that is one of `stable`, `beta`, `experimental`, `deprecated`, `unmaintained`, `internal` (absent defaults to `stable`).
 - [ ] `capabilities` is a `frozenset[ProviderFeature]` on the class.
 - [ ] All abstract methods are implemented, including `get_album` and
       `get_artist`.
