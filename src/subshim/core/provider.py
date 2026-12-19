@@ -29,9 +29,15 @@ __all__ = [
 # Artist limit for the default get_all_artists implementation.
 _ALL_ARTISTS_LIMIT = 10_000
 
-# Plugin API version (Provides-Extra). A community provider must declare
-# an extra named ``subshim-plugin-api-<PLUGIN_API_VERSION>`` in its
+# Plugin API version (Provides-Extra). Frozen contract plugin_api v1.0 as of
+# subshim 0.4.0. The core constant stays `"1"`; the contract version "1.0" is
+# declared in this module's docstring and docs/plugin-api/CHANGELOG.md, and the
+# mapping "plugin_api v1.0 == PLUGIN_API_VERSION == \"1\"" is stated in
+# docs/plugin-api/CHANGELOG.md. A community provider must declare an extra named
+# ``subshim-plugin-api-<PLUGIN_API_VERSION>`` in its
 # [project.optional-dependencies], otherwise it is skipped during discovery.
+# Changing the accepted extra token breaks existing providers declaring
+# subshim-plugin-api-1; any change requires an ADR + version bump per ADR-0016.
 PLUGIN_API_VERSION = "1"
 
 
@@ -91,6 +97,10 @@ class SearchResult:
 
 class MusicProvider(ABC):
     """Base protocol for a music provider.
+
+    Frozen as plugin_api v1.0 as of subshim 0.4.0 (see docs/plugin-api/CHANGELOG.md).
+    Changes to this ABC require an ADR + version bump per ADR-0016 (checked by
+    the upcoming 4.5.5 conformance check).
 
     All methods are async. An implementation must be thread-safe.
     Exceptions: let them bubble up - the Service layer handles them.
