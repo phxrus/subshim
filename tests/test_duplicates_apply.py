@@ -15,7 +15,6 @@ Dry-run vs apply is exercised via :func:`apply_group` with ``dry_run`` toggled.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import cast
 
 from subshim.core.models import Quality, Track
 from subshim.core.storage import TrackMapping
