@@ -256,6 +256,49 @@ def version() -> None:
     console.print(f"Subshim {__version__}")
 
 
+@app.command()
+def search(
+    query: Annotated[str, typer.Argument(help="Search query")],
+    limit: Annotated[
+        int, typer.Option("--limit", "-l", help="Maximum number of results")
+    ] = 20,
+    json: Annotated[
+        bool,
+        typer.Option("--json", "-j", help="Emit machine-readable JSON"),
+    ] = False,
+) -> None:
+    """Search the library across providers."""
+    asyncio.run(_search(query, limit=limit, json=json))
+
+
+async def _search(query: str, *, limit: int = 20, json: bool = False) -> None:
+    from subshim.api.main import get_library_service
+    from subshim.core.config import get_settings, load_config
+
+    load_config()
+    get_settings()
+
+    service = get_library_service()
+    tracks = await service.search(query, limit=limit)
+
+    if json:
+        console.print_json(data=[track.model_dump() for track in tracks])
+    else:
+        table = Table(title=f"Search: {query}")
+        table.add_column("Id", style="cyan", overflow="fold")
+        table.add_column("Provider", style="green", overflow="fold")
+        table.add_column("Title", overflow="fold")
+        table.add_column("Artist", overflow="fold")
+        for track in tracks:
+            table.add_row(
+                track.id,
+                track.provider,
+                track.title,
+                track.artist,
+            )
+        console.print(table)
+
+
 @plugins_app.command(name="list")
 def plugins_list(
     config: Annotated[
