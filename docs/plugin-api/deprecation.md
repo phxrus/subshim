@@ -27,7 +27,7 @@ Neither alone counts as a deprecation announcement.
 ## Who decides
 
 Deprecation and removal decisions are owned by plugin governance — see
-docs/plugin-governance.md (4.5.4 owns that file; it does not exist yet).
+docs/plugin-governance.md.
 
 ## ABC changes from v1.0
 
