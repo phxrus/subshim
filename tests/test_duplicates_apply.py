@@ -148,9 +148,9 @@ async def test_apply_group_move_to_trash_failure_is_recorded_not_fatal(
     """
     import subshim.services.duplicates_apply as mod
 
-    calls: list[tuple] = []
+    calls: list[tuple[str | Path, str | Path]] = []
 
-    def failing_move(library_root, relative_path):
+    def failing_move(library_root: str | Path, relative_path: str | Path) -> None:
         calls.append((library_root, relative_path))
         raise OSError("trash is full")
 
