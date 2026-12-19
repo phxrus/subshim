@@ -110,6 +110,27 @@ def test_search_returns_tracks_table(
     assert "provider:ext-1" in result.output
 
 
+def test_search_provider_unavailable_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """search: LibraryService.search raises ProviderUnavailableError -> non-zero exit,
+    error message names the failure."""
+    _patch_settings(monkeypatch)
+    import subshim.api.main as api_mod
+    from subshim.services.library import ProviderUnavailableError
+
+    service = MagicMock()
+    service.search = AsyncMock(
+        side_effect=ProviderUnavailableError(["subsonic", "local"])
+    )
+    monkeypatch.setattr(api_mod, "get_library_service", lambda: service)
+
+    result = runner.invoke(app, ["search", "query"])
+    assert result.exit_code != 0
+    assert "All search providers failed" in result.output
+    assert "Traceback" not in result.output
+
+
 def test_serve_missing_config_fails(tmp_path: Path) -> None:
     """serve: missing --config -> typer exits with code 2 (exists=True)."""
     os.environ.pop("SUBSHIM_SERVER_HOST", None)

@@ -274,12 +274,17 @@ def search(
 async def _search(query: str, *, limit: int = 20, json: bool = False) -> None:
     from subshim.api.main import get_library_service
     from subshim.core.config import get_settings, load_config
+    from subshim.services.library import ProviderUnavailableError
 
     load_config()
     get_settings()
 
     service = get_library_service()
-    tracks = await service.search(query, limit=limit)
+    try:
+        tracks = await service.search(query, limit=limit)
+    except ProviderUnavailableError as exc:
+        console.print(f"[red]Error: {exc}[/red]")
+        sys.exit(1)
 
     if json:
         console.print_json(data=[track.model_dump() for track in tracks])
