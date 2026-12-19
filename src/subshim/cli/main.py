@@ -539,39 +539,51 @@ async def _library_duplicates(path: Path | None, by: str, json: bool) -> None:
 
     from subshim.core.config import default_data_dir
     from subshim.core.models import Track
+    from subshim.core.provider import ProviderRegistry
     from subshim.services.duplicate_keys import find_duplicate_keys
-    from subshim.storage.sqlite_index import LibraryIndexStore
+    from subshim.services.library import LibraryService
+    from subshim.storage.sqlite import SQLiteTrackIndex
 
-    db_path = Path(path) if path else Path(default_data_dir()) / "library-index.db"
-    store = LibraryIndexStore(db_path)
+    db_path = Path(path) if path else Path(default_data_dir()) / "library.db"
+
+    if not db_path.exists():
+        console.print(f"[red]Error: library database not found: {db_path}[/red]")
+        sys.exit(1)
+
+    storage = SQLiteTrackIndex(str(db_path))
     try:
-        await store.initialize()
+        await storage.initialize()
     except (RuntimeError, SqliteError) as exc:
         console.print(f"[red]Error: {exc}[/red]")
         sys.exit(1)
 
-    if store._conn is None:
-        await store.close()
-        console.print("[red]Error: Connection not initialized[/red]")
+    registry = ProviderRegistry()
+    service = LibraryService(provider_registry=registry, storage=storage)
+
+    try:
+        await storage.count()
+    except (RuntimeError, SqliteError) as exc:
+        await storage.close()
+        console.print(f"[red]Error: cannot read library database: {exc}[/red]")
         sys.exit(1)
 
-    rows = store._conn.execute(
-        "SELECT local_path, provider, external_id, content_hash FROM library_files"
-    ).fetchall()
-    await store.close()
+    tracks: list[Track] = []
+    limit = 50
+    offset = 0
+    try:
+        while True:
+            mappings = await storage.search(query=None, limit=limit, offset=offset)
+            if not mappings:
+                break
+            for mapping in mappings:
+                tracks.append(service._mapping_to_track(mapping, mapping.provider))
+            offset += len(mappings)
+    except (RuntimeError, SqliteError) as exc:
+        await storage.close()
+        console.print(f"[red]Error: cannot read library database: {exc}[/red]")
+        sys.exit(1)
 
-    tracks = [
-        Track(
-            id=f"{row['provider']}:{row['external_id']}"
-            if row["external_id"]
-            else str(row["local_path"]),
-            provider=row["provider"] or "indexed",
-            title=row["external_id"] or str(row["local_path"]),
-            artist="indexed",
-            content_hash=row["content_hash"],
-        )
-        for row in rows
-    ]
+    await storage.close()
 
     groups = find_duplicate_keys(tracks, keys=by)
     if not groups:
