@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import platform
+import sqlite3
 import sys
 from collections.abc import Callable
 from dataclasses import asdict
@@ -16,7 +17,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from subshim.core.models import Quality
+from subshim.core.models import Quality, Track
 from subshim.core.provider import ProviderRegistry
 
 _RESULT_FIELDS = "provider external_id local_path candidate status error".split()
@@ -514,6 +515,139 @@ async def _library_index(db_path: Path | None, json: bool = False) -> None:
 
         console.print(table)
     await store.close()
+
+
+@library_app.command(name="duplicates")
+def library_duplicates(
+    by: Annotated[
+        str,
+        typer.Option(
+            "--by",
+            help="Duplicate key to match on: isrc or hash.",
+        ),
+    ] = "isrc",
+    json: Annotated[
+        bool,
+        typer.Option(
+            "--json",
+            "-j",
+            help="Emit machine-readable JSON instead of the table",
+        ),
+    ] = False,
+    db: Annotated[
+        Path | None,
+        typer.Option(
+            "--db",
+            "-d",
+            help="Path to the library index database",
+        ),
+    ] = None,
+) -> None:
+    """Find duplicate tracks in the library index by key (read-only)."""
+    if by not in ("isrc", "hash"):
+        console.print(f"[red]Error: --by must be 'isrc' or 'hash', got {by!r}[/red]")
+        sys.exit(1)
+    asyncio.run(_library_duplicates(by=by, json=json, db=db))
+
+
+async def _library_duplicates(
+    by: str, json: bool = False, db: Path | None = None
+) -> None:
+    from subshim.core.config import default_data_dir
+    from subshim.services.duplicate_keys import find_duplicate_keys
+    from subshim.storage.sqlite_index import LibraryIndexStore
+
+    path = Path(db) if db else Path(default_data_dir()) / "library-index.db"
+
+    store = LibraryIndexStore(path)
+    try:
+        await store.initialize()
+    except (RuntimeError, sqlite3.Error) as exc:
+        console.print(f"[red]Error: {exc}[/red]")
+        sys.exit(1)
+
+    if store._conn is None:
+        await store.close()
+        console.print("[red]Error: Connection not initialized[/red]")
+        sys.exit(1)
+
+    try:
+        cursor = store._conn.execute(
+            "SELECT local_path, provider, external_id, content_hash FROM library_files "
+            "ORDER BY root, local_path"
+        )
+        tracks = [_track_from_index_row(row) for row in cursor.fetchall()]
+    except sqlite3.Error as exc:
+        await store.close()
+        console.print(f"[red]Error: {exc}[/red]")
+        sys.exit(1)
+
+    groups = find_duplicate_keys(tracks, keys=by)
+    result: dict[str, Any] = {
+        "by": by,
+        "groups": [_group_to_json(tracks, g) for g in groups],
+    }
+
+    if json:
+        console.print_json(data=result)
+    else:
+        table = Table(title=f"Library duplicates by {by}")
+        table.add_column("Key group", style="cyan", overflow="fold")
+        table.add_column("Track id", style="green", overflow="fold")
+        table.add_column("Provider", style="magenta", overflow="fold")
+        table.add_column("External id", overflow="fold")
+        table.add_column("Content hash", overflow="fold")
+        for group in result["groups"]:
+            members = group["members"]
+            group_label = ", ".join(m["id"] for m in members)
+            for member in members:
+                table.add_row(
+                    group_label,
+                    member["id"],
+                    member["provider"],
+                    member["external_id"] or "—",
+                    member["content_hash"] or "—",
+                )
+        if not groups:
+            console.print(f"No duplicates found by {by}.")
+        else:
+            console.print(table)
+
+    await store.close()
+
+
+def _track_from_index_row(row: sqlite3.Row) -> Track:
+    """Build a :class:`Track` from an index row (read-only)."""
+    from subshim.core.models import Track
+
+    if row["external_id"]:
+        track_id = f"{row['provider']}:{row['external_id']}"
+    else:
+        track_id = str(row["local_path"])
+    return Track(
+        id=track_id,
+        provider=str(row["provider"]),
+        title=str(row["external_id"] or row["local_path"]),
+        artist="indexed",
+        isrc=None,
+        content_hash=str(row["content_hash"]) if row["content_hash"] else None,
+    )
+
+
+def _group_to_json(
+    tracks: list[Track], group: list[int]
+) -> dict[str, list[dict[str, str | None]]]:
+    return {
+        "members": [
+            {
+                "id": tracks[i].id,
+                "provider": tracks[i].provider,
+                "external_id": tracks[i].title,
+                "content_hash": tracks[i].content_hash,
+            }
+            for i in group
+        ]
+    }
 
 
 @library_app.command(name="upgrade")

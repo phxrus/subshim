@@ -19,11 +19,18 @@ from __future__ import annotations
 from subshim.core.models import Track
 
 
-def find_duplicate_keys(tracks: list[Track], *, fuzzy: bool = False) -> list[list[int]]:
+def find_duplicate_keys(
+    tracks: list[Track],
+    *,
+    fuzzy: bool = False,
+    keys: str | None = None,
+) -> list[list[int]]:
     """Return groups of duplicate track indices.
 
     Each group is a list of indices into ``tracks``; singletons are omitted.
-    Groups are ordered by their first member's index.
+    Groups are ordered by their first member's index. Members within a group
+    keep index order (ascending), so the output is deterministic for a given
+    input order.
 
     Parameters
     ----------
@@ -32,7 +39,16 @@ def find_duplicate_keys(tracks: list[Track], *, fuzzy: bool = False) -> list[lis
     fuzzy:
         Enable the fuzzy key (normalized title/artist/album). Off by default
         because it can match different recordings.
+    keys:
+        Restrict which keys participate. ``"isrc"`` enables only the ISRC key,
+        ``"hash"`` enables only the content-hash key, ``None`` enables all
+        keys (ISRC, content hash, and fuzzy when ``fuzzy=True``). The CLI's
+        ``library duplicates`` passes ``"isrc"`` or ``"hash"``; ``fuzzy`` is
+        not exposed by that command.
     """
+    if keys not in (None, "isrc", "hash"):
+        raise ValueError(f"Invalid keys value: {keys!r}. Use 'isrc', 'hash', or None.")
+
     if not tracks:
         return []
 
@@ -82,11 +98,11 @@ def find_duplicate_keys(tracks: list[Track], *, fuzzy: bool = False) -> list[lis
         )
 
     def is_duplicate(left: Track, right: Track) -> bool:
-        if _same_isrc(left, right):
+        if keys in (None, "isrc") and _same_isrc(left, right):
             return True
-        if _same_hash(left, right):
+        if keys in (None, "hash") and _same_hash(left, right):
             return True
-        if fuzzy and _fuzzy_match(left, right):
+        if keys is None and fuzzy and _fuzzy_match(left, right):
             return True
         return False
 
