@@ -815,6 +815,18 @@ async def _library_duplicates(
         await storage.close()
         return
 
+    dry_results = await apply_all(
+        storage, tracks, groups, library_root=library_root, dry_run=True
+    )
+    for result in dry_results:
+        winner = tracks[result.winner_index]
+        console.print(f"keep {winner.id} — {result.reason}")
+        for index, _source, _destination in result.applied:
+            loser = tracks[index]
+            console.print(f"  would trash {loser.id}")
+        for index in result.skipped:
+            loser = tracks[index]
+            console.print(f"  skip {loser.id} (no local file)")
     table = Table(title=f"Duplicates by {by}")
     table.add_column("Id", style="cyan", overflow="fold")
     table.add_column("Provider", style="green")
