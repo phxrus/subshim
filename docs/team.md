@@ -20,8 +20,6 @@ gates are green and the Reviewer has approved (see Who merges).
 **Developer** — Implements task specs. Writes code and tests. Returns a  
 completion summary to Orchestrator. Does not merge. Does not dispatch.
 
-*Environment constraint:* in workspace `C:/Users/User/.orca/bots/coder`, process spawning can fail entirely for git, python, uv, ruff, mypy, pytest and gh — every command dies with a pipe-spawn denial ("Access to the path ... pipe ... is denied"). The lane cannot branch, commit, push or run tests until the command is re-run with `danger-full-access` escalation, which is a normal per-command mechanism, not a bypass. Permanent sandbox loosening was considered and rejected (it is a security configuration change with no established boundary). Consequence for planning: a task handed to that lane can return with nothing at all; on silence, first ask which worktree it is in and whether spawning works, not whether it is working.
-
 **Reviewer** — Reviews PRs against the task spec and the architecture.  
 Returns a verdict (approve / request changes) to Orchestrator. Does not  
 merge. Does not write code. Does not dispatch.
@@ -37,10 +35,16 @@ to Orchestrator.
 Fact gathering with no decisions used to be a role of its own. It was dropped  
 on 2026-12-15: gathering facts belongs to Assistant above, and mechanical edits  
 by template belong to Developer. Neither needs a separate role for it.
+Junior is not present in the team in the current environment (owner decision, 2026-12-20); the role can be re-added if its work type appears again.
 A role is added with a defined work type and an exit condition. A role whose work
 has stopped is retired in one change that removes it from this file, from
 `AGENTS.md` if it appears there, and from the bot list (owner action). The
 periodic lookback compares the role list against `orca bot list`.
+
+**Advisor** — the owner's read-only consultant. Answers the Orchestrator's  
+questions (`orca orchestration send --to bot:Advisor --type question`) as a  
+second opinion on ambiguous decisions when the owner is absent. Does not  
+dispatch, does not merge, does not write code or files; changes nothing.
 
 ## Communication flow
 - Human -> Orchestrator: goals, milestone decisions, ADR proposals to  
@@ -48,40 +52,26 @@ periodic lookback compares the role list against `orca bot list`.
 - Orchestrator -> Developer: task spec.
 - Orchestrator -> Assistant: research or fact-gathering spec.
 - Orchestrator -> Reviewer: review request (PR link plus task spec).
+- Orchestrator -> Advisor: question for a second opinion.
 - Developer -> Orchestrator: completion summary.
 - Assistant -> Orchestrator: research or fact-gathering summary.
 - Reviewer -> Orchestrator: verdict (approve or request changes).
+- Advisor -> Orchestrator: recommendation with facts.
 - Orchestrator -> Human: milestone report, escalations, ADR drafts.
 
-## Sandbox sessions and orchestration replies
-Sandbox sessions (DSH/Codex on Windows) cannot do
-`orca orchestration reply`: the sandbox account has no write access to the
-Orca runtime named pipe (EPERM). This is a platform limitation of Orca, not
-a bot defect and not a process defect. Escalation does not help (the pipe
-DACL does not change).
-
-When reply fails with EPERM:
-1. Do not retry reply in a loop and do not try to "fix" the sandbox. That is
-   not the bot's zone.
-2. Return the result verbatim (the full verdict/report text) in the bot's
-   own chat, with the explicit note
-   `orca orchestration reply denied (sandbox pipe EPERM), posting verbatim`.
-3. The owner / coordinator (Orchestrator or a bot outside the sandbox)
-   publishes the result on the PR / item.
-
-If an automatic reply is required, the Reviewer/bot must run outside the
-sandbox (a separate non-isolated session). That is the owner's decision,
-not the bot's. Owner decision, 2026-12-19.
-
-This rule covers the reply channel and applies to every role. The
-Developer workspace "Environment constraint" paragraph under Roles covers a
-different symptom (process spawning in the workspace) and stays.
+## Orchestration replies
+If `orca orchestration reply` fails (permission error reaching the Orca
+runtime), do not retry it in a loop and do not try to "fix" the platform.
+Return the full result (report or verdict) verbatim in the bot's own chat,
+marked `orca orchestration reply denied, posting verbatim`; the Orchestrator
+publishes it. This applies to every role.
 
 ## No direct edges
 - Developer does not message Reviewer.
 - Developer does not message Assistant.
 - Assistant does not message Developer or Reviewer.
 - Reviewer does not message Developer or Assistant.
+- Advisor does not message Developer, Assistant or Reviewer; it answers only the owner and the Orchestrator.
 
 If a role needs to ask another role something, it asks Orchestrator to  
 relay. Orchestrator decides whether the question reaches the other role or  
@@ -110,6 +100,13 @@ In all other cases Orchestrator decides and proceeds.
 Reviewer approves. The human merges (or Orchestrator merges after Reviewer's  
 approve and green CI, per the current workflow). Developer and Assistant  
 never merge.
+
+## Release verification
+Verify a published release through the PyPI JSON API, not `pip index
+versions`: in this environment `pip index versions` reports "No matching
+distribution found" for published packages. Example:
+`curl -s https://pypi.org/pypi/subshim/json` (and
+`https://pypi.org/pypi/subshim-provider-yandex/json`); read `info.version`.
 
 ## When to open this file
 Open `docs/team.md` only when:
