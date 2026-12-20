@@ -12,7 +12,7 @@ import subshim.core.config as config_module
 from subshim.core.models import Quality, Track
 from subshim.core.provider import MusicProvider, ProviderRegistry
 from subshim.core.storage import TrackIndex
-from subshim.services.lyrics import LyricsService
+from subshim.services.lyrics import LyricsResult, LyricsService, ParsedLine, render_lrc
 from subshim.services.stream import StreamService
 
 _NO_ENV = (
@@ -68,8 +68,12 @@ def env(
         upstreams=[{"name": "test", "type": "local", "default": True}],  # type: ignore[list-item]
         clients=[{"username": "u", "password": "p"}],  # type: ignore[list-item]
         storage={"sqlite_path": str(tmp_path / "library.db")},  # type: ignore[arg-type]
-        download={"downloads_dir": str(tmp_path / "downloads")},  # type: ignore[arg-type]
+        download={
+            "downloads_dir": str(tmp_path / "downloads"),
+            "enabled": False,
+        },  # type: ignore[arg-type]
         path_template="{artist}/{title}",
+        tagging={"enabled": False},  # type: ignore[arg-type]
     )
     monkeypatch.setattr(config_module, "settings", settings)
     storage = MagicMock(spec=TrackIndex)
@@ -134,6 +138,14 @@ async def test_existing_sidecar_is_replaced(env: tuple[Any, ...]) -> None:
     assert sidecar.read_text(encoding="utf-8") == "New\n"
 
 
+async def test_stale_sidecar_is_kept_when_no_lyrics(env: tuple[Any, ...]) -> None:
+    sidecar = Path(env[0].download.downloads_dir) / "Artist" / "Title.lrc"
+    sidecar.parent.mkdir(parents=True)
+    sidecar.write_text("OLD", encoding="utf-8")
+    await _download(env, env[2](None, None))
+    assert sidecar.read_text(encoding="utf-8") == "OLD"
+
+
 async def test_failed_sidecar_write_does_not_fail_download(
     env: tuple[Any, ...],
 ) -> None:
@@ -142,3 +154,26 @@ async def test_failed_sidecar_write_does_not_fail_download(
         audio = await _download(env, env[2]({"plainLyrics": "New"}, None))
     assert audio.is_file()
     assert any(event["event"] == "lyrics_sidecar_write_failed" for event in events)
+
+
+async def test_sidecar_bytes_match_render_lrc_for_crlf_and_escaped_artist(
+    env: tuple[Any, ...],
+) -> None:
+    service = env[2](
+        {
+            "artistName": "Te]st\r\nArtist",
+            "syncedLyrics": "[00:12.50] Chorus\r\n[01:05.67] End\r\n",
+        },
+        None,
+    )
+    sidecar = (await _download(env, service)).with_suffix(".lrc")
+    expected = LyricsResult(
+        synced=True,
+        lines=[ParsedLine("Chorus", 12500), ParsedLine("End", 65670)],
+        artist="Te]st\r\nArtist",
+        artist_provided=True,
+    )
+
+    data = sidecar.read_bytes()
+    assert data == render_lrc(expected).encode("utf-8")
+    assert b"\r" not in data

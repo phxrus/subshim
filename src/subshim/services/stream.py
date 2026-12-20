@@ -18,7 +18,12 @@ from subshim.core.path_template import PathTemplate
 from subshim.core.provider import MusicProvider, ProviderRegistry
 from subshim.core.storage import TrackIndex, TrackMapping
 from subshim.core.tagging import apply_tags
-from subshim.services.lyrics import LyricsService, render_lrc
+from subshim.services.lyrics import (
+    LyricsResult,
+    LyricsService,
+    lyrics_plain_text,
+    render_lrc,
+)
 
 logger = structlog.get_logger()
 
@@ -226,11 +231,15 @@ class StreamService:
         external_id: str,
         final_path: Path,
         track: Track,
+        *,
+        lyrics: str | None = None,
     ) -> None:
         """Write tags into the downloaded file; errors do not fail the download."""
         tagging: TaggingConfig = get_settings().tagging
         if not tagging.enabled:
             return
+        if not tagging.embed_lyrics:
+            lyrics = None
 
         cover_bytes: bytes | None = None
         cover_ref = track.cover_url or external_id
@@ -254,6 +263,7 @@ class StreamService:
                 embed_cover=tagging.embed_cover,
                 cover_bytes=cover_bytes,
                 cover_max_size=tagging.cover_max_size,
+                lyrics=lyrics,
             )
         except Exception as exc:  # noqa: BLE001 - tags must not fail the download
             logger.warning(
@@ -264,15 +274,27 @@ class StreamService:
                 error=str(exc),
             )
 
-    async def _write_lyrics_sidecar(self, final_path: Path, track: Track) -> None:
-        """Write an ``.lrc`` sidecar next to the audio file; never fail the download."""
+    async def _resolve_lyrics(
+        self, final_path: Path, track: Track
+    ) -> LyricsResult | None:
+        """Fetch lyrics once and write the ``.lrc`` sidecar; never fail the download."""
         if self._lyrics_service is None:
-            return
+            return None
         started = time.perf_counter()
         try:
             result = await self._lyrics_service.fetch(track)
-            if result is None or not result.lines:
-                return
+        except Exception as exc:  # noqa: BLE001 — lyrics must never fail a download
+            logger.warning(
+                "lyrics_sidecar_write_failed",
+                provider=track.provider,
+                path=str(final_path),
+                error=str(exc) or type(exc).__name__,
+                duration_ms=round((time.perf_counter() - started) * 1000),
+            )
+            return None
+        if result is None or not result.lines:
+            return None
+        try:
             sidecar_path = final_path.with_suffix(".lrc")
             async with aiofiles.open(
                 sidecar_path, "w", encoding="utf-8", newline="\n"
@@ -286,6 +308,7 @@ class StreamService:
                 error=str(exc) or type(exc).__name__,
                 duration_ms=round((time.perf_counter() - started) * 1000),
             )
+        return result
 
     async def _store_cover(
         self,
@@ -383,8 +406,15 @@ class StreamService:
 
         os.replace(part_path, final_path)
 
-        await self._tag_downloaded_file(provider, external_id, final_path, track)
-        await self._write_lyrics_sidecar(final_path, track)
+        lyrics = await self._resolve_lyrics(final_path, track)
+        lyrics_text = lyrics_plain_text(lyrics) if lyrics is not None else None
+        await self._tag_downloaded_file(
+            provider,
+            external_id,
+            final_path,
+            track,
+            lyrics=lyrics_text,
+        )
 
         # Save to the index
         state = "persisted" if settings.storage_mode == "persist" else "tmp"

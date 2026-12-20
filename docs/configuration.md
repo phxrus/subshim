@@ -263,6 +263,9 @@ variables work without a double underscore.
 |`SUBSHIM_LOGGING__FORMAT`|logging.format|log format|
 |`SUBSHIM_OBSERVABILITY__METRICS_ENABLED`|observability.metrics_enabled|enable `/metrics`|
 |`SUBSHIM_OBSERVABILITY__METRICS_PATH`|observability.metrics_path|metrics endpoint path|
+|`SUBSHIM_PLAYLIST_SYNC__AUTO_UPDATE`|playlist_sync.auto_update|enable automatic playlist updates (default `false`)|
+|`SUBSHIM_PLAYLIST_SYNC__INTERVAL_SECONDS`|playlist_sync.interval_seconds|interval in seconds between automatic updates|
+|`SUBSHIM_PLAYLIST_SYNC__PLAYLISTS`|playlist_sync.playlists|playlist entries as a JSON array of objects|
 
 `SUBSHIM_DATA_DIR` fills in `storage.sqlite_path`, `storage.cover_cache_dir`,  
 and `download.downloads_dir`, but only when they are not set explicitly - a  
@@ -444,6 +447,50 @@ forever (nothing is ever auto-deleted). Negative values fail startup with a
 command is `subshim library trash purge`.
 
 ---
+## Playlist sync (`playlist_sync`)
+
+Playlist sync is pull-only: a sync job reads a provider playlist, resolves its
+tracks against the local library, and writes a local `.m3u8` file (provider
+playlist -> local library -> .m3u8, per ADR-0021). `auto_update` is off by
+default.
+
+```yaml
+playlist_sync:
+  auto_update: false
+  interval_seconds: 3600
+  playlists:
+    - name: "favorites"
+      provider: "yandex"
+      playlist_id: "1001"
+      output: "/music/favorites.m3u8"
+    - name: "running"
+      provider: "yandex"
+      playlist_id: "1002"
+      output: "/music/running.m3u8"
+```
+
+|Field|Type|Default|What it does|
+|---|---|---|---|
+|`playlist_sync.auto_update`|bool|`false`|enables automatic updates (off by default)|
+|`playlist_sync.interval_seconds`|int|`3600`|interval in seconds; must be greater than zero|
+|`playlist_sync.playlists`|list|`[]`|playlist entries to sync|
+
+Each entry in `playlist_sync.playlists` has these fields:
+
+|Field|Type|Default|What it does|
+|---|---|---|---|
+|`name`|str|required|unique name identifying the playlist entry (non-empty)|
+|`provider`|str|required|name of an upstream provider (non-empty)|
+|`playlist_id`|str|required|provider-side playlist id (non-empty)|
+|`output`|str|required|path of the `.m3u8` file or its directory (kept as a string, not validated on disk)|
+
+Environment variables:
+
+- `SUBSHIM_PLAYLIST_SYNC__AUTO_UPDATE`
+- `SUBSHIM_PLAYLIST_SYNC__INTERVAL_SECONDS`
+- `SUBSHIM_PLAYLIST_SYNC__PLAYLISTS` (JSON array of playlist entry objects)
+
+---
 ## Validation rules
 
 1. **Required fields**: at least one `upstream`, at least one `client`.  
@@ -458,6 +505,9 @@ command is `subshim library trash purge`.
    clear `ValidationError`.
 8. **`library.trash_retention_days`**: not less than zero; `0` keeps trash
    forever.
+9. **`playlist_sync.interval_seconds`**: greater than zero; playlist entry
+   `name`, `provider`, `playlist_id` and `output` must be non-empty, and entry
+   `name` values must be unique across the list.
 
 ---
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import platform
 import sys
 from pathlib import Path
@@ -9,7 +10,15 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from subshim.core.config import LibraryConfig, Settings, _windows_data_dir
+from subshim.core import config as config_module
+from subshim.core.config import (
+    LibraryConfig,
+    PlaylistEntryConfig,
+    PlaylistSyncConfig,
+    Settings,
+    _windows_data_dir,
+    load_config,
+)
 
 
 def test_env_only_upstream_and_client(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -353,3 +362,147 @@ def test_lyrics_timeout_must_be_positive(
 
     with pytest.raises(ValidationError, match="timeout_seconds"):
         Settings(_env_file=None)  # type: ignore[call-arg]
+
+
+def test_playlist_sync_config_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Absent playlist_sync config uses the documented defaults."""
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
+
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    assert settings.playlist_sync.auto_update is False
+    assert settings.playlist_sync.interval_seconds == 3600
+    assert settings.playlist_sync.playlists == []
+
+
+def test_playlist_sync_yaml_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A full playlist_sync section loads from a YAML config file."""
+    monkeypatch.setattr(config_module, "settings", config_module.settings)
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        """
+upstreams:
+  - name: "main"
+    type: "subsonic_upstream"
+    url: "https://music.example.com"
+    username: "u"
+    password: "p"
+    default: true
+clients:
+  - username: "player"
+    password: "secret"
+playlist_sync:
+  auto_update: true
+  interval_seconds: 1800
+  playlists:
+    - name: "favorites"
+      provider: "yandex"
+      playlist_id: "1001"
+      output: "/music/favorites.m3u8"
+    - name: "running"
+      provider: "yandex"
+      playlist_id: "1002"
+      output: "/music/running"
+""",
+        encoding="utf-8",
+    )
+
+    settings = load_config(config_path)
+
+    assert settings.playlist_sync.auto_update is True
+    assert settings.playlist_sync.interval_seconds == 1800
+    assert settings.playlist_sync.playlists == [
+        PlaylistEntryConfig(
+            name="favorites",
+            provider="yandex",
+            playlist_id="1001",
+            output="/music/favorites.m3u8",
+        ),
+        PlaylistEntryConfig(
+            name="running",
+            provider="yandex",
+            playlist_id="1002",
+            output="/music/running",
+        ),
+    ]
+
+
+def test_playlist_sync_env_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nested env vars set playlist_sync fields and the playlist list."""
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
+    monkeypatch.setenv("SUBSHIM_PLAYLIST_SYNC__AUTO_UPDATE", "true")
+    monkeypatch.setenv("SUBSHIM_PLAYLIST_SYNC__INTERVAL_SECONDS", "900")
+    monkeypatch.setenv(
+        "SUBSHIM_PLAYLIST_SYNC__PLAYLISTS",
+        json.dumps(
+            [
+                {
+                    "name": "favorites",
+                    "provider": "yandex",
+                    "playlist_id": "1001",
+                    "output": "/music/favorites.m3u8",
+                },
+                {
+                    "name": "running",
+                    "provider": "yandex",
+                    "playlist_id": "1002",
+                    "output": "/music/running.m3u8",
+                },
+            ]
+        ),
+    )
+
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    assert settings.playlist_sync.auto_update is True
+    assert settings.playlist_sync.interval_seconds == 900
+    assert [p.name for p in settings.playlist_sync.playlists] == [
+        "favorites",
+        "running",
+    ]
+    assert settings.playlist_sync.playlists[0].output == "/music/favorites.m3u8"
+
+
+def test_playlist_sync_rejects_duplicate_names() -> None:
+    """Duplicate playlist entry names fail validation with a clear message."""
+    entry = {
+        "provider": "yandex",
+        "playlist_id": "1001",
+        "output": "/music/out.m3u8",
+    }
+
+    with pytest.raises(ValidationError, match="playlists names must be unique"):
+        PlaylistSyncConfig(
+            playlists=[
+                PlaylistEntryConfig(name="favorites", **entry),
+                PlaylistEntryConfig(name="favorites", **entry),
+            ]
+        )
+
+
+@pytest.mark.parametrize("interval", [0, -1])
+def test_playlist_sync_interval_must_be_positive(interval: int) -> None:
+    """interval_seconds <= 0 fails validation and names the key."""
+    with pytest.raises(ValidationError, match="playlist_sync.interval_seconds"):
+        PlaylistSyncConfig(interval_seconds=interval)
+
+
+@pytest.mark.parametrize("field", ["name", "provider", "playlist_id", "output"])
+def test_playlist_entry_fields_must_not_be_empty(field: str) -> None:
+    """Each playlist entry field rejects empty and whitespace-only values."""
+    data = {
+        "name": "favorites",
+        "provider": "yandex",
+        "playlist_id": "1001",
+        "output": "/music/out.m3u8",
+    }
+    for empty in ("", "   "):
+        data[field] = empty
+        with pytest.raises(
+            ValidationError, match=f"playlists.{field} must not be empty"
+        ):
+            PlaylistEntryConfig.model_validate(data)
