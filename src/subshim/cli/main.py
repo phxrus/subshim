@@ -5,6 +5,7 @@ import json
 import os
 import platform
 import sys
+import tempfile
 from collections.abc import Callable, Mapping
 from dataclasses import asdict
 from datetime import UTC, datetime
@@ -22,6 +23,7 @@ from subshim.core.provider import ProviderRegistry
 if TYPE_CHECKING:
     from subshim.core.config import Settings
     from subshim.core.storage import TrackIndex
+    from subshim.services.lyrics import LyricsFetcher
     from subshim.services.playlist_sync import PlaylistSyncJob, SyncResult
 
 _RESULT_FIELDS = "provider external_id local_path candidate status error".split()
@@ -59,6 +61,12 @@ playlists_app = typer.Typer(
     help="Playlist sync to local M3U8 files",
 )
 app.add_typer(playlists_app, name="playlists")
+
+lyrics_app = typer.Typer(
+    name="lyrics",
+    help="Lyrics lookup and export",
+)
+app.add_typer(lyrics_app, name="lyrics")
 
 
 @app.command()
@@ -1859,6 +1867,261 @@ def _render_playlist_sync_result(payload: dict[str, Any]) -> None:
     if payload["error"] is not None:
         table.add_row("Error", str(payload["error"]))
     console.print(table)
+
+
+@lyrics_app.command(name="fetch")
+def lyrics_fetch(
+    provider: Annotated[
+        str,
+        typer.Argument(help="Provider id of the tracked track"),
+    ],
+    external_id: Annotated[
+        str,
+        typer.Argument(help="Provider-side track id"),
+    ],
+    output: Annotated[
+        Path | None,
+        typer.Option(
+            "--output",
+            "-o",
+            help=(
+                "Write the rendered LRC to this path; without it the command "
+                "is a dry run and writes nothing."
+            ),
+        ),
+    ] = None,
+    json: Annotated[
+        bool,
+        typer.Option(
+            "--json",
+            "-j",
+            help="Emit one JSON object on stdout instead of the LRC text.",
+        ),
+    ] = False,
+) -> None:
+    """Fetch lyrics for a tracked track from LRCLIB.
+
+    Looks up ``(provider, external_id)`` in the library TrackIndex and fetches
+    lyrics through LRCLIB. Dry-run is the default: the rendered LRC is printed
+    to stdout and nothing is written. ``--output`` writes the rendered LRC to
+    that file atomically; ``--json`` prints one JSON object on stdout and
+    keeps log records on stderr.
+    """
+    code = asyncio.run(
+        _lyrics_fetch(
+            provider,
+            external_id,
+            output=output,
+            json_output=json,
+        )
+    )
+    if code:
+        raise typer.Exit(code=code)
+
+
+def _lyrics_not_found_payload() -> dict[str, Any]:
+    return {
+        "found": False,
+        "synced": False,
+        "lines": 0,
+        "lrc": "",
+        "output": None,
+        "written": False,
+    }
+
+
+def _lyrics_result_payload(
+    *,
+    synced: bool,
+    lines: int,
+    lrc: str,
+    output: Path | None,
+    written: bool,
+) -> dict[str, Any]:
+    return {
+        "found": True,
+        "synced": synced,
+        "lines": lines,
+        "lrc": lrc,
+        "output": str(output) if output is not None else None,
+        "written": written,
+    }
+
+
+def _emit_lyrics_json(
+    payload: dict[str, Any], emit_json: Callable[[object], None] | None
+) -> None:
+    if emit_json is not None:
+        emit_json(payload)
+    else:
+        typer.echo(json.dumps(payload, ensure_ascii=False))
+
+
+def _lyrics_error(message: str) -> None:
+    typer.echo(message, err=True)
+
+
+def _write_text_atomic(path: Path, text: str) -> None:
+    """Write ``text`` to ``path`` atomically as UTF-8 with LF newlines.
+
+    Parent directories are created as needed. The content goes to a temporary
+    file in the destination directory and is moved into place with
+    ``os.replace``; on failure the temporary file is removed.
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=path.parent, prefix=f".{path.name}.", suffix=".tmp"
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+async def _lyrics_fetch(
+    provider: str,
+    external_id: str,
+    *,
+    output: Path | None = None,
+    json_output: bool = False,
+    settings: Settings | None = None,
+    track_index: TrackIndex | None = None,
+    fetcher: LyricsFetcher | None = None,
+    emit_json: Callable[[object], None] | None = None,
+) -> int:
+    from contextlib import redirect_stdout
+
+    from subshim.core.config import find_config_file, get_settings, load_config
+    from subshim.services.library import mapping_to_track
+    from subshim.services.lyrics import (
+        LyricsService,
+        lyrics_plain_text,
+        render_lrc,
+    )
+    from subshim.storage.sqlite import SQLiteTrackIndex
+
+    if settings is None:
+        try:
+            if find_config_file() is not None:
+                load_config()
+            else:
+                try:
+                    get_settings()
+                except RuntimeError:
+                    load_config()
+            settings = get_settings()
+        except Exception as exc:
+            _lyrics_error(f"Error: cannot load configuration: {exc}")
+            if json_output:
+                _emit_lyrics_json(_lyrics_not_found_payload(), emit_json)
+            return 1
+
+    index = track_index
+    owns_index = index is None
+    if index is None:
+        index = SQLiteTrackIndex(str(settings.storage.sqlite_path))
+        try:
+            await index.initialize()
+        except Exception as exc:
+            _lyrics_error(f"Error: cannot open library index: {exc}")
+            if json_output:
+                _emit_lyrics_json(_lyrics_not_found_payload(), emit_json)
+            return 1
+    try:
+        mapping = await index.get(provider, external_id)
+    except Exception as exc:
+        _lyrics_error(f"Error: cannot read library index: {exc}")
+        if json_output:
+            _emit_lyrics_json(_lyrics_not_found_payload(), emit_json)
+        return 1
+    finally:
+        if owns_index:
+            await index.close()
+
+    if mapping is None:
+        _lyrics_error(f"Error: unknown track: {provider}:{external_id}")
+        if json_output:
+            _emit_lyrics_json(_lyrics_not_found_payload(), emit_json)
+        return 1
+
+    track = mapping_to_track(mapping, provider)
+    service: LyricsService | None = None
+    try:
+        if fetcher is None:
+            from subshim.adapters.lrclib import LrclibClient
+
+            service = LyricsService(LrclibClient.create_default())
+        else:
+            service = LyricsService(fetcher)
+        with redirect_stdout(sys.stderr):
+            result = await service.fetch(track)
+    except Exception as exc:
+        _lyrics_error(
+            f"Error: failed to fetch lyrics for {provider}:{external_id}: {exc}"
+        )
+        if json_output:
+            _emit_lyrics_json(_lyrics_not_found_payload(), emit_json)
+        return 1
+    finally:
+        if service is not None:
+            await service.aclose()
+
+    if result is None or not result.lines:
+        _lyrics_error(f"Error: no lyrics found for {provider}:{external_id}")
+        if json_output:
+            _emit_lyrics_json(_lyrics_not_found_payload(), emit_json)
+        return 1
+
+    if result.synced:
+        lrc = render_lrc(result)
+        line_count = len(result.lines)
+    else:
+        lrc = lyrics_plain_text(result) or ""
+        line_count = 0
+
+    written = False
+    if output is not None:
+        try:
+            await asyncio.to_thread(_write_text_atomic, output, lrc)
+        except (OSError, ValueError) as exc:
+            _lyrics_error(f"Error: cannot write lyrics to {output}: {exc}")
+            if json_output:
+                _emit_lyrics_json(
+                    _lyrics_result_payload(
+                        synced=result.synced,
+                        lines=line_count,
+                        lrc=lrc,
+                        output=output,
+                        written=False,
+                    ),
+                    emit_json,
+                )
+            return 1
+        written = True
+
+    if json_output:
+        _emit_lyrics_json(
+            _lyrics_result_payload(
+                synced=result.synced,
+                lines=line_count,
+                lrc=lrc,
+                output=output,
+                written=written,
+            ),
+            emit_json,
+        )
+    elif output is not None:
+        typer.echo(str(output))
+    else:
+        typer.echo(lrc if lrc.endswith("\n") else lrc + "\n", nl=False)
+    return 0
 
 
 @app.command()
