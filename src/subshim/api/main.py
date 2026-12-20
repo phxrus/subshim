@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
+from pathlib import Path
 
 import structlog
 from fastapi import FastAPI, Request, Response
@@ -13,11 +14,12 @@ from subshim import __version__
 from subshim.adapters.lrclib import LrclibClient
 from subshim.api.models import SubsonicError, SubsonicErrorResponse, SubsonicStatus
 from subshim.api.routes import router as api_router
-from subshim.core.config import get_settings
+from subshim.core.config import Settings, get_settings
 from subshim.core.provider import ProviderRegistry
 from subshim.core.storage import TrackIndex
 from subshim.services.library import LibraryService
 from subshim.services.lyrics import LyricsService
+from subshim.services.playlist_sync import run_auto_update_pass
 from subshim.services.stream import StreamService
 
 logger = structlog.get_logger()
@@ -90,6 +92,57 @@ async def _cache_sweep_loop(storage: TrackIndex, ttl_minutes: int) -> None:
             logger.warning("cache_sweep_failed", error=str(exc))
 
 
+async def _wait_for_next_auto_update(
+    stop_event: asyncio.Event, interval_seconds: float
+) -> None:
+    """Wait for the next auto-update pass, waking early on shutdown."""
+    try:
+        await asyncio.wait_for(stop_event.wait(), timeout=interval_seconds)
+    except TimeoutError:
+        return
+
+
+async def _auto_update_loop(
+    settings: Settings,
+    provider_registry: ProviderRegistry,
+    track_index: TrackIndex,
+    *,
+    stop_event: asyncio.Event | None = None,
+) -> None:
+    """Run the playlist auto-update pass immediately, then once per interval."""
+    playlist_sync = settings.playlist_sync
+    interval = playlist_sync.interval_seconds
+    roots = {
+        "downloads": Path(settings.download.downloads_dir),
+        "persisted": Path(settings.download.persisted_dir),
+    }
+    stop = stop_event if stop_event is not None else asyncio.Event()
+    logger.info(
+        "playlist_sync_auto_update_loop_started",
+        interval_seconds=interval,
+        playlists=len(playlist_sync.playlists),
+    )
+    while not stop.is_set():
+        try:
+            await run_auto_update_pass(
+                playlist_sync,
+                provider_registry,
+                track_index,
+                roots,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.error(
+                "playlist_sync_auto_update_pass_failed",
+                error=str(exc) or type(exc).__name__,
+                error_type=type(exc).__name__,
+            )
+        if stop.is_set():
+            break
+        await _wait_for_next_auto_update(stop, interval)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Startup / shutdown."""
@@ -117,10 +170,31 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Health check the upstreams
     await _check_upstreams()
 
+    # Playlist auto-update loop: runs only when enabled with playlists
+    auto_update_task: asyncio.Task[None] | None = None
+    auto_update_stop: asyncio.Event | None = None
+    if settings.playlist_sync.auto_update and settings.playlist_sync.playlists:
+        auto_update_stop = asyncio.Event()
+        auto_update_task = asyncio.create_task(
+            _auto_update_loop(
+                settings,
+                get_provider_registry(),
+                _storage,
+                stop_event=auto_update_stop,
+            ),
+            name="playlist-sync-auto-update",
+        )
+
     yield
 
     # Shutdown
     logger.info("shutting_down_subshim")
+    if auto_update_task is not None:
+        if auto_update_stop is not None:
+            auto_update_stop.set()
+        auto_update_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await auto_update_task
     if cache_sweep_task is not None:
         cache_sweep_task.cancel()
         with suppress(asyncio.CancelledError):
