@@ -46,7 +46,8 @@ RUN useradd --no-create-home --uid 10000 appuser
 # - ca-certificates for HTTPS (openssl/libssl3t64 already ship in the base image)
 # - libmagic1 is intentionally NOT installed: the project does not depend on
 #   python-magic, MIME types are detected from magic bytes in core/media.py
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update && apt-get upgrade -y \
+    && apt-get install -y --no-install-recommends \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 

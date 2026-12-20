@@ -90,7 +90,13 @@ uv run subshim serve --config ./config.yaml
 ```
 
 ### With Docker (production)
-Build and run:
+
+The image is published multi-arch (linux/amd64 and linux/arm64) to
+`ghcr.io/phxrus/subshim` from `v*` tags via the [release
+workflow](.github/workflows/release-image.yml), and is scanned on every PR
+with Trivy (blocking on HIGH and CRITICAL findings).
+
+Build and run locally:
 ```bash
 docker build -t subshim .
 docker run -d --name subshim \
@@ -101,6 +107,10 @@ docker run -d --name subshim \
   -e SUBSHIM_UPSTREAM_USER="user" \
   -e SUBSHIM_UPSTREAM_PASS="secret" \
   subshim
+```
+Pull the published multi-arch image (Docker selects your platform):
+```bash
+docker pull ghcr.io/phxrus/subshim:<version>
 ```
 Place config.yaml in config/ (see `config.yaml.example`).
 
