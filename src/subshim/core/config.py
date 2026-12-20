@@ -89,7 +89,23 @@ class PathTemplateConfig(BaseSettings):
 class TaggingConfig(BaseSettings):
     enabled: bool = True
     embed_cover: bool = True
+    embed_lyrics: bool = False
     cover_max_size: int = 1048576  # 1 MB
+
+
+class LyricsConfig(BaseSettings):
+    """LRCLIB client settings (docs/configuration.md)."""
+
+    base_url: str = "https://lrclib.net/api"
+    timeout_seconds: float = 3.0
+    user_agent: str = ""
+
+    @field_validator("timeout_seconds", mode="after")
+    @classmethod
+    def validate_timeout_seconds(cls, v: float) -> float:
+        if v <= 0:
+            raise ValueError("lyrics.timeout_seconds must be greater than 0")
+        return v
 
 
 class EnrichmentConfig(BaseSettings):
@@ -161,6 +177,7 @@ class Settings(BaseSettings):
     observability: ObservabilityConfig = Field(default_factory=ObservabilityConfig)
     path_templates: PathTemplateConfig = Field(default_factory=PathTemplateConfig)
     tagging: TaggingConfig = Field(default_factory=TaggingConfig)
+    lyrics: LyricsConfig = Field(default_factory=LyricsConfig)
     download: DownloadConfig = Field(default_factory=DownloadConfig)
     enrichment: EnrichmentConfig = Field(default_factory=EnrichmentConfig)
     library: LibraryConfig = Field(default_factory=LibraryConfig)

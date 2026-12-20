@@ -45,3 +45,9 @@ path_templates:
 tagging:
   enabled: true
   embed_cover: true
+  embed_lyrics: false
+
+lyrics:
+  base_url: "https://lrclib.net/api"
+  timeout_seconds: 3.0
+  user_agent: ""  # empty = Subshim/<installed version>

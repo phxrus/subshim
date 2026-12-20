@@ -142,3 +142,16 @@ async def test_failed_sidecar_write_does_not_fail_download(
         audio = await _download(env, env[2]({"plainLyrics": "New"}, None))
     assert audio.is_file()
     assert any(event["event"] == "lyrics_sidecar_write_failed" for event in events)
+
+
+async def test_stale_sidecar_is_not_deleted_when_lyrics_missing(
+    env: tuple[Any, ...],
+) -> None:
+    sidecar = Path(env[0].download.downloads_dir) / "Artist" / "Title.lrc"
+    sidecar.parent.mkdir(parents=True)
+    sidecar.write_text("OLD", encoding="utf-8")
+
+    audio = await _download(env, env[2](None, None))
+
+    assert audio.is_file()
+    assert sidecar.read_text(encoding="utf-8") == "OLD"

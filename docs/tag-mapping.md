@@ -27,6 +27,7 @@ duplicate frames (TXXX, `----`, and so on).
 | `duration_seconds` | TLEN (ms) | — | — | — |
 | `isrc` | TSRC | ISRC | `----:com.apple.iTunes:ISRC` | ISRC |
 | `explicit` | TXXX:EXPLICIT | EXPLICIT | `----:com.apple.iTunes:EXPLICIT` | EXPLICIT |
+| `lyrics` (opt-in, `tagging.embed_lyrics`) | USLT (lang `eng`, empty description) | LYRICS | ©lyr | LYRICS |
 | cover (from `cover_url`) | APIC (embedded) | METADATA_BLOCK_PICTURE | covr | METADATA_BLOCK_PICTURE |
 
 **Notes:**

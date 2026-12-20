@@ -98,7 +98,14 @@ path_templates:
 tagging:
   enabled: true                   # write tags after download
   embed_cover: true               # embed cover (if provider supplies it)
+  embed_lyrics: false             # embed LRCLIB lyrics text into the file's lyrics tag
   cover_max_size: 1048576         # max cover size (bytes, 1 MiB); larger covers are skipped
+
+# lyrics - LRCLIB client (getLyricsBySongId and .lrc sidecars)
+lyrics:
+  base_url: "https://lrclib.net/api"  # LRCLIB API base URL
+  timeout_seconds: 3.0                # request timeout; must be greater than 0
+  user_agent: ""                      # empty = Subshim/<installed version>
 
 # download - background track download during streaming
 download:
@@ -156,22 +163,44 @@ directly instead of relaying the request to an upstream.
 - `getLyrics` (legacy): now served natively as a stub — always HTTP 200 with an
   empty `lyrics` element. It is no longer relayed to an upstream.
 
+### Lyrics config (`lyrics`)
+
+|Field|Type|Default|What it does|
+|---|---|---|---|
+|`lyrics.base_url`|str|`"https://lrclib.net/api"`|LRCLIB API base URL used by `getLyricsBySongId`, sidecars and tag embedding|
+|`lyrics.timeout_seconds`|float|`3.0`|LRCLIB request timeout in seconds; must be greater than `0` (startup validation error otherwise)|
+|`lyrics.user_agent`|str|`""`|`User-Agent` header; an empty value resolves to `Subshim/<installed package version>`|
+
 ### `.lrc` sidecar
 
-When `download.enabled` is true and a track is downloaded, the lyrics are also
+Whenever a track is downloaded and LRCLIB returns lyrics, the lyrics are
 written to an `.lrc` sidecar next to the audio file. The sidecar has the same
 name and parent directory as the audio file, with the `.lrc` extension
-(e.g. `downloads/Artist/Title.lrc` next to `downloads/Artist/Title.mp3`).
+(e.g. `downloads/Artist/Title.lrc` next to `downloads/Artist/Title.mp3`). An
+existing sidecar is overwritten; a stale sidecar is not deleted when a later
+download has no lyrics.
 
-The sidecar is written **only when `download.enabled` is true**; when download
-is disabled, no `.lrc` sidecar is created. A failed sidecar write is logged and
-never fails the download. Lyrics fetching itself never blocks a stream or
-download response.
+`download.enabled` only gates the background download triggered by `stream`.
+An explicit download (such as `download_track`) writes the sidecar whenever
+LRCLIB returns lyrics, regardless of `download.enabled`. A failed lyrics fetch
+or sidecar write is logged as `lyrics_sidecar_write_failed` and never fails the
+download. Lyrics are fetched once per download and the same result feeds both
+the sidecar and optional tag embedding.
+
+### Lyrics tag embedding
+
+With `tagging.enabled: true` and `tagging.embed_lyrics: true`, the same fetched
+lyrics result is embedded into the downloaded file's lyrics field (`USLT` for
+MP3, `LYRICS` for Ogg/Opus/FLAC, `©lyr` for M4A/M4B/MP4) as plain text: the
+line texts joined with `\n`, without LRC timestamps or `[au:...]`. When tagging
+is disabled, `embed_lyrics` is false, or LRCLIB returns no lyrics, no lyrics
+tag is written and existing lyrics tags are left untouched.
 
 ### `[au:]` tag and escaping
 
-Synced LRC output begins with an `[au:...]` metadata tag carrying the artist,
-so players can display the artist alongside the lyrics:
+LRC output begins with an `[au:...]` metadata tag carrying the artist whenever
+LRCLIB provides an artist, for both synced and plain lyrics. Synced lines carry
+`[mm:ss.xx]` stamps; plain lines are written without stamps:
 
 ```
 [au:Test Artist]
@@ -214,7 +243,11 @@ variables work without a double underscore.
 |`SUBSHIM_STORAGE__COVER_CACHE_MAX_SIZE`|storage.cover_cache_max_size|cover cache size limit, bytes (reserved)|
 |`SUBSHIM_TAGGING__ENABLED`|tagging.enabled|enable tag writing|
 |`SUBSHIM_TAGGING__EMBED_COVER`|tagging.embed_cover|embed cover into the file|
+|`SUBSHIM_TAGGING__EMBED_LYRICS`|tagging.embed_lyrics|embed LRCLIB lyrics text into the file|
 |`SUBSHIM_TAGGING__COVER_MAX_SIZE`|tagging.cover_max_size|max cover size for embedding, bytes|
+|`SUBSHIM_LYRICS__BASE_URL`|lyrics.base_url|LRCLIB API base URL|
+|`SUBSHIM_LYRICS__TIMEOUT_SECONDS`|lyrics.timeout_seconds|LRCLIB request timeout in seconds (greater than 0)|
+|`SUBSHIM_LYRICS__USER_AGENT`|lyrics.user_agent|`User-Agent` header; empty = `Subshim/<installed version>`|
 |`SUBSHIM_LOGGING__LEVEL`|logging.level|log level|
 |`SUBSHIM_LOGGING__FORMAT`|logging.format|log format|
 |`SUBSHIM_OBSERVABILITY__METRICS_ENABLED`|observability.metrics_enabled|enable `/metrics`|
@@ -297,6 +330,7 @@ overwriting them. The ISRC tag is not written for MP4 (non-standard atom).
 |---|---|---|---|
 |`tagging.enabled`|bool|`true`|enables tag writing after download|
 |`tagging.embed_cover`|bool|`true`|embeds the cover into the file|
+|`tagging.embed_lyrics`|bool|`false`|embeds plain-text LRCLIB lyrics into the file's lyrics tag during download|
 |`tagging.cover_max_size`|int (bytes)|`1048576`|covers larger than the threshold are skipped (not resized)|
 
 Writing is triggered from `StreamService.download_track()` right after the  
@@ -308,6 +342,7 @@ On promotion, the file is moved as-is - no re-tagging.
 tagging:
   enabled: true
   embed_cover: true
+  embed_lyrics: false
   cover_max_size: 1048576
 ```
 
@@ -403,6 +438,8 @@ command is `subshim library trash purge`.
    clear `ValidationError`.
 8. **`library.trash_retention_days`**: not less than zero; `0` keeps trash
    forever.
+9. **`lyrics.timeout_seconds`**: greater than zero; otherwise startup fails with
+   a `ValidationError` that names `lyrics.timeout_seconds`.
 
 ---
 

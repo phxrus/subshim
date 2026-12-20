@@ -18,42 +18,14 @@ from subshim.core.path_template import PathTemplate
 from subshim.core.provider import MusicProvider, ProviderRegistry
 from subshim.core.storage import TrackIndex, TrackMapping
 from subshim.core.tagging import apply_tags
-from subshim.services.lyrics import LyricsResult, LyricsService
+from subshim.services.lyrics import (
+    LyricsResult,
+    LyricsService,
+    lyrics_plain_text,
+    render_lrc,
+)
 
 logger = structlog.get_logger()
-
-
-def _escape_au_tag(artist: str) -> str:
-    """Sanitize an artist string for safe embedding in an ``[au:...]`` LRC tag.
-
-    Strips control characters (including ``\r``, ``\n``) and ``]`` so the tag
-    can never span multiple lines or be closed early by the artist string
-    itself. The result is always a single line with no raw newlines.
-    """
-    return "".join(ch for ch in artist if ch != "]" and ord(ch) >= 0x20)
-
-
-def _render_lrc(result: LyricsResult) -> str:
-    """Render parsed lyrics as LRC text.
-
-    Synced lines carry stamps that LRCLIB returned; plain lyrics are left as
-    plain lines so no timestamps are invented. When LRCLIB gives an artist,
-    emit an ``[au:...]`` metadata tag at the top.
-    """
-    rendered: list[str] = []
-    if result.artist:
-        rendered.append(f"[au:{_escape_au_tag(result.artist)}]")
-    if not result.synced:
-        rendered.extend(line.value for line in result.lines)
-        return "\n".join(rendered) + "\n"
-    for line in result.lines:
-        start = line.start or 0
-        minutes, remainder = divmod(start, 60_000)
-        seconds, millis = divmod(remainder, 1000)
-        rendered.append(
-            f"[{minutes:02d}:{seconds:02d}.{millis // 10:02d}] {line.value}"
-        )
-    return "\n".join(rendered) + "\n"
 
 
 class StreamService:
@@ -259,6 +231,8 @@ class StreamService:
         external_id: str,
         final_path: Path,
         track: Track,
+        *,
+        lyrics: str | None = None,
     ) -> None:
         """Write tags into the downloaded file; errors do not fail the download."""
         tagging: TaggingConfig = get_settings().tagging
@@ -287,6 +261,7 @@ class StreamService:
                 embed_cover=tagging.embed_cover,
                 cover_bytes=cover_bytes,
                 cover_max_size=tagging.cover_max_size,
+                lyrics=lyrics,
             )
         except Exception as exc:  # noqa: BLE001 - tags must not fail the download
             logger.warning(
@@ -297,20 +272,39 @@ class StreamService:
                 error=str(exc),
             )
 
-    async def _write_lyrics_sidecar(self, final_path: Path, track: Track) -> None:
-        """Write an ``.lrc`` sidecar next to the audio file; never fail the download."""
+    async def _fetch_lyrics(
+        self, final_path: Path, track: Track
+    ) -> LyricsResult | None:
+        """Fetch lyrics once per download; errors never fail the download."""
         if self._lyrics_service is None:
-            return
+            return None
         started = time.perf_counter()
         try:
             result = await self._lyrics_service.fetch(track)
-            if result is None or not result.lines:
-                return
+        except Exception as exc:  # noqa: BLE001 — lyrics must never fail a download
+            logger.warning(
+                "lyrics_sidecar_write_failed",
+                provider=track.provider,
+                path=str(final_path),
+                error=str(exc) or type(exc).__name__,
+                duration_ms=round((time.perf_counter() - started) * 1000),
+            )
+            return None
+        if result is None or not result.lines:
+            return None
+        return result
+
+    async def _write_lyrics_sidecar(
+        self, final_path: Path, track: Track, result: LyricsResult
+    ) -> None:
+        """Write an ``.lrc`` sidecar next to the audio file; never fail the download."""
+        started = time.perf_counter()
+        try:
             sidecar_path = final_path.with_suffix(".lrc")
             async with aiofiles.open(
                 sidecar_path, "w", encoding="utf-8", newline="\n"
             ) as sidecar:
-                await sidecar.write(_render_lrc(result))
+                await sidecar.write(render_lrc(result))
         except Exception as exc:  # noqa: BLE001 — lyrics must never fail a download
             logger.warning(
                 "lyrics_sidecar_write_failed",
@@ -416,8 +410,19 @@ class StreamService:
 
         os.replace(part_path, final_path)
 
-        await self._tag_downloaded_file(provider, external_id, final_path, track)
-        await self._write_lyrics_sidecar(final_path, track)
+        lyrics_result = await self._fetch_lyrics(final_path, track)
+        embed_lyrics: str | None = None
+        if (
+            lyrics_result is not None
+            and settings.tagging.enabled
+            and settings.tagging.embed_lyrics
+        ):
+            embed_lyrics = lyrics_plain_text(lyrics_result)
+        await self._tag_downloaded_file(
+            provider, external_id, final_path, track, lyrics=embed_lyrics
+        )
+        if lyrics_result is not None:
+            await self._write_lyrics_sidecar(final_path, track, lyrics_result)
 
         # Save to the index
         state = "persisted" if settings.storage_mode == "persist" else "tmp"
