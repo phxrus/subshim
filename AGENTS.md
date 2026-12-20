@@ -181,6 +181,8 @@ uv run pytest -q
 uv run make check     # uv puts ./.venv/bin on PATH for the sub-make, so bare ruff/mypy/pytest resolve
 ```
 
+**Cross-platform code (Windows CI).** `windows` is a required check and runs the same gates as `check` on Windows with Python 3.12. Code that touches paths, filenames, line endings, encodings or subprocess arguments must be platform-neutral: classify path strings with `PurePosixPath`/`PureWindowsPath` instead of relying on the host `Path`/`os.path` flavour, and pass `encoding="utf-8"` and `newline` explicitly when reading or writing text. Windows CI is authoritative: a Windows-red check is fixed by making the logic platform-neutral, never by skipping the test without an explicit reason in the test and the PR body. From a Linux host read the failed job with `gh run view <run-id> --job <job-id> --log-failed` (job id from `gh run view <run-id> --json jobs`), and reason about drive letters, separators and code-page encoding.
+
 ---
 ## 12. Agent roles
 
