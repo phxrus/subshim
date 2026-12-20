@@ -172,6 +172,15 @@ uv run subshim serve --config ./config.yaml
 docker build -t subshim:local .
 ```
 
+**Tooling is per-worktree, not global.** `uv sync` installs dev tools (`ruff`, `mypy`, `pytest`) into `./.venv`, and nothing is on `PATH` directly. Always run them through uv:
+
+```bash
+uv run ruff check . && uv run ruff format --check .
+uv run mypy .
+uv run pytest -q
+uv run make check     # uv puts ./.venv/bin on PATH for the sub-make, so bare ruff/mypy/pytest resolve
+```
+
 ---
 ## 12. Agent roles
 
