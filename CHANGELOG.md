@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Shared LRC renderer: `render_lrc`, `escape_au_tag` and `lyrics_plain_text` live in `services.lyrics`, and `StreamService` fetches lyrics once per fresh download and reuses the single result for the `.lrc` sidecar and optional tag embedding: PR #282.
 
 ### Changed
-- `.lrc` sidecar documentation now matches the code: a sidecar is written whenever a download runs and LRCLIB returns lyrics, while `download.enabled` only gates the background download that a stream request triggers; the `[au:<artist>]` tag is documented for plain (unsynced) lyrics too, and synced LRC rendering is unchanged: PR #<this-pr>.
+- `.lrc` sidecar documentation now matches the code: a sidecar is written whenever a download runs and LRCLIB returns lyrics, while `download.enabled` only gates the background download that a stream request triggers; the `[au:<artist>]` tag is documented for plain (unsynced) lyrics too, and synced LRC rendering is unchanged: PR #288.
 
 ## [0.4.0] - 2026-12-20
 
