@@ -493,9 +493,19 @@ The CLI default is `isrc`.
 
 ### What a run prints
 
-Without `--apply` and without `--json`, the command prints a table titled
-`Duplicates by <by>` with the columns `Id`, `Provider`, `Title` and
-`Content hash`, one section per group. It is read-only.
+Without `--apply` and without `--json`, the command is a dry run and writes
+nothing. For each group it first prints the winner with the reason it won
+(`keep <id> — <reason>`), then one line per loser: `would trash <loser id>` for
+a loser that `--apply` would move to `.trash/`, and `skip <loser id> (no local
+file)` for a loser without a local file. After those lines it prints the table
+titled `Duplicates by <by>` with the columns `Id`, `Provider`, `Title` and
+`Content hash`, one section per group.
+
+```text
+keep local:a — higher quality (lossless over high)
+  would trash local:b
+  skip local:c (no local file)
+```
 
 With `--json`, each group carries the winner, the reason it won, and its
 members:
