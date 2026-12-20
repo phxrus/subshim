@@ -3,18 +3,24 @@
 from __future__ import annotations
 
 import time
+from importlib.metadata import version
 from typing import Any
 
 import httpx
 import structlog
 
+from subshim.core.config import get_settings
 from subshim.core.models import Track
 
 logger = structlog.get_logger()
 
-LRCLIB_BASE_URL = "https://lrclib.net/api"
-# Bounded on purpose: a lyrics lookup must never stall a Subsonic response.
-LRCLIB_TIMEOUT_SECONDS = 3.0
+
+def _package_version() -> str:
+    """Installed package version, matching the enrichment User-Agent source."""
+    try:
+        return version("subshim")
+    except Exception:  # pragma: no cover - dev installs may lack metadata
+        return "0.0.0"
 
 
 class LrclibClient:
@@ -25,11 +31,13 @@ class LrclibClient:
 
     @classmethod
     def create_default(cls) -> LrclibClient:
+        lyrics = get_settings().lyrics
+        user_agent = lyrics.user_agent or f"Subshim/{_package_version()}"
         return cls(
             httpx.AsyncClient(
-                base_url=LRCLIB_BASE_URL,
-                timeout=LRCLIB_TIMEOUT_SECONDS,
-                headers={"User-Agent": "Subshim/0.1.0"},
+                base_url=lyrics.base_url,
+                timeout=lyrics.timeout_seconds,
+                headers={"User-Agent": user_agent},
             )
         )
 
