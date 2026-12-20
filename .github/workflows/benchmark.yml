@@ -31,24 +31,21 @@ jobs:
       - name: Sync dependencies
         run: uv sync --all-extras
 
-      - name: Run performance benchmarks
-        id: benchmark
+      - name: Run performance benchmarks and post summary
+        shell: bash
         run: |
-          RESULT=$(uv run python scripts/benchmark.py)
-          echo "$RESULT"
-          echo "benchmark<<EOF" >> "$GITHUB_OUTPUT"
-          echo "$RESULT" >> "$GITHUB_OUTPUT"
-          echo "EOF" >> "$GITHUB_OUTPUT"
-
-      - name: Post benchmark summary
-        if: always()
-        run: |
-          echo "## Benchmark results" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "Ran `scripts/benchmark.py` against `LocalProvider` (no network)." >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "All numbers are environment-dependent (CPU, disk, container load)." >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "\`\`\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "${{ steps.benchmark.outputs.benchmark }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "\`\`\`" >> "$GITHUB_STEP_SUMMARY"
+          set +e
+          uv run python scripts/benchmark.py > /tmp/benchmark.out 2>&1
+          rc=$?
+          {
+            echo "## Benchmark results"
+            echo ""
+            echo "Ran \`scripts/benchmark.py\` against \`LocalProvider\` (no network). Exit code: $rc."
+            echo ""
+            echo "All numbers are environment-dependent (CPU, disk, container load)."
+            echo ""
+            echo "\`\`\`"
+            cat /tmp/benchmark.out
+            echo "\`\`\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
