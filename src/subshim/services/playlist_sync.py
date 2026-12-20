@@ -3,14 +3,16 @@
 Pull-only: a job fetches a provider playlist, resolves every entry to a local
 file via the track index and renders/writes an extended M3U8 file. The output
 M3U8 file is the source of truth for the previous sync; no separate state is
-stored. Configuration, the CLI and the background auto-update loop are added
-in a later round; this module takes explicit dependencies only.
+stored. Configuration and the CLI live outside this module; the background
+auto-update loop in ``api.main`` calls ``run_auto_update_pass``. The module
+takes explicit dependencies only and never reads global settings.
 """
 
 from __future__ import annotations
 
 import asyncio
 import time
+import uuid
 from collections import Counter, defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -19,8 +21,10 @@ from pathlib import Path
 import aiofiles
 import aiofiles.os
 import structlog
+from structlog.contextvars import bound_contextvars, get_contextvars
 
 from subshim.adapters.m3u8 import parse_m3u8, path_line, render_m3u8, write_m3u8_atomic
+from subshim.core.config import PlaylistSyncConfig, Settings
 from subshim.core.models import Playlist
 from subshim.core.provider import ProviderFeature, ProviderRegistry
 from subshim.core.storage import TrackIndex, TrackMapping
@@ -96,6 +100,16 @@ class SyncResult:
     diff: PlaylistDiff
     changed: bool
     applied: bool
+
+
+@dataclass(frozen=True)
+class AutoUpdateSummary:
+    """Outcome of one background auto-update pass."""
+
+    attempted: int
+    failed: int
+    changed: int
+    trace_id: str
 
 
 @dataclass(frozen=True)
@@ -425,3 +439,143 @@ async def sync_playlist(
         duration_ms=round((time.perf_counter() - started) * 1000, 1),
     )
     return result
+
+
+def _resolve_trace_id() -> str:
+    """Return the context trace id or generate a fresh one for this pass."""
+    existing = get_contextvars().get("trace_id")
+    if existing is not None and str(existing):
+        return str(existing)
+    return uuid.uuid4().hex
+
+
+def _playlist_sync_config(
+    settings: Settings | PlaylistSyncConfig,
+) -> PlaylistSyncConfig:
+    if isinstance(settings, PlaylistSyncConfig):
+        return settings
+    return settings.playlist_sync
+
+
+def _configured_roots(
+    settings: Settings | PlaylistSyncConfig,
+) -> Mapping[str, Path] | None:
+    if not isinstance(settings, Settings):
+        return None
+    return {
+        "downloads": Path(settings.download.downloads_dir),
+        "persisted": Path(settings.download.persisted_dir),
+    }
+
+
+async def run_auto_update_pass(
+    settings: Settings | PlaylistSyncConfig,
+    provider_registry: ProviderRegistry,
+    track_index: TrackIndex,
+    roots: Mapping[str, Path] | None = None,
+) -> AutoUpdateSummary:
+    """Sync every configured playlist once and summarise the pass.
+
+    Each playlist is handled independently: failures are logged and counted
+    without aborting the remaining playlists. The pass gets a generated trace
+    id when the logging context does not already carry one, so every record of
+    the pass shares it.
+
+    Args:
+        settings: Full settings or just the ``playlist_sync`` section.
+        provider_registry: Registry used to look up the configured providers.
+        track_index: Track index used to resolve entries to local files.
+        roots: Optional library roots; derived from settings when omitted and
+            full settings were passed.
+
+    Returns:
+        Counts of attempted, failed and changed playlists plus the pass trace
+        id.
+    """
+    playlist_sync = _playlist_sync_config(settings)
+    if roots is None:
+        roots = _configured_roots(settings)
+
+    trace_id = _resolve_trace_id()
+    pass_started = time.perf_counter()
+    attempted = 0
+    failed = 0
+    changed = 0
+
+    with bound_contextvars(trace_id=trace_id):
+        for entry in playlist_sync.playlists:
+            attempted += 1
+            job = PlaylistSyncJob(
+                name=entry.name,
+                provider=entry.provider,
+                playlist_id=entry.playlist_id,
+                output=Path(entry.output),
+            )
+            started = time.perf_counter()
+            logger.info(
+                "playlist_sync_auto_update_started",
+                playlist=entry.name,
+                provider=entry.provider,
+                playlist_id=entry.playlist_id,
+                output=str(job.output),
+                trace_id=trace_id,
+            )
+            try:
+                result = await sync_playlist(
+                    job,
+                    provider_registry,
+                    track_index,
+                    apply=True,
+                    roots=roots,
+                )
+            except Exception as exc:
+                failed += 1
+                logger.error(
+                    "playlist_sync_auto_update_failed",
+                    playlist=entry.name,
+                    provider=entry.provider,
+                    playlist_id=entry.playlist_id,
+                    output=str(job.output),
+                    error=str(exc) or type(exc).__name__,
+                    error_type=type(exc).__name__,
+                    duration_ms=round((time.perf_counter() - started) * 1000, 1),
+                    trace_id=trace_id,
+                )
+                continue
+
+            if result.changed:
+                changed += 1
+            logger.info(
+                "playlist_sync_auto_update_completed",
+                playlist=entry.name,
+                provider=result.job.provider,
+                playlist_id=entry.playlist_id,
+                output=str(result.job.output),
+                duration_ms=round((time.perf_counter() - started) * 1000, 1),
+                changed=result.changed,
+                applied=result.applied,
+                added=len(result.diff.added),
+                removed=len(result.diff.removed),
+                moved=len(result.diff.moved),
+                missing=result.missing_local,
+                missing_local=result.missing_local,
+                total=result.total,
+                written=result.written,
+                trace_id=trace_id,
+            )
+
+        logger.info(
+            "playlist_sync_auto_update_summary",
+            attempted=attempted,
+            failed=failed,
+            changed=changed,
+            duration_ms=round((time.perf_counter() - pass_started) * 1000, 1),
+            trace_id=trace_id,
+        )
+
+    return AutoUpdateSummary(
+        attempted=attempted,
+        failed=failed,
+        changed=changed,
+        trace_id=trace_id,
+    )
