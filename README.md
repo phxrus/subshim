@@ -67,6 +67,7 @@ fetch a track, how to save it, and what to name the file.
     (`tagging.enabled`; cover embedding controlled by `tagging.embed_cover`).
 - ☑ SQLite index of downloaded tracks (replaces .mappings.json), local library.
 - ☑ Playlists (read and write), favourites (star/unstar), ratings, scrobble — declared by providers that support them (`subsonic_upstream` declares playlists); `LocalProvider` declares none of these.
+- ☑ Playlist sync: pull-only sync of provider playlists into extended-M3U8 files (`subshim playlists sync`, dry-run by default, optional `auto_update` background loop) — see [docs/playlist-sync.md](docs/playlist-sync.md).
 - ☑ On-disk cover cache: files at `<dir>/<hash[:2]>/<hash>` with  
     LRU eviction by size limit (`storage.cover_cache_dir`,  
     `storage.cover_cache_max_size`, default 512 MB).
@@ -218,7 +219,9 @@ Contributor and agent rules: [AGENTS.md](AGENTS.md). Architecture
 decisions: [docs/adr/](docs/adr/).
 
 ## Contributing
-See [CONTRIBUTING.md](CONTRIBUTING.md): how to run checks, PR format, commit conventions.
+See [CONTRIBUTING.md](CONTRIBUTING.md): how to run checks, PR format, commit
+conventions. Read the [Code of Conduct](CODE_OF_CONDUCT.md) before
+contributing.
 
 ## Security
 If you find a vulnerability, report it privately via [GitHub Security Advisories](https://github.com/phxrus/subshim/security/advisories/new)  

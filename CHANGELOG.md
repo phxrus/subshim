@@ -4,6 +4,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-20
+
+### Added
+- Playlist sync core: pull-only sync of a provider playlist into an extended-M3U8 file where the `.m3u8` file is the sync state, diffing `added`, `removed`, `moved`, `unchanged_count` and `missing_local` and writing atomically with no database snapshot: PR #285.
+- Extended M3U8 adapter: `render_m3u8`, `parse_m3u8`, `path_line` and `write_m3u8_atomic`: PR #280.
+- `playlist_sync` configuration section (`auto_update` default `false`, `interval_seconds` default `3600`, per-playlist `name`, `provider`, `playlist_id` and `output`, with `SUBSHIM_PLAYLIST_SYNC__*` environment overrides): PR #287.
+- CLI `subshim playlists sync [--name NAME] [--apply] [--json]` with dry-run default, per-playlist error isolation and exit codes: PR #290.
+- `auto_update` background loop in the FastAPI lifespan with per-playlist isolation and structlog `playlist`, `provider`, `duration_ms` and trace-id records: PR #291.
+- Configurable LRCLIB client: `lyrics.base_url` (default `https://lrclib.net/api`), `lyrics.timeout_seconds` (default `3.0`, must be greater than zero) and `lyrics.user_agent` (default `""`, resolved to `Subshim/<installed package version>`), with `SUBSHIM_LYRICS__BASE_URL`, `SUBSHIM_LYRICS__TIMEOUT_SECONDS` and `SUBSHIM_LYRICS__USER_AGENT` env overrides; `LrclibClient.create_default()` reads them instead of hardcoded constants: PR #281.
+- Optional lyrics tag embedding via `tagging.embed_lyrics` (`SUBSHIM_TAGGING__EMBED_LYRICS`, default `false`): the tagger writes plain-text LRCLIB lyrics in ID3v2.4 `USLT` (lang `eng`), Vorbis `LYRICS` (`.ogg`/`.opus`/`.flac`) or MP4 `©lyr`, idempotently replacing an existing lyrics value and leaving other tags untouched: PR #283.
+- Shared LRC renderer: `render_lrc`, `escape_au_tag` and `lyrics_plain_text` live in `services.lyrics`: PR #282.
+- Single LRCLIB fetch per fresh download, reused for the `.lrc` sidecar and, when `tagging.embed_lyrics` is enabled, the lyrics tag: PR #289.
+- CLI `subshim lyrics fetch PROVIDER EXTERNAL_ID [--output PATH] [--json]` resolves the track in the TrackIndex, fetches lyrics through LyricsService + LrclibClient.create_default() (closing the client in finally), renders synced LRC via render_lrc or plain lyrics via lyrics_plain_text, defaults to a dry run, writes only the requested --output file atomically, and emits one JSON object with --json; docs/lyrics.md documents the lyrics feature, config/env fields and CLI: PR #293.
+
+### Changed
+- `.lrc` sidecar documentation now matches the code: a sidecar is written whenever a download runs and LRCLIB returns lyrics, while `download.enabled` only gates the background download that a stream request triggers; the `[au:<artist>]` tag is documented for plain (unsynced) lyrics too, and synced LRC rendering is unchanged: PR #288.
+
+### Removed
+- Migration 005 drops the dead `playlists` and `playlist_tracks` tables (schema_version 5): PR #279.
+
 ## [0.4.0] - 2026-12-20
 
 ### Added

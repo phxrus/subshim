@@ -98,7 +98,14 @@ path_templates:
 tagging:
   enabled: true                   # write tags after download
   embed_cover: true               # embed cover (if provider supplies it)
+  embed_lyrics: false             # embed LRCLIB lyrics in the lyrics tag
   cover_max_size: 1048576         # max cover size (bytes, 1 MiB); larger covers are skipped
+
+# lyrics - LRCLIB client settings
+lyrics:
+  base_url: "https://lrclib.net/api"  # LRCLIB API base URL
+  timeout_seconds: 3.0            # request timeout in seconds (must be > 0)
+  user_agent: ""                  # empty = Subshim/<version>
 
 # download - background track download during streaming
 download:
@@ -156,22 +163,55 @@ directly instead of relaying the request to an upstream.
 - `getLyrics` (legacy): now served natively as a stub — always HTTP 200 with an
   empty `lyrics` element. It is no longer relayed to an upstream.
 
+### Configuration
+
+The LRCLIB client is configured under `lyrics`:
+
+|Field|Type|Default|What it does|
+|---|---|---|---|
+|`lyrics.base_url`|str|`https://lrclib.net/api`|base URL of the LRCLIB API|
+|`lyrics.timeout_seconds`|float|`3.0`|request timeout in seconds; must be greater than `0`|
+|`lyrics.user_agent`|str|`""`|`User-Agent` header; an empty value resolves to `Subshim/<installed package version>`|
+
+```yaml
+lyrics:
+  base_url: "https://lrclib.net/api"
+  timeout_seconds: 3.0
+  user_agent: ""
+```
+
+A `lyrics.timeout_seconds` value less than or equal to zero fails startup with a
+`ValidationError` that names `lyrics.timeout_seconds`.
+
 ### `.lrc` sidecar
 
-When `download.enabled` is true and a track is downloaded, the lyrics are also
-written to an `.lrc` sidecar next to the audio file. The sidecar has the same
-name and parent directory as the audio file, with the `.lrc` extension
-(e.g. `downloads/Artist/Title.lrc` next to `downloads/Artist/Title.mp3`).
+When a download runs and LRCLIB returns lyrics, the lyrics are written to an
+`.lrc` sidecar next to the audio file. The sidecar has the same name and parent
+directory as the audio file, with the `.lrc` extension (e.g.
+`downloads/Artist/Title.lrc` next to `downloads/Artist/Title.mp3`). The sidecar
+is written whenever a download runs and LRCLIB returns lyrics; `download.enabled`
+only gates the background download that a stream request triggers. If LRCLIB
+returns no lyrics, no sidecar is written.
 
-The sidecar is written **only when `download.enabled` is true**; when download
-is disabled, no `.lrc` sidecar is created. A failed sidecar write is logged and
-never fails the download. Lyrics fetching itself never blocks a stream or
-download response.
+For a fresh download, lyrics are fetched from LRCLIB once and the same result
+is reused for the `.lrc` sidecar and, when `tagging.embed_lyrics` is enabled,
+for the lyrics tag. A failed sidecar write is logged and never fails the
+download. Lyrics fetching itself never blocks a stream or download response.
 
 ### `[au:]` tag and escaping
 
-Synced LRC output begins with an `[au:...]` metadata tag carrying the artist,
-so players can display the artist alongside the lyrics:
+When LRCLIB provides an artist, rendered LRC output begins with an
+`[au:<artist>]` metadata tag so players can display the artist alongside the
+lyrics. Plain (unsynced) lyrics emit the tag as their first line above the
+plain lines:
+
+```
+[au:Test Artist]
+First line of lyrics
+```
+
+Synced LRC rendering is unchanged: when the artist is present, the tag is
+prepended before the timestamped lines:
 
 ```
 [au:Test Artist]
@@ -214,11 +254,18 @@ variables work without a double underscore.
 |`SUBSHIM_STORAGE__COVER_CACHE_MAX_SIZE`|storage.cover_cache_max_size|cover cache size limit, bytes (reserved)|
 |`SUBSHIM_TAGGING__ENABLED`|tagging.enabled|enable tag writing|
 |`SUBSHIM_TAGGING__EMBED_COVER`|tagging.embed_cover|embed cover into the file|
+|`SUBSHIM_TAGGING__EMBED_LYRICS`|tagging.embed_lyrics|embed LRCLIB lyrics in the file's lyrics field (requires `tagging.enabled`)|
 |`SUBSHIM_TAGGING__COVER_MAX_SIZE`|tagging.cover_max_size|max cover size for embedding, bytes|
+|`SUBSHIM_LYRICS__BASE_URL`|lyrics.base_url|LRCLIB API base URL (default `https://lrclib.net/api`)|
+|`SUBSHIM_LYRICS__TIMEOUT_SECONDS`|lyrics.timeout_seconds|LRCLIB request timeout in seconds (default `3.0`, must be greater than 0)|
+|`SUBSHIM_LYRICS__USER_AGENT`|lyrics.user_agent|LRCLIB `User-Agent`; empty = `Subshim/<installed version>`|
 |`SUBSHIM_LOGGING__LEVEL`|logging.level|log level|
 |`SUBSHIM_LOGGING__FORMAT`|logging.format|log format|
 |`SUBSHIM_OBSERVABILITY__METRICS_ENABLED`|observability.metrics_enabled|enable `/metrics`|
 |`SUBSHIM_OBSERVABILITY__METRICS_PATH`|observability.metrics_path|metrics endpoint path|
+|`SUBSHIM_PLAYLIST_SYNC__AUTO_UPDATE`|playlist_sync.auto_update|enable automatic playlist updates (default `false`)|
+|`SUBSHIM_PLAYLIST_SYNC__INTERVAL_SECONDS`|playlist_sync.interval_seconds|interval in seconds between automatic updates|
+|`SUBSHIM_PLAYLIST_SYNC__PLAYLISTS`|playlist_sync.playlists|playlist entries as a JSON array of objects|
 
 `SUBSHIM_DATA_DIR` fills in `storage.sqlite_path`, `storage.cover_cache_dir`,  
 and `download.downloads_dir`, but only when they are not set explicitly - a  
@@ -297,6 +344,7 @@ overwriting them. The ISRC tag is not written for MP4 (non-standard atom).
 |---|---|---|---|
 |`tagging.enabled`|bool|`true`|enables tag writing after download|
 |`tagging.embed_cover`|bool|`true`|embeds the cover into the file|
+|`tagging.embed_lyrics`|bool|`false`|embeds LRCLIB lyrics in the format's lyrics field; requires `tagging.enabled`|
 |`tagging.cover_max_size`|int (bytes)|`1048576`|covers larger than the threshold are skipped (not resized)|
 
 Writing is triggered from `StreamService.download_track()` right after the  
@@ -304,10 +352,20 @@ downloaded file is renamed. Without `enabled`, tags are not written. With
 `embed_cover`, the cover is fetched via `get_cover`; an error in cover  
 fetching or tag writing is logged and the download is not interrupted.  
 On promotion, the file is moved as-is - no re-tagging.
+
+With `embed_lyrics`, the plain-text lyrics from the same LRCLIB result used for
+the `.lrc` sidecar are written to the file format's lyrics field: ID3v2.4
+`USLT` (lang `eng`) for `.mp3`, Vorbis `LYRICS` for `.ogg`/`.opus`/`.flac`, and
+MP4 `©lyr` for `.m4a`/`.m4b`/`.mp4` (see [docs/tag-mapping.md](tag-mapping.md)).
+Embedding requires `tagging.enabled`; writing is idempotent and replaces an
+existing lyrics value while leaving other tags untouched. A lyrics fetch or
+embed error is logged and never fails the download.
+
 ```yaml
 tagging:
   enabled: true
   embed_cover: true
+  embed_lyrics: false
   cover_max_size: 1048576
 ```
 
@@ -389,6 +447,50 @@ forever (nothing is ever auto-deleted). Negative values fail startup with a
 command is `subshim library trash purge`.
 
 ---
+## Playlist sync (`playlist_sync`)
+
+Playlist sync is pull-only: a sync job reads a provider playlist, resolves its
+tracks against the local library, and writes a local `.m3u8` file (provider
+playlist -> local library -> .m3u8, per ADR-0021). `auto_update` is off by
+default.
+
+```yaml
+playlist_sync:
+  auto_update: false
+  interval_seconds: 3600
+  playlists:
+    - name: "favorites"
+      provider: "yandex"
+      playlist_id: "1001"
+      output: "/music/favorites.m3u8"
+    - name: "running"
+      provider: "yandex"
+      playlist_id: "1002"
+      output: "/music/running.m3u8"
+```
+
+|Field|Type|Default|What it does|
+|---|---|---|---|
+|`playlist_sync.auto_update`|bool|`false`|enables automatic updates (off by default)|
+|`playlist_sync.interval_seconds`|int|`3600`|interval in seconds; must be greater than zero|
+|`playlist_sync.playlists`|list|`[]`|playlist entries to sync|
+
+Each entry in `playlist_sync.playlists` has these fields:
+
+|Field|Type|Default|What it does|
+|---|---|---|---|
+|`name`|str|required|unique name identifying the playlist entry (non-empty)|
+|`provider`|str|required|name of an upstream provider (non-empty)|
+|`playlist_id`|str|required|provider-side playlist id (non-empty)|
+|`output`|str|required|path of the `.m3u8` file or its directory (kept as a string, not validated on disk)|
+
+Environment variables:
+
+- `SUBSHIM_PLAYLIST_SYNC__AUTO_UPDATE`
+- `SUBSHIM_PLAYLIST_SYNC__INTERVAL_SECONDS`
+- `SUBSHIM_PLAYLIST_SYNC__PLAYLISTS` (JSON array of playlist entry objects)
+
+---
 ## Validation rules
 
 1. **Required fields**: at least one `upstream`, at least one `client`.  
@@ -403,6 +505,9 @@ command is `subshim library trash purge`.
    clear `ValidationError`.
 8. **`library.trash_retention_days`**: not less than zero; `0` keeps trash
    forever.
+9. **`playlist_sync.interval_seconds`**: greater than zero; playlist entry
+   `name`, `provider`, `playlist_id` and `output` must be non-empty, and entry
+   `name` values must be unique across the list.
 
 ---
 

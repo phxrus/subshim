@@ -45,3 +45,9 @@ path_templates:
 tagging:
   enabled: true
   embed_cover: true
+  embed_lyrics: false  # embed LRCLIB lyrics in the audio file's lyrics tag
+
+lyrics:
+  base_url: "https://lrclib.net/api"  # LRCLIB API base URL
+  timeout_seconds: 3.0  # request timeout in seconds (must be > 0)
+  user_agent: ""  # empty = Subshim/<version>

@@ -59,10 +59,33 @@ uv run pytest -q
     `user.email = 5662859+phxrus@users.noreply.github.com`
     
     `The commit body must contain the line: Agent: <bot-name>.`
+5. Run the five gates via `uv run` before push: `uv run ruff check .`,
+    `uv run ruff format --check .`, `uv run mypy .`, `uv run pytest -q`,
+    `uv run pytest -m conformance -q`. After push, read the CI result of
+    the `windows` job on the PR before reporting done
+    (`gh run view <run-id> --json jobs`; on failure
+    `gh run view <run-id> --job <job-id> --log-failed`). If `check` is also
+    red, fix that first; a `windows` failure with `check` green is a
+    cross-platform defect and must not be skipped. A PR whose code touches
+    paths, filenames, line endings, encodings or subprocess arguments
+    states in its PR body how platform differences were handled.
 1. Do not merge your own PR. Open the PR, wait for green CI, then  
     report to the Orchestrator.
 2. src/ and tests/ are changed only through tasks issued by the  
     Orchestrator. docs/ and README.md may be edited freely.
+## Code of Conduct
+This project follows the [Contributor Covenant Code of Conduct](CODE_OF_CONDUCT.md).
+See [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for the community standards and the
+reporting path (reports go to the community leaders at
+phxrus@users.noreply.github.com). By contributing you agree to abide by it.
+
+## Templates
+- Bug reports and feature requests use the forms in
+  `.github/ISSUE_TEMPLATE/` (bug_report.yml, feature_request.yml).
+- Pull requests use `.github/pull_request_template.md`.
+Fill in the template fields; a PR that omits scope, platform, or verification
+information is returned as incomplete.
+
 ## Architecture
 Layer boundaries (see ADRs for rationale):
 - api/ HTTP layer only (FastAPI). No business logic.

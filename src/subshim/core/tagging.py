@@ -38,12 +38,17 @@ def apply_tags(
     cover_bytes: bytes | None = None,
     cover_max_size: int = 1048576,
     r128: float | None = None,
+    lyrics: str | None = None,
 ) -> None:
     """Write/append tags to a file from metadata (format by extension).
 
     r128 is the integrated loudness (LUFS). TrackMetadata does not store
     r128, so the value is passed in explicitly (epic 2.5 / the MusicBrainz
     enricher will supply it); when None, no tag is written.
+
+    When ``lyrics`` is a non-empty string, the format's lyrics field is
+    written and any previous value is replaced; None or an empty string
+    leaves the lyrics field untouched.
     """
     _apply_tags(
         path,
@@ -52,4 +57,5 @@ def apply_tags(
         cover_bytes=cover_bytes,
         cover_max_size=cover_max_size,
         r128=r128,
+        lyrics=lyrics,
     )

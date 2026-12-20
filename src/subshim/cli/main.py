@@ -5,11 +5,12 @@ import json
 import os
 import platform
 import sys
-from collections.abc import Callable
+import tempfile
+from collections.abc import Callable, Mapping
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Any, cast
+from typing import TYPE_CHECKING, Annotated, Any, cast
 
 import aiofiles
 import typer
@@ -18,6 +19,12 @@ from rich.table import Table
 
 from subshim.core.models import Quality
 from subshim.core.provider import ProviderRegistry
+
+if TYPE_CHECKING:
+    from subshim.core.config import Settings
+    from subshim.core.storage import TrackIndex
+    from subshim.services.lyrics import LyricsFetcher
+    from subshim.services.playlist_sync import PlaylistSyncJob, SyncResult
 
 _RESULT_FIELDS = "provider external_id local_path candidate status error".split()
 
@@ -48,6 +55,18 @@ trash_app = typer.Typer(
     help="Library trash management",
 )
 library_app.add_typer(trash_app, name="trash")
+
+playlists_app = typer.Typer(
+    name="playlists",
+    help="Playlist sync to local M3U8 files",
+)
+app.add_typer(playlists_app, name="playlists")
+
+lyrics_app = typer.Typer(
+    name="lyrics",
+    help="Lyrics lookup and export",
+)
+app.add_typer(lyrics_app, name="lyrics")
 
 
 @app.command()
@@ -1630,6 +1649,479 @@ async def _library_trash_purge(
         console.print(
             "[yellow]Dry run: nothing deleted. Re-run with --yes to delete.[/yellow]"
         )
+
+
+@playlists_app.command(name="sync")
+def playlists_sync(
+    name: Annotated[
+        str | None,
+        typer.Option("--name", help="Sync only the configured playlist with this name"),
+    ] = None,
+    apply: Annotated[
+        bool,
+        typer.Option(
+            "--apply",
+            help=(
+                "Write the changed .m3u8 files; without this flag the command "
+                "is a dry run and writes nothing."
+            ),
+        ),
+    ] = False,
+    json: Annotated[
+        bool,
+        typer.Option(
+            "--json",
+            "-j",
+            help="Emit machine-readable JSON instead of the summary tables",
+        ),
+    ] = False,
+) -> None:
+    """Sync configured provider playlists to local M3U8 files.
+
+    Dry-run is the default: the command computes the diff for every configured
+    playlist, reports it, and writes nothing. ``--apply`` writes the changed
+    M3U8 files atomically. A failure for one playlist is reported for that
+    playlist and does not stop the remaining playlists.
+    """
+    code = asyncio.run(_playlists_sync(name=name, apply=apply, json_output=json))
+    if code:
+        raise typer.Exit(code=code)
+
+
+async def _playlists_sync(
+    *,
+    name: str | None = None,
+    apply: bool = False,
+    json_output: bool = False,
+    settings: Settings | None = None,
+    registry: ProviderRegistry | None = None,
+    track_index: TrackIndex | None = None,
+    roots: Mapping[str, Path] | None = None,
+    emit_json: Callable[[object], None] | None = None,
+) -> int:
+    from contextlib import redirect_stdout
+
+    from subshim.core.config import get_settings, load_config
+    from subshim.core.provider_registry import ProviderCandidateRegistry
+    from subshim.services.playlist_sync import PlaylistSyncJob, sync_playlist
+    from subshim.storage.sqlite import SQLiteTrackIndex
+
+    if settings is None:
+        load_config()
+        settings = get_settings()
+
+    configured = list(settings.playlist_sync.playlists)
+    if name is not None:
+        configured = [entry for entry in configured if entry.name == name]
+        if not configured:
+            typer.echo(f"Error: unknown playlist name: {name}", err=True)
+            return 2
+    if not configured:
+        if json_output:
+            _emit_playlist_results([], json_output=True, emit_json=emit_json)
+        else:
+            console.print("no playlists configured")
+        return 0
+
+    jobs = [
+        PlaylistSyncJob(
+            name=entry.name,
+            provider=entry.provider,
+            playlist_id=entry.playlist_id,
+            output=Path(entry.output),
+        )
+        for entry in configured
+    ]
+    if roots is None:
+        roots = {
+            "downloads": Path(settings.download.downloads_dir),
+            "persisted": Path(settings.download.persisted_dir),
+        }
+
+    resolved_registry = registry
+    owns_registry = resolved_registry is None
+    if resolved_registry is None:
+        resolved_registry = ProviderRegistry()
+        candidate_registry = ProviderCandidateRegistry()
+        await candidate_registry.load_discovered(resolved_registry, settings)
+
+    resolved_index = track_index
+    owns_index = resolved_index is None
+    if resolved_index is None:
+        try:
+            resolved_index = SQLiteTrackIndex(str(settings.storage.sqlite_path))
+            await resolved_index.initialize()
+        except Exception as exc:
+            failed_payloads = [_error_playlist_payload(job, exc) for job in jobs]
+            _emit_playlist_results(
+                failed_payloads, json_output=json_output, emit_json=emit_json
+            )
+            if owns_registry:
+                await resolved_registry.close_all()
+            return 1
+
+    payloads: list[dict[str, Any]] = []
+    try:
+        for job in jobs:
+            try:
+                # Service log records go to stderr so JSON mode keeps stdout
+                # machine-readable.
+                with redirect_stdout(sys.stderr):
+                    result = await sync_playlist(
+                        job,
+                        resolved_registry,
+                        resolved_index,
+                        apply=apply,
+                        roots=roots,
+                    )
+            except Exception as exc:
+                payloads.append(_error_playlist_payload(job, exc))
+                continue
+            payloads.append(_sync_result_payload(result))
+    finally:
+        if owns_index:
+            await resolved_index.close()
+        if owns_registry:
+            await resolved_registry.close_all()
+
+    _emit_playlist_results(payloads, json_output=json_output, emit_json=emit_json)
+    if not json_output and not apply:
+        console.print(
+            "[yellow]Dry run: nothing written. Re-run with --apply to write.[/yellow]"
+        )
+    return 1 if any(payload["error"] is not None for payload in payloads) else 0
+
+
+def _sync_result_payload(result: SyncResult) -> dict[str, Any]:
+    diff = result.diff
+    return {
+        "name": result.job.name,
+        "provider": result.job.provider,
+        "playlist_id": result.job.playlist_id,
+        "output": str(result.job.output),
+        "applied": result.applied,
+        "changed": result.changed,
+        "added": len(diff.added),
+        "removed": len(diff.removed),
+        "moved": len(diff.moved),
+        "unchanged_count": diff.unchanged_count,
+        "missing_local": len(diff.missing_local),
+        "error": None,
+    }
+
+
+def _error_playlist_payload(job: PlaylistSyncJob, exc: BaseException) -> dict[str, Any]:
+    return {
+        "name": job.name,
+        "provider": job.provider,
+        "playlist_id": job.playlist_id,
+        "output": str(job.output),
+        "applied": False,
+        "changed": False,
+        "added": 0,
+        "removed": 0,
+        "moved": 0,
+        "unchanged_count": 0,
+        "missing_local": 0,
+        "error": str(exc) or type(exc).__name__,
+    }
+
+
+def _emit_playlist_results(
+    payloads: list[dict[str, Any]],
+    *,
+    json_output: bool,
+    emit_json: Callable[[object], None] | None,
+) -> None:
+    if json_output:
+        if emit_json is not None:
+            emit_json(payloads)
+        else:
+            typer.echo(json.dumps(payloads, indent=2))
+        return
+    for payload in payloads:
+        _render_playlist_sync_result(payload)
+
+
+def _render_playlist_sync_result(payload: dict[str, Any]) -> None:
+    if payload["error"] is not None:
+        action = "failed"
+    elif payload["applied"]:
+        action = "written"
+    elif payload["changed"]:
+        action = "would write"
+    else:
+        action = "unchanged"
+    table = Table(title=f"Playlist sync: {payload['name']}")
+    table.add_column("Field", style="cyan", overflow="fold")
+    table.add_column("Value", style="green", overflow="fold")
+    table.add_row("Provider", str(payload["provider"]))
+    table.add_row("Playlist id", str(payload["playlist_id"]))
+    table.add_row("Output", str(payload["output"]))
+    table.add_row("Added", str(payload["added"]))
+    table.add_row("Removed", str(payload["removed"]))
+    table.add_row("Moved", str(payload["moved"]))
+    table.add_row("Unchanged", str(payload["unchanged_count"]))
+    table.add_row("Missing local", str(payload["missing_local"]))
+    table.add_row("Action", action)
+    if payload["error"] is not None:
+        table.add_row("Error", str(payload["error"]))
+    console.print(table)
+
+
+@lyrics_app.command(name="fetch")
+def lyrics_fetch(
+    provider: Annotated[
+        str,
+        typer.Argument(help="Provider id of the tracked track"),
+    ],
+    external_id: Annotated[
+        str,
+        typer.Argument(help="Provider-side track id"),
+    ],
+    output: Annotated[
+        Path | None,
+        typer.Option(
+            "--output",
+            "-o",
+            help=(
+                "Write the rendered LRC to this path; without it the command "
+                "is a dry run and writes nothing."
+            ),
+        ),
+    ] = None,
+    json: Annotated[
+        bool,
+        typer.Option(
+            "--json",
+            "-j",
+            help="Emit one JSON object on stdout instead of the LRC text.",
+        ),
+    ] = False,
+) -> None:
+    """Fetch lyrics for a tracked track from LRCLIB.
+
+    Looks up ``(provider, external_id)`` in the library TrackIndex and fetches
+    lyrics through LRCLIB. Dry-run is the default: the rendered LRC is printed
+    to stdout and nothing is written. ``--output`` writes the rendered LRC to
+    that file atomically; ``--json`` prints one JSON object on stdout and
+    keeps log records on stderr.
+    """
+    code = asyncio.run(
+        _lyrics_fetch(
+            provider,
+            external_id,
+            output=output,
+            json_output=json,
+        )
+    )
+    if code:
+        raise typer.Exit(code=code)
+
+
+def _lyrics_not_found_payload() -> dict[str, Any]:
+    return {
+        "found": False,
+        "synced": False,
+        "lines": 0,
+        "lrc": "",
+        "output": None,
+        "written": False,
+    }
+
+
+def _lyrics_result_payload(
+    *,
+    synced: bool,
+    lines: int,
+    lrc: str,
+    output: Path | None,
+    written: bool,
+) -> dict[str, Any]:
+    return {
+        "found": True,
+        "synced": synced,
+        "lines": lines,
+        "lrc": lrc,
+        "output": str(output) if output is not None else None,
+        "written": written,
+    }
+
+
+def _emit_lyrics_json(
+    payload: dict[str, Any], emit_json: Callable[[object], None] | None
+) -> None:
+    if emit_json is not None:
+        emit_json(payload)
+    else:
+        typer.echo(json.dumps(payload, ensure_ascii=False))
+
+
+def _lyrics_error(message: str) -> None:
+    typer.echo(message, err=True)
+
+
+def _write_text_atomic(path: Path, text: str) -> None:
+    """Write ``text`` to ``path`` atomically as UTF-8 with LF newlines.
+
+    Parent directories are created as needed. The content goes to a temporary
+    file in the destination directory and is moved into place with
+    ``os.replace``; on failure the temporary file is removed.
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=path.parent, prefix=f".{path.name}.", suffix=".tmp"
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+async def _lyrics_fetch(
+    provider: str,
+    external_id: str,
+    *,
+    output: Path | None = None,
+    json_output: bool = False,
+    settings: Settings | None = None,
+    track_index: TrackIndex | None = None,
+    fetcher: LyricsFetcher | None = None,
+    emit_json: Callable[[object], None] | None = None,
+) -> int:
+    from contextlib import redirect_stdout
+
+    from subshim.core.config import find_config_file, get_settings, load_config
+    from subshim.services.library import mapping_to_track
+    from subshim.services.lyrics import (
+        LyricsService,
+        lyrics_plain_text,
+        render_lrc,
+    )
+    from subshim.storage.sqlite import SQLiteTrackIndex
+
+    if settings is None:
+        try:
+            if find_config_file() is not None:
+                load_config()
+            else:
+                try:
+                    get_settings()
+                except RuntimeError:
+                    load_config()
+            settings = get_settings()
+        except Exception as exc:
+            _lyrics_error(f"Error: cannot load configuration: {exc}")
+            if json_output:
+                _emit_lyrics_json(_lyrics_not_found_payload(), emit_json)
+            return 1
+
+    index = track_index
+    owns_index = index is None
+    if index is None:
+        index = SQLiteTrackIndex(str(settings.storage.sqlite_path))
+        try:
+            await index.initialize()
+        except Exception as exc:
+            _lyrics_error(f"Error: cannot open library index: {exc}")
+            if json_output:
+                _emit_lyrics_json(_lyrics_not_found_payload(), emit_json)
+            return 1
+    try:
+        mapping = await index.get(provider, external_id)
+    except Exception as exc:
+        _lyrics_error(f"Error: cannot read library index: {exc}")
+        if json_output:
+            _emit_lyrics_json(_lyrics_not_found_payload(), emit_json)
+        return 1
+    finally:
+        if owns_index:
+            await index.close()
+
+    if mapping is None:
+        _lyrics_error(f"Error: unknown track: {provider}:{external_id}")
+        if json_output:
+            _emit_lyrics_json(_lyrics_not_found_payload(), emit_json)
+        return 1
+
+    track = mapping_to_track(mapping, provider)
+    service: LyricsService | None = None
+    try:
+        if fetcher is None:
+            from subshim.adapters.lrclib import LrclibClient
+
+            service = LyricsService(LrclibClient.create_default())
+        else:
+            service = LyricsService(fetcher)
+        with redirect_stdout(sys.stderr):
+            result = await service.fetch(track)
+    except Exception as exc:
+        _lyrics_error(
+            f"Error: failed to fetch lyrics for {provider}:{external_id}: {exc}"
+        )
+        if json_output:
+            _emit_lyrics_json(_lyrics_not_found_payload(), emit_json)
+        return 1
+    finally:
+        if service is not None:
+            await service.aclose()
+
+    if result is None or not result.lines:
+        _lyrics_error(f"Error: no lyrics found for {provider}:{external_id}")
+        if json_output:
+            _emit_lyrics_json(_lyrics_not_found_payload(), emit_json)
+        return 1
+
+    if result.synced:
+        lrc = render_lrc(result)
+        line_count = len(result.lines)
+    else:
+        lrc = lyrics_plain_text(result) or ""
+        line_count = 0
+
+    written = False
+    if output is not None:
+        try:
+            await asyncio.to_thread(_write_text_atomic, output, lrc)
+        except (OSError, ValueError) as exc:
+            _lyrics_error(f"Error: cannot write lyrics to {output}: {exc}")
+            if json_output:
+                _emit_lyrics_json(
+                    _lyrics_result_payload(
+                        synced=result.synced,
+                        lines=line_count,
+                        lrc=lrc,
+                        output=output,
+                        written=False,
+                    ),
+                    emit_json,
+                )
+            return 1
+        written = True
+
+    if json_output:
+        _emit_lyrics_json(
+            _lyrics_result_payload(
+                synced=result.synced,
+                lines=line_count,
+                lrc=lrc,
+                output=output,
+                written=written,
+            ),
+            emit_json,
+        )
+    elif output is not None:
+        typer.echo(str(output))
+    else:
+        typer.echo(lrc if lrc.endswith("\n") else lrc + "\n", nl=False)
+    return 0
 
 
 @app.command()
