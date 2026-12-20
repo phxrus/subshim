@@ -544,3 +544,83 @@ def test_cover_skips_undecodable_metadata_block_picture() -> None:
         ),
     )
     assert tagging._cover(SimpleNamespace(tags=tags)) is None
+
+
+# --- Optional lyrics embedding ---
+
+LYRICS = "First line\nSecond line"
+
+
+def _lyrics_texts(path: Path) -> list[str]:
+    suffix = path.suffix.lower()
+    tags = _load(path)
+    if suffix == ".mp3":
+        return [
+            str(frame.text) for key, frame in tags.items() if key.startswith("USLT")
+        ]
+    if suffix in {".ogg", ".opus", ".flac"}:
+        return list(tags.get("LYRICS") or [])
+    return list(tags.get("\xa9lyr") or [])
+
+
+@pytest.mark.parametrize("fmt", ["mp3", "ogg", "opus", "flac", "m4a", "m4b", "mp4"])
+def test_lyrics_tag_written_per_format(audio_files: dict[str, Path], fmt: str) -> None:
+    path = audio_files[fmt]
+    apply_tags(path, _metadata(), embed_cover=False, lyrics=LYRICS)
+
+    assert _lyrics_texts(path) == [LYRICS]
+    tags = _load(path)
+    if fmt == "mp3":
+        frames = [frame for key, frame in tags.items() if key.startswith("USLT")]
+        assert len(frames) == 1
+        assert frames[0].lang == "eng"
+        assert frames[0].desc == ""
+        assert frames[0].text == LYRICS
+    assert _read(tags, "TIT2" if fmt == "mp3" else "TITLE") == "Test Title"
+
+
+@pytest.mark.parametrize("fmt", ["mp3", "ogg", "opus", "flac", "m4a", "m4b", "mp4"])
+def test_lyrics_tag_replaces_existing_and_is_idempotent(
+    audio_files: dict[str, Path], fmt: str
+) -> None:
+    path = audio_files[fmt]
+    apply_tags(path, _metadata(), embed_cover=False, lyrics="OLD")
+    apply_tags(path, _metadata(), embed_cover=False, lyrics="NEW")
+    apply_tags(path, _metadata(), embed_cover=False, lyrics="NEW")
+
+    assert _lyrics_texts(path) == ["NEW"]
+    tags = _load(path)
+    assert _read(tags, "TIT2" if fmt == "mp3" else "TITLE") == "Test Title"
+
+
+@pytest.mark.parametrize("fmt", ["mp3", "ogg", "opus", "flac", "m4a"])
+@pytest.mark.parametrize("lyrics", [None, ""])
+def test_no_lyrics_value_leaves_lyrics_field_untouched(
+    audio_files: dict[str, Path], fmt: str, lyrics: str | None
+) -> None:
+    path = audio_files[fmt]
+    apply_tags(path, _metadata(), embed_cover=False)
+    assert _lyrics_texts(path) == []
+
+    apply_tags(path, _metadata(), embed_cover=False, lyrics=lyrics)
+    assert _lyrics_texts(path) == []
+
+
+@pytest.mark.parametrize("fmt", ["mp3", "ogg", "opus", "flac", "m4a"])
+@pytest.mark.parametrize("lyrics", [None, ""])
+def test_existing_lyrics_preserved_when_no_new_lyrics(
+    audio_files: dict[str, Path], fmt: str, lyrics: str | None
+) -> None:
+    path = audio_files[fmt]
+    apply_tags(path, _metadata(), embed_cover=False, lyrics="KEEP")
+
+    apply_tags(path, _metadata(), embed_cover=False, lyrics=lyrics)
+
+    assert _lyrics_texts(path) == ["KEEP"]
+
+
+def test_unsupported_suffix_with_lyrics_still_raises(tmp_path: Path) -> None:
+    path = tmp_path / "track.wav"
+    path.write_bytes(b"RIFF" + b"\x00" * 16)
+    with pytest.raises(ValueError, match="unsupported format"):
+        apply_tags(path, _metadata(), lyrics=LYRICS)

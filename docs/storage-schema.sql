@@ -1,5 +1,5 @@
 -- Subshim Storage Schema
--- Version: 1
+-- Version: 5
 -- Applied at startup via the schema_version table
 
 -- Schema version table (for migrations)
@@ -53,6 +53,8 @@ CREATE TABLE IF NOT EXISTS tracks (
     state               TEXT NOT NULL DEFAULT 'tmp',-- 'tmp' | 'ready' | 'error' | ...
     starred             INTEGER NOT NULL DEFAULT 0, -- 0/1 (bool)
     rating              INTEGER NOT NULL DEFAULT 0, -- 0-5 or a similar scale
+    play_count          INTEGER NOT NULL DEFAULT 0, -- number of plays
+    last_played         TEXT,                       -- ISO8601, last play time
 
     -- Uniqueness: one external ID per provider
     UNIQUE (provider, external_id)
@@ -153,34 +155,6 @@ CREATE TABLE IF NOT EXISTS cover_cache (
 
 CREATE INDEX IF NOT EXISTS idx_cover_cache_accessed
     ON cover_cache(accessed_at);
-
--- Playlists (if the provider supports them)
-CREATE TABLE IF NOT EXISTS playlists (
-    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
-    provider            TEXT NOT NULL,
-    external_id         TEXT NOT NULL,
-    name                TEXT NOT NULL,
-    description         TEXT,
-    owner               TEXT,
-    is_public           INTEGER DEFAULT 0,
-    track_count         INTEGER DEFAULT 0,
-    created_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-    updated_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-    UNIQUE (provider, external_id)
-);
-
--- Tracks in playlists
-CREATE TABLE IF NOT EXISTS playlist_tracks (
-    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
-    playlist_id         INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
-    track_id            INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
-    position            INTEGER NOT NULL,
-    added_at            TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-    UNIQUE (playlist_id, track_id)
-);
-
-CREATE INDEX IF NOT EXISTS idx_playlist_tracks_playlist
-    ON playlist_tracks(playlist_id);
 
 -- Triggers to maintain updated_at
 CREATE TRIGGER IF NOT EXISTS trg_tracks_updated_at
