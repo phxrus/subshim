@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from importlib.metadata import version
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from xml.etree import ElementTree as ET
 
@@ -10,16 +12,22 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from structlog.testing import capture_logs
 
-from subshim.adapters.lrclib import LRCLIB_BASE_URL, LrclibClient
+from subshim.adapters.lrclib import LrclibClient
 from subshim.api.deps import _dict_to_xml
+from subshim.core.config import LyricsConfig
 from subshim.core.models import Track
 from subshim.core.provider import ProviderRegistry
 from subshim.core.storage import TrackIndex
 from subshim.services.library import LibraryService
-from subshim.services.lyrics import LyricsService, parse_lrc
+from subshim.services.lyrics import (
+    LyricsService,
+    parse_lrc,
+)
 
 Handler = Callable[[httpx.Request], httpx.Response]
+BASE_URL = "https://lrclib.net/api"
 SYNCED = {
     "syncedLyrics": (
         "[00:12.50][01:05.67]Chorus\n"
@@ -56,7 +64,7 @@ def _install(
         lambda: LyricsService(
             LrclibClient(
                 httpx.AsyncClient(
-                    transport=httpx.MockTransport(handler), base_url=LRCLIB_BASE_URL
+                    transport=httpx.MockTransport(handler), base_url=BASE_URL
                 )
             )
         ),
@@ -284,3 +292,109 @@ def test_xml_renders_booleans_lowercase_and_attributes() -> None:
     assert root.findtext("isDir") == "true"
     assert root.findtext("downloadable") == "false"
     assert root.findtext("title") == "Hello"
+
+
+# --- LrclibClient configuration and transport behaviour ---
+
+
+def _install_lyrics_settings(
+    monkeypatch: pytest.MonkeyPatch, lyrics: LyricsConfig
+) -> None:
+    import subshim.core.config as config_module
+
+    monkeypatch.setattr(config_module, "settings", SimpleNamespace(lyrics=lyrics))
+
+
+def _track() -> Track:
+    return Track(
+        id="m:1", provider="m", title="T", artist="A", album="B", duration_seconds=1
+    )
+
+
+async def test_create_default_reads_lyrics_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lyrics = LyricsConfig(
+        base_url="https://lyrics.example.com/api",
+        timeout_seconds=1.5,
+        user_agent="CustomAgent/1.0",
+    )
+    _install_lyrics_settings(monkeypatch, lyrics)
+
+    client = LrclibClient.create_default()
+    try:
+        http = client._client
+        assert str(http.base_url).rstrip("/") == "https://lyrics.example.com/api"
+        assert http.timeout.as_dict() == {
+            "connect": 1.5,
+            "read": 1.5,
+            "write": 1.5,
+            "pool": 1.5,
+        }
+        assert http.headers["User-Agent"] == "CustomAgent/1.0"
+    finally:
+        await client.aclose()
+    _install_lyrics_settings(monkeypatch, LyricsConfig())
+    try:
+        expected_version = version("subshim")
+    except Exception:  # pragma: no cover - metadata present in test env
+        expected_version = "0.0.0"
+
+    client = LrclibClient.create_default()
+    try:
+        assert client._client.headers["User-Agent"] == (f"Subshim/{expected_version}")
+    finally:
+        await client.aclose()
+
+
+async def test_lrclib_client_uses_configured_base_and_query_params() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"plainLyrics": "Hello"})
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url="https://lyr.example/api"
+    ) as http:
+        client = LrclibClient(http)
+        payload = await client.fetch(_track())
+
+    assert payload == {"plainLyrics": "Hello"}
+    assert seen[0].url.path == "/api/get"
+    assert seen[0].url.params["artist_name"] == "A"
+    assert seen[0].url.params["track_name"] == "T"
+    assert seen[0].url.params["album_name"] == "B"
+    assert seen[0].url.params["duration"] == "1"
+
+
+def _invalid_json(request: httpx.Request) -> httpx.Response:
+    return httpx.Response(
+        200, content=b"not json", headers={"content-type": "application/json"}
+    )
+
+
+@pytest.mark.parametrize(
+    ("handler", "expected_event"),
+    [
+        (_handler({}, 404), None),
+        (_handler({}, 503), "lrclib_bad_status"),
+        (_timeout, "lrclib_request_failed"),
+        (_invalid_json, "lrclib_invalid_json"),
+    ],
+)
+async def test_lrclib_client_errors_return_none_and_log(
+    handler: Handler, expected_event: str | None
+) -> None:
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url=BASE_URL
+    ) as http:
+        with capture_logs() as events:
+            result = await LrclibClient(http).fetch(_track())
+
+    assert result is None
+    names = [event["event"] for event in events]
+    if expected_event is None:
+        assert names == []
+    else:
+        assert expected_event in names
