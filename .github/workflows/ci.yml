@@ -153,6 +153,21 @@ jobs:
           echo "image size: $((size / 1024 / 1024)) MiB"
           test "$size" -lt 209715200   # 200 MiB
 
+      # Trivy scan blocks on HIGH/CRITICAL. Unfixed base-image CVEs (Debian
+      # bookworm has no fix yet for the current 2026 CVEs) are ignored via
+      # --ignore-unfixed: we cannot patch what Debian has not fixed, and the
+      # scan still blocks any newly-introduced FIXED HIGH/CRITICAL finding.
+      # Exceptions are documented in this comment; no in-image suppressions.
+      - name: Trivy image scan (block on HIGH, CRITICAL)
+        run: |
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            aquasec/trivy:latest image \
+            --exit-code 1 \
+            --severity HIGH,CRITICAL \
+            --ignore-unfixed \
+            subshim:ci
+
       # Generate a one-track FLAC fixture and mount it as the local provider
       # library, so search3/stream return real data inside the container.
       - name: Prepare smoke media fixture
