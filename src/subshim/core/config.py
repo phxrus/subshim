@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from subshim.core.quality import QUALITY_NAMES, quality_rank
@@ -161,6 +161,58 @@ class LibraryConfig(BaseSettings):
         return v
 
 
+class PlaylistEntryConfig(BaseSettings):
+    """One provider playlist to sync to a local M3U8 file (ADR-0021)."""
+
+    model_config = SettingsConfigDict(extra="ignore", frozen=True)
+
+    name: str
+    provider: str
+    playlist_id: str
+    output: str
+
+    @field_validator("name", "provider", "playlist_id", "output", mode="after")
+    @classmethod
+    def validate_non_empty(cls, v: str, info: ValidationInfo) -> str:
+        if not v.strip():
+            raise ValueError(
+                f"playlist_sync.playlists.{info.field_name} must not be empty"
+            )
+        return v
+
+
+class PlaylistSyncConfig(BaseSettings):
+    """Playlist sync settings (docs/configuration.md, ADR-0021)."""
+
+    model_config = SettingsConfigDict(extra="ignore", frozen=True)
+
+    auto_update: bool = False
+    interval_seconds: int = 3600
+    playlists: list[PlaylistEntryConfig] = []
+
+    @field_validator("interval_seconds", mode="after")
+    @classmethod
+    def validate_interval_seconds(cls, v: int) -> int:
+        if v <= 0:
+            raise ValueError("playlist_sync.interval_seconds must be greater than 0")
+        return v
+
+    @model_validator(mode="after")
+    def validate_unique_playlist_names(self) -> PlaylistSyncConfig:
+        seen: set[str] = set()
+        duplicates: list[str] = []
+        for entry in self.playlists:
+            if entry.name in seen and entry.name not in duplicates:
+                duplicates.append(entry.name)
+            seen.add(entry.name)
+        if duplicates:
+            names = ", ".join(repr(name) for name in duplicates)
+            raise ValueError(
+                f"playlist_sync.playlists names must be unique; duplicate: {names}"
+            )
+        return self
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -181,6 +233,7 @@ class Settings(BaseSettings):
     download: DownloadConfig = Field(default_factory=DownloadConfig)
     enrichment: EnrichmentConfig = Field(default_factory=EnrichmentConfig)
     library: LibraryConfig = Field(default_factory=LibraryConfig)
+    playlist_sync: PlaylistSyncConfig = PlaylistSyncConfig()
 
     # Flat env variables for quick setup without YAML
     upstream_type: str | None = None
