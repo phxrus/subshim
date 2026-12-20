@@ -66,6 +66,12 @@ Return the full result (report or verdict) verbatim in the bot's own chat,
 marked `orca orchestration reply denied, posting verbatim`; the Orchestrator
 publishes it. This applies to every role.
 
+## Worker setup failures
+If Orca reports "Setup failed" for a worker, check
+`orca orchestration worker-show --dispatch <dispatch_id>` first. If its
+state is `succeeded`, the worker ran: read its `worker_done` report and do
+not re-dispatch the task. A blind repeat duplicates work.
+
 ## No direct edges
 - Developer does not message Reviewer.
 - Developer does not message Assistant.
@@ -100,6 +106,14 @@ In all other cases Orchestrator decides and proceeds.
 Reviewer approves. The human merges (or Orchestrator merges after Reviewer's  
 approve and green CI, per the current workflow). Developer and Assistant  
 never merge.
+
+## Docs-only PRs
+The docs-only merge exception covers documentation under `docs/`, plus
+`CHANGELOG.md`, `README.md` and `PROGRESS.md`. It does NOT cover `AGENTS.md`
+or `docs/team.md`: those are rules documents, not documentation. A
+`docs/team.md` change that is purely environment adaptation (no rule
+changed) may use the docs-only exception; any rule change in `docs/team.md`
+or `AGENTS.md` requires Reviewer APPROVE on the exact head SHA.
 
 ## Release verification
 Verify a published release through the PyPI JSON API, not `pip index
