@@ -156,32 +156,6 @@ class SQLiteTrackIndex(TrackIndex):
 
         CREATE INDEX IF NOT EXISTS idx_cover_cache_accessed ON cover_cache(accessed_at);
 
-        CREATE TABLE IF NOT EXISTS playlists (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            provider TEXT NOT NULL,
-            external_id TEXT NOT NULL,
-            name TEXT NOT NULL,
-            description TEXT,
-            owner TEXT,
-            is_public INTEGER DEFAULT 0,
-            track_count INTEGER DEFAULT 0,
-            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-            updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-            UNIQUE (provider, external_id)
-        );
-
-        CREATE TABLE IF NOT EXISTS playlist_tracks (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
-            track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
-            position INTEGER NOT NULL,
-            added_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-            UNIQUE (playlist_id, track_id)
-        );
-
-        CREATE INDEX IF NOT EXISTS idx_playlist_tracks_playlist
-            ON playlist_tracks(playlist_id);
-
         -- Triggers for updated_at
         CREATE TRIGGER IF NOT EXISTS trg_tracks_updated_at
         AFTER UPDATE ON tracks
@@ -223,6 +197,7 @@ class SQLiteTrackIndex(TrackIndex):
             2: self._migration_002_cache_columns,
             3: self._migration_003_play_columns,
             4: self._migration_004_external_album_artist_ids,
+            5: self._migration_005_drop_playlist_tables,
         }
 
         for version in range(current_version + 1, max(migrations.keys()) + 1):
@@ -278,6 +253,19 @@ class SQLiteTrackIndex(TrackIndex):
         ):
             if column not in existing:
                 self._conn.execute(f"ALTER TABLE tracks ADD COLUMN {ddl}")
+
+    async def _migration_005_drop_playlist_tables(self) -> None:
+        """Drop the dead playlists and playlist_tracks tables (ADR-0021).
+
+        The tables were never written and model a remote playlist poorly
+        (mandatory local track FK, unique per-track constraint). Dropping them
+        is idempotent: a database where they are already absent migrates to
+        the same state.
+        """
+        assert self._conn is not None, "Connection not initialized"
+        self._conn.execute("DROP INDEX IF EXISTS idx_playlist_tracks_playlist")
+        self._conn.execute("DROP TABLE IF EXISTS playlist_tracks")
+        self._conn.execute("DROP TABLE IF EXISTS playlists")
 
     async def close(self) -> None:
         if self._conn:
