@@ -159,13 +159,12 @@ Exit criteria: CLI adapter works; plugin API v1.0 frozen (versioned contract and
 
 Goal: connect to the outside world.
 
-Epics (moved out of 0.4.0 by the owner decision of 2026-12-19; epic numbers stay 4.1, 4.2, 4.4):
+Epics (moved out of 0.4.0 by the owner decision of 2026-12-19; 4.4 MCP Server moved to post-1.0.0 by the owner decision of 2026-12-20; epic numbers stay 4.1, 4.2):
 
 - 4.1 Playlist Sync: config, diff, m3u8, auto_update.
 - 4.2 Lyrics: LRCLIB client, .lrc files, optional embedding into tags.
-- 4.4 MCP Server (optional): tools from OpenAPI, audit log.
 
-Exit criteria: playlist sync, lyrics, MCP server work; tag v0.5.0.
+Exit criteria: playlist sync and lyrics work; tag v0.5.0.
 
 ## Milestone 1.0.0 - Public Release (4-6 weeks)
 
