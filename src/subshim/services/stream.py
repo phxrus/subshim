@@ -18,42 +18,9 @@ from subshim.core.path_template import PathTemplate
 from subshim.core.provider import MusicProvider, ProviderRegistry
 from subshim.core.storage import TrackIndex, TrackMapping
 from subshim.core.tagging import apply_tags
-from subshim.services.lyrics import LyricsResult, LyricsService
+from subshim.services.lyrics import LyricsService, render_lrc
 
 logger = structlog.get_logger()
-
-
-def _escape_au_tag(artist: str) -> str:
-    """Sanitize an artist string for safe embedding in an ``[au:...]`` LRC tag.
-
-    Strips control characters (including ``\r``, ``\n``) and ``]`` so the tag
-    can never span multiple lines or be closed early by the artist string
-    itself. The result is always a single line with no raw newlines.
-    """
-    return "".join(ch for ch in artist if ch != "]" and ord(ch) >= 0x20)
-
-
-def _render_lrc(result: LyricsResult) -> str:
-    """Render parsed lyrics as LRC text.
-
-    Synced lines carry stamps that LRCLIB returned; plain lyrics are left as
-    plain lines so no timestamps are invented. When LRCLIB gives an artist,
-    emit an ``[au:...]`` metadata tag at the top.
-    """
-    rendered: list[str] = []
-    if result.artist:
-        rendered.append(f"[au:{_escape_au_tag(result.artist)}]")
-    if not result.synced:
-        rendered.extend(line.value for line in result.lines)
-        return "\n".join(rendered) + "\n"
-    for line in result.lines:
-        start = line.start or 0
-        minutes, remainder = divmod(start, 60_000)
-        seconds, millis = divmod(remainder, 1000)
-        rendered.append(
-            f"[{minutes:02d}:{seconds:02d}.{millis // 10:02d}] {line.value}"
-        )
-    return "\n".join(rendered) + "\n"
 
 
 class StreamService:
@@ -310,7 +277,7 @@ class StreamService:
             async with aiofiles.open(
                 sidecar_path, "w", encoding="utf-8", newline="\n"
             ) as sidecar:
-                await sidecar.write(_render_lrc(result))
+                await sidecar.write(render_lrc(result))
         except Exception as exc:  # noqa: BLE001 — lyrics must never fail a download
             logger.warning(
                 "lyrics_sidecar_write_failed",
