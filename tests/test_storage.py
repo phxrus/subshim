@@ -416,3 +416,172 @@ async def test_migration_004_adds_columns_keeps_rows(tmp_path: Path) -> None:
         assert {"album_id", "artist_id"} <= columns
     finally:
         await index.close()
+
+
+@pytest.mark.asyncio
+async def test_fresh_db_has_no_playlist_tables(storage: SQLiteTrackIndex) -> None:
+    """A fresh database creates neither playlists nor playlist_tracks."""
+    assert storage._conn is not None
+    names = {
+        row["name"]
+        for row in storage._conn.execute(
+            "SELECT name FROM sqlite_master "
+            "WHERE name IN ('playlists', 'playlist_tracks', "
+            "'idx_playlist_tracks_playlist')"
+        ).fetchall()
+    }
+    assert names == set()
+    version = storage._conn.execute(
+        "SELECT MAX(version) FROM schema_version"
+    ).fetchone()
+    assert version is not None
+    assert version[0] == 5
+
+
+@pytest.mark.asyncio
+async def test_migration_005_drops_playlist_tables_keeps_other_data(
+    tmp_path: Path,
+) -> None:
+    """A pre-005 DB with playlist rows migrates cleanly and keeps other data."""
+    db_path = tmp_path / "legacy-playlists.db"
+    index = SQLiteTrackIndex(str(db_path))
+    await index.initialize()
+    await index.upsert(
+        TrackMapping(
+            provider="yandex",
+            external_id="legacy-1",
+            local_path="legacy.flac",
+            title="Legacy",
+            artist="Artist",
+            downloaded_quality="lossless",
+            downloaded_at="2025-01-01T00:00:00Z",
+        )
+    )
+    await index.upsert_album(
+        provider="yandex",
+        external_id="album-1",
+        title="Album",
+        artist="Artist",
+        year=2020,
+        genre=None,
+        cover_url=None,
+        track_count=1,
+        duration_seconds=100,
+    )
+    await index.close()
+
+    conn = sqlite3.connect(db_path)
+    conn.executescript(
+        """
+        CREATE TABLE playlists (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            provider TEXT NOT NULL,
+            external_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            description TEXT,
+            owner TEXT,
+            is_public INTEGER DEFAULT 0,
+            track_count INTEGER DEFAULT 0,
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            UNIQUE (provider, external_id)
+        );
+        CREATE TABLE playlist_tracks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+            track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+            position INTEGER NOT NULL,
+            added_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            UNIQUE (playlist_id, track_id)
+        );
+        CREATE INDEX idx_playlist_tracks_playlist
+            ON playlist_tracks(playlist_id);
+        INSERT INTO playlists (provider, external_id, name)
+            VALUES ('yandex', 'p1', 'Old');
+        INSERT INTO playlist_tracks (playlist_id, track_id, position)
+            SELECT 1, id, 0 FROM tracks WHERE external_id = 'legacy-1';
+        DELETE FROM schema_version WHERE version = 5;
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    migrated = SQLiteTrackIndex(str(db_path))
+    await migrated.initialize()
+    try:
+        names = {
+            row["name"]
+            for row in migrated._conn.execute(  # type: ignore[union-attr]
+                "SELECT name FROM sqlite_master "
+                "WHERE name IN ('playlists', 'playlist_tracks', "
+                "'idx_playlist_tracks_playlist')"
+            ).fetchall()
+        }
+        assert names == set()
+        version = migrated._conn.execute(  # type: ignore[union-attr]
+            "SELECT MAX(version) FROM schema_version"
+        ).fetchone()
+        assert version is not None
+        assert version[0] == 5
+
+        legacy = await migrated.get("yandex", "legacy-1")
+        assert legacy is not None
+        assert legacy.title == "Legacy"
+        albums = migrated._conn.execute(  # type: ignore[union-attr]
+            "SELECT COUNT(*) FROM albums WHERE external_id = 'album-1'"
+        ).fetchone()
+        assert albums is not None
+        assert albums[0] == 1
+    finally:
+        await migrated.close()
+
+    # Running the migrations again is safe.
+    again = SQLiteTrackIndex(str(db_path))
+    await again.initialize()
+    try:
+        still_there = await again.get("yandex", "legacy-1")
+        assert still_there is not None
+        assert still_there.title == "Legacy"
+    finally:
+        await again.close()
+
+
+@pytest.mark.asyncio
+async def test_migration_005_idempotent_without_playlist_tables(
+    tmp_path: Path,
+) -> None:
+    """Migrating a DB at version 4 where the playlist tables are already gone."""
+    db_path = tmp_path / "v4-no-playlists.db"
+    index = SQLiteTrackIndex(str(db_path))
+    await index.initialize()
+    await index.upsert(
+        TrackMapping(
+            provider="yandex",
+            external_id="keep-1",
+            local_path="keep.flac",
+            title="Keep",
+            artist="Artist",
+            downloaded_quality="high",
+            downloaded_at="2025-01-01T00:00:00Z",
+        )
+    )
+    assert index._conn is not None
+    index._conn.execute("DELETE FROM schema_version WHERE version = 5")
+    index._conn.commit()
+    await index.close()
+
+    for _ in range(2):
+        reopened = SQLiteTrackIndex(str(db_path))
+        await reopened.initialize()
+        try:
+            assert reopened._conn is not None
+            version = reopened._conn.execute(
+                "SELECT MAX(version) FROM schema_version"
+            ).fetchone()
+            assert version is not None
+            assert version[0] == 5
+            kept = await reopened.get("yandex", "keep-1")
+            assert kept is not None
+            assert kept.title == "Keep"
+        finally:
+            await reopened.close()
