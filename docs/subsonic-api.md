@@ -133,6 +133,46 @@ traditionally send them as `POST`). Every method also accepts the
 `.view` suffix (for example, `getPlaylist.view`), handled by the same  
 handler.
 
+### Lyrics
+
+|Method|Parameters|Description|
+|---|---|---|
+|`GET /rest/getLyricsBySongId`|`id` (required)|Returns OpenSubsonic `lyricsList.structuredLyrics` for a track. Synced lyrics carry millisecond start stamps; plain (unsynced) lyrics are returned without stamps. When LRCLIB has nothing for the track or is unreachable, the response is an empty `lyricsList` with HTTP 200.|
+|`GET /rest/getLyrics`|`artist`, `title` (both optional)|Legacy stub: always HTTP 200 with an empty `lyrics` element.|
+
+Lyrics come from [LRCLIB](https://lrclib.net) natively: Subshim queries LRCLIB
+directly instead of relaying the request to an upstream. The LRCLIB client is
+configured under `lyrics` in `config.yaml` (`base_url`, `timeout_seconds`,
+`user_agent`) — see [docs/configuration.md](docs/configuration.md).
+
+Every method also accepts the `.view` suffix (for example,
+`getLyricsBySongId.view`), handled by the same handler.
+
+### `.lrc` sidecar on download
+
+When a track download runs and LRCLIB returns lyrics, Subshim writes an `.lrc`
+file next to the audio file with the same stem and parent directory (for
+example, `downloads/Artist/Title.lrc` next to
+`downloads/Artist/Title.mp3`). Synced lyrics are written with timestamps;
+unsynced lyrics are written as plain lines. If LRCLIB returns nothing, no
+sidecar is written. A failed sidecar write is logged and never fails the
+download. `download.enabled` only gates the background download that a stream
+request triggers; the sidecar is written whenever a download runs and LRCLIB
+returns lyrics.
+
+For a fresh download, lyrics are fetched from LRCLIB once and the same result
+is reused for the `.lrc` sidecar and, when `tagging.embed_lyrics` is enabled,
+for the lyrics tag.
+
+### `[au:]` tag and escaping
+
+When LRCLIB provides an artist, rendered LRC output begins with an
+`[au:<artist>]` metadata tag so players can display the artist alongside the
+lyrics. The artist string is sanitised before embedding: control characters
+(including `\r` and `\n`) and `]` are stripped so the tag can never span
+multiple lines or be closed early by the artist string itself. When the artist
+is unknown (LRCLIB provides none), the `[au:]` tag is omitted entirely.
+
 ### Podcasts / Video / Other (out of scope)
 
 Not implemented in MVP. They return empty lists or 404.
