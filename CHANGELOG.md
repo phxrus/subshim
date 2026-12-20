@@ -4,28 +4,42 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-### Added
+## [0.4.0] - 2026-12-20
 
-- Contract decision 3a (issue #248): `Quality.LOSSLESS` on `open_stream` is a
-  request, not a mandate — a provider without a lossless stream falls back to
-  the best available stream instead of raising, and signals what was delivered
-  solely through `StreamHandle.content_type` (e.g. `audio/flac` vs
-  `audio/mpeg`). No `StreamHandle`, `Quality` or `MusicProvider` change;
-  enforced by new `check_lossless_fallback` conformance check
-  (`test_conformance_lossless_fallback`, `docs/adr/0020-lossless-quality-request.md`).
-- Provider API: `ProviderFeature.LYRICS` is a new additive member; `CAPABILITY_METHOD_MAP` maps it to `["get_lyrics"]`, so a declared `LYRICS` requires `get_lyrics` on the provider class itself. `MusicProvider` gains an optional `get_lyrics(track_id)` defaulting to `None`, and the new `Lyrics`/`LyricsLine` models live in `subshim.core.models`. No provider declares `LYRICS` yet (decision 4a, issue #249): PR TBD.
+### Added
+- Provider API: `CAPABILITY_METHOD_MAP` is now `dict[ProviderFeature, list[str]]`, so a declared capability can require several methods: `PLAYLISTS` maps to `["get_playlists", "get_playlist"]` and requires both on the provider class, while `RATINGS` maps to an empty list until core maps it (decision 1a, issue #246, ADR-0017). The registry load check, testkit capability checks, and conformance probes check every mapped method: PR #251.
+- Provider API: `MusicProvider` gains optional favourites hooks `get_starred` (defaults to `[]`), `star` and `unstar` (default to `UnsupportedOperation`); `STARRED` maps to `["get_starred", "star", "unstar"]` and requires all three methods on the provider class (decision 2a, issue #247, ADR-0018): PR #255.
+- Provider API: `ProviderFeature.LYRICS` is an additive member mapped to `["get_lyrics"]`; `MusicProvider` gains an optional `get_lyrics(track_id)` defaulting to `None`, and the `Lyrics` and `LyricsLine` models live in `subshim.core.models` (decision 4a, issue #249, ADR-0019). No provider declares `LYRICS` yet: PR #257.
+- Lossless fallback contract: `Quality.LOSSLESS` on `open_stream` is a request, not a mandate, so a provider without a lossless stream returns the best available stream instead of raising and signals what was delivered solely through `StreamHandle.content_type` (decision 3a, issue #248, ADR-0020). No `StreamHandle`, `Quality` or `MusicProvider` change; enforced by the new `check_lossless_fallback` conformance check: PR #258.
+- Plugin API v1.0 freeze: the `MusicProvider` ABC is frozen as plugin_api v1.0 as of subshim 0.4.0 with `PLUGIN_API_VERSION = "1"`, and `docs/plugin-api/CHANGELOG.md` records what v1.0 covers and the migration notes. Existing providers declaring `subshim-plugin-api-1` keep loading: PR #259.
+- Deprecation policy for plugin_api v1.0 methods with a one-minor window, a stdlib-only shim helper `src/subshim/core/deprecation.py` that emits `DeprecationWarning` at call time while forwarding to the replacement, and tests. No v1.0 API method is deprecated yet: PR #266.
+- Testkit manifest validation accepts an optional `stage` field with the support labels `stable`, `beta`, `experimental`, `deprecated`, `unmaintained` and `internal`; any other value fails `check_manifest`, and a manifest without `stage` defaults to `stable`: PR #265.
+- `subshim search` calls `LibraryService.search` through the service layer, renders a Rich table or `--json`/`-j` output, and exits non-zero with a readable message when the provider is unavailable: PR #253.
+- `subshim download` calls `StreamService.download_track` through the service layer and exits non-zero with a readable message on a missing track or download error: PR #254.
+- Read-only `subshim status` reports library files per root, last scan id, trash entries per root, and each provider candidate's status and declared capabilities (`--format json|table`): PR #268.
+- `subshim diagnose` runs a self-check (config importability, `subshim.testkit` importability, conformance command name, provider entry points) and, given a track id, ordered fixture DB and local file checks. Skip never fails; the exit code is non-zero only on a hard fail: PR #268.
+- Duplicate-key detection: `find_duplicate_keys` groups tracks by ISRC, content hash or opt-in fuzzy (title, artist, album) match, in union-find priority order `isrc` -> `content_hash` -> `fuzzy`. Fuzzy matching is off unless `LibraryConfig.duplicate_fuzzy` (`SUBSHIM_LIBRARY__DUPLICATE_FUZZY`) is enabled: PR #256.
+- `find_duplicate_keys` accepts a `keys` parameter (`None`, `"isrc"` or `"hash"`) to restrict which keys participate; invalid values raise `ValueError`: PR #263.
+- `subshim library duplicates` reads the main `tracks` table in `library.db` and groups duplicates by `--by isrc|hash` (default `isrc`), with table or `--json`/`-j` output and clean non-zero errors for a missing or unreadable database and an invalid `--by`: PR #264.
+- Keep-best duplicate policy: within each group the winner is chosen by quality (`lossless` > `high` > `medium` > `low` > `unknown`), then bitrate, then earliest `downloaded_at`, then track id. `library duplicates --apply` moves each loser's file into `<library_root>/.trash/` preserving its relative path and deletes its index row, reporting kept, trashed, skipped and failed outcomes; without `--apply` it is a dry run that prints each winner with its reason and the planned losers: PR #271.
+- Tests: duplicate keys, keep-best policy and the default dry-run winner and reason output (PR #273), deprecation shim (PR #266), manifest stage labels (PR #265), MusicProvider ABC contract guard (PR #270), CLI search, download, status, diagnose and library duplicates (PR #253, PR #254, PR #268, PR #264), and keep-best apply and trash path handling (PR #271).
 
 ### Changed
+- CI contract guard `scripts/check_plugin_api.py` compares the `MusicProvider` ABC surface (abstract methods and signatures, plus `PLUGIN_API_VERSION`) between base and head and fails a pull request unless both an ADR under `docs/adr/` was added or modified and `PLUGIN_API_VERSION` was bumped: PR #270.
 
-- `CAPABILITY_METHOD_MAP` is now `dict[ProviderFeature, list[str]]`: `PLAYLISTS`
-  maps to `["get_playlists", "get_playlist"]` so a declared `PLAYLISTS`
-  requires both methods; `STARRED` maps to `["get_starred", "star",
-  "unstar"]` and requires all three on the provider class, while `RATINGS`
-  keeps an empty list until core maps it (decision 1a, issue #246). The
-  registry load check, testkit capability checks, and conformance probes now
-  check every mapped method: PR #245. `MusicProvider` gains optional
-  `get_starred` (default `[]`), `star` and `unstar` (default
-  `UnsupportedOperation`) favourites hooks (issue #247): PR #230.
+### Fixed
+- `subshim status` catches `sqlite3.Error` so a missing or unreadable index database is reported cleanly instead of raising: PR #268.
+- Moving a duplicate loser to trash rejects absolute paths and paths containing `..`, so no file is moved outside `<library>/.trash/`; an escaping loser is recorded as failed with its index row left intact: PR #271.
+
+### Documentation
+- Plugin API v1.0 documentation: `docs/plugin-api/CHANGELOG.md` and the `docs/compatibility.md` plugin API handshake section naming plugin_api v1.0: PR #259.
+- Plugin API governance in `docs/plugin-governance.md` (ownership of the `MusicProvider` ABC and plugin_api v1.0, proposal and approval path, deprecation SLA): PR #269, and the deprecation policy in `docs/plugin-api/deprecation.md`: PR #266.
+- ADRs: ADR-0016 provider contract semantics W1-W3 (PR #250), ADR-0017 capability method map (PR #251), ADR-0018 favourites hooks (PR #255), ADR-0019 lyrics contract (PR #257) and ADR-0020 lossless quality request (PR #258).
+- Provider guide updates: `docs/provider-template.md` for the capability method map, favourites hooks, lyrics contract, lossless fallback, and manifest stage labels and support promises: PR #251, PR #255, PR #257, PR #258, PR #265.
+- Library documentation: duplicate detection keys, `library duplicates` options, keep-best policy, and the default dry-run output and `--apply` outcomes in `docs/library.md`: PR #272.
+- README section for `subshim status` and `subshim diagnose`: PR #268.
+- Roadmap: 0.4.0 scope set to 4.3, 4.5 and 4.6, with 4.1, 4.2 and 4.4 moved to 0.5.0: PR #245.
+- Team process: sandbox EPERM rule for `orca orchestration reply` in `docs/team.md`: PR #267.
 
 ## [0.3.0] - 2026-12-19
 
