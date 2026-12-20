@@ -430,6 +430,190 @@ library in a worse state:
   is stranded in `.trash/` and the library path is empty — the library never
   holds a partial or corrupt replacement.
 
+## Duplicates (`library duplicates`)
+
+`subshim library duplicates` finds tracks that are duplicates under one of
+three keys and, with `--apply`, keeps the best copy of each group and moves the
+others to trash. Without `--apply` it only reads the library database and
+writes nothing.
+
+```bash
+subshim library duplicates
+subshim library duplicates --by hash --json --db /data/library.db
+subshim library duplicates --by isrc --apply --db /data/library.db
+```
+
+| Option | Default | What it does |
+|---|---|---|
+| `--by` | `isrc` | Duplicate key to group by: `isrc` or `hash`. Restricts detection to that one key. |
+| `--json` / `-j` | off | Emit the groups as JSON instead of a table (includes the winner and the reason). |
+| `--apply` | off | Move each loser's file to `.trash/` and delete its row from the index. Without it nothing is written. |
+| `--db` / `-d` | `<data_dir>/library.db` | Path to the library database holding the `tracks` table. |
+
+An invalid `--by` value prints
+`Error: invalid --by value '<value>'; use isrc or hash` and exits `1`. A
+missing or unreadable library database also exits `1`. When no duplicates are
+found the command prints `No duplicates found by <by>.` and exits `0`.
+
+### What counts as a duplicate
+
+Three keys, in priority order:
+
+1. **`isrc`** (primary) — exact match of a non-empty ISRC. Case and surrounding
+   whitespace are normalized (stripped and uppercased); a missing or blank ISRC
+   matches nothing. An ISRC match survives re-encoding because the ISRC lives
+   in the file metadata, not in the bytes.
+2. **`content_hash`** (secondary) — exact match of a `content_hash`; a missing
+   hash matches nothing. It catches re-tagged copies: the same bytes with
+   different tags, and therefore a different ISRC.
+3. **`fuzzy`** (opt-in, off by default) — normalized `(title, artist, album)`
+   match (whitespace collapsed, case-folded). It is the only key that can be
+   wrong, so it is never enabled unless the service is called with
+   `fuzzy=True`. The `library duplicates` command exposes only `isrc` and
+   `hash` through `--by`.
+
+Detection groups tracks with union-find: any two tracks sharing an enabled key
+are duplicates, and groups merge transitively across keys. Singletons are
+omitted from the result.
+
+### Which key decides
+
+When both keys are enabled, `isrc` is primary and a match on `isrc` alone is
+enough. With the `--by` option only one key participates, so the two keys are
+independent filters:
+
+- `--by isrc` groups tracks that share an ISRC. A track duplicated by ISRC but
+  **not** by hash — the same ISRC, a different `content_hash` (a re-encoded
+  copy) — is a duplicate under `--by isrc` and is not found by `--by hash`.
+- `--by hash` groups tracks that share a content hash. A track duplicated by
+  hash but **not** by ISRC — the same hash, a different ISRC (a re-tagged
+  copy) — is a duplicate under `--by hash` and is not found by `--by isrc`.
+
+The CLI default is `isrc`.
+
+### What a run prints
+
+Without `--apply` and without `--json`, the command is a dry run and writes
+nothing. For each group it first prints the winner with the reason it won
+(`keep <id> — <reason>`), then one line per loser: `would trash <loser id>` for
+a loser that `--apply` would move to `.trash/`, and `skip <loser id> (no local
+file)` for a loser without a local file. After those lines it prints the table
+titled `Duplicates by <by>` with the columns `Id`, `Provider`, `Title` and
+`Content hash`, one section per group.
+
+```text
+keep local:a — higher quality (lossless over high)
+  would trash local:b
+  skip local:c (no local file)
+```
+
+With `--json`, each group carries the winner, the reason it won, and its
+members:
+
+```json
+{
+  "by": "isrc",
+  "groups": [
+    {
+      "winner": "local:a",
+      "reason": "higher quality (lossless over high)",
+      "members": [
+        {
+          "id": "local:a",
+          "provider": "local",
+          "title": "Track",
+          "content_hash": "h1",
+          "keep": true,
+          "reason": "higher quality (lossless over high)",
+          "planned_loser": false
+        }
+      ]
+    }
+  ]
+}
+```
+
+Each member is the track record plus `keep` (true for the winner), `reason`
+(the group reason on the winner, `null` on losers) and `planned_loser`.
+`--json` prints the payload and returns before the apply step, so combining
+`--json` with `--apply` moves no files.
+
+With `--apply`, each group prints the kept track and its reason, then one line
+per loser, and the run closes with a summary line:
+
+```text
+keep local:a — higher quality (lossless over high)
+  trash local:b -> /data/.trash/music/b.mp3
+  trash local:c -> /data/.trash/music/c.mp3
+Kept: 1, trashed: 2, skipped: 0, failed: 0
+```
+
+Loser outcomes use three line forms:
+
+- `trash <id> -> <destination>`: the loser's file was moved into `.trash/` and
+  its row was deleted from the index.
+- `skip <id> (no local file)`: the loser has no `local_path`; it is skipped and
+  stays in the index.
+- `fail <id>: <error>`: the trash move failed (for example the file is missing
+  on disk, or `local_path` is absolute or contains `..`); the row stays in the
+  index and the run continues with the next loser.
+
+`--apply` never deletes a file directly: each loser is moved by the trash step
+into `<library_root>/.trash/`, preserving its relative path (a name clash
+becomes `<stem>-copy<N><suffix>`), where `<library_root>` is the directory
+holding the library database. The loser's row is then deleted from the index.
+
+### Keep-best policy
+
+Within each group one winner is kept, chosen by the first criterion that
+differs, in this order:
+
+1. **Quality** — `downloaded_quality`, ranked
+   `lossless` > `high` > `medium` > `low` > `unknown`.
+2. **Bitrate** — higher wins; `None` or `0` loses.
+3. **Earliest added** — earlier `downloaded_at` wins; a dated track beats an
+   undated one; two undated tracks tie.
+4. **Track id** — lexicographic, smaller wins.
+
+The winner's reason compares it with the strongest loser (the loser closest to
+winning), so the text names the criterion that actually decided. The exact
+reason strings are:
+
+- `higher quality (<winner> over <loser>)`, for example
+  `higher quality (lossless over high)`
+- `higher bitrate (<winner kbps> over <loser kbps>)`, for example
+  `higher bitrate (320 over 128)`
+- `earliest added (<winner date> over <loser date>)`, for example
+  `earliest added (2024-01-02 over 2024-03-01)`; an ISO8601 stamp with `T` is
+  shown as its date, one without `T` is shown as-is, and a missing stamp as
+  `undated`
+- `tie-break by id (<winner id> before <loser id>)`, for example
+  `tie-break by id (provider:a before provider:b)`
+
+### Example: a group of three resolved to one
+
+Three tracks share the same ISRC, so `--by isrc` puts them in one group:
+
+| Id | Quality | Bitrate | `downloaded_at` | `local_path` |
+|---|---|---|---|---|
+| `local:a` | lossless | — | `2024-01-03T00:00:00Z` | `music/a.flac` |
+| `local:b` | high | 320000 | `2024-01-01T00:00:00Z` | `music/b.mp3` |
+| `local:c` | high | 128000 | `2024-01-02T00:00:00Z` | `music/c.mp3` |
+
+`local:a` wins on quality. The strongest loser is `local:b`, so the group
+reason is `higher quality (lossless over high)`. With the library database at
+`/data/library.db`, `--apply` prints:
+
+```text
+keep local:a — higher quality (lossless over high)
+  trash local:b -> /data/.trash/music/b.mp3
+  trash local:c -> /data/.trash/music/c.mp3
+Kept: 1, trashed: 2, skipped: 0, failed: 0
+```
+
+Both loser files are moved to `/data/.trash/music/` and both loser rows are
+deleted from the index; `local:a` stays in place and indexed.
+
 ## Trash
 
 The quality upgrade moves the replaced file to `<library>/.trash/` instead of
