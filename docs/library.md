@@ -662,3 +662,9 @@ trash directory) and `age_days`. In a dry run `purged` lists the entries that
 | `0` | The sweep finished (dry run or not). |
 | `1` | `--dry-run` and `--yes` were given together. |
 | `2` | The command line itself is wrong: an unknown option, or a `--config` path that does not exist. |
+
+## See also
+
+Playlist sync lives in [docs/playlist-sync.md](playlist-sync.md), and the
+`playlist_sync` configuration reference is in
+[docs/configuration.md](configuration.md).
