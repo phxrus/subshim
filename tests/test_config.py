@@ -310,3 +310,46 @@ def test_config_trash_retention_rejects_negative() -> None:
     """A negative retention fails validation and names the key."""
     with pytest.raises(ValidationError, match="library.trash_retention_days"):
         LibraryConfig(trash_retention_days=-1)
+
+
+def test_lyrics_config_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Lyrics and embed_lyrics defaults follow the 0.5.0 decisions."""
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
+
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    assert settings.lyrics.base_url == "https://lrclib.net/api"
+    assert settings.lyrics.timeout_seconds == 3.0
+    assert settings.lyrics.user_agent == ""
+    assert settings.tagging.embed_lyrics is False
+
+
+def test_lyrics_and_tagging_env_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nested env vars override each lyrics field and tagging.embed_lyrics."""
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
+    monkeypatch.setenv("SUBSHIM_LYRICS__BASE_URL", "https://lyrics.example.com/api")
+    monkeypatch.setenv("SUBSHIM_LYRICS__TIMEOUT_SECONDS", "1.25")
+    monkeypatch.setenv("SUBSHIM_LYRICS__USER_AGENT", "Custom/9.9")
+    monkeypatch.setenv("SUBSHIM_TAGGING__EMBED_LYRICS", "true")
+
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    assert settings.lyrics.base_url == "https://lyrics.example.com/api"
+    assert settings.lyrics.timeout_seconds == 1.25
+    assert settings.lyrics.user_agent == "Custom/9.9"
+    assert settings.tagging.embed_lyrics is True
+
+
+@pytest.mark.parametrize("value", ["0", "-1.5"])
+def test_lyrics_timeout_must_be_positive(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    """A non-positive lyrics timeout fails validation at startup."""
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
+    monkeypatch.setenv("SUBSHIM_LYRICS__TIMEOUT_SECONDS", value)
+
+    with pytest.raises(ValidationError, match="timeout_seconds"):
+        Settings(_env_file=None)  # type: ignore[call-arg]
