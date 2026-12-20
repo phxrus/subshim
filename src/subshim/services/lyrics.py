@@ -47,6 +47,45 @@ def _fraction_to_ms(fraction: str | None) -> int:
     return int(fraction.ljust(3, "0")[:3])
 
 
+def escape_au_tag(artist: str) -> str:
+    """Sanitize an artist string for safe embedding in an ``[au:...]`` LRC tag.
+
+    Strips control characters (including ``\r``, ``\n``) and ``]`` so the tag
+    can never span multiple lines or be closed early by the artist string
+    itself. The result is always a single line with no raw newlines.
+    """
+    return "".join(ch for ch in artist if ch != "]" and ord(ch) >= 0x20)
+
+
+def render_lrc(result: LyricsResult) -> str:
+    """Render parsed lyrics as LRC text.
+
+    Synced lines carry stamps that LRCLIB returned; plain lyrics are left as
+    plain lines so no timestamps are invented. When LRCLIB gives an artist,
+    emit an ``[au:...]`` metadata tag at the top.
+    """
+    rendered: list[str] = []
+    if result.artist:
+        rendered.append(f"[au:{escape_au_tag(result.artist)}]")
+    if not result.synced:
+        rendered.extend(line.value for line in result.lines)
+        return "\n".join(rendered) + "\n"
+    for line in result.lines:
+        start = line.start or 0
+        minutes, remainder = divmod(start, 60_000)
+        seconds, millis = divmod(remainder, 1000)
+        rendered.append(
+            f"[{minutes:02d}:{seconds:02d}.{millis // 10:02d}] {line.value}"
+        )
+    return "\n".join(rendered) + "\n"
+
+
+def lyrics_plain_text(result: LyricsResult) -> str | None:
+    """Join line texts for tag embedding; ``None`` when there are no lines."""
+    text = "\n".join(line.value for line in result.lines)
+    return text if text else None
+
+
 def parse_lrc(text: str) -> list[ParsedLine]:
     """Parse LRC text into ``(value, start)`` lines in ascending start order.
 
