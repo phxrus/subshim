@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from pathlib import Path
 from typing import Any, ClassVar, cast
 
@@ -190,9 +191,10 @@ def test_help_lists_playlists_sync() -> None:
     """playlists sync: command and flags are visible in --help."""
     result = runner.invoke(app, ["playlists", "sync", "--help"])
     assert result.exit_code == 0
-    assert "--name" in result.output
-    assert "--apply" in result.output
-    assert "--json" in result.output
+    text = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
+    assert "--name" in text
+    assert "--apply" in text
+    assert "--json" in text
 
 
 def test_dry_run_default_reports_and_writes_nothing(
