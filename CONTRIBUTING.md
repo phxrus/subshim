@@ -73,6 +73,19 @@ uv run pytest -q
     report to the Orchestrator.
 2. src/ and tests/ are changed only through tasks issued by the  
     Orchestrator. docs/ and README.md may be edited freely.
+## Code of Conduct
+This project follows the [Contributor Covenant Code of Conduct](CODE_OF_CONDUCT.md).
+See [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for the community standards and the
+reporting path (reports go to the community leaders at
+phxrus@users.noreply.github.com). By contributing you agree to abide by it.
+
+## Templates
+- Bug reports and feature requests use the forms in
+  `.github/ISSUE_TEMPLATE/` (bug_report.yml, feature_request.yml).
+- Pull requests use `.github/pull_request_template.md`.
+Fill in the template fields; a PR that omits scope, platform, or verification
+information is returned as incomplete.
+
 ## Architecture
 Layer boundaries (see ADRs for rationale):
 - api/ HTTP layer only (FastAPI). No business logic.

@@ -209,7 +209,9 @@ Contributor and agent rules: [AGENTS.md](AGENTS.md). Architecture
 decisions: [docs/adr/](docs/adr/).
 
 ## Contributing
-See [CONTRIBUTING.md](CONTRIBUTING.md): how to run checks, PR format, commit conventions.
+See [CONTRIBUTING.md](CONTRIBUTING.md): how to run checks, PR format, commit
+conventions. Read the [Code of Conduct](CODE_OF_CONDUCT.md) before
+contributing.
 
 ## Security
 If you find a vulnerability, report it privately via [GitHub Security Advisories](https://github.com/phxrus/subshim/security/advisories/new)  
