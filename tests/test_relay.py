@@ -108,6 +108,30 @@ async def test_relays_status_body_and_content_type(
     assert str(state.requests[0].url) == f"{UP.url}/rest/getSong?id=42"
 
 
+async def test_passthrough_values_are_not_normalized(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Successful relayed responses pass through upstream values unchanged."""
+    payload = (
+        b'{"subsonic-response":{"status":"ok","version":"9.9.9",'
+        b'"type":"upstream","serverVersion":"0.65.0","song":{'
+        b'"id":"raw-upstream-id","year":"1960","isDir":"true"}}}'
+    )
+    state = _Stub()
+    state.status = 200
+    state.headers = {"content-type": "application/json; charset=utf-8"}
+    state.stream = _Stream(_parts(payload[:20], payload[20:]))
+    _patch(monkeypatch, state)
+
+    response = await relay_module.relay(_request(query="id=7"), "getSong")
+
+    assert isinstance(response, StreamingResponse)
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/json; charset=utf-8"
+    body = b"".join([cast(bytes, chunk) async for chunk in response.body_iterator])
+    assert body == payload
+
+
 async def test_forwards_range_and_ignores_client_host(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

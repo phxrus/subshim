@@ -285,6 +285,62 @@ def test_version_is_populated() -> None:
     assert __version__
 
 
+@pytest.mark.asyncio
+async def test_version_metadata_matches_installed_package() -> None:
+    """Server version, provider User-Agent and testkit version match the package."""
+    import importlib
+    from importlib.metadata import version as distribution_version
+
+    import subshim.testkit
+    from subshim.api.models import SubsonicResponseBase
+    from subshim.providers.subsonic.api import SubsonicAPI
+
+    expected = distribution_version("subshim")
+    assert __version__ == expected
+    assert SubsonicResponseBase().serverVersion == expected
+    # Reload inside the test so the module body is measured by coverage.
+    testkit = importlib.reload(subshim.testkit)
+    assert testkit.__version__ == expected
+
+    api = SubsonicAPI("http://subsonic.example.invalid")
+    try:
+        assert api._client.headers["User-Agent"] == f"Subshim/{expected}"
+    finally:
+        await api.close()
+
+
+def test_lifespan_startup_log_uses_package_version(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The startup log line reports the installed package version."""
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock
+
+    from fastapi import FastAPI
+
+    import subshim.api.main as api_main
+
+    logger = MagicMock()
+    monkeypatch.setattr(api_main, "logger", logger)
+    storage = MagicMock()
+    storage.initialize = AsyncMock()
+    storage.close = AsyncMock()
+    monkeypatch.setattr(api_main, "get_storage", lambda: storage)
+    monkeypatch.setattr(api_main, "_load_providers", AsyncMock())
+    monkeypatch.setattr(api_main, "_check_upstreams", AsyncMock())
+    monkeypatch.setattr(api_main, "_storage", None)
+    monkeypatch.setattr(api_main, "_provider_registry", None)
+    monkeypatch.setattr(api_main, "_stream_service", None)
+
+    async def run() -> None:
+        async with api_main.lifespan(FastAPI()):
+            pass
+
+    asyncio.run(run())
+
+    logger.info.assert_any_call("starting_subshim", version=__version__)
+
+
 def test_unauthorized_request(client: TestClient) -> None:
     """Test that endpoints require auth."""
     # With auth override in place, this should succeed

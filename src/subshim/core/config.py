@@ -391,6 +391,9 @@ class Settings(BaseSettings):
             # downloads_dir - only when not set in YAML
             if "downloads_dir" not in download:
                 download["downloads_dir"] = f"{data_dir}/downloads"
+            # persisted_dir - only when not set in YAML
+            if "persisted_dir" not in download:
+                download["persisted_dir"] = f"{data_dir}/downloads-persisted"
 
         # 2. upstream - create or update the first upstream
         if upstream_url or upstream_user:
@@ -454,6 +457,8 @@ class Settings(BaseSettings):
                 storage["cover_cache_dir"] = f"{data_dir}/covers"
             if isinstance(download, dict) and "downloads_dir" not in download:
                 download["downloads_dir"] = f"{data_dir}/downloads"
+            if isinstance(download, dict) and "persisted_dir" not in download:
+                download["persisted_dir"] = f"{data_dir}/downloads-persisted"
 
         return data
 

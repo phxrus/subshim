@@ -9,6 +9,7 @@ from typing import Any
 
 import httpx
 
+from subshim import __version__
 from subshim.core.models import StreamHandle
 
 logger = logging.getLogger(__name__)
@@ -124,7 +125,7 @@ class SubsonicAPI:
         self._client = httpx.AsyncClient(
             base_url=self.base_url,
             timeout=30.0,
-            headers={"User-Agent": "Subshim/0.1.0"},
+            headers={"User-Agent": f"Subshim/{__version__}"},
         )
 
     def _auth_params(self) -> dict[str, str | int | list[str]]:
