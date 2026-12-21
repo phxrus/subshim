@@ -82,6 +82,36 @@ _AUTH_HEADER_RE = re.compile(
 )
 _BEARER_RE = re.compile(r"(?i)\b(?P<scheme>basic|bearer)\s+[A-Za-z0-9._~+/=-]+")
 _URL_USERINFO_RE = re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://)[^\s/@]+@")
+_STANDARD_RECORD_ATTRS = frozenset(
+    {
+        "args",
+        "asctime",
+        "created",
+        "exc_info",
+        "exc_text",
+        "filename",
+        "funcName",
+        "levelname",
+        "levelno",
+        "lineno",
+        "message",
+        "module",
+        "msecs",
+        "msg",
+        "name",
+        "pathname",
+        "process",
+        "processName",
+        "relativeCreated",
+        "stack_info",
+        "taskName",
+        "thread",
+        "threadName",
+        "_from_structlog",
+        "_logger",
+        "_name",
+    }
+)
 
 
 def _is_secret_key(key: str) -> bool:
@@ -171,6 +201,19 @@ def _add_extra_fields(extra_fields: Mapping[str, str]) -> Processor:
     return processor
 
 
+def _merge_record_extras(
+    logger: WrappedLogger, method_name: str, event_dict: EventDict
+) -> EventDict:
+    """Expose ``logging`` ``extra=...`` fields as structured event fields."""
+    record = event_dict.get("_record")
+    if not isinstance(record, logging.LogRecord):
+        return event_dict
+    for key, value in record.__dict__.items():
+        if key not in _STANDARD_RECORD_ATTRS and key not in event_dict:
+            event_dict[key] = value
+    return event_dict
+
+
 def _shared_processors(extra_fields: Mapping[str, str]) -> list[Processor]:
     return [
         structlog.contextvars.merge_contextvars,
@@ -179,6 +222,7 @@ def _shared_processors(extra_fields: Mapping[str, str]) -> list[Processor]:
         structlog.processors.TimeStamper(fmt="iso", utc=True),
         structlog.processors.StackInfoRenderer(),
         structlog.processors.format_exc_info,
+        _merge_record_extras,
         _add_extra_fields(extra_fields),
         _redact_processor,
     ]

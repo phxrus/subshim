@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from subshim.api.auth import get_current_client
+from subshim.api.models import SubsonicErrorResponse
 from subshim.core.provider import ProviderRegistry
 from subshim.core.storage import TrackIndex
 from subshim.services.library import LibraryService
@@ -38,6 +39,12 @@ def get_format(request: Request, f: str | None = Query(None, alias="f")) -> str:
 
 def render_response(data: BaseModel, response_format: str) -> Response:
     """Render the response as JSON or XML."""
+    if isinstance(data, SubsonicErrorResponse):
+        logger.warning(
+            "client_error",
+            code=data.error.code,
+            message=data.error.message,
+        )
     content = data.model_dump(mode="json", by_alias=True, exclude_none=True)
     if response_format == "xml":
         # Plain XML (could be improved with dicttoxml)

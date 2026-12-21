@@ -4,14 +4,19 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Generator
+from collections.abc import AsyncIterator, Generator
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock, MagicMock
 
+import httpx
 import pytest
 import structlog
+from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+import subshim.api.main as main_module
+from subshim.api.routers import relay as relay_module
 from subshim.core import config as config_module
 from subshim.core.config import (
     ClientConfig,
@@ -20,7 +25,13 @@ from subshim.core.config import (
     UpstreamConfig,
     load_config,
 )
+from subshim.core.models import StreamHandle
+from subshim.core.provider import MusicProvider, ProviderRegistry
+from subshim.core.storage import TrackMapping
 from subshim.logging_setup import configure_logging, redact_text, sanitize_url
+from subshim.providers.subsonic.api import SubsonicAPI
+from subshim.services.library import LibraryService
+from subshim.services.stream import StreamService
 
 
 @pytest.fixture(autouse=True)
@@ -292,3 +303,347 @@ def test_logging_config_rejects_invalid_values(
 ) -> None:
     with pytest.raises(ValidationError, match=match):
         LoggingConfig.model_validate(kwargs)
+
+
+def _test_settings(**overrides: Any) -> Settings:
+    data: dict[str, Any] = {
+        "upstreams": [
+            {
+                "name": "local",
+                "type": "local",
+                "url": "/music",
+                "default": True,
+            }
+        ],
+        "clients": [{"username": "testuser", "password": "testpass"}],
+        "logging": {
+            "level": "debug",
+            "format": "json",
+            "extra_fields": {"service": "subshim"},
+            "suppress": ["httpx", "httpcore"],
+        },
+    }
+    data.update(overrides)
+    return Settings.model_validate(data)
+
+
+def test_stdlib_extra_fields_become_structured_event_fields(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    configure_logging(LoggingConfig(level="debug", format="json", suppress=[]))
+    logging.getLogger("subshim.providers.subsonic.api").debug(
+        "upstream_http",
+        extra={
+            "method": "GET",
+            "url": "https://up.example/rest/stream?u=user&p=pass",
+            "status": 206,
+            "duration_ms": 12.5,
+            "bytes": 64,
+        },
+    )
+
+    events = _json_events(capsys.readouterr().out)
+    event = next(item for item in events if item["event"] == "upstream_http")
+    assert event["method"] == "GET"
+    assert event["status"] == 206
+    assert event["bytes"] == 64
+    assert "u=***" in event["url"]
+    assert "p=***" in event["url"]
+
+
+def test_authenticated_request_debug_log_has_no_secrets(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(config_module, "settings", _test_settings())
+    monkeypatch.setattr(main_module, "_provider_registry", None)
+    token = "6336d0f9c696716ed36bd107a6a3c6a4"  # md5("testpass"+"s4lt-unique")
+    client = TestClient(main_module.create_app())
+
+    ok_password = client.get(
+        "/rest/getMusicFolders", params={"u": "testuser", "p": "testpass"}
+    )
+    ok_token = client.get(
+        "/rest/getMusicFolders",
+        params={"u": "testuser", "t": token, "s": "s4lt-unique"},
+    )
+    failed = client.get(
+        "/rest/getMusicFolders",
+        params={"u": "testuser", "p": "wrong-pass-value"},
+    )
+
+    assert ok_password.status_code == 200
+    assert ok_token.status_code == 200
+    assert failed.status_code == 200
+    assert failed.json()["subsonic-response"]["status"] == "failed"
+
+    output = capsys.readouterr().out
+    for secret in (
+        "testpass",
+        token,
+        "s4lt-unique",
+        "wrong-pass-value",
+        "Authorization",
+        "p=",
+        "t=",
+    ):
+        assert secret not in output
+    requests = [
+        event for event in _json_events(output) if event["event"] == "rest_request"
+    ]
+    assert [event["auth"] for event in requests] == ["ok", "ok", "failed"]
+    assert [event["status"] for event in requests] == [200, 200, 200]
+    assert {event["method"] for event in requests} == {"getMusicFolders"}
+    assert all(event["http_method"] == "GET" for event in requests)
+    assert "duration_ms" in requests[0]
+
+
+async def test_subsonic_api_upstream_http_debug_logs_and_redacts(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    configure_logging(LoggingConfig(level="debug", format="json", suppress=[]))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"subsonic-response": {"status": "ok", "ping": "ok"}},
+            request=request,
+        )
+
+    api = SubsonicAPI(
+        "https://up.example", username="user-secret", password="pass-secret"
+    )
+    api._client = httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url=api.base_url
+    )
+    try:
+        await api._request("ping")
+    finally:
+        await api.close()
+
+    output = capsys.readouterr().out
+    events = [
+        event for event in _json_events(output) if event["event"] == "upstream_http"
+    ]
+    assert events
+    event = events[-1]
+    assert event["method"] == "GET"
+    assert event["status"] == 200
+    assert event["bytes"] > 0
+    assert "duration_ms" in event
+    assert "/rest/ping" in event["url"]
+    assert "user-secret" not in output
+    assert "pass-secret" not in output
+
+
+async def test_subsonic_api_upstream_http_error_logs_status_none(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    configure_logging(LoggingConfig(level="debug", format="json", suppress=[]))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("down p=top-secret", request=request)
+
+    api = SubsonicAPI("https://up.example", username="user", password="pass")
+    api._client = httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url=api.base_url
+    )
+    try:
+        with pytest.raises(httpx.ConnectError):
+            await api._request("ping")
+    finally:
+        await api.close()
+
+    output = capsys.readouterr().out
+    events = [
+        event for event in _json_events(output) if event["event"] == "upstream_http"
+    ]
+    assert events
+    event = events[-1]
+    assert event["status"] is None
+    assert event["error_type"] == "ConnectError"
+    assert event["bytes"] == 0
+    assert "top-secret" not in output
+
+
+async def test_metadata_cache_and_provider_resolution_debug_logs(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    configure_logging(LoggingConfig(level="debug", format="json", suppress=[]))
+    provider = MagicMock(spec=MusicProvider)
+    provider.id = "mock"
+    provider.get_track = AsyncMock(return_value=None)
+    registry = ProviderRegistry()
+    registry.register(provider)
+    mapping = TrackMapping(
+        provider="mock",
+        external_id="1",
+        local_path="Artist/Track.mp3",
+        title="T",
+        artist="A",
+    )
+    storage = MagicMock()
+    storage.get = AsyncMock(side_effect=[None, mapping, None])
+    service = LibraryService(registry, storage)
+
+    assert await service.get_track("mock:1") is None
+    track = await service.get_track("mock:1")
+    assert track is not None and track.id == "mock:1"
+    assert await service.get_track("2") is None
+    stream_service = StreamService(registry, storage)
+    assert stream_service._resolve_provider("bare")[0] is provider
+
+    events = _json_events(capsys.readouterr().out)
+    assert any(
+        event["event"] == "cache_miss" and event["cache"] == "metadata"
+        for event in events
+    )
+    assert any(
+        event["event"] == "cache_hit" and event["cache"] == "metadata"
+        for event in events
+    )
+    resolved = [event for event in events if event["event"] == "provider_resolved"]
+    assert [event["default"] for event in resolved] == [
+        False,
+        False,
+        True,
+        True,
+    ]
+
+
+def test_relay_upstream_http_debug_log_redacts_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(config_module, "settings", _test_settings())
+    upstream = UpstreamConfig(
+        name="up",
+        type="subsonic",
+        url="http://up.example:4533",
+        username="up-user-secret",
+        password="up-pass-secret",
+    )
+    monkeypatch.setattr(relay_module, "_select_upstream", lambda: upstream)
+    body = b'{"subsonic-response":{"status":"ok"}}'
+
+    class _Body(httpx.AsyncByteStream):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            yield body
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers={"content-type": "application/json"},
+            stream=_Body(),
+        )
+
+    monkeypatch.setattr(
+        relay_module,
+        "create_relay_client",
+        lambda timeout: httpx.AsyncClient(
+            transport=httpx.MockTransport(handler),
+            timeout=httpx.Timeout(timeout),
+        ),
+    )
+    client = TestClient(main_module.create_app())
+
+    response = client.get("/rest/getAlbumInfo2")
+
+    assert response.status_code == 200
+    output = capsys.readouterr().out
+    events = [
+        event for event in _json_events(output) if event["event"] == "upstream_http"
+    ]
+    assert len(events) == 1
+    event = events[0]
+    assert event["method"] == "GET"
+    assert event["status"] == 200
+    assert event["bytes"] > 0
+    assert "duration_ms" in event
+    assert "/rest/getAlbumInfo2" in event["url"]
+    assert "up-user-secret" not in output
+    assert "up-pass-secret" not in output
+    assert "u=***" in event["url"]
+    assert "p=***" in event["url"]
+
+
+def test_stream_start_and_finish_debug_logs(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    client: TestClient,
+) -> None:
+    import subshim.api.routes as routes_module
+
+    async def chunks() -> AsyncIterator[bytes]:
+        yield b"abc"
+        yield b"de"
+
+    handle = StreamHandle(chunks(), "audio/mpeg", 5)
+    service = MagicMock()
+    service.open_stream = AsyncMock(return_value=handle)
+    monkeypatch.setattr(routes_module, "get_stream", lambda: service)
+    configure_logging(LoggingConfig(level="debug", format="json", suppress=[]))
+
+    response = client.get("/rest/stream?id=mock:1", headers={"Range": "bytes=0-4"})
+
+    assert response.status_code == 200
+    assert response.content == b"abcde"
+    events = _json_events(capsys.readouterr().out)
+    started = next(event for event in events if event["event"] == "stream_started")
+    finished = next(event for event in events if event["event"] == "stream_finished")
+    assert started["track_id"] == "mock:1"
+    assert started["range"] == "bytes=0-4"
+    assert started["status"] == 200
+    assert finished["track_id"] == "mock:1"
+    assert finished["bytes"] == 5
+    assert finished["status"] == 200
+    assert "duration_ms" in finished
+
+
+@pytest.mark.parametrize(
+    ("path", "attribute"),
+    [
+        ("/rest/stream?id=mock:1", "open_stream"),
+        ("/rest/download?id=mock:1", "open_stream"),
+        ("/rest/getCoverArt?id=mock:1", "get_cover"),
+    ],
+)
+def test_media_error_paths_log_client_error(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    client: TestClient,
+    path: str,
+    attribute: str,
+) -> None:
+    import subshim.api.routes as routes_module
+
+    service = MagicMock()
+    setattr(service, attribute, AsyncMock(side_effect=RuntimeError("upstream boom")))
+    monkeypatch.setattr(routes_module, "get_stream", lambda: service)
+    configure_logging(LoggingConfig(level="debug", format="json", suppress=[]))
+
+    response = client.get(path)
+
+    assert response.status_code == 200
+    assert response.json()["subsonic-response"]["status"] == "failed"
+    events = _json_events(capsys.readouterr().out)
+    errors = [event for event in events if event["event"] == "client_error"]
+    assert errors
+    assert errors[-1]["code"] == 0
+    assert "upstream boom" in errors[-1]["message"]
+    assert "exception" not in errors[-1]
+
+
+def test_render_response_error_logs_code_without_traceback(
+    capsys: pytest.CaptureFixture[str],
+    client: TestClient,
+) -> None:
+    configure_logging(LoggingConfig(level="debug", format="json", suppress=[]))
+    response = client.get("/rest/getPlaylist?id=pl1")
+
+    assert response.status_code == 200
+    events = _json_events(capsys.readouterr().out)
+    errors = [event for event in events if event["event"] == "client_error"]
+    assert errors
+    assert errors[-1]["code"] == 70
+    assert "exception" not in errors[-1]
