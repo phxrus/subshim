@@ -26,11 +26,17 @@ _REST_PATH = "/rest"
 
 
 class SubsonicError(Exception):
-    """Error that becomes an HTTP 200 ``status: failed`` envelope."""
+    """Error that becomes a Subsonic ``status: failed`` envelope.
 
-    def __init__(self, code: int, message: str) -> None:
+    The HTTP status defaults to 200 because Subsonic errors normally travel in
+    the envelope. Pass ``status_code`` for endpoints that must return a
+    non-200 status (for example ``getCoverArt`` answering 404).
+    """
+
+    def __init__(self, code: int, message: str, *, status_code: int = 200) -> None:
         self.code = code
         self.message = message
+        self.status_code = status_code
         super().__init__(message)
 
 
@@ -179,7 +185,9 @@ def register_error_handlers(app: FastAPI) -> None:
             code=exc.code,
             message=exc.message,
         )
-        return error_response(request, exc.code, exc.message)
+        response = error_response(request, exc.code, exc.message)
+        response.status_code = exc.status_code
+        return response
 
     @app.exception_handler(RequestValidationError)
     async def _validation_error(

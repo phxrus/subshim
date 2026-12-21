@@ -118,7 +118,7 @@ Every endpoint returns the response key named after it: `getAlbumList` →
 
 |Method|Parameters|Description|
 |---|---|---|
-|`GET /rest/getCoverArt`|`id` (required), `size` (optional)|Album/track/artist cover art.|
+|`GET /rest/getCoverArt`|`id` (required), `size` (optional)|Album/track/artist cover art. Accepts canonical IDs and raw cover art IDs; HTTP 404 when artwork is missing.|
 
 ### Playlists, ratings, scrobble
 
@@ -342,6 +342,16 @@ Grouping:
 - Returns a binary image (`image/jpeg`, `image/png`).
 - Headers: `Content-Type`, `Content-Length`,  
     `Cache-Control: public, max-age=31536000`.
+- Accepts raw cover art IDs (`ar-...`, `al-...`, `mf-...`, `pl-...`, with or
+  without the upstream hash) and canonical entity IDs: canonical artist and
+  album IDs (`<provider>:artist:<up>`, `<provider>:album:<up>`) resolve
+  through `getArtist`/`getAlbum` to the entity's `coverArt` ID before the
+  image is fetched, and song IDs (`<provider>:<song>`, `<provider>:song:<up>`)
+  resolve to their artwork or pass through to the provider.
+- When the ID is unknown, the canonical entity does not exist, or the entity
+  has no cover art, the endpoint answers **HTTP 404** with the Subsonic error
+  envelope (`code: 70`). Successful covers keep HTTP 200 and the headers
+  above.
 
 ---
 

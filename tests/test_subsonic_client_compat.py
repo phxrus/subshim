@@ -26,6 +26,20 @@ BASE_URL = "http://navidrome:4533"
 SONG_ID = "subsonic_upstream:tr-1"
 ALBUM_ID = "subsonic_upstream:album:al-1"
 ARTIST_ID = "subsonic_upstream:artist:ar-1"
+COVER_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+VALID_COVER_IDS = frozenset(
+    {
+        "al-1",
+        "al-1_hash",
+        "ar-1",
+        "ar-1_hash",
+        "mf-1",
+        "mf-1_hash",
+        "pl-9",
+        "pl-9_hash",
+        "tr-1",
+    }
+)
 
 
 def _nested(container: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -58,6 +72,7 @@ SONG: dict[str, Any] = {
     "albumArtist": "John Coltrane",
     "albumId": "al-1",
     "artistId": "ar-1",
+    "coverArt": "mf-1",
     "track": 3,
     "year": 1960,
     "genre": "Jazz",
@@ -71,7 +86,7 @@ ALBUM: dict[str, Any] = {
     "name": "Giant Steps",
     "artist": "John Coltrane",
     "artistId": "ar-1",
-    "coverArt": "al-1",
+    "coverArt": "al-1_hash",
     "songCount": 1,
     "duration": 267,
     "year": 1960,
@@ -81,7 +96,7 @@ ALBUM: dict[str, Any] = {
 ARTIST: dict[str, Any] = {
     "id": "ar-1",
     "name": "John Coltrane",
-    "coverArt": "ar-1",
+    "coverArt": "ar-1_hash",
     "album": [ALBUM],
 }
 
@@ -125,19 +140,55 @@ def _upstream_handler(
                 ),
             )
         if path == "getArtist":
-            if request.url.params.get("id") != "ar-1":
+            artist_id = request.url.params.get("id")
+            if artist_id == "ar-1":
+                return httpx.Response(200, json=_nested("artist", ARTIST))
+            if artist_id == "ar-2":
+                return httpx.Response(
+                    200,
+                    json=_nested(
+                        "artist",
+                        {"id": "ar-2", "name": "No Cover Artist", "album": []},
+                    ),
+                )
+            else:
                 return httpx.Response(200, json=_error(70, "Artist not found"))
-            return httpx.Response(200, json=_nested("artist", ARTIST))
         if path == "getAlbumList2":
             return httpx.Response(200, json=_nested("albumList2", {"album": [ALBUM]}))
         if path == "getAlbum":
-            if request.url.params.get("id") != "al-1":
+            album_id = request.url.params.get("id")
+            if album_id == "al-1":
+                return httpx.Response(
+                    200, json=_nested("album", {**ALBUM, "song": [SONG]})
+                )
+            if album_id == "al-2":
+                return httpx.Response(
+                    200,
+                    json=_nested(
+                        "album",
+                        {
+                            "id": "al-2",
+                            "name": "No Cover Album",
+                            "artist": "No Cover Artist",
+                        },
+                    ),
+                )
+            else:
                 return httpx.Response(200, json=_error(70, "Album not found"))
-            return httpx.Response(200, json=_nested("album", {**ALBUM, "song": [SONG]}))
         if path == "getSong":
             if request.url.params.get("id") != "tr-1":
                 return httpx.Response(200, json=_error(70, "Song not found"))
             return httpx.Response(200, json=_nested("song", SONG))
+        if path == "getCoverArt":
+            cover_id = request.url.params.get("id", "")
+            state.setdefault("cover_ids", []).append(cover_id)
+            if cover_id in VALID_COVER_IDS:
+                return httpx.Response(
+                    200,
+                    content=COVER_BYTES,
+                    headers={"content-type": "image/png"},
+                )
+            return httpx.Response(200, json=_error(70, "Artwork not found"))
         if path == "search3":
             return httpx.Response(
                 200,
@@ -443,3 +494,89 @@ def test_get_song_missing_track_returns_error_envelope(
         root = ET.fromstring(response.content)  # noqa: S314 - server XML
         assert root.findtext("status") == "failed"
         assert root.findtext("error/code") == "70"
+
+
+def test_get_cover_art_canonical_ids_resolve_to_artwork_bytes(
+    client: TestClient,
+    upstream: tuple[SubsonicUpstreamProvider, dict[str, Any]],
+) -> None:
+    """Canonical artist/album/song IDs resolve through the upstream entity."""
+    _, state = upstream
+    cases = [
+        (ARTIST_ID, "ar-1_hash"),
+        (ALBUM_ID, "al-1_hash"),
+        ("subsonic_upstream:song:tr-1", "mf-1"),
+        (SONG_ID, "tr-1"),
+    ]
+    for cover_id, expected_cover_id in cases:
+        response = client.get("/rest/getCoverArt", params={"id": cover_id})
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "image/png"
+        assert response.headers["cache-control"] == "public, max-age=31536000"
+        assert response.content == COVER_BYTES
+        assert state["cover_ids"][-1] == expected_cover_id
+
+    assert {"getArtist", "getAlbum", "getSong", "getCoverArt"} <= set(state["paths"])
+    assert "artist:ar-1" not in state["cover_ids"]
+    assert "album:al-1" not in state["cover_ids"]
+
+
+@pytest.mark.parametrize(
+    ("cover_id", "expected_cover_id"),
+    [
+        ("al-1", "al-1"),
+        ("al-1_hash", "al-1_hash"),
+        ("ar-1", "ar-1"),
+        ("ar-1_hash", "ar-1_hash"),
+        ("mf-1", "mf-1"),
+        ("mf-1_hash", "mf-1_hash"),
+        ("pl-9", "pl-9"),
+        ("pl-9_hash", "pl-9_hash"),
+        ("subsonic_upstream:mf-1", "mf-1"),
+    ],
+)
+def test_get_cover_art_raw_cover_ids_unchanged(
+    client: TestClient,
+    upstream: tuple[SubsonicUpstreamProvider, dict[str, Any]],
+    cover_id: str,
+    expected_cover_id: str,
+) -> None:
+    """Existing raw cover art IDs pass through to the provider unchanged."""
+    _, state = upstream
+
+    response = client.get("/rest/getCoverArt", params={"id": cover_id})
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/png"
+    assert response.headers["content-length"] == str(len(COVER_BYTES))
+    assert response.content == COVER_BYTES
+    assert state["cover_ids"][-1] == expected_cover_id
+
+
+@pytest.mark.parametrize(
+    ("cover_id", "expected_message"),
+    [
+        ("subsonic_upstream:missing", "Artwork not found"),
+        ("subsonic_upstream:al-404", "Artwork not found"),
+        ("unknown-provider:al-1", "Cover art not available"),
+        ("subsonic_upstream:artist:ar-2", "Cover art not available"),
+        ("subsonic_upstream:album:al-2", "Cover art not available"),
+        ("subsonic_upstream:artist:ar-404", "Cover art not available"),
+        ("subsonic_upstream:album:al-404", "Cover art not available"),
+        ("subsonic_upstream:song:tr-404", "Cover art not available"),
+    ],
+)
+def test_get_cover_art_missing_artwork_returns_404(
+    client: TestClient,
+    cover_id: str,
+    expected_message: str,
+) -> None:
+    """Unknown IDs and entities without artwork answer HTTP 404."""
+    response = client.get("/rest/getCoverArt", params={"id": cover_id})
+
+    assert response.status_code == 404
+    assert response.headers["content-type"].startswith("application/json")
+    body = response.json()["subsonic-response"]
+    assert body["status"] == "failed"
+    assert body["error"]["code"] == 70
+    assert body["error"]["message"] == expected_message

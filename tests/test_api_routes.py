@@ -197,7 +197,7 @@ def test_get_artist(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None
 def test_get_cover_art_not_found(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Test /rest/getCoverArt returns a Subsonic envelope when unavailable."""
+    """Test /rest/getCoverArt returns HTTP 404 when unavailable."""
     import subshim.api.routes as routes_module
 
     # Override get_stream to return mock that raises NotImplementedError
@@ -206,7 +206,7 @@ def test_get_cover_art_not_found(
     monkeypatch.setattr(routes_module, "get_stream", lambda: mock_stream)
 
     response = client.get("/rest/getCoverArt?id=mock:123")
-    assert response.status_code == 200
+    assert response.status_code == 404
     data = response.json()["subsonic-response"]
     assert data["status"] == "failed"
     assert data["error"]["code"] == 70
@@ -215,7 +215,7 @@ def test_get_cover_art_not_found(
 def test_get_cover_art_none_returns_envelope_error(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Test /rest/getCoverArt returns a Subsonic envelope on None."""
+    """Test /rest/getCoverArt returns HTTP 404 on None."""
     import subshim.api.routes as routes_module
 
     mock_stream = MagicMock()
@@ -223,10 +223,29 @@ def test_get_cover_art_none_returns_envelope_error(
     monkeypatch.setattr(routes_module, "get_stream", lambda: mock_stream)
 
     response = client.get("/rest/getCoverArt?id=mock:123")
-    assert response.status_code == 200
+    assert response.status_code == 404
     data = response.json()["subsonic-response"]
     assert data["status"] == "failed"
     assert data["error"]["code"] == 70
+
+
+def test_get_cover_art_success_unchanged(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Test /rest/getCoverArt returns image bytes and headers unchanged."""
+    import subshim.api.routes as routes_module
+
+    image = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+    mock_stream = MagicMock()
+    mock_stream.get_cover = AsyncMock(return_value=image)
+    monkeypatch.setattr(routes_module, "get_stream", lambda: mock_stream)
+
+    response = client.get("/rest/getCoverArt?id=mock:123")
+    assert response.status_code == 200
+    assert response.content == image
+    assert response.headers["content-type"] == "image/png"
+    assert response.headers["content-length"] == str(len(image))
+    assert response.headers["cache-control"] == "public, max-age=31536000"
 
 
 def test_get_album_list(client: TestClient) -> None:

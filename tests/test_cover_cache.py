@@ -5,12 +5,14 @@ from __future__ import annotations
 import hashlib
 from collections.abc import AsyncGenerator
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 import subshim.core.config as config_module
 from subshim.core.media import guess_image_content_type
+from subshim.core.models import Album, Artist, Track
 from subshim.core.provider import MusicProvider, ProviderRegistry
 from subshim.services.stream import StreamService
 from subshim.storage.sqlite import SQLiteTrackIndex
@@ -290,6 +292,256 @@ async def test_empty_cache_dir_proxies_without_caching(
     assert first == second == JPEG
     assert providers["a"].get_cover.await_count == 2
     assert await storage.cover_get(_hash("a:1")) is None
+
+
+class _NotFoundCode(Exception):
+    code = 70
+
+
+class _NotFoundStatus(Exception):
+    response = SimpleNamespace(status_code=404)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("cover_id", "lookup_method", "raw_id", "entity", "expected_target"),
+    [
+        (
+            "a:artist:ar-1",
+            "get_artist",
+            "ar-1",
+            Artist(id="a:ar-1", provider="a", name="Artist", cover_url="ar-1_hash"),
+            "ar-1_hash",
+        ),
+        (
+            "a:album:al-1",
+            "get_album",
+            "al-1",
+            Album(id="a:al-1", provider="a", title="Album", cover_url="a:al-1_hash"),
+            "al-1_hash",
+        ),
+        (
+            "a:song:tr-1",
+            "get_track",
+            "tr-1",
+            Track(
+                id="a:tr-1",
+                provider="a",
+                title="Track",
+                artist="Artist",
+                cover_url="mf-1",
+            ),
+            "mf-1",
+        ),
+        (
+            "a:track:tr-2",
+            "get_track",
+            "tr-2",
+            Track(
+                id="a:tr-2",
+                provider="a",
+                title="Track",
+                artist="Artist",
+                cover_url="mf-2",
+            ),
+            "mf-2",
+        ),
+    ],
+)
+async def test_canonical_entity_id_resolves_to_cover_url(
+    env_cover: tuple[
+        config_module.Settings,
+        SQLiteTrackIndex,
+        dict[str, MagicMock],
+        StreamService,
+    ],
+    cover_id: str,
+    lookup_method: str,
+    raw_id: str,
+    entity: Artist | Album | Track,
+    expected_target: str,
+) -> None:
+    _settings, _storage, providers, service = env_cover
+    lookup = AsyncMock(return_value=entity)
+    setattr(providers["a"], lookup_method, lookup)
+
+    data = await service.get_cover(cover_id)
+
+    assert data == JPEG
+    lookup.assert_awaited_once_with(raw_id)
+    providers["a"].get_cover.assert_awaited_once_with(expected_target)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("cover_id", "lookup_method", "entity"),
+    [
+        (
+            "a:artist:ar-2",
+            "get_artist",
+            Artist(id="a:ar-2", provider="a", name="No Cover", cover_url=None),
+        ),
+        (
+            "a:album:al-2",
+            "get_album",
+            Album(id="a:al-2", provider="a", title="No Cover", cover_url=None),
+        ),
+        (
+            "a:song:tr-2",
+            "get_track",
+            Track(
+                id="a:tr-2",
+                provider="a",
+                title="No Cover",
+                artist="Artist",
+                cover_url=None,
+            ),
+        ),
+    ],
+)
+async def test_canonical_entity_without_cover_returns_none_and_skips_cache(
+    env_cover: tuple[
+        config_module.Settings,
+        SQLiteTrackIndex,
+        dict[str, MagicMock],
+        StreamService,
+    ],
+    cover_id: str,
+    lookup_method: str,
+    entity: Artist | Album | Track,
+) -> None:
+    settings, storage, providers, service = env_cover
+    setattr(providers["a"], lookup_method, AsyncMock(return_value=entity))
+
+    assert await service.get_cover(cover_id) is None
+
+    providers["a"].get_cover.assert_not_awaited()
+    h = _hash(cover_id)
+    assert await storage.cover_get(h) is None
+    covers = Path(settings.storage.cover_cache_dir)
+    assert not (covers / h[:2] / h).is_file()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("cover_id", "lookup_method"),
+    [
+        ("a:artist:missing", "get_artist"),
+        ("a:album:missing", "get_album"),
+        ("a:song:missing", "get_track"),
+    ],
+)
+async def test_canonical_entity_absent_returns_none(
+    env_cover: tuple[
+        config_module.Settings,
+        SQLiteTrackIndex,
+        dict[str, MagicMock],
+        StreamService,
+    ],
+    cover_id: str,
+    lookup_method: str,
+) -> None:
+    _settings, _storage, providers, service = env_cover
+    setattr(providers["a"], lookup_method, AsyncMock(return_value=None))
+
+    assert await service.get_cover(cover_id) is None
+    providers["a"].get_cover.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error_type", [_NotFoundCode, _NotFoundStatus])
+async def test_canonical_lookup_not_found_error_returns_none(
+    env_cover: tuple[
+        config_module.Settings,
+        SQLiteTrackIndex,
+        dict[str, MagicMock],
+        StreamService,
+    ],
+    error_type: type[Exception],
+) -> None:
+    _settings, _storage, providers, service = env_cover
+    providers["a"].get_album = AsyncMock(side_effect=error_type())
+
+    assert await service.get_cover("a:album:missing") is None
+    providers["a"].get_cover.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_canonical_lookup_other_error_propagates(
+    env_cover: tuple[
+        config_module.Settings,
+        SQLiteTrackIndex,
+        dict[str, MagicMock],
+        StreamService,
+    ],
+) -> None:
+    _settings, _storage, providers, service = env_cover
+    providers["a"].get_album = AsyncMock(side_effect=RuntimeError("upstream down"))
+
+    with pytest.raises(RuntimeError, match="upstream down"):
+        await service.get_cover("a:album:al-1")
+
+
+@pytest.mark.asyncio
+async def test_unknown_provider_cover_returns_none(
+    env_cover: tuple[
+        config_module.Settings,
+        SQLiteTrackIndex,
+        dict[str, MagicMock],
+        StreamService,
+    ],
+) -> None:
+    _settings, _storage, _providers, service = env_cover
+
+    assert await service.get_cover("missing:cover-1") is None
+
+
+@pytest.mark.asyncio
+async def test_canonical_id_resolves_when_cache_disabled(
+    env_cover: tuple[
+        config_module.Settings,
+        SQLiteTrackIndex,
+        dict[str, MagicMock],
+        StreamService,
+    ],
+) -> None:
+    settings, _storage, providers, service = env_cover
+    settings.storage.cover_cache_dir = ""
+    providers["a"].get_album = AsyncMock(
+        return_value=Album(
+            id="a:al-1", provider="a", title="Album", cover_url="a:al-1_hash"
+        )
+    )
+
+    assert await service.get_cover("a:album:al-1") == JPEG
+    providers["a"].get_cover.assert_awaited_once_with("al-1_hash")
+
+    providers["a"].get_cover.reset_mock()
+    providers["a"].get_album.return_value = Album(
+        id="a:al-2", provider="a", title="No Cover", cover_url=None
+    )
+    assert await service.get_cover("a:album:al-2") is None
+    providers["a"].get_cover.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "raw_id",
+    ["ar-1", "al-1", "al-1_hash", "mf-1", "mf-1_hash", "pl-1", "pl-1_hash"],
+)
+async def test_raw_cover_ids_pass_through_unchanged(
+    env_cover: tuple[
+        config_module.Settings,
+        SQLiteTrackIndex,
+        dict[str, MagicMock],
+        StreamService,
+    ],
+    raw_id: str,
+) -> None:
+    _settings, _storage, providers, service = env_cover
+
+    assert await service.get_cover(f"a:{raw_id}") == JPEG
+    providers["a"].get_cover.assert_awaited_once_with(raw_id)
 
 
 def test_guess_image_content_type() -> None:
