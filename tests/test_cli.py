@@ -210,16 +210,106 @@ def test_download_track_not_found_fails(
     assert "Traceback" not in result.output
 
 
-def test_serve_missing_config_fails(tmp_path: Path) -> None:
-    """serve: missing --config -> typer exits with code 2 (exists=True)."""
+def test_serve_missing_config_warns_and_health_ok(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """serve: missing --config warns, starts with defaults, /health is 200."""
     os.environ.pop("SUBSHIM_SERVER_HOST", None)
     os.environ.pop("SUBSHIM_SERVER_PORT", None)
     os.environ.pop("SUBSHIM_CONFIG_FILE", None)
+    monkeypatch.setenv("SUBSHIM_DATA_DIR", str(tmp_path / "data"))
 
-    result = runner.invoke(
-        app, ["serve", "--config", str(tmp_path / "nonexistent.yaml")]
+    import uvicorn
+    from fastapi.testclient import TestClient
+
+    import subshim.api.main as api_main
+    import subshim.core.config as config_module
+
+    monkeypatch.setattr(config_module, "settings", config_module.settings)
+    monkeypatch.setattr(api_main, "_app", None)
+    monkeypatch.setattr(api_main, "_provider_registry", None)
+    monkeypatch.setattr(api_main, "_storage", None)
+    monkeypatch.setattr(api_main, "_library_service", None)
+    monkeypatch.setattr(api_main, "_stream_service", None)
+
+    missing = tmp_path / "nonexistent.yaml"
+    calls: dict[str, object] = {}
+
+    def fake_run(
+        app_obj: Any,
+        host: str,
+        port: int,
+        log_config: object = None,
+        access_log: object = True,
+    ) -> None:
+        calls["host"] = host
+        calls["port"] = port
+        with TestClient(app_obj) as client:
+            response = client.get("/health")
+        calls["status"] = response.status_code
+        calls["body"] = response.json()
+
+    monkeypatch.setattr(uvicorn, "run", fake_run)
+
+    result = runner.invoke(app, ["serve", "--config", str(missing)])
+
+    assert result.exit_code == 0, result.output
+    assert "WARNING" in result.stderr
+    assert str(missing) in result.stderr
+    assert "not found; starting with defaults and environment variables" in (
+        result.stderr
     )
-    assert result.exit_code == 2
+    assert calls["host"] == "0.0.0.0"
+    assert calls["port"] == 8080
+    assert calls["status"] == 200
+    assert calls["body"] == {"status": "ok", "version": __version__}
+
+
+def test_serve_empty_config_starts_without_provider_warning(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """serve: empty config file starts cleanly and /health answers 200."""
+    os.environ.pop("SUBSHIM_SERVER_HOST", None)
+    os.environ.pop("SUBSHIM_SERVER_PORT", None)
+    os.environ.pop("SUBSHIM_CONFIG_FILE", None)
+    monkeypatch.setenv("SUBSHIM_DATA_DIR", str(tmp_path / "data"))
+
+    config = tmp_path / "config.yaml"
+    config.write_text("", encoding="utf-8")
+
+    import uvicorn
+    from fastapi.testclient import TestClient
+
+    import subshim.api.main as api_main
+    import subshim.core.config as config_module
+
+    monkeypatch.setattr(config_module, "settings", config_module.settings)
+    monkeypatch.setattr(api_main, "_app", None)
+    monkeypatch.setattr(api_main, "_provider_registry", None)
+    monkeypatch.setattr(api_main, "_storage", None)
+    monkeypatch.setattr(api_main, "_library_service", None)
+    monkeypatch.setattr(api_main, "_stream_service", None)
+
+    statuses: list[int] = []
+
+    def fake_run(
+        app_obj: Any,
+        host: str,
+        port: int,
+        log_config: object = None,
+        access_log: object = True,
+    ) -> None:
+        with TestClient(app_obj) as client:
+            statuses.append(client.get("/health").status_code)
+
+    monkeypatch.setattr(uvicorn, "run", fake_run)
+
+    result = runner.invoke(app, ["serve", "--config", str(config)])
+
+    assert result.exit_code == 0, result.output
+    assert statuses == [200]
+    assert "provider_no_config" not in result.output
+    assert "not found" not in result.stderr
 
 
 def test_serve_invalid_config_fails(tmp_path: Path) -> None:

@@ -39,8 +39,12 @@ RUN uv pip install --no-deps -e .
 # ---- Runtime Stage ----
 FROM python:3.12-slim AS runtime
 
-# Non-root user
-RUN useradd --no-create-home --uid 10000 appuser
+# Non-root user. uid/gid 1000 matches the usual first host user, so
+# bind-mounted /config, /data and /downloads stay writable without a
+# host-side chown. Existing volumes created by 1.0.0 (uid 10000) need a
+# one-time `chown -R 1000:1000 /data` (see docs/getting-started.md).
+RUN groupadd --gid 1000 appuser \
+    && useradd --no-create-home --uid 1000 --gid 1000 appuser
 
 # Install runtime system dependencies only
 # - ca-certificates for HTTPS (openssl/libssl3t64 already ship in the base image)
@@ -67,7 +71,10 @@ RUN mkdir -p /data /downloads /config /music && chown -R appuser:appuser /data /
 
 # Default config so the container starts without a mounted config file.
 # Replace it at run time (mount your own /config/config.yaml or use the
-# SUBSHIM_* env vars, which take precedence over these values).
+# SUBSHIM_* env vars, which take precedence over these values). If a host
+# directory is mounted empty over /config, this file is hidden and serve
+# logs a warning and starts with built-in defaults plus SUBSHIM_* env vars
+# instead of crash-looping.
 COPY docker/config.default.yaml /config/config.yaml
 RUN chown appuser:appuser /config/config.yaml
 
@@ -77,5 +84,5 @@ USER appuser
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8080/health', timeout=4)" || exit 1
 
-# Entry point
+# Entry point (a missing /config/config.yaml is handled by `serve`)
 ENTRYPOINT ["subshim", "serve", "--config", "/config/config.yaml"]

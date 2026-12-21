@@ -60,8 +60,9 @@ RUN uv pip install --no-deps -e .
 # ---- Runtime ----
 FROM python:3.12-slim AS runtime
 
-# Non-root user
-RUN useradd --no-create-home --uid 10000 appuser
+# Non-root user (uid/gid 1000 matches the first host user)
+RUN groupadd --gid 1000 appuser \
+    && useradd --no-create-home --uid 1000 --gid 1000 appuser
 
 # Install runtime system deps only
 # - ca-certificates for HTTPS (openssl/libssl3t64 ship in the base image)
@@ -85,6 +86,7 @@ COPY --from=builder /app/src ./src
 RUN mkdir -p /data /downloads /config /music && chown -R appuser:appuser /data /downloads /config
 
 # Default config so the container starts without a mounted config file
+# (a missing /config/config.yaml falls back to defaults + env with a warning)
 COPY docker/config.default.yaml /config/config.yaml
 RUN chown appuser:appuser /config/config.yaml
 
@@ -137,6 +139,11 @@ is not below `209715200` bytes (200 MiB).
 - **Pros**: Small image, fast pulls, secure (non-root, minimal attack surface)
 - **Cons**: Can't use Alpine-specific optimisations; must ensure all wheels are manylinux-compatible
 - **Risk**: If a dependency adds a heavy system dep, size may grow. Monitor in CI.
+
+The image user changed from uid `10000` to uid/gid `1000` in 1.0.1 so
+bind-mounted volumes match the usual first host user. Existing volumes owned
+by `10000` need a one-time `chown -R 1000:1000 /data` (and the same for
+`/config` and `/downloads`).
 
 ## Verification
 
