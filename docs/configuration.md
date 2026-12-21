@@ -73,6 +73,10 @@ clients:
     # max_bitrate: 320000        # bitrate limit for this client (bit/s)
     # allowed_upstreams: []      # empty = all upstreams
 
+# auth - client authentication
+auth:
+  guest_mode: false               # true accepts missing/arbitrary credentials as guest; UNSAFE on public networks
+
 # storage - index and cache settings
 storage:
   backend: "sqlite"               # sqlite
@@ -307,6 +311,7 @@ variables work without a double underscore.
 |`SUBSHIM_UPSTREAM_PASS`|upstream password|upstream password|
 |`SUBSHIM_CLIENT_USER`|clients[0].username|player username|
 |`SUBSHIM_CLIENT_PASS`|clients[0].password|player password|
+|`SUBSHIM_AUTH__GUEST_MODE`|auth.guest_mode|accept missing or arbitrary credentials as the synthetic `guest` user (default `false`); UNSAFE for public exposure|
 |`SUBSHIM_DATA_DIR`|data_dir|data directory: `library.db`, `covers/`, `downloads/`|
 |`SUBSHIM_UPSTREAM_SEARCH_TARGET`|upstreams[0].search_target|whether the upstream participates in search fan-out (default `true`)|
 |`SUBSHIM_PATH_TEMPLATE`|path_templates.default|path template for the downloaded file|
@@ -367,6 +372,41 @@ started (validation error).
 Passthrough is always on when an upstream exists, in both modes. A rewrite into
 a proxy is out of scope: gateway is a deployment option, not a replacement for
 standalone.
+
+## Guest/no-auth mode (`auth.guest_mode`)
+
+`auth.guest_mode` is an explicit opt-in switch, **off by default**. When it is
+`false`, normal authentication is unchanged: requests must present a configured
+client's credentials, and missing or wrong credentials return the Subsonic
+error envelope with code `40`.
+
+When it is `true`, requests with empty credentials or arbitrary/rejected
+credentials (including unknown usernames, wrong passwords and bad tokens) are
+accepted as a synthetic user named `guest`. Valid configured credentials still
+authenticate as that client first. The synthetic guest has every role set to
+`false` (`adminRole`, `settingsRole`, `downloadRole`, `uploadRole`,
+`playlistRole`, `coverArtRole`, `commentRole`, `podcastRole`, `shareRole`,
+`videoConversionRole`), while configured clients keep the full role set.
+
+This lets clients that force a login form connect without real credentials (for
+example Feishin, which requires a non-empty username and password), and allows
+standalone mode to start with no `clients` entries. It is intended for trusted
+private networks only.
+
+The decision is recorded in
+[ADR-0022](adr/0022-guest-mode-and-getuser-endpoint.md).
+
+> **Warning:** `auth.guest_mode: true` disables authentication for `/rest/*`.
+> Anyone who can reach the server is treated as an authenticated user. Do not
+> enable it when Subshim is reachable from the public internet or an untrusted
+> network.
+
+```yaml
+auth:
+  guest_mode: true
+```
+
+Environment variable: `SUBSHIM_AUTH__GUEST_MODE=true`.
 
 ### Yandex provider (installed plugin)
 
@@ -565,8 +605,9 @@ Environment variables:
 ---
 ## Validation rules
 
-1. **Required fields**: at least one `upstream`, at least one `client`.  
-    They can be supplied via flat environment variables.
+1. **Required fields**: at least one `upstream`, and at least one `client`
+    unless `auth.guest_mode` is `true`. They can be supplied via flat
+    environment variables.
 2. **Secrets**: only via environment variables.
 3. **Unknown fields**: ignored (forward compatibility), never a crash.
 4. **Validation error**: the process crashes with a clear `ValidationError`.

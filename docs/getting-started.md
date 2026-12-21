@@ -215,6 +215,19 @@ Supported clients include Symfonium, DSub, Feishin, substreamer, Ultrasonic,
 and Clementine. For a new client, run `ping`, `getIndexes`, `search3`, and
 `stream` — if those work, the rest usually does too.
 
+Feishin's login form requires a non-empty username and password and calls
+`GET /rest/getUser` after login; Subshim answers `getUser` natively for the
+authenticated user. If a client still forces a login form on a trusted private
+network, you can opt into guest/no-auth mode with `auth.guest_mode: true` (env:
+`SUBSHIM_AUTH__GUEST_MODE=true`): missing or arbitrary credentials are then
+accepted as the synthetic `guest` user (a non-admin with all roles `false`).
+The default is `false`, and normal authentication is unchanged while it is off.
+
+> **Warning:** `auth.guest_mode: true` disables authentication for `/rest/*`.
+> Anyone who can reach the server is treated as an authenticated user. Never
+> enable it when Subshim is exposed to the public internet or an untrusted
+> network. See [docs/configuration.md](configuration.md#guestno-auth-mode-authguest_mode).
+
 ## 5. First index scan
 
 Subshim builds its library index lazily. For the `local` provider, the folder

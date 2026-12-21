@@ -24,6 +24,9 @@ from subshim.logging_setup import sanitize_url
 
 logger = logging.getLogger(__name__)
 
+#: Username of the synthetic user accepted when ``auth.guest_mode`` is enabled.
+GUEST_USERNAME = "guest"
+
 
 class ClientCredentials(BaseModel):
     """Credentials for client authentication.
@@ -42,6 +45,12 @@ class ClientCredentials(BaseModel):
 def _unauthorized(detail: str) -> HTTPException:
     """HTTP 401 with Subsonic detail (status-code contract unchanged)."""
     return HTTPException(status_code=401, detail=detail)
+
+
+def _guest_mode(settings: Settings | None = None) -> bool:
+    """Return whether the opt-in guest/no-auth mode is enabled."""
+    resolved = settings if settings is not None else get_settings()
+    return getattr(getattr(resolved, "auth", None), "guest_mode", False) is True
 
 
 def extract_credentials(request: Request) -> ClientCredentials | None:
@@ -165,9 +174,19 @@ def verify_credentials(creds: ClientCredentials) -> str:
     Supports plaintext (``u``+``p`` / Basic) and Subsonic token auth
     (``t`` = md5(password + ``s``), compared case-insensitively with
     ``hmac.compare_digest``). Malformed tokens and empty salts are
-    authentication failures, never server errors.
+    authentication failures, never server errors. When ``auth.guest_mode`` is
+    enabled an authentication failure falls back to the synthetic guest user.
     """
     settings = get_settings()
+    try:
+        return _verify_credentials(settings, creds)
+    except HTTPException:
+        if _guest_mode(settings):
+            return GUEST_USERNAME
+        raise
+
+
+def _verify_credentials(settings: Settings, creds: ClientCredentials) -> str:
     mode = getattr(getattr(settings, "server", None), "mode", "standalone")
     if mode == "gateway":
         upstream = _gateway_upstream(settings)
@@ -209,7 +228,8 @@ def get_current_client(request: Request) -> str:
     """Dependency to get the current authenticated client.
 
     Credentials come from the Subsonic query params (u/p) or a Basic auth
-    header. Tests override this dependency directly.
+    header. Tests override this dependency directly. With ``auth.guest_mode``
+    enabled, missing or rejected credentials authenticate as ``guest``.
     """
     try:
         creds = extract_credentials(request)
@@ -217,7 +237,9 @@ def get_current_client(request: Request) -> str:
             raise _unauthorized("Authentication required")
         username = verify_credentials(creds)
     except HTTPException:
-        request.state.auth = "failed"
-        raise
+        if not _guest_mode():
+            request.state.auth = "failed"
+            raise
+        username = GUEST_USERNAME
     request.state.auth = "ok"
     return username

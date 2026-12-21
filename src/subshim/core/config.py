@@ -67,6 +67,13 @@ class ClientConfig(BaseSettings):
     allowed_upstreams: list[str] = []
 
 
+class AuthConfig(BaseSettings):
+    """Authentication settings (docs/configuration.md)."""
+
+    # Opt-in guest/no-auth mode: unsafe for public exposure. Off by default.
+    guest_mode: bool = False
+
+
 class StorageConfig(BaseSettings):
     backend: str = "sqlite"
     sqlite_path: str = "/data/library.db"
@@ -256,6 +263,7 @@ class Settings(BaseSettings):
     server: ServerConfig = Field(default_factory=ServerConfig)
     upstreams: list[UpstreamConfig] = Field(default_factory=list)
     clients: list[ClientConfig] = Field(default_factory=list)
+    auth: AuthConfig = Field(default_factory=AuthConfig)
     storage: StorageConfig = Field(default_factory=StorageConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
     observability: ObservabilityConfig = Field(default_factory=ObservabilityConfig)
@@ -337,8 +345,14 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "server.mode=gateway requires a subsonic upstream with a url"
                 )
-        elif type(self)._require_deployment_config and not self.clients:
-            raise ValueError("At least one client is required")
+        elif (
+            type(self)._require_deployment_config
+            and not self.clients
+            and not self.auth.guest_mode
+        ):
+            raise ValueError(
+                "At least one client is required (or enable auth.guest_mode)"
+            )
         return self
 
     @model_validator(mode="before")
