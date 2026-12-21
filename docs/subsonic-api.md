@@ -35,14 +35,15 @@ deviations. 34 endpoints are mounted (each also with the `.view` suffix).
   "subsonic-response": {
     "status": "ok",
     "version": "1.16.1",
-    "type": "navidrome",
+    "type": "subshim",
     "serverVersion": "1.0.0"
   }
 }
 ```
 
-`type` is `subshim` (or `navidrome` if you are emulating one for  
-compatibility with clients that refuse unknown server types).
+`type` is `subshim` (or `navidrome` if you are emulating one for compatibility with clients that refuse unknown server types).
+
+Relayed responses (`getScanStatus`, `getArtistInfo2`, `getAlbumInfo2`, and any unknown `/rest/*` forwarded to the configured upstream) are normalized so that `type` is `subshim` and `serverVersion` matches the installed subshim version; all other envelope fields and the upstream payload pass through unchanged. Error envelopes returned by subshim itself already carry `type: subshim` and are left unchanged.
 
 **Error:**
 ```json

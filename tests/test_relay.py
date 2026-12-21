@@ -111,7 +111,9 @@ async def test_relays_status_body_and_content_type(
 async def test_passthrough_values_are_not_normalized(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Successful relayed responses pass through upstream values unchanged."""
+    """Successful relayed responses: identity normalized, payload values intact."""
+    import subshim
+
     payload = (
         b'{"subsonic-response":{"status":"ok","version":"9.9.9",'
         b'"type":"upstream","serverVersion":"0.65.0","song":{'
@@ -125,11 +127,135 @@ async def test_passthrough_values_are_not_normalized(
 
     response = await relay_module.relay(_request(query="id=7"), "getSong")
 
-    assert isinstance(response, StreamingResponse)
+    assert isinstance(response, StreamingResponse) is False
     assert response.status_code == 200
     assert response.headers["content-type"] == "application/json; charset=utf-8"
+    body = response.body
+    data = __import__("json").loads(body)
+    env = data["subsonic-response"]
+    assert env["type"] == "subshim"
+    assert env["serverVersion"] == subshim.__version__
+    assert env["version"] == "9.9.9"
+    assert env["song"] == {
+        "id": "raw-upstream-id",
+        "year": "1960",
+        "isDir": "true",
+    }
+
+
+async def test_relayed_envelope_identity_normalized_json(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Relayed JSON envelope: type->subshim, serverVersion->installed version,
+    payload fields and version untouched."""
+    import subshim
+
+    payload = (
+        b'{"subsonic-response":{"status":"ok","version":"9.9.9",'
+        b'"type":"upstream","serverVersion":"0.65.0","song":{'
+        b'"id":"raw-upstream-id","year":"1960","isDir":"true"}}}'
+    )
+    state = _Stub()
+    state.status = 200
+    state.headers = {"content-type": "application/json; charset=utf-8"}
+    state.stream = _Stream(_parts(payload))
+    _patch(monkeypatch, state)
+
+    response = await relay_module.relay(_request(query="id=7"), "getScanStatus")
+
+    assert isinstance(response, StreamingResponse) is False
+    assert response.status_code == 200
+    body = response.body
+    data = __import__("json").loads(body)
+    env = data["subsonic-response"]
+    assert env["type"] == "subshim"
+    assert env["serverVersion"] == subshim.__version__
+    assert env["version"] == "9.9.9"
+    assert env["status"] == "ok"
+    assert env["song"] == {
+        "id": "raw-upstream-id",
+        "year": "1960",
+        "isDir": "true",
+    }
+
+
+async def test_relayed_envelope_identity_normalized_xml(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Relayed XML envelope: type->subshim, serverVersion->installed version,
+    payload fields and version untouched."""
+    import subshim
+
+    payload = (
+        b'<?xml version="1.0" encoding="UTF-8"?>'
+        b'<subsonic-response status="ok" version="9.9.9" type="upstream" '
+        b'serverVersion="0.65.0"><scanStatus scanning="false" '
+        b'lastScan="2026-12-20T18:45:00Z"/></subsonic-response>'
+    )
+    state = _Stub()
+    state.status = 200
+    state.headers = {"content-type": "application/xml"}
+    state.stream = _Stream(_parts(payload))
+    _patch(monkeypatch, state)
+
+    response = await relay_module.relay(_request(query="id=7"), "getScanStatus")
+
+    assert isinstance(response, StreamingResponse) is False
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/xml"
+    body = response.body
+    assert b'type="subshim"' in body
+    assert b'serverVersion="' + subshim.__version__.encode() + b'"' in body
+    assert b'status="ok"' in body
+    assert b'version="9.9.9"' in body
+    assert b'<scanStatus scanning="false" lastScan="2026-12-20T18:45:00Z"/>' in body
+
+
+async def test_relayed_non_envelope_body_passthrough(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Non-JSON/non-XML bodies stream through unchanged (binary/media)."""
+    payload = b"binary-audio-chunks"
+    state = _Stub()
+    state.status = 206
+    state.headers = {"content-type": "audio/mpeg"}
+    state.stream = _Stream(_parts(payload))
+    _patch(monkeypatch, state)
+
+    response = await relay_module.relay(_request(query="id=42"), "getSong")
+
+    assert isinstance(response, StreamingResponse)
+    assert response.status_code == 206
     body = b"".join([cast(bytes, chunk) async for chunk in response.body_iterator])
     assert body == payload
+
+
+async def test_relayed_error_envelope_unchanged(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Upstream HTTP >= 400 keeps the native subshim error envelope (idempotent)."""
+    import subshim
+
+    payload = (
+        b'{"subsonic-response":{"status":"failed","version":"1.16.1",'
+        b'"type":"subshim","serverVersion":"1.0.2.dev9",'
+        b'"error":{"code":70,"message":"data not found"}}}'
+    )
+    state = _Stub()
+    state.status = 404
+    state.headers = {"content-type": "application/json"}
+    state.stream = _Stream(_parts(payload))
+    _patch(monkeypatch, state)
+
+    response = await relay_module.relay(_request(query="id=7"), "getArtistInfo2")
+
+    assert response.status_code == 200
+    data = __import__("json").loads(response.body)
+    env = data["subsonic-response"]
+    assert env["status"] == "failed"
+    assert env["error"] == {"code": 70, "message": "data not found"}
+    assert env["type"] == "subshim"
+    assert env["serverVersion"] == subshim.__version__
 
 
 async def test_forwards_range_and_ignores_client_host(
