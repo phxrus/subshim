@@ -1,14 +1,15 @@
 ![CI](https://github.com/phxrus/subshim/actions/workflows/ci.yml/badge.svg)
 ![Python](https://img.shields.io/badge/python-3.12%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![Status](https://img.shields.io/badge/status-early%20alpha-orange)
+![Status](https://img.shields.io/badge/status-1.0.0%20stable-brightgreen)
 
 # Subshim
 A thin shim that speaks Subsonic/OpenSubsonic to your clients and
 each source's native API to your music providers.
-**Status:** early alpha (0.x). A rewrite of octo-fiesta from C# to
-Python. API and config may change without notice. Do not use in
-production without backups.
+**Status:** stable 1.0.0 (semver, plugin_api v1.0). A rewrite of
+octo-fiesta from C# to Python. Subshim 1.x releases stay backwards
+compatible under semantic versioning; the provider contract is frozen
+at plugin_api v1.0 and breaking changes require a major release.
 ## Why this exists
 You already run a Subsonic-compatible server (Navidrome, Airsonic,
 Gonic, Supysonic) - or you want to connect clients to sources that
@@ -61,8 +62,9 @@ fetch a track, how to save it, and what to name the file.
     (`https://github.com/phxrus/subshim-provider-yandex`); install it with  
     `pip install subshim-provider-yandex`, and `providers.yandex` /  
     `SUBSHIM_YANDEX_*` settings then work exactly as before.
-- ☑ Path templates with placeholders (`{artist}/{album}/{track} - {title}`,  
-    `{date:yyyy-MM}`; conditional blocks are planned).
+- ☑ Path templates with placeholders (`{artist}/{album}/{track} - {title}`,
+    `{date:yyyy-MM}`; conditional blocks `{if:field}...{/if}` with an optional
+    `{else}` branch).
 - ☑ Tag writing (`ID3v2.4` / `Vorbis` / `MP4`) via mutagen on download  
     (`tagging.enabled`; cover embedding controlled by `tagging.embed_cover`).
 - ☑ SQLite index of downloaded tracks (replaces .mappings.json), local library.
@@ -104,6 +106,26 @@ Optional tag embedding: with `tagging.enabled: true` and `tagging.embed_lyrics: 
 Full reference: [docs/configuration.md](docs/configuration.md). API details: [docs/subsonic-api.md](docs/subsonic-api.md).
 
 ## Quick start
+
+### With pip (published release)
+
+Install the stable release from PyPI:
+
+```bash
+pip install subshim==1.0.0
+# or install the latest release
+pip install subshim
+```
+
+The `testkit` extra adds the provider conformance suite:
+
+```bash
+pip install "subshim[testkit]==1.0.0"
+```
+
+`dev` and `docs` extras are available for contributing. See
+[docs/getting-started.md](docs/getting-started.md) for configuration and first
+run steps.
 
 ### With uv (recommended for development)
 
@@ -169,17 +191,21 @@ server:
   port: 8080
 upstreams:
   - name: main
-    type: subsonic
+    type: subsonic_upstream
     url: https://music.example.com
-    username: ${SUBSHIM_UPSTREAM_USER}
-    password: ${SUBSHIM_UPSTREAM_PASS}
+    username: your_upstream_username
+    password: your_upstream_password
     default: true
 clients:
-  - username: ${SUBSHIM_CLIENT_USER}
-    password: ${SUBSHIM_CLIENT_PASS}
+  - username: your_client_username
+    password: your_client_password
 ```
-Secrets come from environment variables only. Everything else lives  in YAML. 
-Validation runs at startup: on error the container does not  start and prints the reason.
+Secrets come from environment variables only (`.env`; see `.env.example`), which
+override matching fields in `config.yaml`. `${VAR}` substitution inside
+`config.yaml` is not performed, so write literal values or omit the upstream and
+client fields and use the flat `SUBSHIM_UPSTREAM_*` and `SUBSHIM_CLIENT_*`
+variables instead. Validation runs at startup: on error the container does not
+start and prints the reason.
 
 Full reference: [docs/configuration.md](docs/configuration.md).
 
@@ -269,7 +295,8 @@ If you find a vulnerability, report it privately via [GitHub Security Advisories
 or by email to the repository owner. Do not open a public issue.
 
 ## Monitoring
-- GET `/health` returns {"status":"ok","version":"0.1.0"} (no upstream field).
+- GET `/health` returns {"status":"ok","version":"1.0.0"} (the installed
+    package version; no upstream field).
 - GET `/metrics` exposes Prometheus metrics, gated by  
     `SUBSHIM_OBSERVABILITY_METRICS_ENABLED` (default true).
 - Logs are structured JSON (structlog), readable with jq and  

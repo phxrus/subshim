@@ -1,5 +1,19 @@
 # Plugin API changelog
 
+## plugin_api v1.0 (frozen under semver) — 2026-12-21 (subshim 1.0.0)
+
+No plugin_api changes in subshim 1.0.0. The contract stays frozen at plugin_api
+v1.0 and `PLUGIN_API_VERSION` stays `"1"` (src/subshim/core/provider.py:41).
+
+With subshim 1.0.0, plugin_api v1.0 is the stable public contract under
+semantic versioning: the `MusicProvider` ABC, `ProviderFeature`,
+`CAPABILITY_METHOD_MAP`, `Track` fields, the `subshim-plugin-api-1` extra
+handshake and the rest of the v1.0 surface stay backwards compatible across the
+1.x line. A breaking change requires a major subshim release (2.0.0), a new
+plugin_api major version (`PLUGIN_API_VERSION` `"2"`), and an ADR.
+
+---
+
 ## plugin_api v1.0 (unchanged) — 2026-12-20 (subshim 0.5.0)
 
 No plugin_api changes in subshim 0.5.0. The contract stays frozen at plugin_api

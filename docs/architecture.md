@@ -4,8 +4,8 @@ modified: 2026-12-06T20:00:00+05:00
 
 **Document version:** 0.3 (updated: providers, tags, cover cache)
 **Audience:** Architect agent, Coder agents, human contributors.
-**Project status:** pre-alpha (0.x). Architecture may still change, but
-key decisions are recorded in `docs/adr/` (documentation baseline:
+**Project status:** stable 1.0.0 (semver, plugin_api v1.0 frozen). Key
+architecture decisions are recorded in `docs/adr/` (documentation baseline:
 [ADR-0001](adr/0001-record-project-baseline.md)) and marked (decided).
 ---
 ## 1. Purpose of this document
@@ -301,7 +301,7 @@ class PathTemplate:
 - `{artist}`, `{artistLetter}`, `{album}`, `{title}`
 - `{track}`, `{disc}`, `{year}`, `{genre}`, `{quality}`
 - `{date}`, `{date:FORMAT}` — current date, .NET/Python format
-- Conditional blocks `{if:explicit}...{/if}` — (planned)
+- Conditional blocks `{if:field}...{/if}` with an optional `{else}` branch — (decided)
 
 **Rules:**
 - `/` is a structural separator. Never sanitized.
@@ -340,7 +340,7 @@ class PathTemplate:
 **Observability — (decided):**
 - Logs: `structlog` -> JSON -> stdout. Fields: `timestamp`, `level`,  
     `event`, `trace_id`, `provider`, `duration_ms`.
-- `/health`: `{"status":"ok","version":"0.1.0"}`.
+- `/health`: `{"status":"ok","version":"1.0.0"}` (the installed package version).
 - `/metrics`: Prometheus, enabled by  
     `settings.observability.metrics_enabled` (default `true`). Path is  
     configured via `settings.observability.metrics_path` (default  
