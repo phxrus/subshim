@@ -40,10 +40,11 @@ The contract sources on this repository are:
 - Contract semantics W1–W3: [ADR 0016](adr/0016-provider-contract-semantics.md).
 - Capability method map: [ADR 0017](adr/0017-provider-capability-method-map.md).
 
-The contract is frozen as plugin_api v1.0 as of subshim 0.4.0: the mapping is
+The contract is frozen as plugin_api v1.0 as of subshim 0.4.0 and frozen under
+semantic versioning as of subshim 1.0.0: the mapping is
 `plugin_api v1.0 == PLUGIN_API_VERSION == "1"` (docs/plugin-api/CHANGELOG.md).
-Any change to the `MusicProvider` ABC from v1.0 still requires an ADR and a
-version bump (ADR-0016).
+Any breaking change to the `MusicProvider` ABC from v1.0 still requires an ADR,
+a plugin_api major version bump (ADR-0016), and a major subshim release.
 
 ## How changes are proposed and approved
 
@@ -60,10 +61,10 @@ version bump (ADR-0016).
    ([ADR 0011](adr/0011-plugin-system-contract.md), "Compatibility with
    MusicProvider ABC": e.g. `"1"` → `"2"`), and any ABC change from v1.0
    still requires an ADR and a version bump (docs/plugin-api/CHANGELOG.md,
-   "ABC changes"; ADR-0016). The roadmap's contract test in core CI (item
-   4.5.5, the upcoming conformance check named in the changelog) fails the
-   build when an ABC change lands without an ADR and without a version bump
-   (docs/roadmap.md, epic 4.5).
+   "ABC changes"; ADR-0016). Under the 1.0.0 semver freeze a breaking ABC
+   change ships only in a major release. The contract guard
+   `scripts/check_plugin_api.py` in the CI check job (item 4.5.5) fails the
+   build when an ABC change lands without an ADR and without a version bump.
 3. **Approval path.** The human owner decides and accepts ADRs; Orchestrator
    coordinates and dispatches the work; Developer implements it with tests;
    Reviewer reviews the PR against the task spec and architecture. The change
@@ -89,18 +90,19 @@ The deprecation policy is defined in
 [docs/plugin-api/deprecation.md](plugin-api/deprecation.md); this section
 restates it for the governance path and must not contradict it.
 
-- **One-minor window.** A deprecated plugin_api method stays available with
-  a shim for **at least one minor release** after deprecation is announced,
-  and may be removed **only in the next minor** release. A method deprecated
-  in subshim `0.4.x` (announced in the `0.4.0` changelog entry) keeps the
-  old name working through the shim throughout the `0.4.x` series, and
-  removal is allowed no earlier than the next minor, `0.5.0`. Removal within
-  the window is not permitted.
+- **Semver freeze and deprecation window.** A deprecated plugin_api method
+  stays available with a shim for **at least one minor release** after
+  deprecation is announced, and may be removed **only in the next major
+  release**. plugin_api v1.0 is frozen under semantic versioning at subshim
+  1.0.0: a method deprecated in subshim `1.x` keeps working through the `1.x`
+  series, and removal is allowed no earlier than `2.0.0` (plugin_api v2.0).
+  Removal in a minor or patch release is not permitted. No v1.0 method is
+  deprecated as of 1.0.0.
 - **Announcement rules.** A deprecation is announced in two places, and both
   are required:
   1. **docs/plugin-api/CHANGELOG.md** — an entry naming the deprecated
-     method, the version it was deprecated since (`since`), and the minor
-     version it may be removed in (`removal`).
+     method, the version it was deprecated since (`since`), and the release or
+     major version it may be removed in (`removal`).
   2. **DeprecationWarning at call time** — calling the deprecated method
      emits a `DeprecationWarning` naming `since` and `removal`, while the
      shim forwards the call to the replacement implementation unchanged.
@@ -114,6 +116,7 @@ restates it for the governance path and must not contradict it.
   needs Reviewer approval and green CI before merge (docs/team.md, Who
   merges).
 - **ABC changes from v1.0.** Changes to the `MusicProvider` ABC from v1.0
-  still require an ADR and a version bump (ADR-0016 / 4.5.5). The deprecation
-  policy does not change the frozen v1.0 contract; it only governs how a
-  method is retired within it.
+  still require an ADR and a plugin_api major version bump (ADR-0016); under
+  the 1.0.0 semver freeze they ship only in a major subshim release. The
+  deprecation policy does not change the frozen v1.0 contract; it only governs
+  how a method is retired in the next major release.

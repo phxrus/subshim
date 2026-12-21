@@ -19,17 +19,23 @@ connecting a client for the first time.
 ### With pip
 
 ```bash
-pip install subshim==0.5.0
+pip install subshim==1.0.0
 ```
 
 ### With uv (recommended for development)
 
 ```bash
-uv pip install subshim==0.5.0
+uv pip install subshim==1.0.0
 ```
 
 Subshim requires Python 3.12+. The package provides the `subshim` console
 command (see [Configuration](#configuration) below).
+
+The `testkit` extra installs the provider conformance suite:
+
+```bash
+pip install "subshim[testkit]==1.0.0"
+```
 
 ### Optional: a provider package
 
@@ -140,7 +146,7 @@ Trivy (blocking on HIGH and CRITICAL findings). It runs as non-root user
 Pull and run:
 
 ```bash
-docker pull ghcr.io/phxrus/subshim:0.5.0
+docker pull ghcr.io/phxrus/subshim:1.0.0
 docker run -d --name subshim \
   -p 8080:8080 \
   -v "$PWD/config:/config:ro" \
@@ -151,7 +157,7 @@ docker run -d --name subshim \
   -e SUBSHIM_CLIENT_USER="player" \
   -e SUBSHIM_CLIENT_PASS="secret" \
   -e SUBSHIM_DATA_DIR="/data" \
-  ghcr.io/phxrus/subshim:0.5.0
+  ghcr.io/phxrus/subshim:1.0.0
 ```
 
 Or build locally:

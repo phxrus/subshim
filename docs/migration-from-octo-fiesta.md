@@ -21,9 +21,10 @@ needs.
 
 Key facts about the current shipped state:
 
-- Current release: `0.5.0` (2026-12-20). `1.0.0` is not tagged yet.
-- Status: early alpha (0.x). API and config may change without notice. Do not
-  use in production without backups.
+- Current release: `1.0.0` (2026-12-21).
+- Status: stable 1.0.0 (semver, plugin_api v1.0). Subshim 1.x releases stay
+  backwards compatible under semantic versioning; breaking changes require a
+  major release, and the provider contract is frozen at plugin_api v1.0.
 - Subshim speaks Subsonic API v1.16.1 (OpenSubsonic compatible) — 30 endpoints,
   each also with the `.view` suffix. See
   [docs/subsonic-api.md](subsonic-api.md).
@@ -70,9 +71,9 @@ Do not assume octo-fiesta behaviour carries over. Based on the shipped code:
 ### 1. Install Subshim
 
 ```bash
-pip install subshim==0.5.0
+pip install subshim==1.0.0
 # or
-uv pip install subshim==0.5.0
+uv pip install subshim==1.0.0
 ```
 
 If you used the Yandex provider in octo-fiesta, install the external package:

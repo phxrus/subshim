@@ -13,7 +13,7 @@ is stored in GitHub.
    git push origin v0.2.0
    ```
 
-2. The [release workflow](.github/workflows/release.yml) runs automatically:
+2. The [release workflow](../.github/workflows/release.yml) runs automatically:
    - builds the sdist and wheel with `python -m build`
    - runs `twine check dist/*` to validate metadata
    - publishes to PyPI via [pypa/gh-action-pypi-publish](https://github.com/pypa/gh-action-pypi-publish)
