@@ -1,12 +1,12 @@
 ---
 
-modified: 2026-12-19T09:40:00+05:00
+modified: 2026-12-21T17:28:00+05:00
 
 ---
 
 # Roadmap
 
-Project version: 1.0.0
+Project version: 1.0.1
 
 Roadmap version: 2026-12-21
 
@@ -202,6 +202,53 @@ Epics:
   - done: template installs `subshim` from PyPI: phxrus/subshim-provider-template #7.
 
 Exit criteria: tag v1.0.0, semver freeze, security audit passed, multi-arch image.
+
+## Milestone 1.0.1 - 1.0.0 Follow-up Fixes - DONE
+
+Goal: fix the P0/P1/P2 findings from the 1.0.0 Tester report plus the
+container, logging and Feishin issues reported after release.
+
+Tagged as `v1.0.1` on 2026-12-21 (to be cut from green `main` after this PR merges).
+
+Work items:
+
+- P0 nested envelopes: `SubsonicUpstreamProvider` reads list payloads from
+  the nested `subsonic-response` object (`albumList2`, `albumList`,
+  `randomSongs`, `songsByGenre`, `searchResult*`) with a flat-payload
+  fallback: PR #316.
+- P0 stream: one upstream GET (no HEAD preflight), `Range` forwarding and
+  local 206 slicing/416 handling, and upstream error payloads returned as
+  Subsonic error envelopes: PR #317.
+- P0 annotations: annotation flags stored out of `tracks`, upstream
+  annotation proxy, `getStarred2` merge, and additive optional
+  `MusicProvider` annotation methods (plugin_api v1.0 unchanged,
+  `PLUGIN_API_VERSION` stays `"1"`): PR #318.
+- P0 error layer: one Subsonic error envelope layer for `/rest/*` (code 10
+  validation, code 40 auth, code 70 upstream, code 0 unknown endpoint
+  without upstream) and authentication on `ping`/`getLicense`: PR #319.
+- DEBUG logging: `logging` config wiring (`level`, `format`,
+  `extra_fields`, `suppress`) with credential redaction and env-over-YAML
+  precedence: PR #320; debug coverage for requests, provider selection,
+  upstream HTTP, streams, cache, client errors and discovery: PR #321.
+- Container: missing or empty `--config` starts `subshim serve` with
+  defaults plus a warning naming the path, and the image user is
+  uid/gid `1000:1000` with a volume chown migration note: PR #322.
+- Feishin: native `GET /rest/getUser` (and `.view`) plus opt-in
+  `auth.guest_mode` default off (ADR-0022): PR #323.
+- P1 compatibility: per-endpoint response keys (`albumList2`,
+  `searchResult2`, `searchResult`), `byYear` accepted, `createPlaylist`
+  returns the playlist object, native `getArtists`/`getSong`,
+  `getMusicDirectory`/`getArtist` browse walk and the PsySonic
+  empty-library fix (ADR-0023): PR #324.
+- P2 metadata and config: installed-package version in `serverVersion`,
+  upstream `User-Agent`, startup log and testkit; empty-config warning
+  verified; passthrough normalization documented; `storage_mode=cache` /
+  `SUBSHIM_DATA_DIR` download coupling fixed and documented: PR #325.
+- P2 TLS and observability: per-upstream `verify` (default `true`) and
+  `ca_bundle` options wired to provider, relay and gateway auth clients
+  (ADR-0024); `/metrics` application-metrics gap documented: PR #326.
+
+Exit criteria: tag v1.0.1, PyPI publish and release image on tag, conformance release gate passed.
 
 ## Non-goals (do not do without an ADR)
 

@@ -4,6 +4,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-21
+
+### Added
+- Native `GET /rest/getUser` and `GET /rest/getUser.view` returning the authenticated Subsonic user object (`username`, `email`, roles and `folder`), with authentication failures mapped to the Subsonic code 40 error envelope, plus opt-in `auth.guest_mode` (`SUBSHIM_AUTH__GUEST_MODE`, default `false`) accepting missing or rejected credentials as the synthetic `guest` user (all roles `false`) and documenting the security warning; recorded in ADR-0022 (`docs/adr/0022-guest-mode-and-getuser-endpoint.md`): PR #323.
+- Upstream TLS verification options: additive per-upstream `verify` (bool, default `true`) and `ca_bundle` (optional path to an existing PEM CA bundle) config keys with `SUBSHIM_UPSTREAM_VERIFY` / `SUBSHIM_UPSTREAM_CA_BUNDLE` env overrides and startup validation, wired through the provider, passthrough relay and gateway authentication HTTP clients so every upstream call honors one policy (default verification stays on); recorded in ADR-0024 (`docs/adr/0024-upstream-tls-verification-options.md`): PR #326.
+- Debug logging coverage: structured debug events for incoming `/rest` requests, provider resolution/selection, upstream HTTP calls (sanitized URLs), stream start/finish with `Range`, cache hit/miss, client error envelopes and plugin discovery, with credential redaction at every level: PR #321.
+- Plugin API additive annotation support (unchanged major, `PLUGIN_API_VERSION` stays `"1"`): optional `MusicProvider` methods `get_starred_all`, `star_album`, `unstar_album`, `star_artist`, `unstar_artist`, `set_rating` and `scrobble`; `CAPABILITY_METHOD_MAP[ProviderFeature.RATINGS]` maps to `["set_rating", "scrobble"]`; `SubsonicUpstreamProvider` declares `STARRED` and `RATINGS`, recorded in `docs/plugin-api/CHANGELOG.md`: PR #318.
+
+### Changed
+- Container image user changed from uid/gid `10000` to `1000:1000`, with a one-time `chown` migration note for volumes created by 1.0.0: PR #322.
+- Passthrough normalization decision and cache/download coupling documented: successful relayed responses stay byte-for-byte upstream responses (no ID, value, response-key or JSON/XML format normalization; only upstream failures become Subshim Subsonic error envelopes), and `storage_mode=cache` applies only to downloaded files, so with `download.enabled: false` neither download directory is read or created: PR #325.
+- Observability gap documented: `GET /metrics` serves only the default `prometheus_client` collectors with no Subshim-specific request/upstream/stream/cache/library/playlist-sync series; structured JSON logs and `/health` are the supported observability surface today and application metrics are deferred: PR #326.
+
+### Fixed
+- Subsonic upstream list parsing: `SubsonicUpstreamProvider` now reads list payloads from the nested `subsonic-response` objects (`albumList2.album`/`albumList.album`, `randomSongs.song`, `songsByGenre.song`, `searchResult3`/`searchResult2`/`searchResult`) while keeping a flat-payload fallback, fixing empty lists for nested upstreams: PR #316.
+- Proxied stream: `/rest/stream` sends a single upstream GET (no HEAD preflight) and forwards `Range`; upstream JSON/XML Subsonic error payloads return as HTTP 200 error envelopes with matching Content-Length, upstream 206 is relayed, upstream 200 ignoring Range is sliced locally, and malformed or unsatisfiable ranges return 416: PR #317.
+- Annotations: annotation flags are stored out of `tracks`, upstream annotations are proxied, and `getStarred2` merges native and upstream annotations: PR #318.
+- Subsonic error envelope layer: request validation errors return code 10, authentication failures code 40, upstream provider errors code 70 (preserving upstream code and message), unknown endpoints without an upstream keep code 0, and `/rest/ping`/`/rest/getLicense` require the same authentication as other endpoints; expected upstream errors no longer log `unhandled_error` tracebacks: PR #319.
+- Logging wiring and precedence: `logging.level` (including `trace`), `format`, `extra_fields` and `suppress` apply through one handler to structlog and stdlib `subshim.*` loggers with credential redaction and startup validation; environment values now override YAML init values across the whole config (`SUBSHIM_LOGGING__LEVEL=debug` beats baked `logging.level: info`), and `subshim serve` writes the nested `SUBSHIM_SERVER__HOST`/`SUBSHIM_SERVER__PORT` names so `--host`/`--port` reach `server.host`/`server.port`: PR #320.
+- Container startup: `subshim serve` starts with built-in defaults and `SUBSHIM_*` overrides when `--config` is missing or empty (printing a warning naming the path and not creating the file), unconfigured-provider skips log at debug, and `library scan`/`library upgrade`/`library trash purge` keep `--config` required: PR #322.
+- Subsonic client compatibility: per-endpoint response keys (`albumList2`/`searchResult2`/`searchResult`), `byYear` accepted by `getAlbumList`/`getAlbumList2`, `createPlaylist` returns the created playlist object with its `id`, native `getArtists` and `getSong`, `getMusicDirectory`/`getArtist` browse walk with canonical IDs and artist albums, and the PsySonic empty-library fix; response-key alignment and the `Artist.albums` model extension recorded in ADR-0023 (`docs/adr/0023-subsonic-response-keys-and-artist-albums.md`): PR #324.
+- Installed-package version metadata: `serverVersion`, the `subsonic_upstream` `User-Agent`, the startup log line and `subshim.testkit.__version__` now report the installed package version instead of hardcoded `0.1.0`; `SUBSHIM_DATA_DIR` now fills `download.persisted_dir` as well as `downloads_dir` for cache promotion; and the empty-config warning was verified: PR #325.
+
 ## [1.0.0] - 2026-12-21
 
 ### Added
