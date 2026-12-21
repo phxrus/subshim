@@ -88,6 +88,47 @@ def test_gateway_http_valid_and_invalid(monkeypatch: pytest.MonkeyPatch) -> None
     assert "invalid credentials" in error["error"]["message"].lower()
 
 
+def test_gateway_http_enc_password_is_decoded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Query p=enc:<hex> decodes before the upstream gateway ping."""
+    from subshim.api.main import get_app
+    from subshim.core.provider import MusicProvider, ProviderRegistry
+
+    app = get_app()
+    app.dependency_overrides.pop(auth.get_current_client, None)
+
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json=OK)
+
+    wire(monkeypatch, handler)
+    provider = MagicMock(spec=MusicProvider)
+    provider.id, provider.get_album_list = "mock", AsyncMock(return_value=[])
+    registry = ProviderRegistry()
+    registry.register(provider)
+    monkeypatch.setattr("subshim.api.routes.get_provider_registry", lambda: registry)
+    monkeypatch.setattr(auth, "get_settings", lambda: cfg())
+
+    response = TestClient(app).get(
+        "/rest/getAlbumList",
+        params={"u": "testuser", "p": "enc:7465737470617373"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["subsonic-response"]["status"] == "ok"
+    assert len(seen) == 1
+    assert seen[0].url.params["p"] == "testpass"
+
+    malformed = TestClient(app).get(
+        "/rest/getAlbumList",
+        params={"u": "testuser", "p": "enc:zz"},
+    )
+    assert malformed.status_code == 200
+    assert malformed.json()["subsonic-response"]["error"]["code"] == 40
+    assert len(seen) == 1
+
+
 def test_gateway_token_auth(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[httpx.Request] = []
 
