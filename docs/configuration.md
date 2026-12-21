@@ -362,7 +362,6 @@ variables work without a double underscore.
 |`SUBSHIM_CLIENT_PASS`|clients[0].password|player password|
 |`SUBSHIM_AUTH__GUEST_MODE`|auth.guest_mode|accept missing or arbitrary credentials as the synthetic `guest` user (default `false`); UNSAFE for public exposure|
 |`SUBSHIM_DATA_DIR`|data_dir|data directory: `library.db`, `covers/`, `downloads/`|
-|`SUBSHIM_UPSTREAM_SEARCH_TARGET`|upstreams[0].search_target|whether the upstream participates in search fan-out (default `true`)|
 |`SUBSHIM_PATH_TEMPLATE`|path_templates.default|path template for the downloaded file|
 |`SUBSHIM_STORAGE_MODE`|storage_mode|`cache` or `persist`|
 |`SUBSHIM_CACHE_TTL`|cache_ttl|cache retention in minutes in `cache` mode|
@@ -525,11 +524,20 @@ pip install subshim-provider-yandex
 ```
 
 It registers the `yandex` entry point in the `subshim.providers` group.
-`providers.yandex` (an upstream with `type: yandex`) only resolves when the
-package is installed: discovery reads entry points before any provider code is
-imported, and without the package there is no `yandex` entry point, so
-configuring a `yandex` upstream fails at provider selection time — the service
-starts, but that upstream cannot be loaded.
+Configure it as an entry in `upstreams` with `type: yandex`:
+
+```yaml
+upstreams:
+  - name: "yandex"
+    type: "yandex"
+    default: true
+```
+
+A `yandex` upstream only resolves when the package is installed: discovery
+reads entry points before any provider code is imported, and without the
+package there is no `yandex` entry point, so configuring a `yandex` upstream
+fails at provider selection time — the service starts, but that upstream
+cannot be loaded.
 
 With the package installed, the settings below work:
 - `SUBSHIM_YANDEX_OAUTH_TOKEN` - Yandex Music OAuth token (config `token`, or
