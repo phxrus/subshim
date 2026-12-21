@@ -1,0 +1,620 @@
+"""Relayed getArtistInfo2 / getAlbumInfo2 canonical ID translation (ADR-0027)."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import AsyncIterator
+from types import SimpleNamespace
+from typing import Any, cast
+from urllib.parse import parse_qsl
+from xml.etree import ElementTree as ET
+
+import httpx
+import pytest
+from fastapi.responses import Response, StreamingResponse
+from starlette.requests import Request
+
+import subshim.api.routes  # noqa: F401 - wraps routes before importing relay
+from subshim.api import relay_info
+from subshim.api.routers import relay as relay_module
+from subshim.core.config import UpstreamConfig
+
+UP = UpstreamConfig(name="up", type="subsonic", url="http://upstream.example:4533")
+
+
+class _Stream(httpx.AsyncByteStream):
+    def __init__(self, parts: AsyncIterator[bytes]) -> None:
+        self.parts = parts
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        async for part in self.parts:
+            yield part
+
+
+async def _parts(*parts: bytes) -> AsyncIterator[bytes]:
+    for part in parts:
+        yield part
+
+
+class _Stub:
+    def __init__(
+        self,
+        body: bytes,
+        *,
+        status: int = 200,
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        self.requests: list[httpx.Request] = []
+        self.body = body
+        self.status = status
+        self.headers = headers or {"content-type": "application/json"}
+
+    async def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        return httpx.Response(
+            self.status,
+            headers=self.headers,
+            stream=_Stream(_parts(self.body)),
+        )
+
+
+def _request(path: str, query: str = "") -> Request:
+    async def receive() -> dict[str, Any]:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    scope: dict[str, Any] = {
+        "type": "http",
+        "method": "GET",
+        "path": f"/rest/{path}",
+        "query_string": query.encode(),
+        "headers": [(b"host", b"evil.test")],
+        "scheme": "http",
+        "server": ("testserver", 80),
+        "root_path": "",
+        "app": None,
+    }
+    return Request(scope, receive)
+
+
+def _patch(
+    monkeypatch: pytest.MonkeyPatch,
+    handler: Any,
+    upstream: UpstreamConfig = UP,
+) -> None:
+    monkeypatch.setattr(relay_module, "_select_upstream", lambda: upstream)
+    monkeypatch.setattr(
+        relay_module,
+        "create_relay_client",
+        lambda timeout: httpx.AsyncClient(
+            transport=httpx.MockTransport(handler),
+            timeout=httpx.Timeout(timeout),
+            follow_redirects=False,
+        ),
+    )
+
+
+async def _body(response: Response) -> bytes:
+    if isinstance(response, StreamingResponse):
+        iterator = cast(AsyncIterator[bytes], response.body_iterator)
+        return b"".join([chunk async for chunk in iterator])
+    return bytes(response.body)
+
+
+# --- Pure mapping helpers ---
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("subsonic_upstream:artist:ar-1", "ar-1"),
+        ("subsonic_upstream:album:al-1", "al-1"),
+        ("subsonic_upstream:song:tr-1", "tr-1"),
+        ("subsonic_upstream:track:tr-1", "tr-1"),
+        ("subsonic_upstream:raw-1", "raw-1"),
+        ("subsonic_upstream:artist:ar:with:colons", "ar:with:colons"),
+        ("subsonic_upstream:artist:", "subsonic_upstream:artist:"),
+        ("subsonic_upstream:", "subsonic_upstream:"),
+        ("subsonic_upstream", "subsonic_upstream"),
+        ("ar-1", "ar-1"),
+        ("yandex:artist:123", "yandex:artist:123"),
+        ("-1", "-1"),
+        ("", ""),
+    ],
+)
+def test_canonical_to_upstream_id(value: str, expected: str) -> None:
+    assert relay_info.canonical_to_upstream_id(value) == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("ar-2", "subsonic_upstream:artist:ar-2"),
+        ("-1", "-1"),
+        ("", ""),
+        (
+            "subsonic_upstream:artist:ar-2",
+            "subsonic_upstream:artist:ar-2",
+        ),
+        ("subsonic_upstream:ar-2", "subsonic_upstream:ar-2"),
+    ],
+)
+def test_upstream_to_canonical_artist_id(value: str, expected: str) -> None:
+    assert relay_info.upstream_to_canonical_artist_id(value) == expected
+
+
+@pytest.mark.parametrize(
+    ("path", "query", "expected"),
+    [
+        (
+            "getArtistInfo2",
+            "id=subsonic_upstream%3Aartist%3Aar-1&f=json",
+            "id=ar-1&f=json",
+        ),
+        (
+            "getArtistInfo2.view",
+            "id=subsonic_upstream%3Aartist%3Aar-1",
+            "id=ar-1",
+        ),
+        (
+            "getAlbumInfo2",
+            "f=xml&id=subsonic_upstream%3Aalbum%3Aal-1",
+            "f=xml&id=al-1",
+        ),
+        (
+            "getAlbumInfo2",
+            "id=subsonic_upstream%3Araw-1&x=a%20b",
+            "id=raw-1&x=a%20b",
+        ),
+        ("getArtistInfo2", "id=ar-1&f=json", "id=ar-1&f=json"),
+        (
+            "getArtistInfo2",
+            "id=yandex%3Aartist%3A1&f=json",
+            "id=yandex%3Aartist%3A1&f=json",
+        ),
+        (
+            "getSong",
+            "id=subsonic_upstream%3Aartist%3Aar-1",
+            "id=subsonic_upstream%3Aartist%3Aar-1",
+        ),
+        ("getArtistInfo2", "f=json", "f=json"),
+        ("getArtistInfo2", "", ""),
+        ("getArtistInfo2", "&&id=subsonic_upstream%3Aartist%3Aar-1", "&&id=ar-1"),
+    ],
+)
+def test_translate_info_query(path: str, query: str, expected: str) -> None:
+    assert relay_info.translate_info_query(path, query) == expected
+
+
+def test_translate_info_query_preserves_other_encoding() -> None:
+    query = "id=subsonic_upstream%3Aartist%3Aar%3A1&x=a%20b&flag"
+    translated = relay_info.translate_info_query("getArtistInfo2", query)
+    pairs = parse_qsl(translated, keep_blank_values=True)
+    assert pairs == [("id", "ar:1"), ("x", "a b"), ("flag", "")]
+    assert "x=a%20b" in translated
+    assert "flag" in translated
+
+
+@pytest.mark.parametrize(
+    ("content_type", "expected"),
+    [
+        (None, None),
+        ("", None),
+        ("application/json", "json"),
+        ("application/json; charset=utf-8", "json"),
+        ("application/subsonic+json", "json"),
+        ("application/xml", "xml"),
+        ("text/xml; charset=utf-8", "xml"),
+        ("application/vnd.subsonic+xml", "xml"),
+        ("text/plain", None),
+    ],
+)
+def test_response_kind(content_type: str | None, expected: str | None) -> None:
+    assert relay_info.response_kind(content_type) == expected
+
+
+def test_endpoint_helpers() -> None:
+    assert relay_info.endpoint_name("/getArtistInfo2.view/") == "getArtistInfo2"
+    assert relay_info.endpoint_name("getAlbumInfo2") == "getAlbumInfo2"
+    assert relay_info.is_artist_info_endpoint("getArtistInfo2.view")
+    assert not relay_info.is_artist_info_endpoint("getAlbumInfo2")
+
+
+# --- Response translation ---
+
+
+ARTIST_INFO_ENVELOPE: dict[str, Any] = {
+    "subsonic-response": {
+        "status": "ok",
+        "version": "1.16.1",
+        "type": "navidrome",
+        "serverVersion": "0.65.0 (b2debbb3)",
+        "openSubsonic": True,
+        "artistInfo2": {
+            "biography": "Bio",
+            "lastFmUrl": "https://last.fm/artist",
+            "similarArtist": [
+                {
+                    "id": "ar-2",
+                    "name": "Miles Davis",
+                    "coverArt": "ar-2",
+                    "albumCount": 4,
+                    "roles": ["maincredit"],
+                    "sortName": "Miles Davis",
+                    "musicBrainzId": "mb-2",
+                    "artistImageUrl": "http://img/2",
+                    "starred": "2025-01-01T00:00:00Z",
+                    "userRating": 5,
+                    "extraField": "keep",
+                },
+                {"id": "-1", "name": "Unknown", "coverArt": ""},
+                {"id": "subsonic_upstream:artist:ar-3", "name": "Canonical"},
+                {"id": "", "name": "No ID"},
+            ],
+        },
+    }
+}
+
+
+def test_json_artist_info_translates_similar_artists() -> None:
+    body = json.dumps(ARTIST_INFO_ENVELOPE).encode("utf-8")
+    translated = relay_info.translate_artist_info_response("json", body)
+    assert translated is not None
+    payload = json.loads(translated)
+    envelope = payload["subsonic-response"]
+    assert envelope["type"] == "navidrome"
+    assert envelope["serverVersion"] == "0.65.0 (b2debbb3)"
+    assert envelope["version"] == "1.16.1"
+    assert envelope["openSubsonic"] is True
+    info = envelope["artistInfo2"]
+    assert info["biography"] == "Bio"
+    assert info["lastFmUrl"] == "https://last.fm/artist"
+
+    first, unknown, canonical, no_id = info["similarArtist"]
+    assert first["id"] == "subsonic_upstream:artist:ar-2"
+    assert first["coverArt"] == "ar-2"
+    assert first["name"] == "Miles Davis"
+    assert first["albumCount"] == 4
+    assert first["roles"] == ["maincredit"]
+    assert first["sortName"] == "Miles Davis"
+    assert first["musicBrainzId"] == "mb-2"
+    assert first["artistImageUrl"] == "http://img/2"
+    assert first["starred"] == "2025-01-01T00:00:00Z"
+    assert first["userRating"] == 5
+    assert first["extraField"] == "keep"
+    assert unknown == {"id": "-1", "name": "Unknown"}
+    assert canonical == {"id": "subsonic_upstream:artist:ar-3", "name": "Canonical"}
+    assert no_id == {"id": "", "name": "No ID"}
+
+
+def test_json_artist_info_supports_single_similar_artist_object() -> None:
+    payload = {
+        "subsonic-response": {
+            "status": "ok",
+            "artistInfo2": {
+                "similarArtist": {"id": "ar-2", "name": "Miles", "coverArt": ""}
+            },
+        }
+    }
+    translated = relay_info.translate_artist_info_response(
+        "json", json.dumps(payload).encode("utf-8")
+    )
+    assert translated is not None
+    entry = json.loads(translated)["subsonic-response"]["artistInfo2"]["similarArtist"]
+    assert entry == {"id": "subsonic_upstream:artist:ar-2", "name": "Miles"}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"not json",
+        b"[]",
+        b'{"subsonic-response": []}',
+        b'{"subsonic-response": {"status": "ok"}}',
+        b'{"subsonic-response": {"status": "ok", "artistInfo2": {}}}',
+        b'{"subsonic-response": {"status": "ok", "artistInfo2": {"similarArtist": 3}}}',
+        b'{"subsonic-response": {"status": "ok", "artistInfo2": {"similarArtist": ['
+        b'{"id": "subsonic_upstream:artist:ar-2", "coverArt": "ar-2"}]}}}',
+    ],
+)
+def test_json_artist_info_returns_none_when_unchanged_or_unparseable(
+    body: bytes,
+) -> None:
+    assert relay_info.translate_artist_info_response("json", body) is None
+
+
+def test_json_artist_info_ignores_non_dict_entries() -> None:
+    body = json.dumps(
+        {
+            "subsonic-response": {
+                "status": "ok",
+                "artistInfo2": {"similarArtist": ["weird", {"id": "ar-2"}]},
+            }
+        }
+    ).encode("utf-8")
+    translated = relay_info.translate_artist_info_response("json", body)
+    assert translated is not None
+    entries = json.loads(translated)["subsonic-response"]["artistInfo2"][
+        "similarArtist"
+    ]
+    assert entries == ["weird", {"id": "subsonic_upstream:artist:ar-2"}]
+
+
+def test_unknown_response_kind_is_unchanged() -> None:
+    assert relay_info.translate_artist_info_response("text", b"whatever") is None
+
+
+XML_ARTIST_INFO = (
+    b'<?xml version="1.0" encoding="UTF-8"?>\n'
+    b'<subsonic-response xmlns="http://subsonic.org/restapi" status="ok" '
+    b'version="1.16.1" type="navidrome" serverVersion="0.65.0 (b2debbb3)">\n'
+    b"  <artistInfo2>\n"
+    b"    <biography>Bio</biography>\n"
+    b'    <similarArtist id="ar-2" name="Miles Davis" coverArt="ar-2" '
+    b'albumCount="4" roles="maincredit" sortName="Miles Davis" '
+    b'musicBrainzId="mb-2" artistImageUrl="http://img/2" '
+    b'starred="2025-01-01T00:00:00Z" userRating="5" extra="keep"/>\n'
+    b'    <similarArtist id="-1" name="Unknown" coverArt=""/>\n'
+    b'    <similarArtist id="subsonic_upstream:artist:ar-3" name="Canonical"/>\n'
+    b"    <similarArtist><id>ar-4</id><name>Child</name><coverArt/></similarArtist>\n"
+    b"    <similarArtist><id>subsonic_upstream:artist:ar-5</id>"
+    b"<name>CanonicalChild</name><coverArt>ar-5</coverArt></similarArtist>\n"
+    b"  </artistInfo2>\n"
+    b"</subsonic-response>\n"
+)
+
+
+def test_xml_artist_info_translates_similar_artists() -> None:
+    translated = relay_info.translate_artist_info_response("xml", XML_ARTIST_INFO)
+    assert translated is not None
+    assert b'xmlns="http://subsonic.org/restapi"' in translated
+    root = ET.fromstring(translated)  # noqa: S314 - test parses server XML
+    ns = "{http://subsonic.org/restapi}"
+    assert root.tag == f"{ns}subsonic-response"
+    assert root.get("type") == "navidrome"
+    assert root.get("serverVersion") == "0.65.0 (b2debbb3)"
+    assert root.findtext(f"{ns}artistInfo2/{ns}biography") == "Bio"
+
+    entries = root.findall(f"{ns}artistInfo2/{ns}similarArtist")
+    assert entries[0].get("id") == "subsonic_upstream:artist:ar-2"
+    assert entries[0].get("coverArt") == "ar-2"
+    assert entries[0].get("name") == "Miles Davis"
+    assert entries[0].get("albumCount") == "4"
+    assert entries[0].get("roles") == "maincredit"
+    assert entries[0].get("sortName") == "Miles Davis"
+    assert entries[0].get("musicBrainzId") == "mb-2"
+    assert entries[0].get("artistImageUrl") == "http://img/2"
+    assert entries[0].get("starred") == "2025-01-01T00:00:00Z"
+    assert entries[0].get("userRating") == "5"
+    assert entries[0].get("extra") == "keep"
+
+    assert entries[1].get("id") == "-1"
+    assert entries[1].get("coverArt") is None
+    assert entries[2].get("id") == "subsonic_upstream:artist:ar-3"
+    assert entries[2].get("coverArt") is None
+    assert entries[3].findtext(f"{ns}id") == "subsonic_upstream:artist:ar-4"
+    assert entries[3].find(f"{ns}coverArt") is None
+    assert entries[4].findtext(f"{ns}id") == "subsonic_upstream:artist:ar-5"
+    assert entries[4].findtext(f"{ns}coverArt") == "ar-5"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"not xml",
+        b"<other/>",
+        b"<subsonic-response><status>ok</status></subsonic-response>",
+        b"<subsonic-response><artistInfo2>"
+        b'<similarArtist id="subsonic_upstream:artist:ar-2" coverArt="ar-2"/>'
+        b"</artistInfo2></subsonic-response>",
+    ],
+)
+def test_xml_artist_info_returns_none_when_unchanged_or_unparseable(
+    body: bytes,
+) -> None:
+    assert relay_info.translate_artist_info_response("xml", body) is None
+
+
+def test_xml_artist_info_handles_entry_without_id_or_cover() -> None:
+    body = (
+        b"<subsonic-response><artistInfo2>"
+        b'<similarArtist id="ar-2" coverArt="ar-2"/>'
+        b"<similarArtist><name>No ID</name></similarArtist>"
+        b"</artistInfo2></subsonic-response>"
+    )
+    translated = relay_info.translate_artist_info_response("xml", body)
+    assert translated is not None
+    root = ET.fromstring(translated)  # noqa: S314 - test parses server XML
+    entries = root.findall("artistInfo2/similarArtist")
+    assert entries[0].get("id") == "subsonic_upstream:artist:ar-2"
+    assert entries[1].get("id") is None
+    assert entries[1].findtext("name") == "No ID"
+
+
+# --- Relay integration ---
+
+
+@pytest.mark.parametrize(
+    ("mode", "upstream"),
+    [
+        ("standalone", UP),
+        (
+            "standalone",
+            UpstreamConfig(
+                name="up",
+                type="subsonic",
+                url=UP.url,
+                username="up-user",
+                password="up-pass",
+            ),
+        ),
+        ("gateway", UP),
+    ],
+)
+async def test_relay_maps_canonical_artist_id_to_upstream(
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    upstream: UpstreamConfig,
+) -> None:
+    payload = json.dumps(ARTIST_INFO_ENVELOPE).encode("utf-8")
+    state = _Stub(payload)
+    _patch(monkeypatch, state, upstream)
+    monkeypatch.setattr(
+        relay_module,
+        "get_settings",
+        lambda: SimpleNamespace(
+            server=SimpleNamespace(
+                mode=mode, max_request_size=1024 * 1024, request_timeout=5
+            )
+        ),
+    )
+
+    response = await relay_module.relay(
+        _request(
+            "getArtistInfo2",
+            "id=subsonic_upstream%3Aartist%3Aar-1&f=json",
+        ),
+        "getArtistInfo2",
+    )
+
+    assert isinstance(response, Response)
+    assert state.requests[0].url.params["id"] == "ar-1"
+    assert state.requests[0].url.params["f"] == "json"
+    assert response.status_code == 200
+    response_body = bytes(response.body)
+    assert response.headers["content-type"] == "application/json"
+    assert response.headers["content-length"] == str(len(response_body))
+    body = json.loads(response_body)
+    envelope = body["subsonic-response"]
+    # Envelope identity stays upstream-owned; item 53 normalizes relayed envelopes.
+    assert envelope["type"] == "navidrome"
+    assert envelope["serverVersion"] == "0.65.0 (b2debbb3)"
+    similar = envelope["artistInfo2"]["similarArtist"]
+    assert similar[0]["id"] == "subsonic_upstream:artist:ar-2"
+    assert similar[0]["coverArt"] == "ar-2"
+    assert similar[1] == {"id": "-1", "name": "Unknown"}
+
+
+@pytest.mark.parametrize(
+    ("path", "query", "expected_id"),
+    [
+        ("getArtistInfo2", "id=subsonic_upstream%3Aartist%3Aar-1", "ar-1"),
+        ("getArtistInfo2.view", "id=subsonic_upstream%3Aartist%3Aar-1", "ar-1"),
+        ("getArtistInfo2", "id=ar-1", "ar-1"),
+        ("getArtistInfo2", "id=yandex%3Aartist%3A1", "yandex:artist:1"),
+        ("getAlbumInfo2", "id=subsonic_upstream%3Aalbum%3Aal-1", "al-1"),
+        ("getAlbumInfo2.view", "id=subsonic_upstream%3Aalbum%3Aal-1", "al-1"),
+        ("getAlbumInfo2", "id=subsonic_upstream%3Asong%3Atr-1", "tr-1"),
+        ("getAlbumInfo2", "id=subsonic_upstream%3Atrack%3Atr-1", "tr-1"),
+        ("getAlbumInfo2", "id=subsonic_upstream%3Araw-1", "raw-1"),
+        ("getAlbumInfo2", "id=al-1", "al-1"),
+        ("getAlbumInfo2", "id=yandex%3Aalbum%3A1", "yandex:album:1"),
+    ],
+)
+async def test_relay_info_endpoint_request_id_mapping(
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    query: str,
+    expected_id: str,
+) -> None:
+    payload = b'{"subsonic-response":{"status":"ok","type":"navidrome"}}'
+    state = _Stub(payload)
+    _patch(monkeypatch, state)
+
+    response = await relay_module.relay(_request(path, query), path)
+
+    assert response.status_code == 200
+    assert state.requests[0].url.params["id"] == expected_id
+    assert await _body(response) == payload
+
+
+async def test_relay_album_info_keeps_response_bytes_unchanged(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    payload = (
+        b'{"subsonic-response":{"status":"ok","version":"1.16.1",'
+        b'"type":"navidrome","serverVersion":"0.65.0 (b2debbb3)",'
+        b'"albumInfo":{"notes":"Notes","musicBrainzId":"mb-album",'
+        b'"smallImageUrl":"http://img/s","mediumImageUrl":"http://img/m",'
+        b'"largeImageUrl":"http://img/l"}}}'
+    )
+    state = _Stub(payload)
+    _patch(monkeypatch, state)
+
+    response = await relay_module.relay(
+        _request("getAlbumInfo2", "id=subsonic_upstream%3Aalbum%3Aal-1"),
+        "getAlbumInfo2",
+    )
+
+    assert isinstance(response, StreamingResponse)
+    assert state.requests[0].url.params["id"] == "al-1"
+    assert response.headers["content-type"] == "application/json"
+    assert await _body(response) == payload
+
+
+async def test_relay_xml_artist_info_is_translated(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    state = _Stub(XML_ARTIST_INFO, headers={"content-type": "application/xml"})
+    _patch(monkeypatch, state)
+
+    response = await relay_module.relay(
+        _request("getArtistInfo2", "id=subsonic_upstream%3Aartist%3Aar-1&f=xml"),
+        "getArtistInfo2",
+    )
+
+    assert isinstance(response, Response)
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/xml"
+    assert state.requests[0].url.params["id"] == "ar-1"
+    root = ET.fromstring(response.body)  # noqa: S314 - test parses server XML
+    ns = "{http://subsonic.org/restapi}"
+    assert root.get("type") == "navidrome"
+    assert root.get("serverVersion") == "0.65.0 (b2debbb3)"
+    entries = root.findall(f"{ns}artistInfo2/{ns}similarArtist")
+    assert entries[0].get("id") == "subsonic_upstream:artist:ar-2"
+    assert entries[0].get("coverArt") == "ar-2"
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "canonical_id", "upstream_id"),
+    [
+        (
+            "getArtistInfo2",
+            "subsonic_upstream:artist:missing",
+            "missing",
+        ),
+        (
+            "getAlbumInfo2",
+            "subsonic_upstream:album:missing",
+            "missing",
+        ),
+    ],
+)
+async def test_relay_info_unknown_id_keeps_code_70(
+    monkeypatch: pytest.MonkeyPatch,
+    endpoint: str,
+    canonical_id: str,
+    upstream_id: str,
+) -> None:
+    payload = (
+        b'{"subsonic-response":{"status":"failed","version":"1.16.1",'
+        b'"type":"navidrome","serverVersion":"0.65.0 (b2debbb3)",'
+        b'"error":{"code":70,"message":"data not found"}}}'
+    )
+    state = _Stub(payload)
+    _patch(monkeypatch, state)
+
+    response = await relay_module.relay(
+        _request(endpoint, f"id={canonical_id}"),
+        endpoint,
+    )
+
+    assert state.requests[0].url.params["id"] == upstream_id
+    assert response.status_code == 200
+    body = await _body(response)
+    assert body == payload
+    envelope = json.loads(body)["subsonic-response"]
+    assert envelope["status"] == "failed"
+    assert envelope["error"]["code"] == 70
+    assert envelope["type"] == "navidrome"
+    assert envelope["serverVersion"] == "0.65.0 (b2debbb3)"
