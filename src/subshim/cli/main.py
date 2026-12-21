@@ -91,9 +91,9 @@ def serve(
     """Start the HTTP server."""
 
     if host:
-        os.environ["SUBSHIM_SERVER_HOST"] = host
+        os.environ["SUBSHIM_SERVER__HOST"] = host
     if port:
-        os.environ["SUBSHIM_SERVER_PORT"] = str(port)
+        os.environ["SUBSHIM_SERVER__PORT"] = str(port)
 
     # Load config through the environment
     os.environ["SUBSHIM_CONFIG_FILE"] = str(config)
@@ -102,9 +102,11 @@ def serve(
 
     from subshim.api.main import get_app
     from subshim.core.config import _windows_data_dir, get_settings, load_config
+    from subshim.logging_setup import configure_logging
 
     load_config(config)
     settings = get_settings()
+    configure_logging(settings.logging)
 
     # Windows default data_dir: /data/library.db does not exist on Windows, so
     # config.py falls back to %LOCALAPPDATA%/Subshim. Warn once at startup so
@@ -124,6 +126,7 @@ def serve(
         host=settings.server.host,
         port=settings.server.port,
         log_config=None,  # logging via structlog
+        access_log=False,  # per-request debug logs come from the app middleware
     )
 
 

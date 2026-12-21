@@ -118,6 +118,38 @@ def _isolate_subshim_env(monkeypatch: pytest.MonkeyPatch) -> None:
             monkeypatch.delenv(key, raising=False)
 
 
+@pytest.fixture(autouse=True)
+def _isolate_logging() -> Generator[None, None, None]:
+    """Restore stdlib and structlog configuration after every test."""
+    import logging
+
+    import structlog
+
+    root = logging.getLogger()
+    old_handlers = list(root.handlers)
+    old_root_level = root.level
+    subshim_logger = logging.getLogger("subshim")
+    old_subshim_level = subshim_logger.level
+    old_config = structlog.get_config()
+    old_processors = list(old_config["processors"])
+    yield
+    for handler in list(root.handlers):
+        if handler not in old_handlers:
+            root.removeHandler(handler)
+    for handler in old_handlers:
+        if handler not in root.handlers:
+            root.addHandler(handler)
+    root.setLevel(old_root_level)
+    subshim_logger.setLevel(old_subshim_level)
+    structlog.configure(
+        processors=old_processors,
+        context_class=old_config["context_class"],
+        wrapper_class=old_config["wrapper_class"],
+        logger_factory=old_config["logger_factory"],
+        cache_logger_on_first_use=old_config["cache_logger_on_first_use"],
+    )
+
+
 @pytest.fixture
 def mock_provider() -> MagicMock:
     """Create a mock MusicProvider."""

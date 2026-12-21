@@ -8,7 +8,11 @@ from typing import Any, Literal
 
 import yaml
 from pydantic import Field, ValidationInfo, field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import (
+    BaseSettings,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+)
 
 from subshim.core.quality import QUALITY_NAMES, quality_rank
 
@@ -19,6 +23,12 @@ DEFAULT_MIN_QUALITY = "MP3_320"
 
 #: Default retention for ``<library>/.trash/`` (roadmap 3.2.4).
 DEFAULT_TRASH_RETENTION_DAYS = 30
+
+#: Accepted values for ``logging.level`` and ``logging.format``.
+_LOG_LEVELS = frozenset(
+    {"trace", "debug", "info", "warning", "warn", "error", "critical"}
+)
+_LOG_FORMATS = frozenset({"json", "console"})
 
 
 class ServerConfig(BaseSettings):
@@ -73,6 +83,23 @@ class LoggingConfig(BaseSettings):
     format: str = "json"
     extra_fields: dict[str, str] = Field(default_factory=lambda: {"service": "subshim"})
     suppress: list[str] = ["httpx", "httpcore"]
+
+    @field_validator("level", mode="after")
+    @classmethod
+    def validate_level(cls, v: str) -> str:
+        normalized = v.strip().lower()
+        if normalized not in _LOG_LEVELS:
+            allowed = ", ".join(sorted(_LOG_LEVELS))
+            raise ValueError(f"logging.level must be one of ({allowed}), got {v!r}")
+        return normalized
+
+    @field_validator("format", mode="after")
+    @classmethod
+    def validate_format(cls, v: str) -> str:
+        normalized = v.strip().lower()
+        if normalized not in _LOG_FORMATS:
+            raise ValueError(f"logging.format must be json or console, got {v!r}")
+        return normalized
 
 
 class ObservabilityConfig(BaseSettings):
@@ -251,6 +278,23 @@ class Settings(BaseSettings):
         3600  # minutes to keep the cache in cache mode (negatives rejected)
     )
     promote_min_rating: int = 5
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        """Layer environment variables over YAML init values.
+
+        YAML is passed as init kwargs by ``load_config``; with the pydantic
+        default order init kwargs would beat env vars. Put env and .env first
+        so ``SUBSHIM_LOGGING__LEVEL`` overrides ``logging.level`` from YAML.
+        """
+        return (env_settings, dotenv_settings, init_settings, file_secret_settings)
 
     @field_validator("promote_min_rating", mode="after")
     @classmethod
