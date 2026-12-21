@@ -38,6 +38,8 @@ VALID_COVER_IDS = frozenset(
         "pl-9",
         "pl-9_hash",
         "tr-1",
+        "mf-77",
+        "mf-77_0123456789abcdef",
     }
 )
 UPSTREAM_LAST_SCAN = "2026-12-20T18:45:00Z"
@@ -598,7 +600,7 @@ def test_get_cover_art_canonical_ids_resolve_to_artwork_bytes(
     cases = [
         (ARTIST_ID, "ar-1_hash"),
         (ALBUM_ID, "al-1_hash"),
-        ("subsonic_upstream:song:tr-1", "mf-1"),
+        ("subsonic_upstream:song:tr-1", SONG_COVER_HASHED),
         (SONG_ID, "tr-1"),
     ]
     for cover_id, expected_cover_id in cases:
