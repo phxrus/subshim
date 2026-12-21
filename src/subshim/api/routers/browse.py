@@ -1,4 +1,4 @@
-"""Browse endpoints: indexes, music directory, album, artist."""
+"""Browse endpoints: indexes, music directory, album, artist, song."""
 
 from __future__ import annotations
 
@@ -10,18 +10,22 @@ from subshim.api.models import (
     AlbumDetail,
     AlbumResponse,
     ArtistDetail,
-    ArtistEntry,
     ArtistResponse,
+    ArtistsResponse,
     ChildEntry,
     Directory,
     DirectoryResponse,
     IndexEntry,
     Indexes,
     IndexesResponse,
+    SongResponse,
     SubsonicError,
     SubsonicErrorResponse,
+    album_entry_from_album,
+    artist_entry_from_artist,
+    child_entry_from_track,
 )
-from subshim.core.models import Track
+from subshim.core.models import ArtistIndex, Track, canonical_entity_id
 
 router: APIRouter = APIRouter()
 
@@ -42,6 +46,16 @@ async def _starred_map(tracks: list[Track]) -> dict[str, str | None]:
     return {track_id: starred_map.get(key) for track_id, key in track_keys}
 
 
+def _index_entries(indexes_data: list[ArtistIndex]) -> list[IndexEntry]:
+    return [
+        IndexEntry(
+            name=idx.name,
+            artist=[artist_entry_from_artist(a) for a in idx.artists],
+        )
+        for idx in indexes_data
+    ]
+
+
 # --- Indexes (Artists) ---
 @router.get("/getIndexes")
 @router.get("/getIndexes.view")
@@ -50,20 +64,32 @@ async def get_indexes(
     f: str = Depends(routes.get_format),
     client: str = Depends(get_current_client),
     ifModifiedSince: str | None = Query(None),
+    musicFolderId: str | None = Query(None),
 ) -> Response:
     library = routes.get_library()
-    indexes_data = await library.get_indexes()
-    index_entries = []
-    for idx in indexes_data:
-        index_entries.append(
-            IndexEntry(
-                name=idx.name,
-                artist=[ArtistEntry(id=a.id, name=a.name) for a in idx.artists],
-            )
-        )
+    index_entries = _index_entries(await library.get_indexes())
     return routes.render_response(
         IndexesResponse(
             indexes=Indexes(lastModified="2026-01-01T00:00:00Z", index=index_entries)
+        ),
+        f,
+    )
+
+
+# --- ID3 artist index ---
+@router.get("/getArtists")
+@router.get("/getArtists.view")
+async def get_artists(
+    request: Request,
+    f: str = Depends(routes.get_format),
+    client: str = Depends(get_current_client),
+    musicFolderId: str | None = Query(None),
+) -> Response:
+    library = routes.get_library()
+    index_entries = _index_entries(await library.get_indexes())
+    return routes.render_response(
+        ArtistsResponse(
+            artists=Indexes(lastModified="2026-01-01T00:00:00Z", index=index_entries)
         ),
         f,
     )
@@ -117,22 +143,8 @@ async def get_music_directory(
     starred = await _starred_map(directory.children)
     for track in directory.children:
         children.append(
-            ChildEntry(
-                id=track.id,
-                title=track.title,
-                artist=track.artist,
-                album=track.album,
-                duration=track.duration_seconds,
-                track=track.track_number,
-                year=track.year,
-                genre=track.genre,
-                coverArt=track.cover_url,
-                size=track.file_size,
-                contentType=track.codec,
-                suffix=track.codec,
-                bitRate=track.bitrate,
-                path=track.local_path,
-                isDir=False,
+            child_entry_from_track(
+                track,
                 parent=directory.id,
                 starred=starred.get(track.id),
             )
@@ -170,37 +182,24 @@ async def get_album(
             f,
         )
 
-    songs = []
     starred = await _starred_map(album.tracks)
-    for track in album.tracks:
-        songs.append(
-            ChildEntry(
-                id=track.id,
-                title=track.title,
-                artist=track.artist,
-                album=track.album,
-                duration=track.duration_seconds,
-                track=track.track_number,
-                year=track.year,
-                genre=track.genre,
-                coverArt=track.cover_url,
-                size=track.file_size,
-                contentType=track.codec,
-                suffix=track.codec,
-                bitRate=track.bitrate,
-                path=track.local_path,
-                starred=starred.get(track.id),
-            )
-        )
+    songs = [
+        child_entry_from_track(track, starred=starred.get(track.id))
+        for track in album.tracks
+    ]
+    raw_artist_id = album.artist_id
+    if raw_artist_id is None and album.artist:
+        raw_artist_id = f"{album.provider}:{album.artist}"
+    artist_id = canonical_entity_id(raw_artist_id, "artist") if raw_artist_id else None
 
     return routes.render_response(
         AlbumResponse(
             album=AlbumDetail(
-                id=album.id,
+                id=canonical_entity_id(album.id, "album"),
                 name=album.title,
                 coverArt=album.cover_url,
                 artist=album.artist,
-                artistId=album.id.split(":")[0] + ":artist:" + (album.artist or ""),
+                artistId=artist_id,
                 songCount=album.track_count,
                 duration=album.duration_seconds,
                 year=album.year,
@@ -231,16 +230,40 @@ async def get_artist(
             f,
         )
 
+    artist_id = canonical_entity_id(artist.id, "artist")
     return routes.render_response(
         ArtistResponse(
             artist=ArtistDetail(
-                id=artist.id,
+                id=artist_id,
                 name=artist.name,
                 coverArt=artist.cover_url,
-                artistId=artist.id,
+                artistId=artist_id,
                 albumCount=artist.album_count,
-                album=[],
+                album=[album_entry_from_album(a) for a in artist.albums],
             )
         ),
+        f,
+    )
+
+
+# --- Song ---
+@router.get("/getSong")
+@router.get("/getSong.view")
+async def get_song(
+    request: Request,
+    f: str = Depends(routes.get_format),
+    client: str = Depends(get_current_client),
+    id: str = Query(...),
+) -> Response:
+    track = await routes.get_library().get_track(id)
+    if track is None:
+        return routes.render_response(
+            SubsonicErrorResponse(
+                error=SubsonicError(code=70, message="Song not found")
+            ),
+            f,
+        )
+    return routes.render_response(
+        SongResponse(song=child_entry_from_track(track)),
         f,
     )

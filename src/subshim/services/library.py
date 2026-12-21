@@ -8,7 +8,15 @@ from pathlib import Path
 import structlog
 
 from subshim.core.config import get_settings
-from subshim.core.models import Album, Artist, ArtistIndex, Directory, Quality, Track
+from subshim.core.models import (
+    Album,
+    Artist,
+    ArtistIndex,
+    Directory,
+    Quality,
+    Track,
+    canonical_entity_id,
+)
 from subshim.core.provider import (
     MusicProvider,
     ProviderFeature,
@@ -43,7 +51,9 @@ def mapping_to_track(mapping: TrackMapping, provider_id: str) -> Track:
         title=mapping.title,
         artist=mapping.artist,
         album=mapping.album,
+        album_id=mapping.album_id,
         album_artist=mapping.album_artist,
+        artist_id=mapping.artist_id,
         duration_seconds=mapping.duration_seconds,
         track_number=mapping.track_number,
         disc_number=mapping.disc_number,
@@ -279,12 +289,23 @@ class LibraryService:
     async def get_album(self, album_id: str) -> Album | None:
         """Get an album by composite ID."""
         provider, external_id = self._resolve_provider(album_id)
-        return await provider.get_album(external_id)
+        return await provider.get_album(self._strip_entity_prefix(external_id, "album"))
 
     async def get_artist(self, artist_id: str) -> Artist | None:
         """Get an artist by composite ID."""
         provider, external_id = self._resolve_provider(artist_id)
-        return await provider.get_artist(external_id)
+        return await provider.get_artist(
+            self._strip_entity_prefix(external_id, "artist")
+        )
+
+    @staticmethod
+    def _strip_entity_prefix(external_id: str, kind: str) -> str:
+        prefix = f"{kind}:"
+        return (
+            external_id[len(prefix) :]
+            if external_id.startswith(prefix)
+            else external_id
+        )
 
     async def get_music_directory(self, dir_id: str) -> Directory | None:
         """Get the contents of a directory (album/artist/root)."""
@@ -299,68 +320,168 @@ class LibraryService:
         # Determine the type from the external_id prefix or context
         # Format: "album:123", "artist:456", "root"
         if external_id.startswith("album:"):
-            album = await provider.get_album(external_id[6:])
-            if not album:
-                return None
-            return Directory(
-                id=dir_id,
-                name=album.title,
-                parent=self._artist_dir_id(provider.id, album.artist_id),
-                children=album.tracks,
-            )
-        elif external_id.startswith("artist:"):
-            artist_external_id = external_id[7:]
-            artist = await provider.get_artist(artist_external_id)
-            if not artist:
-                return None
-            albums, degraded = await self._get_artist_albums(
-                provider, artist_external_id, artist.name
-            )
-            return Directory(
-                id=dir_id,
-                name=artist.name,
-                parent=f"{provider.id}:root",
-                degraded=degraded,
-                subdirectories=[
-                    Directory(
-                        id=album.id,
-                        name=album.title,
-                        parent=dir_id,
-                        artist=album.artist or artist.name,
-                        cover_url=album.cover_url,
-                        year=album.year,
-                    )
-                    for album in albums
-                ],
-            )
-        elif external_id == "root":
-            # Root directory — the list of this provider's artists
-            indexes = await self.get_indexes(provider)
-            return Directory(
-                id=dir_id,
-                name="Music",
-                subdirectories=[
-                    Directory(
-                        id=self._artist_dir_id(provider.id, artist.id) or artist.id,
-                        name=artist.name,
-                        parent=dir_id,
-                        artist=artist.name,
-                        cover_url=artist.cover_url,
-                    )
-                    for idx in indexes
-                    for artist in idx.artists
-                ],
-            )
+            return await self._album_directory(provider, dir_id, external_id[6:])
+        if external_id.startswith("artist:"):
+            return await self._artist_directory(provider, dir_id, external_id[7:])
+        if external_id == "root":
+            return await self._root_directory(provider, dir_id)
 
+        # Untyped IDs ("provider:external_id") are accepted for clients that
+        # still hold raw upstream IDs (for example from a relayed getArtists).
+        album = await self._lookup_untyped_album(provider, external_id)
+        if album is not None:
+            return self._album_result(provider, dir_id, album)
+        artist = await self._lookup_untyped_artist(provider, external_id)
+        if artist is not None:
+            return await self._artist_result(provider, dir_id, external_id, artist)
         return None
+
+    async def _album_directory(
+        self, provider: MusicProvider, dir_id: str, external_id: str
+    ) -> Directory | None:
+        album = await provider.get_album(external_id)
+        if not album:
+            return None
+        return self._album_result(provider, dir_id, album)
+
+    def _album_result(
+        self, provider: MusicProvider, dir_id: str, album: Album
+    ) -> Directory:
+        return Directory(
+            id=dir_id,
+            name=album.title,
+            parent=self._artist_dir_id(provider.id, album.artist_id),
+            children=album.tracks,
+        )
+
+    async def _artist_directory(
+        self, provider: MusicProvider, dir_id: str, external_id: str
+    ) -> Directory | None:
+        artist = await provider.get_artist(external_id)
+        if not artist:
+            return None
+        return await self._artist_result(provider, dir_id, external_id, artist)
+
+    async def _artist_result(
+        self,
+        provider: MusicProvider,
+        dir_id: str,
+        external_id: str,
+        artist: Artist,
+    ) -> Directory:
+        if artist.albums:
+            albums = sorted(
+                artist.albums, key=lambda a: ((a.year or 0), a.title.casefold())
+            )
+            degraded = False
+        else:
+            albums, degraded = await self._get_artist_albums(
+                provider, external_id, artist.name
+            )
+        return Directory(
+            id=dir_id,
+            name=artist.name,
+            parent=f"{provider.id}:root",
+            degraded=degraded,
+            subdirectories=[
+                Directory(
+                    id=self._album_dir_id(album.id),
+                    name=album.title,
+                    parent=dir_id,
+                    artist=album.artist or artist.name,
+                    cover_url=album.cover_url,
+                    year=album.year,
+                )
+                for album in albums
+            ],
+        )
+
+    async def _root_directory(self, provider: MusicProvider, dir_id: str) -> Directory:
+        indexes = await self.get_indexes(provider)
+        return Directory(
+            id=dir_id,
+            name="Music",
+            subdirectories=[
+                Directory(
+                    id=self._artist_dir_id(provider.id, artist.id) or artist.id,
+                    name=artist.name,
+                    parent=dir_id,
+                    artist=artist.name,
+                    cover_url=artist.cover_url,
+                )
+                for idx in indexes
+                for artist in idx.artists
+            ],
+        )
+
+    async def _lookup_untyped_album(
+        self, provider: MusicProvider, external_id: str
+    ) -> Album | None:
+        try:
+            album = await provider.get_album(external_id)
+        except Exception as exc:  # noqa: BLE001 - not-found falls back to artist lookup
+            if getattr(exc, "code", None) != 70:
+                raise
+            logger.debug(
+                "get_music_directory_untyped_album_missed",
+                provider=provider.id,
+                directory_id=external_id,
+            )
+            return None
+        if album is None or not self._entity_matches(
+            album.id, provider.id, "album", external_id
+        ):
+            return None
+        return album
+
+    async def _lookup_untyped_artist(
+        self, provider: MusicProvider, external_id: str
+    ) -> Artist | None:
+        try:
+            artist = await provider.get_artist(external_id)
+        except Exception as exc:  # noqa: BLE001 - not-found falls back to None
+            if getattr(exc, "code", None) != 70:
+                raise
+            logger.debug(
+                "get_music_directory_untyped_artist_missed",
+                provider=provider.id,
+                directory_id=external_id,
+            )
+            return None
+        if artist is None or not self._entity_matches(
+            artist.id, provider.id, "artist", external_id
+        ):
+            return None
+        return artist
+
+    @staticmethod
+    def _entity_matches(
+        entity_id: object, provider_id: str, kind: str, external_id: str
+    ) -> bool:
+        if not isinstance(entity_id, str):
+            return False
+        value = entity_id.removeprefix(f"{provider_id}:")
+        prefix = f"{kind}:"
+        if value.startswith(prefix):
+            value = value[len(prefix) :]
+        return value == external_id
 
     @staticmethod
     def _artist_dir_id(provider_id: str, artist_id: str | None) -> str | None:
         """Composite directory ID for an artist from a possibly composite artist_id."""
         if not artist_id:
             return None
-        external_id = artist_id.removeprefix(f"{provider_id}:")
-        return f"{provider_id}:artist:{external_id}"
+        value = (
+            artist_id
+            if artist_id.startswith(f"{provider_id}:")
+            else f"{provider_id}:{artist_id}"
+        )
+        return canonical_entity_id(value, "artist")
+
+    @staticmethod
+    def _album_dir_id(album_id: str) -> str:
+        """Composite directory ID for an album."""
+        return canonical_entity_id(album_id, "album")
 
     async def _get_artist_albums(
         self, provider: MusicProvider, artist_external_id: str, artist_name: str
@@ -634,11 +755,6 @@ class LibraryService:
         await self._storage.record_play(provider_id, external_id, played_at)
 
     @staticmethod
-    def _strip_provider(provider_id: str, composite: str) -> str:
-        prefix = f"{provider_id}:"
-        return composite[len(prefix) :] if composite.startswith(prefix) else composite
-
-    @staticmethod
     def _local_album(mapping: AlbumMapping) -> Album:
         return Album(
             id=f"{mapping.provider}:album:{mapping.external_id}",
@@ -669,18 +785,22 @@ class LibraryService:
         )
 
     def _upstream_album(self, provider_id: str, album: Album) -> Album:
-        raw_id = self._strip_provider(provider_id, album.id)
-        artist_id = album.artist_id
-        if artist_id is not None:
-            raw_artist = self._strip_provider(provider_id, artist_id)
-            artist_id = f"{provider_id}:artist:{raw_artist}"
+        artist_id = (
+            canonical_entity_id(album.artist_id, "artist")
+            if album.artist_id is not None
+            else None
+        )
         return album.model_copy(
-            update={"id": f"{provider_id}:album:{raw_id}", "artist_id": artist_id}
+            update={
+                "id": canonical_entity_id(album.id, "album"),
+                "artist_id": artist_id,
+            }
         )
 
     def _upstream_artist(self, provider_id: str, artist: Artist) -> Artist:
-        raw_id = self._strip_provider(provider_id, artist.id)
-        return artist.model_copy(update={"id": f"{provider_id}:artist:{raw_id}"})
+        return artist.model_copy(
+            update={"id": canonical_entity_id(artist.id, "artist")}
+        )
 
     async def get_starred(self) -> SearchResult:
         """Starred tracks/albums/artists from upstream providers plus local flags."""

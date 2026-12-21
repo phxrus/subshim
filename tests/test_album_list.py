@@ -70,19 +70,26 @@ def provider(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     return provider
 
 
-@pytest.mark.parametrize("path", ["/rest/getAlbumList", "/rest/getAlbumList2"])
+@pytest.mark.parametrize(
+    ("path", "container"),
+    [
+        ("/rest/getAlbumList", "albumList"),
+        ("/rest/getAlbumList2", "albumList2"),
+    ],
+)
 def test_album_list_returns_albums(
-    client: TestClient, provider: MagicMock, path: str
+    client: TestClient, provider: MagicMock, path: str, container: str
 ) -> None:
     response = client.get(path)
 
     assert response.status_code == 200
     data = response.json()["subsonic-response"]
     assert data["status"] == "ok"
-    albums = data["albumList"]["album"]
+    albums = data[container]["album"]
     assert [a["name"] for a in albums] == ["Album One", "Album Two"]
+    assert albums[0]["id"] == "mock:album:a1"
     assert albums[0]["artist"] == "Test Artist"
-    assert albums[0]["artistId"] == "mock:artist-a1"
+    assert albums[0]["artistId"] == "mock:artist:artist-a1"
     assert albums[0]["songCount"] == 3
     assert albums[0]["duration"] == 600
     provider.get_album_list.assert_awaited_once_with("newest", size=10, offset=0)
@@ -109,6 +116,25 @@ def test_album_list_unknown_type_returns_error(
     assert data["status"] == "failed"
     assert data["error"]["code"] == 10
     provider.get_album_list.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("path", "container"),
+    [
+        ("/rest/getAlbumList", "albumList"),
+        ("/rest/getAlbumList2", "albumList2"),
+    ],
+)
+def test_album_list_accepts_by_year(
+    client: TestClient, provider: MagicMock, path: str, container: str
+) -> None:
+    response = client.get(f"{path}?type=byYear")
+
+    assert response.status_code == 200
+    data = response.json()["subsonic-response"]
+    assert data["status"] == "ok"
+    assert len(data[container]["album"]) == 2
+    provider.get_album_list.assert_awaited_once_with("byYear", size=10, offset=0)
 
 
 def test_to_album_without_songs_uses_album_fields() -> None:

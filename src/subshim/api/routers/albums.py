@@ -10,14 +10,15 @@ from subshim.api.errors import SubsonicError
 from subshim.api.models import (
     AlbumEntry,
     AlbumList,
+    AlbumList2Response,
     AlbumListResponse,
-    ChildEntry,
     RandomSongs,
     RandomSongsResponse,
     SongsByGenre,
     SongsByGenreResponse,
+    album_entry_from_album,
+    child_entry_from_track,
 )
-from subshim.core.models import Track
 
 router: APIRouter = APIRouter()
 
@@ -30,35 +31,28 @@ ALBUM_LIST_TYPES = frozenset(
         "alphabeticalByName",
         "alphabeticalByArtist",
         "starred",
+        "byYear",
     }
 )
 
 
-def child_entry_from_track(track: Track) -> ChildEntry:
-    """Map an internal track to a Subsonic ChildEntry."""
-    return ChildEntry(
-        id=track.id,
-        title=track.title,
-        artist=track.artist,
-        album=track.album,
-        duration=track.duration_seconds,
-        track=track.track_number,
-        year=track.year,
-        genre=track.genre,
-        coverArt=track.cover_url,
-        size=track.file_size,
-        contentType=track.codec,
-        suffix=track.codec,
-        bitRate=track.bitrate,
-        path=track.local_path,
+async def _album_list_entries(
+    list_type: str, size: int, offset: int
+) -> list[AlbumEntry]:
+    if list_type not in ALBUM_LIST_TYPES:
+        raise SubsonicError(code=10, message=f"Invalid album list type: {list_type}")
+    provider = routes.get_provider_registry().get_default()
+    albums = (
+        await provider.get_album_list(list_type, size=size, offset=offset)
+        if provider is not None
+        else []
     )
+    return [album_entry_from_album(album) for album in albums]
 
 
 # --- Album List ---
 @router.get("/getAlbumList")
 @router.get("/getAlbumList.view")
-@router.get("/getAlbumList2")
-@router.get("/getAlbumList2.view")
 async def get_album_list(
     request: Request,
     f: str = Depends(routes.get_format),
@@ -68,32 +62,26 @@ async def get_album_list(
     offset: int = Query(0),
     musicFolderId: str | None = Query(None),
 ) -> Response:
-    if type not in ALBUM_LIST_TYPES:
-        raise SubsonicError(code=10, message=f"Invalid album list type: {type}")
-
-    provider = routes.get_provider_registry().get_default()
-    albums = (
-        await provider.get_album_list(type, size=size, offset=offset)
-        if provider is not None
-        else []
-    )
-
-    entries = [
-        AlbumEntry(
-            id=album.id,
-            name=album.title,
-            coverArt=album.cover_url,
-            artist=album.artist or "",
-            artistId=album.artist_id or "",
-            songCount=album.track_count,
-            duration=album.duration_seconds,
-            year=album.year,
-            genre=album.genre,
-        )
-        for album in albums
-    ]
+    entries = await _album_list_entries(type, size, offset)
     return routes.render_response(
         AlbumListResponse(albumList=AlbumList(album=entries)), f
+    )
+
+
+@router.get("/getAlbumList2")
+@router.get("/getAlbumList2.view")
+async def get_album_list2(
+    request: Request,
+    f: str = Depends(routes.get_format),
+    client: str = Depends(get_current_client),
+    type: str = Query("newest"),
+    size: int = Query(10),
+    offset: int = Query(0),
+    musicFolderId: str | None = Query(None),
+) -> Response:
+    entries = await _album_list_entries(type, size, offset)
+    return routes.render_response(
+        AlbumList2Response(albumList2=AlbumList(album=entries)), f
     )
 
 

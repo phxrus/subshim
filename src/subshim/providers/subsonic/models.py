@@ -91,13 +91,14 @@ def to_album(data: dict[str, Any], provider_id: str) -> Album:
 
 def to_artist(data: dict[str, Any], provider_id: str) -> Artist:
     """Convert a Subsonic artist to the internal model."""
-    albums = data.get("album", [])
+    raw_albums = data.get("album", [])
+    if not isinstance(raw_albums, list):
+        raw_albums = []
+    albums = [
+        to_album(album, provider_id) for album in raw_albums if isinstance(album, dict)
+    ]
     album_count = len(albums)
-
-    # Count the tracks through the albums
-    track_count = 0
-    for album in albums:
-        track_count += album.get("songCount", 0)
+    track_count = sum(album.track_count for album in albums)
 
     return Artist(
         id=f"{provider_id}:{data['id']}",
@@ -106,6 +107,7 @@ def to_artist(data: dict[str, Any], provider_id: str) -> Artist:
         cover_url=data.get("coverArt"),
         album_count=album_count,
         track_count=track_count,
+        albums=albums,
     )
 
 

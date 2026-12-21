@@ -21,10 +21,13 @@ Subshim does not implement it natively and relays it to the configured Subsonic
 upstream (only when an upstream exists); `unsupported` = Subshim neither
 implements nor relays it.
 
-All 30 natively implemented endpoints are marked `native`. The 12 missing
+All 32 natively implemented endpoints are marked `native`. The 10 missing
 client calls below are marked `relayed` where an upstream exists; without an
 upstream they return the Subsonic error envelope instead of 404
 ([ADR-0013](adr/0013-deployment-modes-and-passthrough.md)).
+The endpoint-named response keys and the additive `Artist.albums` model
+extension are recorded in
+[ADR-0023](adr/0023-subsonic-response-keys-and-artist-albums.md).
 
 | Feature | Subshim endpoints | Response source | subshim (server) | Symfonium | DSub | Feishin | substreamer |
 |---|---|---|---|---|---|---|---|
@@ -32,9 +35,11 @@ upstream they return the Subsonic error envelope instead of 404
 | License | `GET /rest/getLicense` | native | supported | unknown | unknown | unknown | unknown |
 | Music folders | `GET /rest/getMusicFolders` | native | supported | unknown | unknown | unknown | unknown |
 | Indexes | `GET /rest/getIndexes` | native | supported | unknown | unknown | unknown | unknown |
+| Artists | `GET /rest/getArtists` | native | supported | unknown | unknown | unknown | unknown |
 | Music directory | `GET /rest/getMusicDirectory` | native | supported | unknown | unknown | unknown | unknown |
 | Album | `GET /rest/getAlbum` | native | supported | unknown | unknown | unknown | unknown |
 | Artist | `GET /rest/getArtist` | native | supported | unknown | unknown | unknown | unknown |
+| Song | `GET /rest/getSong` | native | supported | unknown | unknown | unknown | unknown |
 | Album list | `GET /rest/getAlbumList`, `GET /rest/getAlbumList2` | native | supported | unknown | unknown | unknown | unknown |
 | Random songs | `GET /rest/getRandomSongs` | native | supported | unknown | unknown | unknown | unknown |
 | Songs by genre | `GET /rest/getSongsByGenre` | native | supported | unknown | unknown | unknown | unknown |
@@ -45,7 +50,6 @@ upstream they return the Subsonic error envelope instead of 404
 | Playlists | `GET/POST /rest/getPlaylists`, `GET /rest/getPlaylist`, `GET/POST /rest/createPlaylist`, `GET/POST /rest/updatePlaylist`, `GET /rest/deletePlaylist` | native | supported | unknown | unknown | unknown | unknown |
 | Starred / ratings | `GET /rest/star`, `GET /rest/unstar`, `GET /rest/setRating`, `GET /rest/getStarred2`, `GET /rest/getStarred` | native | supported | unknown | unknown | unknown | unknown |
 | Scrobble | `GET /rest/scrobble` | native | supported | unknown | unknown | unknown | unknown |
-| getSong | `GET /rest/getSong` | relayed | — | unknown | unknown | unknown | unknown |
 | getAlbumInfo2 | `GET /rest/getAlbumInfo2` | relayed | — | unknown | unknown | unknown | unknown |
 | getArtistInfo2 | `GET /rest/getArtistInfo2` | relayed | — | unknown | unknown | unknown | unknown |
 | getTopSongs | `GET /rest/getTopSongs` | relayed | — | unknown | unknown | unknown | unknown |
@@ -66,7 +70,7 @@ upstream they return the Subsonic error envelope instead of 404
 |---|---|
 | supported | Subshim implements and serves this endpoint (verified in `src/subshim/api/routers/`). |
 | unknown | The repository does not contain data on this client's support for the feature. Not claimed either way. |
-| native | Subshim serves the endpoint itself (one of the 30 natively implemented endpoints). |
+| native | Subshim serves the endpoint itself (one of the 32 natively implemented endpoints). |
 | relayed | Subshim relays the endpoint to the configured Subsonic upstream; only applies when an upstream exists. |
 | unsupported | Subshim neither implements nor relays the endpoint. |
 

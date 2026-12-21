@@ -15,11 +15,28 @@ from subshim.api.models import (
     SubsonicError,
     SubsonicErrorResponse,
     SubsonicResponseBase,
+    child_entry_from_track,
 )
-from subshim.api.routers.albums import child_entry_from_track
+from subshim.core.models import Playlist
 from subshim.providers.subsonic.api import SubsonicError as SubsonicAPIError
 
 router: APIRouter = APIRouter()
+
+
+def _playlist_detail(playlist: Playlist) -> PlaylistDetail:
+    return PlaylistDetail(
+        id=playlist.id,
+        name=playlist.name,
+        comment=playlist.comment,
+        owner=playlist.owner,
+        public=playlist.public,
+        songCount=playlist.song_count,
+        duration=playlist.duration_seconds,
+        created=playlist.created,
+        changed=playlist.changed,
+        coverArt=playlist.cover_url,
+        entry=[child_entry_from_track(t) for t in playlist.entries],
+    )
 
 
 # --- Playlists ---
@@ -77,22 +94,7 @@ async def get_playlist(
         )
 
     return routes.render_response(
-        PlaylistResponse(
-            playlist=PlaylistDetail(
-                id=playlist.id,
-                name=playlist.name,
-                comment=playlist.comment,
-                owner=playlist.owner,
-                public=playlist.public,
-                songCount=playlist.song_count,
-                duration=playlist.duration_seconds,
-                created=playlist.created,
-                changed=playlist.changed,
-                coverArt=playlist.cover_url,
-                entry=[child_entry_from_track(t) for t in playlist.entries],
-            )
-        ),
-        f,
+        PlaylistResponse(playlist=_playlist_detail(playlist)), f
     )
 
 
@@ -118,7 +120,7 @@ async def create_playlist(
         )
 
     try:
-        await provider.create_playlist(name, song_ids=songId or [])
+        playlist = await provider.create_playlist(name, song_ids=songId or [])
     except SubsonicAPIError as e:
         return routes.render_response(
             SubsonicErrorResponse(error=SubsonicError(code=e.code, message=e.message)),
@@ -132,7 +134,9 @@ async def create_playlist(
             f,
         )
 
-    return routes.render_response(SubsonicResponseBase(), f)
+    return routes.render_response(
+        PlaylistResponse(playlist=_playlist_detail(playlist)), f
+    )
 
 
 # --- updatePlaylist (Subsonic spec: POST) ---

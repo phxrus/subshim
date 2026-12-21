@@ -93,6 +93,22 @@ class Artist(BaseModel):
     cover_url: str | None = None
     album_count: int = 0
     track_count: int = 0
+    albums: list[Album] = []
+
+
+def canonical_entity_id(value: str, kind: str) -> str:
+    """Return ``<provider>:<kind>:<external>`` for a provider entity ID.
+
+    Provider models use ``<provider>:<external_id>``; Subsonic clients receive
+    opaque IDs of the form ``<provider>:<entity_type>:<external_id>``. An ID
+    that already carries the ``kind:`` segment is returned unchanged.
+    """
+    provider_id, sep, rest = value.partition(":")
+    if not sep:
+        return value
+    if rest.startswith(f"{kind}:"):
+        return value
+    return f"{provider_id}:{kind}:{rest}"
 
 
 class Playlist(BaseModel):

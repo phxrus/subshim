@@ -168,7 +168,7 @@ async def test_get_music_directory_root_returns_artists() -> None:
     assert directory.name == "Music"
     assert len(directory.subdirectories) == 1
     artist_dir = directory.subdirectories[0]
-    assert artist_dir.id == "mock:artist:artist:1"
+    assert artist_dir.id == "mock:artist:1"
     assert artist_dir.name == "Test Artist"
     assert artist_dir.parent == "mock:root"
 
@@ -185,7 +185,7 @@ async def test_get_music_directory_bare_provider_id_returns_artists() -> None:
     assert directory is not None
     assert directory.id == "mock"
     assert directory.name == "Music"
-    assert [d.id for d in directory.subdirectories] == ["mock:artist:artist:1"]
+    assert [d.id for d in directory.subdirectories] == ["mock:artist:1"]
 
 
 @pytest.mark.asyncio
@@ -196,6 +196,26 @@ async def test_get_music_directory_unknown_id_returns_none() -> None:
     service = LibraryService(registry, storage=MagicMock())
 
     assert await service.get_music_directory("mock:unknown:1") is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("dir_id", "provider_attr"),
+    [
+        ("mock:album:missing", "get_album"),
+        ("mock:artist:missing", "get_artist"),
+    ],
+)
+async def test_get_music_directory_typed_missing_returns_none(
+    dir_id: str, provider_attr: str
+) -> None:
+    provider = _FakeProvider()
+    setattr(provider, provider_attr, AsyncMock(return_value=None))
+    registry = ProviderRegistry()
+    registry.register(provider, default=True)  # type: ignore[arg-type]
+    service = LibraryService(registry, storage=MagicMock())
+
+    assert await service.get_music_directory(dir_id) is None
 
 
 @pytest.fixture

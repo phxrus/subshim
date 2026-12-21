@@ -229,8 +229,11 @@ class SubsonicAPI:
         )
 
     async def get_track(self, track_id: str) -> dict[str, Any] | None:
-        resp = await self._request("getTrack", {"id": track_id})
-        return resp.get("track")
+        resp = await self._request("getSong", {"id": track_id})
+        song = resp.get("song")
+        if song is None:
+            song = resp.get("track")
+        return song
 
     async def get_album(self, album_id: str) -> dict[str, Any] | None:
         resp = await self._request("getAlbum", {"id": album_id})

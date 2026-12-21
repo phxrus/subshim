@@ -151,13 +151,17 @@ def stub_provider(
 
 def test_create_playlist(client: TestClient, stub_provider: StubProvider) -> None:
     """createPlaylist passes the name and songId to the provider
-    and returns ok."""
+    and returns the created playlist object."""
     resp = client.get(
         "/rest/createPlaylist?name=My%20Playlist&songId=track1&songId=track2"
     )
     assert resp.status_code == 200
     data = resp.json()
     assert data["subsonic-response"]["status"] == "ok"
+    playlist = data["subsonic-response"]["playlist"]
+    assert playlist["id"] == "stub:playlist_1"
+    assert playlist["name"] == "My Playlist"
+    assert playlist["songCount"] == 2
 
     assert len(stub_provider.created_playlists) == 1
     created = stub_provider.created_playlists[0]

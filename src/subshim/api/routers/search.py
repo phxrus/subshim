@@ -8,18 +8,55 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from subshim.api import routes
 from subshim.api.auth import get_current_client
 from subshim.api.models import (
-    AlbumEntry,
-    ArtistEntry,
-    ChildEntry,
+    Search2Response,
     Search3Response,
+    SearchResponse,
     SearchResult3,
     SubsonicError,
     SubsonicErrorResponse,
+    album_entry_from_album,
+    artist_entry_from_artist,
+    child_entry_from_track,
 )
 from subshim.services.library import ProviderUnavailableError
 
 router: APIRouter = APIRouter()
 logger = structlog.get_logger()
+
+
+async def _search_payload(
+    query: str,
+    *,
+    f: str,
+    limit: int,
+    artist_count: int,
+    album_count: int,
+    song_count: int,
+) -> SearchResult3 | Response:
+    library = routes.get_library()
+    try:
+        result = await library.search_all(
+            query,
+            limit=max(song_count, limit),
+            artist_count=artist_count,
+            album_count=album_count,
+        )
+    except ProviderUnavailableError as exc:
+        logger.warning("search_all_failed", error=str(exc))
+        return routes.render_response(
+            SubsonicErrorResponse(
+                error=SubsonicError(code=0, message="No search provider available")
+            ),
+            f,
+        )
+
+    return SearchResult3(
+        artist=[
+            artist_entry_from_artist(artist) for artist in result.artists[:artist_count]
+        ],
+        album=[album_entry_from_album(album) for album in result.albums[:album_count]],
+        song=[child_entry_from_track(track) for track in result.tracks[:song_count]],
+    )
 
 
 # --- Search3 (OpenSubsonic) ---
@@ -36,79 +73,17 @@ async def search3(
     albumCount: int = Query(10),
     songCount: int = Query(20),
 ) -> Response:
-    library = routes.get_library()
-    try:
-        result = await library.search_all(
-            query,
-            limit=max(songCount, limit),
-            artist_count=artistCount,
-            album_count=albumCount,
-        )
-    except ProviderUnavailableError as exc:
-        logger.warning("search_all_failed", error=str(exc))
-        return routes.render_response(
-            SubsonicErrorResponse(
-                error=SubsonicError(code=0, message="No search provider available")
-            ),
-            f,
-        )
-
-    songs = []
-    for track in result.tracks[:songCount]:
-        songs.append(
-            ChildEntry(
-                id=track.id,
-                title=track.title,
-                artist=track.artist,
-                album=track.album,
-                duration=track.duration_seconds,
-                track=track.track_number,
-                year=track.year,
-                genre=track.genre,
-                coverArt=track.cover_url,
-                size=track.file_size,
-                contentType=track.codec,
-                suffix=track.codec,
-                bitRate=track.bitrate,
-                path=track.local_path,
-            )
-        )
-
-    artists = []
-    for artist in result.artists[:artistCount]:
-        artists.append(
-            ArtistEntry(
-                id=artist.id,
-                name=artist.name,
-            )
-        )
-
-    albums = []
-    for album in result.albums[:albumCount]:
-        albums.append(
-            AlbumEntry(
-                id=album.id,
-                name=album.title,
-                coverArt=album.cover_url,
-                artist=album.artist or "",
-                artistId=album.id.split(":")[0] + ":artist:" + (album.artist or ""),
-                songCount=album.track_count,
-                duration=album.duration_seconds,
-                year=album.year,
-                genre=album.genre,
-            )
-        )
-
-    return routes.render_response(
-        Search3Response(
-            searchResult3=SearchResult3(
-                artist=artists,
-                album=albums,
-                song=songs,
-            )
-        ),
-        f,
+    payload = await _search_payload(
+        query,
+        f=f,
+        limit=max(songCount, limit),
+        artist_count=artistCount,
+        album_count=albumCount,
+        song_count=songCount,
     )
+    if isinstance(payload, Response):
+        return payload
+    return routes.render_response(Search3Response(searchResult3=payload), f)
 
 
 # --- Search2 (legacy alias) ---
@@ -125,9 +100,17 @@ async def search2(
     albumCount: int = Query(10),
     songCount: int = Query(20),
 ) -> Response:
-    return await search3(
-        request, f, client, query, offset, limit, artistCount, albumCount, songCount
+    payload = await _search_payload(
+        query,
+        f=f,
+        limit=max(songCount, limit),
+        artist_count=artistCount,
+        album_count=albumCount,
+        song_count=songCount,
     )
+    if isinstance(payload, Response):
+        return payload
+    return routes.render_response(Search2Response(searchResult2=payload), f)
 
 
 # --- Search (legacy alias) ---
@@ -141,4 +124,14 @@ async def search(
     offset: int = Query(0),
     limit: int = Query(20),
 ) -> Response:
-    return await search3(request, f, client, query, offset, limit, 10, 10, limit)
+    payload = await _search_payload(
+        query,
+        f=f,
+        limit=limit,
+        artist_count=10,
+        album_count=10,
+        song_count=limit,
+    )
+    if isinstance(payload, Response):
+        return payload
+    return routes.render_response(SearchResponse(searchResult=payload), f)
