@@ -25,6 +25,9 @@ All 32 natively implemented endpoints are marked `native`. The 10 missing
 client calls below are marked `relayed` where an upstream exists; without an
 upstream they return the Subsonic error envelope instead of 404
 ([ADR-0013](adr/0013-deployment-modes-and-passthrough.md)).
+The endpoint-named response keys and the additive `Artist.albums` model
+extension are recorded in
+[ADR-0023](adr/0023-subsonic-response-keys-and-artist-albums.md).
 
 | Feature | Subshim endpoints | Response source | subshim (server) | Symfonium | DSub | Feishin | substreamer |
 |---|---|---|---|---|---|---|---|

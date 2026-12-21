@@ -103,7 +103,8 @@ compatibility with clients that refuse unknown server types).
 
 Every endpoint returns the response key named after it: `getAlbumList` →
 `albumList`, `getAlbumList2` → `albumList2`, `search3` → `searchResult3`,
-`search2` → `searchResult2`, `search` → `searchResult`.
+`search2` → `searchResult2`, `search` → `searchResult`. See
+[ADR-0023](adr/0023-subsonic-response-keys-and-artist-albums.md).
 
 ### Stream / Download
 
