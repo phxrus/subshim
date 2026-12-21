@@ -1,14 +1,14 @@
 ---
 
-modified: 2026-12-21T17:28:00+05:00
+modified: 2026-12-22T02:51:00+05:00
 
 ---
 
 # Roadmap
 
-Project version: 1.0.1
+Project version: 1.0.2
 
-Roadmap version: 2026-12-21
+Roadmap version: 2026-12-22
 
 Milestone order is strict. Do not start the next milestone until the
 
@@ -249,6 +249,26 @@ Work items:
   (ADR-0024); `/metrics` application-metrics gap documented: PR #326.
 
 Exit criteria: tag v1.0.1, PyPI publish and release image on tag, conformance release gate passed.
+
+## Milestone 1.0.2 - 1.0.1 Compatibility Fixes - DONE
+
+Goal: Subsonic compatibility fixes and the 1.0.1 follow-up work merged for 1.0.2.
+
+Tagged as `v1.0.2` on 2026-12-22 (to be cut from green `main` after this PR merges).
+
+Work items:
+
+- ADR-0027 Subsonic compatibility fixes (canonical ID translation, relayed envelope identity): PRs #337, #339, #342.
+- Native `authenticate` endpoint (ADR-0027) and legacy `p=enc:<hex>` auth: PR #334.
+- Native `getOpenSubsonicExtensions`, `getTranscodeDecision`, `getTranscodeStream`: PR #341.
+- `getCoverArt` canonical IDs + 404 for missing artwork: PR #335.
+- Artist metadata in list responses (coverArt, roles, albumCount, sortName, musicBrainzId, artistImageUrl): PR #336.
+- `getIndexes`/`getArtists` `lastModified` from upstream `getScanStatus.lastScan`: PR #338.
+- Song `coverArt` normalized to hashless `mf-<id>`: PR #338.
+- ADR-0026 search offsets and year filter core routing: PR #333 / #340.
+- MCP server extra: PR #332.
+
+Exit criteria: tag v1.0.2, conformance release gate passed.
 
 ## Non-goals (do not do without an ADR)
 
