@@ -106,8 +106,15 @@ external response contract.
 | Method | Subshim |
 |---|---|
 | HTTP Basic Auth (`Authorization: Basic …`) | supported |
-| Query params `u` + `p` | supported |
+| Query params `u` + `p` (plaintext) | supported |
+| Query params `u` + `p=enc:<hex>` (legacy hex-encoded UTF-8) | supported |
 | Token `t` + salt `s` | supported (`u` + `t` + `s`, `t` = hex MD5 of password+salt) |
+
+`p=enc:<hex>` accepts a case-insensitive `enc:` prefix and decodes the
+remainder as UTF-8 hex for every `/rest` endpoint; malformed hex or UTF-8 is a
+code 40 authentication failure. Token auth (`t` + `s`) takes precedence over
+`p`, and Basic Auth passwords are literal. Token auth is the recommended
+mechanism.
 
 ## Plugin API compatibility
 

@@ -119,6 +119,19 @@ class SubsonicUpstreamProvider(MusicProvider):
             artists.extend(to_artist(a, self.id) for a in index.get("artist", []))
         return artists
 
+    async def get_library_last_modified(self) -> str | None:
+        """Internal optional hook: upstream last scan time.
+
+        Not part of ``MusicProvider`` or plugin_api v1.0; consumed by core
+        with ``getattr``. Returns ``getScanStatus.lastScan`` when it is a
+        non-empty string, otherwise ``None``.
+        """
+        status = await self._api.get_scan_status()
+        if status is None:
+            return None
+        last_scan = status.get("lastScan")
+        return last_scan if isinstance(last_scan, str) and last_scan else None
+
     async def get_album_list(
         self, list_type: str, *, size: int = 10, offset: int = 0
     ) -> list[Album]:

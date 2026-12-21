@@ -22,10 +22,11 @@ from _pytest.outcomes import Skipped
 
 import subshim.testkit.conformance_plugin as conformance_plugin
 import subshim.testkit.plugin as plugin
-from subshim.core.models import Quality, StreamHandle, Track
-from subshim.core.provider import MusicProvider, ProviderFeature
+from subshim.core.models import Album, Quality, StreamHandle, Track
+from subshim.core.provider import MusicProvider, ProviderFeature, SearchResult
 from subshim.testkit.plugin import (
     check_capabilities,
+    check_capability_methods,
     check_cover_art,
     check_get_track_idempotent,
     check_lossless_fallback,
@@ -161,6 +162,97 @@ def test_missing_declared_method_fails_names_capability() -> None:
     """check_capabilities fails and names the missing capability."""
     with pytest.raises(AssertionError, match="search"):
         check_capabilities(MissingMethodStub)  # type: ignore[type-abstract]
+
+
+class SearchOffsetsDeclaredStub(ConformingStub):
+    """Declares SEARCH_OFFSETS and defines search_page on its own class."""
+
+    id = "test-search-offsets-declared"
+    name = "Test Search Offsets Declared"
+    capabilities: frozenset[ProviderFeature] = frozenset(
+        {ProviderFeature.SEARCH_OFFSETS}
+    )
+
+    async def search_page(
+        self,
+        query: str,
+        *,
+        song_count: int = 20,
+        song_offset: int = 0,
+        artist_count: int = 10,
+        artist_offset: int = 0,
+        album_count: int = 10,
+        album_offset: int = 0,
+    ) -> SearchResult:
+        return SearchResult()
+
+
+class SearchOffsetsInheritedStub(ConformingStub):
+    """Declares SEARCH_OFFSETS but relies on the MusicProvider default."""
+
+    id = "test-search-offsets-inherited"
+    name = "Test Search Offsets Inherited"
+    capabilities: frozenset[ProviderFeature] = frozenset(
+        {ProviderFeature.SEARCH_OFFSETS}
+    )
+
+
+class AlbumListByYearDeclaredStub(ConformingStub):
+    """Declares ALBUM_LIST_BY_YEAR and defines get_album_list_by_year."""
+
+    id = "test-album-list-by-year-declared"
+    name = "Test Album List By Year Declared"
+    capabilities: frozenset[ProviderFeature] = frozenset(
+        {ProviderFeature.ALBUM_LIST_BY_YEAR}
+    )
+
+    async def get_album_list_by_year(
+        self,
+        *,
+        from_year: int | None = None,
+        to_year: int | None = None,
+        size: int = 10,
+        offset: int = 0,
+    ) -> list[Album]:
+        return []
+
+
+class AlbumListByYearInheritedStub(ConformingStub):
+    """Declares ALBUM_LIST_BY_YEAR but relies on the MusicProvider default."""
+
+    id = "test-album-list-by-year-inherited"
+    name = "Test Album List By Year Inherited"
+    capabilities: frozenset[ProviderFeature] = frozenset(
+        {ProviderFeature.ALBUM_LIST_BY_YEAR}
+    )
+
+
+def test_search_offsets_declared_and_defined_passes() -> None:
+    """SEARCH_OFFSETS with search_page defined on the class passes."""
+    check_capabilities(SearchOffsetsDeclaredStub)
+    check_capability_methods(SearchOffsetsDeclaredStub)
+
+
+def test_search_offsets_declared_without_class_method_fails() -> None:
+    """SEARCH_OFFSETS with only the ABC default fails the testkit checks."""
+    with pytest.raises(AssertionError, match="requires method"):
+        check_capabilities(SearchOffsetsInheritedStub)
+    with pytest.raises(AssertionError, match="only the MusicProvider base defines"):
+        check_capability_methods(SearchOffsetsInheritedStub)
+
+
+def test_album_list_by_year_declared_and_defined_passes() -> None:
+    """ALBUM_LIST_BY_YEAR with the method defined on the class passes."""
+    check_capabilities(AlbumListByYearDeclaredStub)
+    check_capability_methods(AlbumListByYearDeclaredStub)
+
+
+def test_album_list_by_year_declared_without_class_method_fails() -> None:
+    """ALBUM_LIST_BY_YEAR with only the ABC default fails the testkit checks."""
+    with pytest.raises(AssertionError, match="requires method"):
+        check_capabilities(AlbumListByYearInheritedStub)
+    with pytest.raises(AssertionError, match="only the MusicProvider base defines"):
+        check_capability_methods(AlbumListByYearInheritedStub)
 
 
 def test_get_track_not_idempotent_fails() -> None:

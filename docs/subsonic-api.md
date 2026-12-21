@@ -10,8 +10,9 @@ deviations. 34 endpoints are mounted (each also with the `.view` suffix).
 
 **Base path:** `/rest`
 **Formats:** JSON (default), XML (via the `f=xml` query param)
-**Auth:** HTTP Basic Auth or query params `u`/`p` (plus `v`); token-auth
-`t`/`s` is supported (see [Authentication](#authentication))
+**Auth:** HTTP Basic Auth or query params `u`/`p` (plaintext or legacy
+`enc:<hex>`, plus `v`); token-auth `t`/`s` is supported (see
+[Authentication](#authentication))
 
 ---
 
@@ -20,7 +21,7 @@ deviations. 34 endpoints are mounted (each also with the `.view` suffix).
 | Parameter | Type | Description |
 |---|---|---|
 | `u` / `username` | string | Client username |
-| `p` / `password` | string | Password (plaintext, legacy) |
+| `p` / `password` | string | Password (plaintext or legacy `enc:<hex>` UTF-8 encoding) |
 | `t` / `token` | string | Token (MD5(password + salt)) — supported |
 | `s` / `salt` | string | Salt for the token — supported |
 | `v` / `version` | string | Client API version (for example `1.16.1`) |
@@ -84,8 +85,8 @@ compatibility with clients that refuse unknown server types).
 |Method|Parameters|Description|
 |---|---|---|
 |`GET /rest/getMusicFolders`|—|List of "music folders" (in Subshim: the list of upstreams).|
-|`GET /rest/getIndexes`|`ifModifiedSince` (optional)|Artist index grouped by first letter (`A`–`Z`; non-Latin and digits go into `#`).|
-|`GET /rest/getArtists`|`musicFolderId` (optional)|ID3 artist index (`artists.index[].artist`), same grouping as `getIndexes`.|
+|`GET /rest/getIndexes`|`ifModifiedSince` (optional)|Artist index grouped by first letter (`A`–`Z`; non-Latin and digits go into `#`). `lastModified` reflects the upstream last scan time when available.|
+|`GET /rest/getArtists`|`musicFolderId` (optional)|ID3 artist index (`artists.index[].artist`), same grouping as `getIndexes`, with the same `lastModified` value.|
 |`GET /rest/getMusicDirectory`|`id` (required)|Contents of a folder/album/artist by ID. Accepts canonical IDs and raw upstream artist/album IDs.|
 |`GET /rest/getAlbum`|`id` (required)|Album info plus track list.|
 |`GET /rest/getArtist`|`id` (required)|Artist info plus albums.|
@@ -313,6 +314,10 @@ Grouping:
     group are sorted by name case-insensitively.
 - Duplicate artists (same name) are collapsed.
 - Empty library or provider error -> empty `index`, not an error.
+- `lastModified` comes from the configured upstream's `getScanStatus.lastScan`
+    when available (currently the built-in `subsonic_upstream` provider); when
+    the provider has no scan status it falls back to the fixed ISO-8601 value
+    `2026-01-01T00:00:00Z`. The response field remains an ISO-8601 string.
 
 ### getMusicDirectory
 
@@ -377,6 +382,11 @@ Grouping:
 - Returns a binary image (`image/jpeg`, `image/png`).
 - Headers: `Content-Type`, `Content-Length`,  
     `Cache-Control: public, max-age=31536000`.
+- Song `coverArt` values are unified to the hashless `mf-<id>` form on every
+    song-bearing endpoint (album songs, random songs, music-directory children,
+    starred songs, genre songs, playlist entries, search results and `getSong`).
+    `getCoverArt` continues to accept both `mf-<id>` and the hashed
+    `mf-<id>_<hash>` form unchanged, as well as canonical entity IDs.
 
 ---
 
@@ -401,18 +411,31 @@ requests.
 ## Authentication
 
 HTTP Basic Auth (`Authorization: Basic ...`) and query params `u` + `p`
-(plaintext) are supported, as is Subsonic token auth `t`/`s`.
+(plaintext or legacy `enc:<hex>` hex-encoded UTF-8) are supported, as is
+Subsonic token auth `t`/`s`.
 
 |Method|Status|
 |---|---|
 |HTTP Basic Auth|supported|
-|`u` + `p` (query)|supported|
+|`u` + `p` (query, plaintext)|supported|
+|`u` + `p=enc:<hex>` (query, hex-encoded UTF-8)|supported|
 |`t` + `s` (token = MD5(password + salt))|supported|
 
 **Token-auth (`t`/`s`) is verified against the same password store as
 plaintext.** If the request contains `t` and/or `s` without both, or with
 a bad username, the server returns 401. Malformed tokens and empty salts
 are authentication failures, never server errors.
+
+The legacy `p=enc:<hex>` form is decoded for every endpoint: the `enc:`
+prefix is case-insensitive, the remainder must be valid hex bytes that decode
+as UTF-8, and the decoded password is compared/forwarded exactly like a
+plaintext password. Invalid hex or invalid UTF-8 is an authentication failure
+(HTTP 200 failed envelope, code 40). Token auth (`t`/`s`) takes precedence
+over `p`, and HTTP Basic Auth passwords are always literal (an `enc:` prefix
+is not decoded there). Because `enc:` is an encoding rather than encryption,
+token auth remains the preferred legacy-compatible mechanism; a configured
+password that literally starts with `enc:` cannot be sent through `p` as
+plaintext without being interpreted as hex.
 
 ### Guest/no-auth mode (`auth.guest_mode`)
 
