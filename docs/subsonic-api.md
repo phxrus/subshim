@@ -94,6 +94,18 @@ compatibility with clients that refuse unknown server types).
 |`GET /rest/getRandomSongs`|`size`, `genre`, `fromYear`, `toYear`, `musicFolderId`|Random tracks.|
 |`GET /rest/getSongsByGenre`|`genre`, `count`, `offset`|Tracks by genre.|
 
+Artist records returned in `getIndexes` (`indexes.index[].artist[]`),
+`getArtists` (`artists.index[].artist[]`), `search3` (`searchResult3.artist[]`),
+`getMusicDirectory` when the directory is an artist (`directory`), and
+`getArtist` (`artist`) carry the Subsonic/OpenSubsonic artist fields:
+`id`, `name`, `coverArt`, `albumCount`, `roles`, `sortName`, `musicBrainzId`
+and `artistImageUrl`. `coverArt` is the same value `getArtist` returns for the
+artist. The fields come from the provider's list payload (for example upstream
+`getArtists` ArtistID3 entries) without a per-artist `getArtist` request;
+optional fields the provider does not supply are omitted. The local provider
+derives `roles` (`albumartist`, `artist`, `maincredit`) and `sortName` from its
+scanned folders.
+
 ### Search
 
 |Method|Parameters|Description|
@@ -262,7 +274,16 @@ The native route and its contract are recorded in
         {
           "name": "A",
           "artist": [
-            { "id": "yandex:artist:123", "name": "Artist Name" }
+            {
+              "id": "yandex:artist:123",
+              "name": "Artist Name",
+              "coverArt": "ar-123",
+              "albumCount": 2,
+              "roles": ["albumartist", "artist", "maincredit"],
+              "sortName": "Artist Name",
+              "musicBrainzId": "00000000-0000-0000-0000-000000000000",
+              "artistImageUrl": "https://img.example/artist.jpg"
+            }
           ]
         }
       ]
@@ -311,6 +332,12 @@ Grouping:
   }
 }
 ```
+
+When `id` is an artist, the `directory` object carries the artist
+directory-level fields `coverArt`, `albumCount`, `roles`, `sortName`,
+`musicBrainzId` and `artistImageUrl`, and `directory.child` contains the
+artist's albums. Album and root directories omit those fields.
+
 ### search3
 
 ```json
@@ -320,7 +347,16 @@ Grouping:
     "version": "1.16.1",
     "searchResult3": {
       "artist": [
-        { "id": "yandex:artist:123", "name": "Artist Name", "coverArt": "..." }
+        {
+          "id": "yandex:artist:123",
+          "name": "Artist Name",
+          "coverArt": "...",
+          "albumCount": 2,
+          "roles": ["albumartist", "artist", "maincredit"],
+          "sortName": "Artist Name",
+          "musicBrainzId": "...",
+          "artistImageUrl": "..."
+        }
       ],
       "album": [
         { "id": "yandex:album:456", "name": "Album Title", "artist": "Artist Name", "coverArt": "..." }

@@ -80,6 +80,12 @@ class IndexEntry(BaseModel):
 class ArtistEntry(BaseModel):
     id: str
     name: str
+    coverArt: str | None = None
+    albumCount: int | None = None
+    roles: list[str] | None = None
+    sortName: str | None = None
+    musicBrainzId: str | None = None
+    artistImageUrl: str | None = None
 
 
 # --- Music Directory ---
@@ -91,6 +97,12 @@ class Directory(BaseModel):
     id: str
     name: str
     parent: str | None = None
+    coverArt: str | None = None
+    albumCount: int | None = None
+    roles: list[str] | None = None
+    sortName: str | None = None
+    musicBrainzId: str | None = None
+    artistImageUrl: str | None = None
     child: list[ChildEntry] = []
     # For backward compatibility
     album: list[ChildEntry] = []
@@ -164,6 +176,12 @@ def artist_entry_from_artist(artist: Artist) -> ArtistEntry:
     return ArtistEntry(
         id=canonical_entity_id(artist.id, "artist"),
         name=artist.name,
+        coverArt=artist.cover_url,
+        albumCount=artist.album_count,
+        roles=artist.roles,
+        sortName=artist.sort_name,
+        musicBrainzId=artist.musicbrainz_id,
+        artistImageUrl=artist.artist_image_url,
     )
 
 
@@ -198,6 +216,10 @@ class ArtistDetail(BaseModel):
     coverArt: str | None = None
     artistId: str | None = None
     albumCount: int = 0
+    roles: list[str] | None = None
+    sortName: str | None = None
+    musicBrainzId: str | None = None
+    artistImageUrl: str | None = None
     album: list[AlbumEntry] = []
 
 

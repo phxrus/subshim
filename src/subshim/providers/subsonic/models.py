@@ -5,6 +5,13 @@ from typing import Any
 from subshim.core.models import Album, Artist, Playlist, Quality, Track
 
 
+def _string_list(value: Any) -> list[str] | None:
+    """Return a list of strings when the upstream value is a list."""
+    if not isinstance(value, list):
+        return None
+    return [item for item in value if isinstance(item, str)]
+
+
 def to_track(data: dict[str, Any], provider_id: str) -> Track:
     """Convert a Subsonic track to the internal model."""
     # Subsonic returns duration in seconds
@@ -97,7 +104,14 @@ def to_artist(data: dict[str, Any], provider_id: str) -> Artist:
     albums = [
         to_album(album, provider_id) for album in raw_albums if isinstance(album, dict)
     ]
-    album_count = len(albums)
+    raw_album_count = data.get("albumCount")
+    if raw_album_count is not None:
+        try:
+            album_count = int(raw_album_count)
+        except (TypeError, ValueError):
+            album_count = len(albums)
+    else:
+        album_count = len(albums)
     track_count = sum(album.track_count for album in albums)
 
     return Artist(
@@ -108,6 +122,10 @@ def to_artist(data: dict[str, Any], provider_id: str) -> Artist:
         album_count=album_count,
         track_count=track_count,
         albums=albums,
+        roles=_string_list(data.get("roles")),
+        sort_name=data.get("sortName") or None,
+        musicbrainz_id=data.get("musicBrainzId") or None,
+        artist_image_url=data.get("artistImageUrl") or None,
     )
 
 

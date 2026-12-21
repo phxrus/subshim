@@ -156,6 +156,12 @@ async def get_music_directory(
                 id=directory.id,
                 name=directory.name,
                 parent=directory.parent,
+                coverArt=directory.cover_url,
+                albumCount=directory.album_count,
+                roles=directory.roles,
+                sortName=directory.sort_name,
+                musicBrainzId=directory.musicbrainz_id,
+                artistImageUrl=directory.artist_image_url,
                 child=children,
             )
         ),
@@ -239,6 +245,10 @@ async def get_artist(
                 coverArt=artist.cover_url,
                 artistId=artist_id,
                 albumCount=artist.album_count,
+                roles=artist.roles,
+                sortName=artist.sort_name,
+                musicBrainzId=artist.musicbrainz_id,
+                artistImageUrl=artist.artist_image_url,
                 album=[album_entry_from_album(a) for a in artist.albums],
             )
         ),

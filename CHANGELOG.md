@@ -10,6 +10,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 - Default `logging.suppress` now also drops `httpx2` and `httpcore2` loggers, matching the HTTP stack installed by the optional MCP extra (and used by Starlette's test client when present), so default logs keep the same suppression behavior with or without the extra.
 
+### Fixed
+- Artist list records (`getArtists`, `getIndexes`, `search3.artist`, `getMusicDirectory` for an artist directory, and `getArtist`) now include `coverArt`, `roles`, `albumCount`, `sortName`, `musicBrainzId` and `artistImageUrl`: `subsonic_upstream` reads upstream `getArtists` ArtistID3 entries (falling back to `getIndexes` for older servers) without per-artist N+1 `getArtist` calls, the local provider derives `roles`/`sortName`, and absent optional fields are omitted: PR #336.
+
 ## [1.0.1] - 2026-12-21
 
 ### Added

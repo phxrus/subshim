@@ -57,6 +57,32 @@ def _artist(name: str, artist_id: str | None = None) -> Artist:
     )
 
 
+def _metadata_artist() -> Artist:
+    return Artist(
+        id="fake:Aphex Twin",
+        provider="fake",
+        name="Aphex Twin",
+        cover_url="ar-aphex",
+        album_count=3,
+        roles=["albumartist", "artist", "maincredit"],
+        sort_name="Aphex Twin",
+        musicbrainz_id="mbid-aphex",
+        artist_image_url="https://img.example/aphex.jpg",
+    )
+
+
+_METADATA_ENTRY = {
+    "id": "fake:artist:Aphex Twin",
+    "name": "Aphex Twin",
+    "coverArt": "ar-aphex",
+    "albumCount": 3,
+    "roles": ["albumartist", "artist", "maincredit"],
+    "sortName": "Aphex Twin",
+    "musicBrainzId": "mbid-aphex",
+    "artistImageUrl": "https://img.example/aphex.jpg",
+}
+
+
 def _library(provider: MusicProvider) -> LibraryService:
     registry = ProviderRegistry()
     registry.register(provider)
@@ -176,9 +202,65 @@ def test_router_getindexes_returns_artists(
     index = data["indexes"]["index"]
     assert index[0]["name"] == "A"
     assert index[0]["artist"] == [
-        {"id": "fake:artist:Aphex Twin", "name": "Aphex Twin"}
+        {"id": "fake:artist:Aphex Twin", "name": "Aphex Twin", "albumCount": 0}
     ]
     assert [entry["name"] for entry in index] == ["A", "B"]
+
+
+def test_artist_entry_mapping_present_and_absent_fields() -> None:
+    """Artist entry mapping carries the list metadata and omits absent fields."""
+    from subshim.api.models import artist_entry_from_artist
+
+    rich = artist_entry_from_artist(_metadata_artist()).model_dump(
+        mode="json", exclude_none=True
+    )
+    assert rich == _METADATA_ENTRY
+
+    minimal = artist_entry_from_artist(_artist("Minimal")).model_dump(
+        mode="json", exclude_none=True
+    )
+    assert minimal == {
+        "id": "fake:artist:Minimal",
+        "name": "Minimal",
+        "albumCount": 0,
+    }
+
+
+@pytest.mark.parametrize(
+    ("path", "container"),
+    [
+        ("/rest/getIndexes.view", "indexes"),
+        ("/rest/getArtists.view", "artists"),
+    ],
+)
+def test_router_artist_lists_include_metadata(
+    app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    container: str,
+) -> None:
+    """getIndexes and getArtists map the artist list metadata fields."""
+    import subshim.api.routes as routes_module
+
+    library = _library(FakeProvider([_metadata_artist(), _artist("Minimal")]))
+    monkeypatch.setattr(routes_module, "get_library", lambda: library)
+
+    client = TestClient(app)
+    response = client.get(path)
+
+    assert response.status_code == 200
+    data = response.json()["subsonic-response"]
+    artists = {
+        entry["name"]: entry
+        for index in data[container]["index"]
+        for entry in index["artist"]
+    }
+    assert artists["Aphex Twin"] == _METADATA_ENTRY
+    assert artists["Minimal"] == {
+        "id": "fake:artist:Minimal",
+        "name": "Minimal",
+        "albumCount": 0,
+    }
 
 
 def test_default_get_all_artists_uses_search_all() -> None:

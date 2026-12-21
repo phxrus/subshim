@@ -142,6 +142,10 @@ class LocalProvider(MusicProvider):
 
             artist_tracks = artists_tracks.get(album_artist, [])
             artist_albums = [a for a in albums.values() if a.artist == album_artist]
+            roles = ["albumartist"]
+            if album_artist in artists_tracks:
+                roles.append("artist")
+            roles.append("maincredit")
             artists[album_artist] = Artist(
                 id=f"local:{album_artist}",
                 provider=self.id,
@@ -149,6 +153,8 @@ class LocalProvider(MusicProvider):
                 cover_url=None,
                 album_count=len(artist_albums),
                 track_count=len(artist_tracks),
+                roles=roles,
+                sort_name=album_artist,
             )
 
         return _IndexCache(

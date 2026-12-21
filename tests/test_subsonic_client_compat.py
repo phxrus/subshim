@@ -78,12 +78,18 @@ ALBUM: dict[str, Any] = {
     "genre": "Jazz",
 }
 
-ARTIST: dict[str, Any] = {
+ARTIST_LIST_ENTRY: dict[str, Any] = {
     "id": "ar-1",
     "name": "John Coltrane",
     "coverArt": "ar-1",
-    "album": [ALBUM],
+    "albumCount": 1,
+    "roles": ["albumartist", "artist", "maincredit"],
+    "sortName": "Coltrane, John",
+    "musicBrainzId": "mbid-coltrane",
+    "artistImageUrl": "https://img.example/navidrome/ar-1.jpg",
 }
+
+ARTIST: dict[str, Any] = {**ARTIST_LIST_ENTRY, "album": [ALBUM]}
 
 
 def _upstream_handler(
@@ -118,7 +124,7 @@ def _upstream_handler(
                         "index": [
                             {
                                 "name": "J",
-                                "artist": [{"id": "ar-1", "name": "John Coltrane"}],
+                                "artist": [ARTIST_LIST_ENTRY],
                             }
                         ],
                     },
@@ -145,9 +151,7 @@ def _upstream_handler(
                     "searchResult3",
                     {
                         "song": [SONG],
-                        "artist": [
-                            {"id": "ar-1", "name": "John Coltrane"},
-                        ],
+                        "artist": [ARTIST_LIST_ENTRY],
                         "album": [ALBUM],
                     },
                 ),
@@ -298,6 +302,63 @@ def test_get_music_directory_bare_provider_root(client: TestClient) -> None:
     ).json()["subsonic-response"]
     assert root["status"] == "ok"
     assert root["directory"]["child"][0]["id"] == ARTIST_ID
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "container"),
+    [
+        ("getArtists", "artists"),
+        ("getIndexes", "indexes"),
+    ],
+)
+def test_artist_lists_include_metadata_without_n_plus_one(
+    client: TestClient,
+    upstream: tuple[SubsonicUpstreamProvider, dict[str, Any]],
+    endpoint: str,
+    container: str,
+) -> None:
+    """List endpoints expose navidrome ArtistID3 fields without getArtist calls."""
+    _, state = upstream
+    state["paths"].clear()
+
+    body = client.get(f"/rest/{endpoint}").json()["subsonic-response"]
+
+    artist = body[container]["index"][0]["artist"][0]
+    assert artist["coverArt"] == "ar-1"
+    assert artist["albumCount"] == 1
+    assert artist["roles"] == ["albumartist", "artist", "maincredit"]
+    assert artist["sortName"] == "Coltrane, John"
+    assert artist["musicBrainzId"] == "mbid-coltrane"
+    assert artist["artistImageUrl"] == "https://img.example/navidrome/ar-1.jpg"
+    assert "getArtist" not in state["paths"]
+
+
+def test_search3_artist_includes_metadata(client: TestClient) -> None:
+    body = client.get("/rest/search3", params={"query": "John"}).json()[
+        "subsonic-response"
+    ]
+
+    artist = body["searchResult3"]["artist"][0]
+    assert artist["coverArt"] == "ar-1"
+    assert artist["roles"] == ["albumartist", "artist", "maincredit"]
+    assert artist["sortName"] == "Coltrane, John"
+    assert artist["musicBrainzId"] == "mbid-coltrane"
+    assert artist["artistImageUrl"] == "https://img.example/navidrome/ar-1.jpg"
+
+
+def test_get_music_directory_artist_includes_directory_metadata(
+    client: TestClient,
+) -> None:
+    directory = client.get("/rest/getMusicDirectory", params={"id": ARTIST_ID}).json()[
+        "subsonic-response"
+    ]["directory"]
+
+    assert directory["coverArt"] == "ar-1"
+    assert directory["albumCount"] == 1
+    assert directory["roles"] == ["albumartist", "artist", "maincredit"]
+    assert directory["sortName"] == "Coltrane, John"
+    assert directory["musicBrainzId"] == "mbid-coltrane"
+    assert directory["artistImageUrl"] == "https://img.example/navidrome/ar-1.jpg"
 
 
 def test_album_list_keys_and_by_year(client: TestClient) -> None:

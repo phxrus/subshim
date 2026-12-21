@@ -382,6 +382,12 @@ class LibraryService:
             id=dir_id,
             name=artist.name,
             parent=f"{provider.id}:root",
+            cover_url=artist.cover_url,
+            album_count=artist.album_count,
+            roles=artist.roles,
+            sort_name=artist.sort_name,
+            musicbrainz_id=artist.musicbrainz_id,
+            artist_image_url=artist.artist_image_url,
             degraded=degraded,
             subdirectories=[
                 Directory(

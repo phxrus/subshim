@@ -156,6 +156,37 @@ async def test_get_music_directory_album_returns_tracks() -> None:
 
 
 @pytest.mark.asyncio
+async def test_get_music_directory_artist_copies_directory_metadata() -> None:
+    provider = _FakeProvider()
+    provider.get_artist = AsyncMock(
+        return_value=Artist(
+            id="mock:artist:1",
+            provider="mock",
+            name="Test Artist",
+            cover_url="ar-1",
+            album_count=1,
+            roles=["albumartist", "artist", "maincredit"],
+            sort_name="Artist, Test",
+            musicbrainz_id="mbid-1",
+            artist_image_url="https://img.example/ar-1.jpg",
+        )
+    )
+    registry = ProviderRegistry()
+    registry.register(provider, default=True)  # type: ignore[arg-type]
+    service = LibraryService(registry, storage=MagicMock())
+
+    directory = await service.get_music_directory("mock:artist:artist:1")
+
+    assert directory is not None
+    assert directory.cover_url == "ar-1"
+    assert directory.album_count == 1
+    assert directory.roles == ["albumartist", "artist", "maincredit"]
+    assert directory.sort_name == "Artist, Test"
+    assert directory.musicbrainz_id == "mbid-1"
+    assert directory.artist_image_url == "https://img.example/ar-1.jpg"
+
+
+@pytest.mark.asyncio
 async def test_get_music_directory_root_returns_artists() -> None:
     provider = _FakeProvider()
     registry = ProviderRegistry()
@@ -300,6 +331,9 @@ def test_get_music_directory_album_http_renders_tracks(
     response = client.get("/rest/getMusicDirectory?id=mock:album:1")
     assert response.status_code == 200
     data = response.json()["subsonic-response"]
+    assert "coverArt" not in data["directory"]
+    assert "roles" not in data["directory"]
+    assert "albumCount" not in data["directory"]
     children = data["directory"]["child"]
     assert len(children) == 1
     child = children[0]
@@ -307,3 +341,36 @@ def test_get_music_directory_album_http_renders_tracks(
     assert child["title"] == "Track One"
     assert child["isDir"] is False
     assert child["parent"] == "mock:album:1"
+
+
+def test_get_music_directory_artist_http_renders_directory_metadata(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subshim.api.routes as routes_module
+
+    mock_library = MagicMock()
+    mock_library.get_music_directory = AsyncMock(
+        return_value=Directory(
+            id="mock:artist:1",
+            name="Test Artist",
+            parent="mock:root",
+            cover_url="ar-1",
+            album_count=1,
+            roles=["albumartist", "artist", "maincredit"],
+            sort_name="Artist, Test",
+            musicbrainz_id="mbid-1",
+            artist_image_url="https://img.example/ar-1.jpg",
+        )
+    )
+    monkeypatch.setattr(routes_module, "get_library", lambda: mock_library)
+
+    response = client.get("/rest/getMusicDirectory?id=mock:artist:1")
+
+    assert response.status_code == 200
+    directory = response.json()["subsonic-response"]["directory"]
+    assert directory["coverArt"] == "ar-1"
+    assert directory["albumCount"] == 1
+    assert directory["roles"] == ["albumartist", "artist", "maincredit"]
+    assert directory["sortName"] == "Artist, Test"
+    assert directory["musicBrainzId"] == "mbid-1"
+    assert directory["artistImageUrl"] == "https://img.example/ar-1.jpg"
