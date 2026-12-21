@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 
 from subshim.api import routes
 from subshim.api.auth import get_current_client
+from subshim.api.errors import SubsonicError
 from subshim.api.models import (
     AlbumEntry,
     AlbumList,
@@ -15,8 +16,6 @@ from subshim.api.models import (
     RandomSongsResponse,
     SongsByGenre,
     SongsByGenreResponse,
-    SubsonicError,
-    SubsonicErrorResponse,
 )
 from subshim.core.models import Track
 
@@ -70,12 +69,7 @@ async def get_album_list(
     musicFolderId: str | None = Query(None),
 ) -> Response:
     if type not in ALBUM_LIST_TYPES:
-        return routes.render_response(
-            SubsonicErrorResponse(
-                error=SubsonicError(code=0, message=f"Invalid album list type: {type}")
-            ),
-            f,
-        )
+        raise SubsonicError(code=10, message=f"Invalid album list type: {type}")
 
     provider = routes.get_provider_registry().get_default()
     albums = (

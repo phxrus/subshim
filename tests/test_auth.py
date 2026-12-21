@@ -338,18 +338,23 @@ def test_http_token_auth_rejected(
 
     client = TestClient(strict_app)
 
-    # Wrong token -> 401 (same shape as other auth failures).
+    # Wrong token -> HTTP 200 failed envelope code 40.
     response = client.get("/rest/getAlbumList?u=testuser&t=deadbeef&s=1234")
-    assert response.status_code == 401
-    assert "invalid credentials" in response.json()["detail"].lower()
+    assert response.status_code == 200
+    error = response.json()["subsonic-response"]
+    assert error["status"] == "failed"
+    assert error["error"]["code"] == 40
+    assert "invalid credentials" in error["error"]["message"].lower()
 
-    # Missing salt -> 401.
+    # Missing salt -> failed envelope code 40.
     response = client.get("/rest/getAlbumList?u=testuser&t=deadbeef")
-    assert response.status_code == 401
+    assert response.status_code == 200
+    assert response.json()["subsonic-response"]["error"]["code"] == 40
 
-    # Non-hex token -> 401, never 500.
+    # Non-hex token -> failed envelope code 40, never 500.
     response = client.get("/rest/getAlbumList?u=testuser&t=%C3%A9&s=1234")
-    assert response.status_code == 401
+    assert response.status_code == 200
+    assert response.json()["subsonic-response"]["error"]["code"] == 40
     assert response.status_code != 500
 
 

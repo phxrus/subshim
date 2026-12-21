@@ -506,7 +506,8 @@ async def test_redacts_client_and_upstream_credentials(
 
     response = await relay_module.relay(_request(query=query), "getSong")
 
-    assert response.status_code == 502
+    assert response.status_code == 200
+    assert b"Upstream service unavailable" in response.body
     text = repr(logs.events) + repr(response.body)
     for secret in (
         "clientuser",
@@ -538,7 +539,8 @@ async def test_error_and_limit_paths(monkeypatch: pytest.MonkeyPatch) -> None:
 
     _patch(monkeypatch, boom)
     response = await relay_module.relay(_request(query="p=secret"), "getSong")
-    assert response.status_code == 502
+    assert response.status_code == 200
+    assert b"Upstream service unavailable" in response.body
 
     async def drain(request: httpx.Request) -> httpx.Response:
         await request.aread()

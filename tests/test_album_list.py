@@ -107,7 +107,7 @@ def test_album_list_unknown_type_returns_error(
     assert response.status_code == 200
     data = response.json()["subsonic-response"]
     assert data["status"] == "failed"
-    assert data["error"]["code"] == 0
+    assert data["error"]["code"] == 10
     provider.get_album_list.assert_not_awaited()
 
 
