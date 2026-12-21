@@ -82,20 +82,26 @@ list.
 
 ## Passthrough response normalization
 
-Relayed `/rest/*` responses are passed through from the upstream without
-normalizing their values. This is the intended behaviour under
-[ADR-0013](adr/0013-deployment-modes-and-passthrough.md), not an omission:
+Relayed `/rest/*` responses are passed through from the upstream except for
+envelope identity fields, which are normalized to subshim:
 
-- the upstream HTTP status, non-hop-by-hop headers and response body bytes are
-  forwarded unchanged; Subshim does not parse or re-serialize successful
-  relayed responses;
+- the upstream HTTP status, non-hop-by-hop headers, and every payload field
+  (`status`, `version`, `openSubsonic`, `error`, song/artist/album data, IDs,
+  booleans, numbers, string numbers, OpenSubsonic wrappers) pass through
+  unchanged; Subshim does not re-serialize payload values;
+- `type` is set to `subshim` and `serverVersion` is set to the installed
+  subshim version on successful relayed responses (JSON `GET /rest/*` and XML
+  `GET /rest/*.view`). Native endpoints already emit `type: subshim` and the
+  installed `serverVersion`, so behavior is consistent across native and
+  relayed endpoints;
 - IDs stay the upstream's raw IDs (they are not rewritten to Subshim canonical
-  IDs), and booleans, numbers, string numbers, OpenSubsonic wrappers and
-  `type`/`version`/`serverVersion` fields are whatever the upstream returned;
-- the response format (`f=json` or `f=xml`) follows the upstream; Subshim does
-  not convert a relayed response to the client's requested format;
+  IDs), except `getArtistInfo2`/`getAlbumInfo2` which translate canonical IDs
+  to raw upstream IDs for the call and back in `similarArtist[]` (see
+  [ADR-0027](adr/0027-subsonic-compatibility-fixes.md));
 - an upstream HTTP 200 carrying a `subsonic-response` with `status: failed`
-  is also forwarded unchanged.
+  is forwarded unchanged (its `type`/`serverVersion` are already subshim's own
+  when subshim produced them; upstream-owned failed envelopes keep their
+  upstream identity but are wrapped by subshim's error handling).
 
 Only failures are normalized: when the upstream is unreachable or returns
 HTTP >= 400, Subshim returns its own Subsonic error envelope (with Subshim's

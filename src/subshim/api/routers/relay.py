@@ -18,6 +18,7 @@ from subshim.api.errors import parse_error_envelope, subsonic_code_for_status
 from subshim.api.models import SubsonicError, SubsonicErrorResponse
 from subshim.api.relay_info import (
     is_artist_info_endpoint,
+    normalize_envelope,
     response_kind,
     translate_artist_info_response,
     translate_info_query,
@@ -341,38 +342,39 @@ async def relay(request: Request, path: str) -> Response:
             response_format,
         )
 
-    if is_artist_info_endpoint(path):
-        kind = response_kind(upstream_response.headers.get("content-type"))
-        declared_length = upstream_response.headers.get("content-length")
-        within_limit = not (
-            declared_length
-            and declared_length.isdigit()
-            and int(declared_length) > limit
-        )
-        if kind is not None and within_limit:
-            upstream_body = await upstream_response.aread()
+    kind = response_kind(upstream_response.headers.get("content-type"))
+    declared_length = upstream_response.headers.get("content-length")
+    within_limit = not (
+        declared_length and declared_length.isdigit() and int(declared_length) > limit
+    )
+    if kind is not None and within_limit:
+        upstream_body = await upstream_response.aread()
+        response_body = upstream_body
+        if is_artist_info_endpoint(path):
             translated = translate_artist_info_response(kind, upstream_body)
-            response_headers = dict(
-                _headers(upstream_response.headers.raw, False, strip_credentials=False)
-            )
-            await upstream_response.aclose()
-            await client.aclose()
-            logger.debug(
-                "upstream_http",
-                method=request.method,
-                url=safe_url,
-                status=upstream_response.status_code,
-                duration_ms=round((time.perf_counter() - sent_at) * 1000, 1),
-                bytes=len(upstream_body),
-            )
             response_body = upstream_body if translated is None else translated
-            response_headers.pop("content-encoding", None)
-            response_headers["content-length"] = str(len(response_body))
-            return Response(
-                content=response_body,
-                status_code=upstream_response.status_code,
-                headers=response_headers,
-            )
+        normalized = normalize_envelope(kind, response_body)
+        response_body = normalized if normalized is not None else response_body
+        response_headers = dict(
+            _headers(upstream_response.headers.raw, False, strip_credentials=False)
+        )
+        await upstream_response.aclose()
+        await client.aclose()
+        logger.debug(
+            "upstream_http",
+            method=request.method,
+            url=safe_url,
+            status=upstream_response.status_code,
+            duration_ms=round((time.perf_counter() - sent_at) * 1000, 1),
+            bytes=len(response_body),
+        )
+        response_headers.pop("content-encoding", None)
+        response_headers["content-length"] = str(len(response_body))
+        return Response(
+            content=response_body,
+            status_code=upstream_response.status_code,
+            headers=response_headers,
+        )
 
     async def body() -> AsyncIterator[bytes]:
         total = 0

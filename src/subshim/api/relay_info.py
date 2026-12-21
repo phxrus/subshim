@@ -18,9 +18,13 @@ from xml.parsers.expat import ExpatError
 
 import structlog
 
+from subshim import __version__
+
 logger = structlog.get_logger()
 
 RELAYED_PROVIDER_ID = "subsonic_upstream"
+_SUBSHIM_TYPE = "subshim"
+_SERVER_VERSION = __version__
 _INFO_ENDPOINTS = frozenset({"getArtistInfo2", "getAlbumInfo2"})
 _ARTIST_INFO_ENDPOINT = "getArtistInfo2"
 _CANONICAL_ID_KINDS = ("artist", "album", "song", "track")
@@ -251,6 +255,96 @@ def _translate_artist_info_xml(body: bytes) -> bytes | None:
     changed = False
     for entry in _child_elements(artist_info, "similarArtist"):
         if _translate_similar_artist_element(entry):
+            changed = True
+    if not changed:
+        return None
+    serialized = document.toxml(encoding="utf-8")
+    if isinstance(serialized, bytes):
+        return serialized
+    return serialized.encode("utf-8")
+
+
+def normalize_envelope(kind: str, body: bytes) -> bytes | None:
+    """Normalize a relayed Subsonic envelope's identity fields.
+
+    For a JSON or XML Subsonic envelope, set ``type`` to ``subshim`` and
+    ``serverVersion`` to the installed subshim package version. Preserve
+    ``status``, ``version``, ``openSubsonic`` if present, ``error`` if present,
+    and every other payload field and type untouched.
+
+    Returns the re-serialized body when at least one field changed, or ``None``
+    when the body is unchanged or cannot be parsed as a Subsonic envelope.
+    """
+    if kind == "json":
+        return _normalize_envelope_json(body)
+    if kind == "xml":
+        return _normalize_envelope_xml(body)
+    return None
+
+
+def _normalize_envelope_json(body: bytes) -> bytes | None:
+    try:
+        payload = json.loads(body)
+    except ValueError as exc:
+        logger.warning("relay_envelope_parse_failed", format="json", error=str(exc))
+        return None
+    if not isinstance(payload, dict):
+        return None
+    envelope = payload.get("subsonic-response")
+    if not isinstance(envelope, dict):
+        return None
+    changed = False
+    if envelope.get("type") != _SUBSHIM_TYPE:
+        envelope["type"] = _SUBSHIM_TYPE
+        changed = True
+    if envelope.get("serverVersion") != _SERVER_VERSION:
+        envelope["serverVersion"] = _SERVER_VERSION
+        changed = True
+    if not changed:
+        return None
+    serialized_json = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    return serialized_json.encode("utf-8")
+
+
+def _normalize_envelope_xml(body: bytes) -> bytes | None:
+    try:
+        document = minidom.parseString(body)  # noqa: S318
+    except (ExpatError, ValueError, LookupError) as exc:
+        logger.warning("relay_envelope_parse_failed", format="xml", error=str(exc))
+        return None
+    root = document.documentElement
+    if root is None or _local_name(root) != "subsonic-response":
+        return None
+    changed = False
+    if root.hasAttribute("type"):
+        if root.getAttribute("type") != _SUBSHIM_TYPE:
+            root.setAttribute("type", _SUBSHIM_TYPE)
+            changed = True
+    else:
+        type_element = _first_child(root, "type")
+        if type_element is not None:
+            if _element_text(type_element) != _SUBSHIM_TYPE:
+                _set_element_text(type_element, _SUBSHIM_TYPE)
+                changed = True
+        else:
+            type_element = document.createElement("type")
+            type_element.appendChild(document.createTextNode(_SUBSHIM_TYPE))
+            root.insertBefore(type_element, root.firstChild)
+            changed = True
+    if root.hasAttribute("serverVersion"):
+        if root.getAttribute("serverVersion") != _SERVER_VERSION:
+            root.setAttribute("serverVersion", _SERVER_VERSION)
+            changed = True
+    else:
+        sv_element = _first_child(root, "serverVersion")
+        if sv_element is not None:
+            if _element_text(sv_element) != _SERVER_VERSION:
+                _set_element_text(sv_element, _SERVER_VERSION)
+                changed = True
+        else:
+            sv_element = document.createElement("serverVersion")
+            sv_element.appendChild(document.createTextNode(_SERVER_VERSION))
+            root.insertBefore(sv_element, root.firstChild)
             changed = True
     if not changed:
         return None
