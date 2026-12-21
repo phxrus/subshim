@@ -276,7 +276,7 @@ jobs:
         run: |
           python -m venv .venv
           .venv/bin/python -m pip install --upgrade pip
-          .venv/bin/python -m pip install dist/*.whl subshim-provider-yandex==0.2.0 pytest
+          .venv/bin/python -m pip install dist/*.whl subshim-provider-yandex==0.3.0 pytest
 
       - name: Confirm providers resolved from the index (not a path)
         run: |
@@ -291,9 +291,9 @@ jobs:
 
       - name: Run conformance suite against installed providers
         run: |
-          # No allowlist: any failing conformance check fails this step. The seven
-          # [yandex] ids allowlisted here until yandex 0.2.0 (P1-P7, cleared by the
-          # W2/W3/W4 testkit rewrites and the provider release) are recorded in
+          # No allowlist: any failing conformance check fails this step.
+          # The seven [yandex] ids (P1-P7) were cleared by the W2/W3/W4 testkit
+          # rewrites and the yandex 0.3.0 release; they are recorded in
           # docs/provider-deviations.md.
           rc=0
           .venv/bin/python -m pytest tests/test_conformance.py --conformance -v -o addopts='' > /tmp/conformance.out 2>&1 || rc=$?
