@@ -476,6 +476,95 @@ async def test_get_album_list2_params() -> None:
     assert "offset=0" in captured["url"]
 
 
+@pytest.mark.asyncio
+async def test_get_album_list2_sends_year_bounds_only_when_set() -> None:
+    """get_album_list2: fromYear/toYear are only sent when not None."""
+
+    captured: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        return _json_response({"subsonic-response": {"status": "ok", "albumList2": {}}})
+
+    transport = httpx.MockTransport(handler)
+    api = _make_api(transport)
+
+    await api.get_album_list2("byYear", 20, 0, from_year=2000, to_year=2010)
+
+    assert "fromYear=2000" in captured["url"]
+    assert "toYear=2010" in captured["url"]
+
+
+@pytest.mark.asyncio
+async def test_get_album_list2_omits_year_bounds_when_none() -> None:
+    """get_album_list2: no fromYear/toYear when both bounds are None."""
+
+    captured: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        return _json_response({"subsonic-response": {"status": "ok", "albumList2": {}}})
+
+    transport = httpx.MockTransport(handler)
+    api = _make_api(transport)
+
+    await api.get_album_list2("byYear", 20, 0)
+
+    assert "fromYear" not in captured["url"]
+    assert "toYear" not in captured["url"]
+
+
+# --- search3 ---
+
+
+@pytest.mark.asyncio
+async def test_search3_sends_offsets_only_when_non_zero() -> None:
+    """search3: songOffset/artistOffset/albumOffset only when non-zero."""
+
+    captured: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        return _json_response(
+            {"subsonic-response": {"status": "ok", "searchResult3": {}}}
+        )
+
+    transport = httpx.MockTransport(handler)
+    api = _make_api(transport)
+
+    await api.search3("Queen", limit=10, song_offset=5, artist_offset=2, album_offset=7)
+
+    assert "/rest/search3" in captured["url"]
+    assert "songOffset=5" in captured["url"]
+    assert "artistOffset=2" in captured["url"]
+    assert "albumOffset=7" in captured["url"]
+    assert "songCount=10" in captured["url"]
+    assert "artistCount=10" in captured["url"]
+    assert "albumCount=10" in captured["url"]
+
+
+@pytest.mark.asyncio
+async def test_search3_omits_zero_offsets() -> None:
+    """search3: zero offsets are not sent upstream."""
+
+    captured: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        return _json_response(
+            {"subsonic-response": {"status": "ok", "searchResult3": {}}}
+        )
+
+    transport = httpx.MockTransport(handler)
+    api = _make_api(transport)
+
+    await api.search3("Queen")
+
+    assert "songOffset" not in captured["url"]
+    assert "artistOffset" not in captured["url"]
+    assert "albumOffset" not in captured["url"]
+
+
 # --- get_random_songs / get_songs_by_genre ---
 
 

@@ -60,6 +60,8 @@ class SubsonicUpstreamProvider(MusicProvider):
             ProviderFeature.PLAYLISTS,
             ProviderFeature.STARRED,
             ProviderFeature.RATINGS,
+            ProviderFeature.SEARCH_OFFSETS,
+            ProviderFeature.ALBUM_LIST_BY_YEAR,
         }
     )
 
@@ -92,6 +94,37 @@ class SubsonicUpstreamProvider(MusicProvider):
             limit=limit,
             artist_count=artist_count,
             album_count=album_count,
+        )
+        result = _nested_dict(raw_results, _SEARCH_RESULT_KEYS)
+        tracks = [to_track(t, self.id) for t in _dict_list(result, "song")]
+        artists = [to_artist(a, self.id) for a in _dict_list(result, "artist")]
+        albums = [to_album(a, self.id) for a in _dict_list(result, "album")]
+        return SearchResult(tracks=tracks, artists=artists, albums=albums)
+
+    async def search_page(
+        self,
+        query: str,
+        *,
+        song_count: int = 20,
+        song_offset: int = 0,
+        artist_count: int = 10,
+        artist_offset: int = 0,
+        album_count: int = 10,
+        album_offset: int = 0,
+    ) -> SearchResult:
+        """Page-aware full-text search over the upstream search3 endpoint.
+
+        Forwards songCount/songOffset, artistCount/artistOffset and
+        albumCount/albumOffset upstream, honoring all three per-type offsets.
+        """
+        raw_results = await self._api.search3(
+            query,
+            limit=song_count,
+            song_offset=song_offset,
+            artist_count=artist_count,
+            artist_offset=artist_offset,
+            album_count=album_count,
+            album_offset=album_offset,
         )
         result = _nested_dict(raw_results, _SEARCH_RESULT_KEYS)
         tracks = [to_track(t, self.id) for t in _dict_list(result, "song")]
@@ -156,6 +189,29 @@ class SubsonicUpstreamProvider(MusicProvider):
         self, list_type: str, *, size: int = 10, offset: int = 0
     ) -> list[Album]:
         resp = await self._api.get_album_list2(list_type, size, offset)
+        result = _nested_dict(resp, _ALBUM_LIST_KEYS)
+        return [to_album(a, self.id) for a in _dict_list(result, "album")]
+
+    async def get_album_list_by_year(
+        self,
+        *,
+        from_year: int | None = None,
+        to_year: int | None = None,
+        size: int = 10,
+        offset: int = 0,
+    ) -> list[Album]:
+        """Album list filtered by release year (Subsonic byYear).
+
+        Forwards type=byYear plus fromYear/toYear only when set to the upstream
+        getAlbumList2 endpoint.
+        """
+        resp = await self._api.get_album_list2(
+            "byYear",
+            size,
+            offset,
+            from_year=from_year,
+            to_year=to_year,
+        )
         result = _nested_dict(resp, _ALBUM_LIST_KEYS)
         return [to_album(a, self.id) for a in _dict_list(result, "album")]
 

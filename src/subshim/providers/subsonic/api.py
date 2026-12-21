@@ -229,17 +229,29 @@ class SubsonicAPI:
             return False
 
     async def search3(
-        self, query: str, limit: int = 20, artist_count: int = 10, album_count: int = 10
+        self,
+        query: str,
+        limit: int = 20,
+        artist_count: int = 10,
+        album_count: int = 10,
+        *,
+        song_offset: int = 0,
+        artist_offset: int = 0,
+        album_offset: int = 0,
     ) -> dict[str, Any]:
-        return await self._request(
-            "search3",
-            {
-                "query": query,
-                "songCount": limit,
-                "artistCount": artist_count,
-                "albumCount": album_count,
-            },
-        )
+        params: dict[str, str | int | list[str]] = {
+            "query": query,
+            "songCount": limit,
+            "artistCount": artist_count,
+            "albumCount": album_count,
+        }
+        if song_offset:
+            params["songOffset"] = song_offset
+        if artist_offset:
+            params["artistOffset"] = artist_offset
+        if album_offset:
+            params["albumOffset"] = album_offset
+        return await self._request("search3", params)
 
     async def get_track(self, track_id: str) -> dict[str, Any] | None:
         resp = await self._request("getSong", {"id": track_id})
@@ -276,13 +288,25 @@ class SubsonicAPI:
         return dict(status) if isinstance(status, dict) else None
 
     async def get_album_list2(
-        self, list_type: str, size: int, offset: int
+        self,
+        list_type: str,
+        size: int,
+        offset: int,
+        *,
+        from_year: int | None = None,
+        to_year: int | None = None,
     ) -> dict[str, Any]:
         """Fetch the album list (getAlbumList2)."""
-        return await self._request(
-            "getAlbumList2",
-            {"type": list_type, "size": size, "offset": offset},
-        )
+        params: dict[str, str | int | list[str]] = {
+            "type": list_type,
+            "size": size,
+            "offset": offset,
+        }
+        if from_year is not None:
+            params["fromYear"] = from_year
+        if to_year is not None:
+            params["toYear"] = to_year
+        return await self._request("getAlbumList2", params)
 
     async def get_random_songs(
         self,
