@@ -65,6 +65,20 @@ extension are recorded in
 | getLyricsBySongId | `GET /rest/getLyricsBySongId` | native | supported | unknown | unknown | unknown | unknown |
 | .lrc sidecar | `.lrc` written next to a downloaded track | native | supported | unknown | unknown | unknown | unknown |
 
+## Search offsets and album-list year filtering
+
+`search3`/`search2` per-type offsets (`songOffset`, `artistOffset`,
+`albumOffset`) and `getAlbumList`/`getAlbumList2` `byYear` bounds (`fromYear`,
+`toYear`) are forwarded only when the selected provider declares the
+corresponding ADR-0026 capability (`SEARCH_OFFSETS` or
+`ALBUM_LIST_BY_YEAR`). Providers without the capability keep the legacy
+behavior: search returns the first page with `status: ok` and offsets ignored,
+and `byYear` requests ignore the bounds. Clients must not treat repeated
+search pages or unfiltered `byYear` results as complete data unless the
+configured provider advertises the capability. `getAlbumList` and
+`getAlbumList2` accept `type=highest` and forward it to the provider's album
+list.
+
 ## Passthrough response normalization
 
 Relayed `/rest/*` responses are passed through from the upstream without

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import datetime
+from collections.abc import Iterable
+
 from fastapi import APIRouter, Depends, Query, Request, Response
 
 from subshim.api import routes
@@ -19,8 +22,11 @@ from subshim.api.models import (
     album_entry_from_album,
     child_entry_from_track,
 )
+from subshim.core.provider import MusicProvider, ProviderFeature
 
 router: APIRouter = APIRouter()
+
+DEFAULT_BY_YEAR_FROM = 2000
 
 ALBUM_LIST_TYPES = frozenset(
     {
@@ -30,23 +36,73 @@ ALBUM_LIST_TYPES = frozenset(
         "recent",
         "alphabeticalByName",
         "alphabeticalByArtist",
+        "highest",
         "starred",
         "byYear",
     }
 )
 
 
+def _declares(provider: MusicProvider, feature: ProviderFeature, method: str) -> bool:
+    """Return whether *provider* declares *feature* and defines *method*."""
+    capabilities: object = getattr(provider, "capabilities", frozenset())
+    if not isinstance(capabilities, Iterable) or feature not in capabilities:
+        return False
+    base_method = getattr(MusicProvider, method, None)
+    provider_method = getattr(type(provider), method, None)
+    if provider_method is not None and provider_method is not base_method:
+        return True
+    return method in getattr(provider, "__dict__", {})
+
+
+def _resolve_year_bounds(from_year: int | None, to_year: int | None) -> tuple[int, int]:
+    """Apply the Subsonic byYear defaults and reject negative years."""
+    resolved_from = DEFAULT_BY_YEAR_FROM if from_year is None else from_year
+    resolved_to = (
+        datetime.datetime.now(datetime.UTC).year if to_year is None else to_year
+    )
+    if resolved_from < 0:
+        raise SubsonicError(
+            code=10, message="Invalid parameter 'fromYear': year must be non-negative"
+        )
+    if resolved_to < 0:
+        raise SubsonicError(
+            code=10, message="Invalid parameter 'toYear': year must be non-negative"
+        )
+    return resolved_from, resolved_to
+
+
 async def _album_list_entries(
-    list_type: str, size: int, offset: int
+    list_type: str,
+    size: int,
+    offset: int,
+    *,
+    from_year: int | None = None,
+    to_year: int | None = None,
 ) -> list[AlbumEntry]:
     if list_type not in ALBUM_LIST_TYPES:
         raise SubsonicError(code=10, message=f"Invalid album list type: {list_type}")
+    resolved_from: int | None = None
+    resolved_to: int | None = None
+    if list_type == "byYear":
+        resolved_from, resolved_to = _resolve_year_bounds(from_year, to_year)
     provider = routes.get_provider_registry().get_default()
-    albums = (
-        await provider.get_album_list(list_type, size=size, offset=offset)
-        if provider is not None
-        else []
-    )
+    if provider is None:
+        return []
+    if list_type == "byYear":
+        if _declares(
+            provider, ProviderFeature.ALBUM_LIST_BY_YEAR, "get_album_list_by_year"
+        ):
+            albums = await provider.get_album_list_by_year(
+                from_year=resolved_from,
+                to_year=resolved_to,
+                size=size,
+                offset=offset,
+            )
+        else:
+            albums = await provider.get_album_list("byYear", size=size, offset=offset)
+    else:
+        albums = await provider.get_album_list(list_type, size=size, offset=offset)
     return [album_entry_from_album(album) for album in albums]
 
 
@@ -61,8 +117,12 @@ async def get_album_list(
     size: int = Query(10),
     offset: int = Query(0),
     musicFolderId: str | None = Query(None),
+    fromYear: int | None = Query(None),
+    toYear: int | None = Query(None),
 ) -> Response:
-    entries = await _album_list_entries(type, size, offset)
+    entries = await _album_list_entries(
+        type, size, offset, from_year=fromYear, to_year=toYear
+    )
     return routes.render_response(
         AlbumListResponse(albumList=AlbumList(album=entries)), f
     )
@@ -78,8 +138,12 @@ async def get_album_list2(
     size: int = Query(10),
     offset: int = Query(0),
     musicFolderId: str | None = Query(None),
+    fromYear: int | None = Query(None),
+    toYear: int | None = Query(None),
 ) -> Response:
-    entries = await _album_list_entries(type, size, offset)
+    entries = await _album_list_entries(
+        type, size, offset, from_year=fromYear, to_year=toYear
+    )
     return routes.render_response(
         AlbumList2Response(albumList2=AlbumList(album=entries)), f
     )
