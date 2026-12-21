@@ -247,8 +247,8 @@ it never touches library files).
 To see what was indexed:
 
 ```bash
-subshim library index --config ./config.yaml --format json
-subshim status --config ./config.yaml --format json
+subshim library index --json
+subshim status --format json
 ```
 
 `status` shows the index path, file counts per root (`downloads` /
