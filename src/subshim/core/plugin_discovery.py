@@ -101,4 +101,9 @@ def discover_entry_points() -> list[importlib.metadata.EntryPoint]:
             )
             continue
         discovered.append(entry_point)
+        logger.info(
+            "provider_discovered provider=%s declared=%s",
+            entry_point.name,
+            declared,
+        )
     return discovered

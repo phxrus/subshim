@@ -201,6 +201,15 @@ Credentials (plaintext `p`, token `t`, salt `s`, username `u`, `password`,
 `token`, `Authorization`/Bearer headers and configured upstream/client
 credentials) are redacted before rendering at every level.
 
+At `debug` level the server logs what it is doing: each incoming `/rest`
+request (HTTP method, Subsonic method, auth ok/fail, status, duration),
+provider resolution/selection, every upstream HTTP call (method, sanitized URL,
+status, `duration_ms`, bytes), stream start/end (track id, optional `Range`,
+status, bytes), cache hit/miss on read, and error codes returned to clients.
+Expected upstream errors are logged at warning/info without a traceback.
+Successful requests and upstream calls are debug-only, so `info` keeps normal
+operation quiet.
+
 ---
 
 

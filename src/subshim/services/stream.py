@@ -163,11 +163,23 @@ class StreamService:
             provider = self._registry.get_default()
             if not provider:
                 raise ValueError("No providers available")
+            logger.debug(
+                "provider_resolved",
+                requested_id=track_id,
+                provider=provider.id,
+                default=True,
+            )
             return provider, track_id
         provider_id, external_id = track_id.split(":", 1)
         provider = self._registry.get(provider_id)
         if not provider:
             raise ValueError(f"Provider not found: {provider_id}")
+        logger.debug(
+            "provider_resolved",
+            requested_id=track_id,
+            provider=provider.id,
+            default=False,
+        )
         return provider, external_id
 
     async def open_stream(
@@ -196,6 +208,12 @@ class StreamService:
         # Check the local cache
         mapping = await self._storage.get(provider.id, external_id)
         if mapping and mapping.local_path:
+            logger.debug(
+                "cache_hit",
+                provider=provider.id,
+                external_id=external_id,
+                cache="stream",
+            )
             # File exists locally — serve it from the file
             local_handle = await self._open_local_file(mapping.local_path)
             if byte_range is not None:
@@ -204,6 +222,12 @@ class StreamService:
                 )
             return local_handle
 
+        logger.debug(
+            "cache_miss",
+            provider=provider.id,
+            external_id=external_id,
+            cache="stream",
+        )
         # No file — proxy from the provider
         if byte_range is not None and _accepts_range_header(provider):
             handle = await provider.open_stream(  # type: ignore[call-arg]
@@ -347,11 +371,23 @@ class StreamService:
         if cached_path:
             path = Path(cached_path)
             if path.is_file():
+                logger.debug(
+                    "cache_hit",
+                    provider=provider.id,
+                    external_id=external_id,
+                    cache="cover",
+                )
                 async with aiofiles.open(path, "rb") as f:
                     return await f.read()
             # No file — the record is stale
             await self._storage.cover_delete(url_hash)
 
+        logger.debug(
+            "cache_miss",
+            provider=provider.id,
+            external_id=external_id,
+            cache="cover",
+        )
         # Not in the cache — ask the provider
         cover_bytes = await provider.get_cover(external_id)
         if cover_bytes is None:
