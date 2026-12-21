@@ -1,0 +1,156 @@
+---
+modified: 2026-12-21T00:00:00+05:00
+---
+
+# Frequently asked questions
+
+## Providers
+
+### Which providers exist?
+
+Three provider types exist:
+
+| Provider | Type | Ships with | What it serves |
+|---|---|---|---|
+| Local folder | `local` | core (`subshim`) | Audio files in a local folder |
+| Subsonic upstream | `subsonic_upstream` (alias `subsonic`) | core (`subshim`) | Another Subsonic-compatible server (Navidrome, Airsonic, Gonic, Supysonic) |
+| Yandex Music | `yandex` | external package `subshim-provider-yandex==0.3.0` | Yandex Music |
+
+Built-in providers declare capabilities on their class (`ProviderFeature`):
+- `local` — `SEARCH`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`, `STREAM`, `COVER_ART`, `LIBRARY_TRACKS`, `WRITE`, `DELETE`
+- `subsonic_upstream` — `SEARCH`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`, `STREAM`, `COVER_ART`, `PLAYLISTS`
+- `yandex` — declared in `subshim-provider-yandex`; see that package's `manifest.json` and `ProviderFeature` set
+
+`subshim plugins list` shows every discovered provider, its status, declared
+capabilities, and the skip reason when a provider fails to load. See
+[docs/providers.md](providers.md) for the full catalog.
+
+### Where does config live, and where do secrets go?
+
+Configuration loads in priority order: `config.yaml` (file), then
+`SUBSHIM_*` environment variables, then CLI flags on `subshim serve`.
+Secrets come **only** from environment variables — `config.yaml` does not
+expand `${VAR}` and is documented as not secret-safe. `.env` is the documented
+single location for secrets (see `.env.example`).
+
+No secret (upstream/client password, token, OAuth token) is written to logs or
+to the SQLite database. The SQLite schema (`docs/storage-schema.sql`) stores
+track/album/artist metadata and cache entries only — no column for passwords,
+tokens, or OAuth secrets. See [docs/security.md](security.md) ("Secrets in
+logs and DB").
+
+### Is there rate limiting?
+
+No. There is **no** in-service rate limiting on `/rest/*` auth endpoints — no
+middleware, no per-IP or per-username cap, and no lockout after repeated
+failures. Rate limiting is an edge concern: enforce it at the reverse proxy /
+ingress / CDN in front of the service (for example nginx `limit_req`, a cloud
+WAF, or the platform's ingress controller). This is a documented gap, not
+implemented in-service. See [docs/security.md](security.md) ("Rate limiting on
+auth").
+
+## Lyrics and `.lrc` sidecar
+
+Subshim fetches lyrics from LRCLIB directly (it does not relay to an upstream
+provider). The Subsonic endpoints:
+- `getLyricsBySongId` — returns OpenSubsonic `lyricsList.structuredLyrics` from
+  LRCLIB, with millisecond start stamps for synced lyrics and no stamps for
+  plain lyrics. Empty `lyricsList` with HTTP 200 when LRCLIB has nothing or is
+  unreachable.
+- `getLyrics` (legacy) — native stub: HTTP 200 with an empty `lyrics` element.
+
+On a download, when LRCLIB returns lyrics, Subshim writes an `.lrc` sidecar
+next to the audio file (same stem and parent directory, e.g.
+`downloads/Artist/Title.lrc` next to `downloads/Artist/Title.mp3`). Synced
+lyrics keep their timestamps; unsynced lyrics are written as plain lines. If
+LRCLIB returns nothing, no sidecar is written. A failed sidecar write is logged
+and never fails the download.
+
+With `tagging.enabled` and `tagging.embed_lyrics`, the plain-text lyrics are
+also embedded in the audio file's lyrics tag (ID3v2.4 `USLT` for MP3, Vorbis
+`LYRICS` for OGG/Opus/FLAC, MP4 `©lyr` for M4A/MP4). The LRC renderer
+prepends an `[au:<artist>]` tag when LRCLIB provides the artist. See
+[docs/lyrics.md](lyrics.md) and the lyrics/`.lrc` section of
+[docs/configuration.md](configuration.md).
+
+## Playlist sync
+
+Playlist sync is **pull-only** (ADR-0021): a sync job reads a provider
+playlist, resolves its tracks against the local library index, and writes a
+local extended-M3U8 file (provider playlist → local library → `.m3u8`). It
+never writes back to the provider and never downloads missing tracks (they are
+reported as `missing_local`).
+
+Command:
+
+```bash
+subshim playlists sync            # dry run: reports, writes nothing
+subshim playlists sync --apply    # write changed .m3u8 files
+subshim playlists sync --name favorites --apply
+```
+
+The `.m3u8` file is the sync state — the previous sync is the current file
+content. Diff counts: `added`, `removed`, `moved`, `unchanged_count`,
+`missing_local`. `auto_update` is off by default (`playlist_sync.auto_update`).
+See [docs/playlist-sync.md](playlist-sync.md) and ADR-0021.
+
+## Performance
+
+Measured on the dev host (2026-12-20, 16 vCPU, 30 GiB, Linux container,
+Python 3.12.14 venv, `scripts/benchmark.py` defaults):
+
+| Metric | Measured | Target | Status |
+|---|---|---|---|
+| Search p95 | 0.045 ms | < 200 ms | PASS |
+| Search p50 | 0.029 ms | — | — |
+| Search p99 | 0.052 ms | — | — |
+| Idle RSS | 37.3 MB | < 200 MB | PASS |
+| Load: 10 concurrent `open_stream` | 10/10 (100 %) | 100 % | PASS |
+
+All numbers are environment-dependent (CPU, disk, Python version, library load
+time, container load) — a snapshot, not a contract. Run the benchmark yourself:
+
+```bash
+uv run python scripts/benchmark.py
+```
+
+See [docs/performance.md](performance.md) for the full table, how to run, and
+what is not measured (no detached `subshim serve` lifecycle, no HTTP round
+trips).
+
+## Writing a provider
+
+A provider is a separate installable Python package that subclasses
+`MusicProvider` and registers it in the `subshim.providers` entry-point group.
+Core is a PyPI dependency (`subshim>=0.5.0`); never pin a VCS revision.
+
+Steps:
+1. Scaffold from the reference template:
+   [github.com/phxrus/subshim-provider-template](https://github.com/phxrus/subshim-provider-template)
+   (`git clone https://github.com/phxrus/subshim-provider-template.git my-provider`).
+2. Declare `subshim>=0.5.0` and exactly one extra `subshim-plugin-api-1` (the
+   plugin_api v1.0 handshake; `PLUGIN_API_VERSION = "1"`).
+3. Register the entry point in `pyproject.toml`:
+   `[project.entry-points."subshim.providers"] myprovider =
+   "subshim_provider_myprovider.provider:MyProvider"`.
+4. Implement the abstract methods (`search`, `get_track`, `get_album`,
+   `get_artist`, `open_stream`) and declare `capabilities` as a
+   `frozenset[ProviderFeature]`.
+5. Run `uv run pytest --conformance` locally and in CI.
+
+The full guide is [docs/provider-template.md](provider-template.md); the
+frozen contract is recorded in
+[docs/plugin-api/CHANGELOG.md](plugin-api/CHANGELOG.md).
+
+## Miscellaneous
+
+### Does Subshim have a web UI?
+
+No. It does not render HTML and has no web UI; your client is the UI. None is
+planned.
+
+### What version is shipping?
+
+The current shipped release is `0.5.0` (2026-12-20). `1.0.0` is not tagged
+yet — do not treat docs as describing a `1.0.0` release. See
+[CHANGELOG.md](../CHANGELOG.md).

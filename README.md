@@ -147,6 +147,18 @@ Place config.yaml in config/ (see `config.yaml.example`).
 Then point your client at:
 - Server: [http://localhost:8080](http://localhost:8080/)
 - Username / password: values from `config.yaml`, section clients
+
+## Documentation
+
+- [Getting started](docs/getting-started.md) — install, configure, run, connect a client, first index scan
+- [FAQ](docs/faq.md) — providers, config/secrets, rate limiting, lyrics/`.lrc`, playlist sync, performance, writing a provider
+- [Migration from octo-fiesta](docs/migration-from-octo-fiesta.md) — concept mapping, what is not supported, migration steps
+- [Provider catalog](docs/providers.md) — built-in and community providers, capabilities, install steps, plugin_api v1.0 handshake
+
+Full references: [docs/configuration.md](docs/configuration.md),
+[docs/subsonic-api.md](docs/subsonic-api.md), [docs/security.md](docs/security.md),
+[docs/performance.md](docs/performance.md), [docs/plugin-api/](docs/plugin-api/).
+
 ## Configuration
 
 Minimal `config.yaml`:

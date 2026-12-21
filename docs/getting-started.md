@@ -1,0 +1,226 @@
+---
+modified: 2026-12-21T00:00:00+05:00
+---
+
+# Getting started with Subshim
+
+Subshim is a thin Subsonic-compatible shim: it speaks Subsonic/OpenSubsonic to
+your music clients (Symfonium, DSub, Feishin, substreamer, …) and each music
+source's native API to your providers (a Subsonic-compatible upstream such as
+Navidrome, a local folder, Yandex Music, or a community provider). Clients see
+one ordinary Subsonic server; Subshim decides where to fetch a track, how to
+save it, and what to name the file.
+
+This guide walks through installing Subshim, configuring it, running it, and
+connecting a client for the first time.
+
+## 1. Install Subshim
+
+### With pip
+
+```bash
+pip install subshim==0.5.0
+```
+
+### With uv (recommended for development)
+
+```bash
+uv pip install subshim==0.5.0
+```
+
+Subshim requires Python 3.12+. The package provides the `subshim` console
+command (see [Configuration](#configuration) below).
+
+### Optional: a provider package
+
+The built-in `local` and `subsonic_upstream` providers ship with core. The
+`yandex` provider is a separate package:
+
+```bash
+pip install subshim-provider-yandex==0.3.0
+```
+
+Community providers install through the `subshim.providers` entry-point group
+— see [docs/providers.md](providers.md) and
+[docs/plugin-api/CHANGELOG.md](plugin-api/CHANGELOG.md).
+
+## 2. Create the configuration
+
+Configuration loads in priority order: `config.yaml` (file), then
+`SUBSHIM_*` environment variables, then CLI flags when launching
+`subshim serve`. Secrets come from environment variables only — never from
+`config.yaml`. See the full reference in
+[docs/configuration.md](configuration.md).
+
+### The fastest way: flat environment variables (.env)
+
+Create a `.env` next to where you run Subshim:
+
+```bash
+# .env
+SUBSHIM_UPSTREAM_URL=http://navidrome:4533
+SUBSHIM_UPSTREAM_USER=me
+SUBSHIM_UPSTREAM_PASS=secret
+SUBSHIM_CLIENT_USER=player
+SUBSHIM_CLIENT_PASS=secret
+SUBSHIM_DATA_DIR=/data
+SUBSHIM_STORAGE_MODE=cache
+SUBSHIM_CACHE_TTL=3600
+SUBSHIM_PATH_TEMPLATE={artist}/{album}/{track:02d} - {title}
+```
+
+These flat variables assemble one upstream (type `subsonic_upstream`) and one
+client without any YAML. `SUBSHIM_DATA_DIR` is where `library.db`, `covers/`,
+and `downloads/` live (`/data` in Docker; on Windows without it set, Subshim
+falls back to `%LOCALAPPDATA%/Subshim`).
+
+### Or a full config.yaml
+
+```yaml
+# config.yaml
+server:
+  host: "0.0.0.0"
+  port: 8080
+
+upstreams:
+  - name: "main"
+    type: "subsonic_upstream"
+    url: "http://navidrome:4533"
+    username: "me"
+    password: "secret"
+    default: true
+    priority: 10
+
+clients:
+  - username: "player"
+    password: "secret"
+
+storage:
+  backend: "sqlite"
+  sqlite_path: "/data/library.db"
+  wal_mode: true
+
+observability:
+  metrics_enabled: true
+  metrics_path: "/metrics"
+```
+
+Place `config.yaml` in `./config` (Docker) or next to your `.env`. Nested
+settings use a double underscore in env vars, e.g.
+`SUBSHIM_SERVER__PORT=8080`. `config.yaml` does not expand `${VAR}` — write
+real values or nothing.
+
+## 3. Run the server
+
+### Locally (development)
+
+```bash
+subshim serve --config ./config.yaml
+```
+
+Flags: `--config`/`-c` (path to the config file, default `./config.yaml`),
+`--port` (overrides config), `--host`. Env overrides take precedence over the
+file.
+
+```bash
+# Example: override the port from the environment
+SUBSHIM_SERVER__PORT=8080 subshim serve --config ./config.yaml
+```
+
+The server listens on `http://localhost:8080` (or the configured host/port).
+
+### With Docker (production)
+
+The published multi-arch image (linux/amd64, linux/arm64) is
+`ghcr.io/phxrus/subshim`, built from `v*` tags and scanned on every PR with
+Trivy (blocking on HIGH and CRITICAL findings). It runs as non-root user
+`appuser` (uid 10000) and includes a HEALTHCHECK that polls
+`http://localhost:8080/health` every 30s.
+
+Pull and run:
+
+```bash
+docker pull ghcr.io/phxrus/subshim:0.5.0
+docker run -d --name subshim \
+  -p 8080:8080 \
+  -v "$PWD/config:/config:ro" \
+  -v "$PWD/data:/data" \
+  -e SUBSHIM_UPSTREAM_URL="http://navidrome:4533" \
+  -e SUBSHIM_UPSTREAM_USER="me" \
+  -e SUBSHIM_UPSTREAM_PASS="secret" \
+  -e SUBSHIM_CLIENT_USER="player" \
+  -e SUBSHIM_CLIENT_PASS="secret" \
+  -e SUBSHIM_DATA_DIR="/data" \
+  ghcr.io/phxrus/subshim:0.5.0
+```
+
+Or build locally:
+
+```bash
+docker build -t subshim:local .
+docker run -d --name subshim \
+  -p 8080:8080 \
+  -v "$PWD/config:/config:ro" \
+  -v "$PWD/data:/data" \
+  subshim:local
+```
+
+`docker-compose.yml` passes variables from `.env` into the container and mounts
+`./config` to `/config` and `./data` to `/data`. See the Compose file for the
+full variable list (`SUBSHIM_STORAGE_MODE`, `SUBSHIM_CACHE_TTL`, …).
+
+The image's entry point is `subshim serve --config /config/config.yaml`; mount
+your own `config.yaml` to `/config/config.yaml` or supply `SUBSHIM_*` env vars
+at runtime.
+
+## 4. Connect a Subsonic client
+
+Point your client at the running server:
+
+- Server: `http://localhost:8080` (or your host/port)
+- Username / password: the `clients` values from config (`.env`:
+  `SUBSHIM_CLIENT_USER` / `SUBSHIM_CLIENT_PASS`)
+- API version: `1.16.1` (Subshim implements Subsonic API v1.16.1,
+  OpenSubsonic compatible — see [docs/subsonic-api.md](subsonic-api.md))
+
+Supported clients include Symfonium, DSub, Feishin, substreamer, Ultrasonic,
+and Clementine. For a new client, run `ping`, `getIndexes`, `search3`, and
+`stream` — if those work, the rest usually does too.
+
+## 5. First index scan
+
+Subshim builds its library index lazily. For the `local` provider, the folder
+is scanned on first use. To scan and inspect the index explicitly:
+
+```bash
+subshim library scan --config ./config.yaml
+```
+
+Default is a dry run: it reports missing, untracked, and modified entries
+without writing anything. With `--fix` it removes stale index rows (index-only;
+it never touches library files).
+
+To see what was indexed:
+
+```bash
+subshim library index --config ./config.yaml --format json
+subshim status --config ./config.yaml --format json
+```
+
+`status` shows the index path, file counts per root (`downloads` /
+`persisted`), last scan id, trash entries, and each provider's status with
+declared capabilities. `diagnose` runs a self-check of config importability and
+provider entry points:
+
+```bash
+subshim diagnose
+```
+
+## What comes next
+
+- Full config reference: [docs/configuration.md](configuration.md)
+- Subsonic API endpoints: [docs/subsonic-api.md](subsonic-api.md)
+- Provider catalog and how to install a provider: [docs/providers.md](providers.md)
+- Security model (secrets, rate limiting at the edge): [docs/security.md](security.md)
+- Performance numbers: [docs/performance.md](performance.md)
+- FAQ: [docs/faq.md](faq.md)
