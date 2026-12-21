@@ -71,8 +71,8 @@ storage:
   wal_mode: true                  # enable WAL (recommended)
   busy_timeout: 5000              # DB lock timeout (ms)
   synchronous: "NORMAL"           # FULL | NORMAL | OFF
-  cover_cache_dir: "/data/covers" # cover cache directory (not used yet)
-  cover_cache_max_size: 536870912 # max cover cache size (bytes, 512 MB; not used yet)
+  cover_cache_dir: "/data/covers" # cover cache directory
+  cover_cache_max_size: 536870912 # max cover cache size (bytes, 512 MB)
 
 # logging - logging settings
 logging:
@@ -398,11 +398,12 @@ enrichment:
 ---
 ## Cover cache (`storage.cover_cache_*`)
 
-`storage.cover_cache_dir` and `storage.cover_cache_max_size` are read from  
-config (they participate in `DATA_DIR`-derived paths), and SQLite has a  
-`cover_cache` table, but the HTTP layer **does not use** the cover cache  
-yet: `getCoverArt` proxies the cover from the provider without writing to  
-disk. The fields are reserved for a future implementation.
+`storage.cover_cache_dir` and `storage.cover_cache_max_size` control the
+on-disk cover cache used by `getCoverArt`. Covers are stored at
+`<dir>/<hash[:2]>/<hash>`, recorded in the SQLite `cover_cache` table, and
+evicted least-recently-used when the cache exceeds `cover_cache_max_size`
+(default 512 MB). A single cover larger than the limit is served but not
+cached; an empty `cover_cache_dir` disables caching.
 
 ```yaml
 storage:
