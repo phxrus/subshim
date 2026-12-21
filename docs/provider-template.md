@@ -232,12 +232,14 @@ Declaration rules:
   `["get_playlists", "get_playlist"]`, so a provider declaring `PLAYLISTS`
   must implement both. `RATINGS` maps to
   `["set_rating", "scrobble"]`, so a provider declaring `RATINGS` must
-  implement both on its class.
+  implement both on its class. `SEARCH_OFFSETS` maps to `["search_page"]` and
+  `ALBUM_LIST_BY_YEAR` maps to `["get_album_list_by_year"]`, so a provider
+  declaring either must implement that method on its class.
 - The manifest is never consulted for capabilities.
 
 `ProviderFeature` defines `SEARCH`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`,
 `STREAM`, `COVER_ART`, `LIBRARY_TRACKS`, `PLAYLISTS`, `STARRED`, `RATINGS`,
-`WRITE`, `DELETE`, and `LYRICS`.
+`WRITE`, `DELETE`, `LYRICS`, `SEARCH_OFFSETS`, and `ALBUM_LIST_BY_YEAR`.
 Declare only the ones your provider actually serves. `RATINGS` maps to
 `set_rating` and `scrobble`, and `STARRED` maps to
 `get_starred`, `star` and `unstar`, all of which must be defined on the
@@ -274,13 +276,16 @@ you declare `COVER_ART`.
 | `LYRICS` | `async get_lyrics(self, track_id: str)` | `Lyrics | None`. Returns the synced or plain lyrics for the track addressed by its external ID without the provider prefix (as in `get_track`); returns `None` when the provider has no lyrics for it. `MusicProvider` provides a default returning `None`; override it when the provider serves a lyrics collection. Declaring `LYRICS` requires `get_lyrics` on the provider class itself. |
 | `STARRED` | `async get_starred(self)` \| `async star(self, track_id: str)` \| `async unstar(self, track_id: str)` | `list[Track]` / `None` / `None`. `get_starred` returns the tracks the user has favourited (the default returns `[]`); `star` adds and `unstar` removes a track addressed by its external ID without the provider prefix (as in `get_track`). Both are idempotent and default to raising `UnsupportedOperation`. Declaring `STARRED` requires all three methods on the provider class itself. |
 | `RATINGS` | `async set_rating(self, track_id: str, rating: int)` \| `async scrobble(self, track_id: str, *, submission: bool = True, time: int \| None = None)` | `None` / `None`. `set_rating` sets the user rating (0–5); `scrobble` submits a play or now-playing entry. Both default to raising `UnsupportedOperation`. Declaring `RATINGS` requires both methods on the provider class itself. |
+| `SEARCH_OFFSETS` | `async search_page(self, query: str, *, song_count: int = 20, song_offset: int = 0, artist_count: int = 10, artist_offset: int = 0, album_count: int = 10, album_offset: int = 0)` | `SearchResult`. Returns a page per result kind: up to `song_count` tracks starting at `song_offset`, up to `artist_count` artists starting at `artist_offset`, and up to `album_count` albums starting at `album_offset`. Counts and offsets are non-negative integers; a count of `0` returns an empty list for that kind. The default ignores all three offsets and delegates to `search_all(query, limit=song_count, artist_count=artist_count, album_count=album_count)`. Declaring `SEARCH_OFFSETS` requires `search_page` on the provider class itself and all three per-kind offsets honored; a provider that cannot honor all three must not declare it. |
+| `ALBUM_LIST_BY_YEAR` | `async get_album_list_by_year(self, *, from_year: int \| None = None, to_year: int \| None = None, size: int = 10, offset: int = 0)` | `list[Album]`. Returns albums with a release year in the inclusive `[from_year, to_year]` range; `None` on either side means unbounded on that side, and both `None` is equivalent to `get_album_list("byYear", ...)`. The default ignores the year bounds and delegates to `get_album_list("byYear", size=size, offset=offset)`. Declaring `ALBUM_LIST_BY_YEAR` requires `get_album_list_by_year` on the provider class itself and both bounds applied; a provider that only knows the list type but not the bounds must not declare it. |
 
 The capability names and the method names differ for streaming and cover art:
 `ProviderFeature.STREAM` maps to `open_stream`, and `ProviderFeature.COVER_ART`
-maps to `get_cover`. Implement those method names, and define them on the
-provider class itself: the conformance check looks the method up in the
-class's own namespace, so a method inherited from an intermediate base class
-is not accepted.
+maps to `get_cover`; similarly `SEARCH_OFFSETS` maps to `search_page` and
+`ALBUM_LIST_BY_YEAR` maps to `get_album_list_by_year`. Implement those method
+names, and define them on the provider class itself: the conformance check
+looks the method up in the class's own namespace, so a method inherited from an
+intermediate base class is not accepted.
 
 `WRITE` and `DELETE` are action capabilities, not queries: they return no
 collection, and a provider that declares one must actually perform the
@@ -369,10 +374,11 @@ supported; declaring `COVER_ART` while raising that error fails conformance.
 
 ### Optional methods
 
-`search_all`, `get_all_artists`, `get_album_list`, `get_random_songs`,
-`get_songs_by_genre`, and the playlist methods have default implementations.
-Override them only when the upstream supports them; override `close` to
-release an HTTP client or other resource.
+`search_all`, `search_page`, `get_all_artists`, `get_album_list`,
+`get_album_list_by_year`, `get_random_songs`, `get_songs_by_genre`, and the
+playlist methods have default implementations. Override them only when the
+upstream supports them; override `close` to release an HTTP client or other
+resource.
 
 ---
 

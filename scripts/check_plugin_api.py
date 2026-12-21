@@ -4,21 +4,27 @@ semver-breakingly without failing CI.
 
 Surface definition (documented here, in the PR body, and in CI):
 
-The compared frozen surface of plugin_api v1.0 (docs/plugin-api/CHANGELOG.md:18-34) is:
+The compared frozen surface of plugin_api v1.0 (docs/plugin-api/CHANGELOG.md) is:
 
 * ``MusicProvider`` abstract methods + signatures + ``PLUGIN_API_VERSION``
   (src/subshim/core/provider.py) — change requires an ADR under docs/adr/ and
   a ``PLUGIN_API_VERSION`` bump (existing rule, ADR-0016 / 4.5.5).
-* ``ProviderFeature`` enum members (name + value).
-* ``CAPABILITY_METHOD_MAP`` keys.
+* ``ProviderFeature`` enum members (name + value) — additive surface:
+  additive-only semver permits new members with an ADR under docs/adr/ and a
+  docs/plugin-api/CHANGELOG.md entry; removals, renames and value changes of
+  existing members still fail.
+* ``CAPABILITY_METHOD_MAP`` entries (key + mapped method list) — additive
+  surface: new keys are permitted under the same additive rule; removing an
+  existing key or changing its mapped methods still fails.
 * ``SearchResult`` dataclass fields (name + annotation).
 * ``Quality`` enum members (name + value).
 * ``StreamHandle.__init__`` parameters (name + annotation).
 * ``Track`` model fields (name + annotation, including inherited fields).
 
-Any change to the strict surface (everything but the MusicProvider ABC rule)
-fails CI outright — the v1.0 contract is frozen and a change to any of these
-is semver-breaking.
+Any change to the strict surface (everything but the MusicProvider ABC rule and
+the additive ProviderFeature / CAPABILITY_METHOD_MAP additions) fails CI
+outright — the v1.0 contract is frozen and a change to any of these is
+semver-breaking.
 
 The surface is extracted from the base commit and from the head commit with
 the :mod:`ast` module (standard library only, no project imports, no network).
@@ -80,6 +86,7 @@ class FrozenSurface:
 
     provider_feature_members: frozenset[FieldPair]
     capability_method_map_keys: frozenset[str]
+    capability_method_map_entries: frozenset[tuple[str, tuple[str, ...] | None]]
     search_result_fields: frozenset[FieldPair]
     quality_members: frozenset[FieldPair]
     stream_handle_params: frozenset[FieldPair]
@@ -166,8 +173,23 @@ def _enum_members(tree: ast.Module, class_name: str) -> frozenset[FieldPair]:
     return frozenset()
 
 
-def _capability_method_map_keys(tree: ast.Module) -> frozenset[str]:
-    """Return the feature names used as keys of ``CAPABILITY_METHOD_MAP``."""
+def _method_list(node: ast.AST | None) -> tuple[str, ...] | None:
+    """Return the mapped method names of a ``CAPABILITY_METHOD_MAP`` value."""
+    if not isinstance(node, (ast.List, ast.Tuple)):
+        return None
+    methods: list[str] = []
+    for element in node.elts:
+        if isinstance(element, ast.Constant) and isinstance(element.value, str):
+            methods.append(element.value)
+        else:
+            methods.append(ast.unparse(element))
+    return tuple(methods)
+
+
+def _capability_method_map_entries(
+    tree: ast.Module,
+) -> frozenset[tuple[str, tuple[str, ...] | None]]:
+    """Return {(feature, mapped_methods)} for ``CAPABILITY_METHOD_MAP``."""
     for node in tree.body:
         if isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(
             node.value, ast.Dict
@@ -182,14 +204,24 @@ def _capability_method_map_keys(tree: ast.Module) -> frozenset[str]:
                     isinstance(target, ast.Name)
                     and target.id == "CAPABILITY_METHOD_MAP"
                 ):
-                    keys: set[str] = set()
-                    for key in node.value.keys:
+                    entries: set[tuple[str, tuple[str, ...] | None]] = set()
+                    for key, value in zip(
+                        node.value.keys, node.value.values, strict=True
+                    ):
+                        key_name: str | None = None
                         if isinstance(key, ast.Attribute):
-                            keys.add(key.attr)
+                            key_name = key.attr
                         elif isinstance(key, ast.Name):
-                            keys.add(key.id)
-                    return frozenset(keys)
+                            key_name = key.id
+                        if key_name is not None:
+                            entries.add((key_name, _method_list(value)))
+                    return frozenset(entries)
     return frozenset()
+
+
+def _capability_method_map_keys(tree: ast.Module) -> frozenset[str]:
+    """Return the feature names used as keys of ``CAPABILITY_METHOD_MAP``."""
+    return frozenset(key for key, _ in _capability_method_map_entries(tree))
 
 
 def _dataclass_fields(tree: ast.Module, class_name: str) -> frozenset[FieldPair]:
@@ -259,6 +291,7 @@ def extract_frozen_surface(provider_source: str, models_source: str) -> FrozenSu
     return FrozenSurface(
         provider_feature_members=_enum_members(provider_tree, "ProviderFeature"),
         capability_method_map_keys=_capability_method_map_keys(provider_tree),
+        capability_method_map_entries=_capability_method_map_entries(provider_tree),
         search_result_fields=_dataclass_fields(provider_tree, "SearchResult"),
         quality_members=_enum_members(models_tree, "Quality"),
         stream_handle_params=_init_params(models_tree, "StreamHandle"),
@@ -322,6 +355,72 @@ def decide_frozen(
     return False, "\n".join(lines)
 
 
+def _provider_feature_removals(
+    base: FrozenSurface, head: FrozenSurface
+) -> frozenset[FieldPair]:
+    """Return existing ProviderFeature members removed or value-changed."""
+    return base.provider_feature_members - head.provider_feature_members
+
+
+def _capability_method_map_violations(
+    base: FrozenSurface, head: FrozenSurface
+) -> frozenset[str]:
+    """Return existing map keys removed or with changed mapped methods."""
+    head_by_key = dict(head.capability_method_map_entries)
+    return frozenset(
+        key
+        for key, methods in base.capability_method_map_entries
+        if key not in head_by_key or head_by_key[key] != methods
+    )
+
+
+def _format_field_pair(pair: FieldPair) -> str:
+    name, value = pair
+    return f"{name}={value}" if value is not None else name
+
+
+def additive_violations(
+    base: FrozenSurface, head: FrozenSurface
+) -> dict[str, list[str]]:
+    """Return the removed or changed entries of the additive surfaces."""
+    return {
+        "ProviderFeature members": sorted(
+            _format_field_pair(pair) for pair in _provider_feature_removals(base, head)
+        ),
+        "CAPABILITY_METHOD_MAP entries": sorted(
+            _capability_method_map_violations(base, head)
+        ),
+    }
+
+
+def decide_additive(
+    additive_removals: dict[str, list[str]],
+) -> tuple[bool, str]:
+    """Pure decision logic for the additive plugin_api v1.0 surfaces.
+
+    ``additive_removals`` maps an additive surface component name to the
+    existing entries that were removed or changed. Empty lists mean no
+    violation; additions are not represented and are allowed.
+    """
+    changed = {name: entries for name, entries in additive_removals.items() if entries}
+    if not changed:
+        return True, "PASS: additive plugin_api v1.0 surfaces unchanged vs base."
+
+    lines = [
+        "FAIL: additive plugin_api v1.0 surfaces lost or changed existing "
+        "entries (semver-breaking):",
+    ]
+    for name, entries in changed.items():
+        lines.append(f"  - {name}: {', '.join(entries)}")
+    lines.append(
+        "Additive-only semver permits new ProviderFeature members and new "
+        "CAPABILITY_METHOD_MAP keys with an ADR under docs/adr/ and a "
+        "docs/plugin-api/CHANGELOG.md entry; removals, renames and value "
+        "changes fail."
+    )
+    return False, "\n".join(lines)
+
+
 def _run(args: list[str]) -> str:
     result = subprocess.run(args, check=True, capture_output=True, text=True)  # noqa: S603
     return result.stdout
@@ -369,10 +468,6 @@ def main(argv: list[str] | None = None) -> int:
     base_frozen = extract_frozen_surface(base_provider, base_models)
     head_frozen = extract_frozen_surface(head_provider, head_models)
     strict_changes = {
-        "ProviderFeature members": base_frozen.provider_feature_members
-        != head_frozen.provider_feature_members,
-        "CAPABILITY_METHOD_MAP keys": base_frozen.capability_method_map_keys
-        != head_frozen.capability_method_map_keys,
         "SearchResult fields": base_frozen.search_result_fields
         != head_frozen.search_result_fields,
         "Quality members": base_frozen.quality_members != head_frozen.quality_members,
@@ -380,6 +475,7 @@ def main(argv: list[str] | None = None) -> int:
         != head_frozen.stream_handle_params,
         "Track fields": base_frozen.track_fields != head_frozen.track_fields,
     }
+    additive_removals = additive_violations(base_frozen, head_frozen)
 
     passed_abc, message_abc = decide_abc(
         abc_changed=abc_changed,
@@ -390,9 +486,10 @@ def main(argv: list[str] | None = None) -> int:
         version_bumped=base_abc.plugin_api_version != head_abc.plugin_api_version,
     )
     passed_frozen, message_frozen = decide_frozen(strict_changes)
+    passed_additive, message_additive = decide_additive(additive_removals)
 
-    passed = passed_abc and passed_frozen
-    message = "\n".join(m for m in (message_abc, message_frozen) if m)
+    passed = passed_abc and passed_frozen and passed_additive
+    message = "\n".join(m for m in (message_abc, message_frozen, message_additive) if m)
     print(message)
     return 0 if passed else 1
 
