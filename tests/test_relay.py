@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any, cast
+from xml.etree import ElementTree as ET
 
 import httpx
 import pytest
@@ -13,6 +15,7 @@ from fastapi.responses import StreamingResponse
 from starlette.requests import Request
 
 import subshim.api.routes  # noqa: F401 - wraps routes before importing relay
+from subshim import __version__
 from subshim.api.routers import relay as relay_module
 from subshim.core.config import UpstreamConfig, get_settings
 
@@ -644,3 +647,115 @@ async def test_error_and_limit_paths(monkeypatch: pytest.MonkeyPatch) -> None:
         body=[b"id=1", b"&x=2"],
     )
     assert (await relay_module.relay(oversized_form, "getSong")).status_code == 413
+
+
+async def test_normalized_json_relay_for_getscanstatus(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    payload = (
+        b'{"subsonic-response":{"status":"ok","version":"9.9.9",'
+        b'"type":"upstream","serverVersion":"0.65.0"}}'
+    )
+    state = _Stub()
+    state.status = 200
+    state.headers = {"content-type": "application/json"}
+    state.stream = _Stream(_parts(payload))
+    _patch(monkeypatch, state)
+
+    response = await relay_module.relay(_request(), "getScanStatus")
+
+    assert not isinstance(response, StreamingResponse)
+    data = json.loads(bytes(response.body).decode("utf-8"))
+    envelope = data["subsonic-response"]
+    assert envelope["status"] == "ok"
+    assert envelope["type"] == "subshim"
+    assert envelope["serverVersion"] == __version__
+
+
+async def test_normalized_xml_relay_for_getscanstatus(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    payload = (
+        b'<subsonic-response status="ok" version="9.9.9"'
+        b' type="upstream" serverVersion="0.65.0"/>'
+    )
+    state = _Stub()
+    state.status = 200
+    state.headers = {"content-type": "application/xml"}
+    state.stream = _Stream(_parts(payload))
+    _patch(monkeypatch, state)
+
+    response = await relay_module.relay(_request(), "getScanStatus")
+
+    assert not isinstance(response, StreamingResponse)
+    root = ET.fromstring(response.body)  # noqa: S314 - server-generated XML
+    assert root.tag == "subsonic-response"
+    assert root.get("status") == "ok"
+    assert root.get("type") == "subshim"
+    assert root.get("serverVersion") == __version__
+
+
+async def test_normalized_json_relay_for_getartistinfo2(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    payload = (
+        b'{"subsonic-response":{"status":"ok","version":"9.9.9",'
+        b'"type":"upstream","serverVersion":"0.65.0"}}'
+    )
+    state = _Stub()
+    state.status = 200
+    state.headers = {"content-type": "application/json"}
+    state.stream = _Stream(_parts(payload))
+    _patch(monkeypatch, state)
+
+    response = await relay_module.relay(_request(), "getArtistInfo2")
+
+    assert not isinstance(response, StreamingResponse)
+    data = json.loads(bytes(response.body).decode("utf-8"))
+    envelope = data["subsonic-response"]
+    assert envelope["status"] == "ok"
+    assert envelope["type"] == "subshim"
+    assert envelope["serverVersion"] == __version__
+
+
+async def test_normalized_xml_relay_for_getopensubsonicextensions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    payload = (
+        b'<subsonic-response status="ok" version="9.9.9"'
+        b' type="upstream" serverVersion="0.65.0"/>'
+    )
+    state = _Stub()
+    state.status = 200
+    state.headers = {"content-type": "application/xml"}
+    state.stream = _Stream(_parts(payload))
+    _patch(monkeypatch, state)
+
+    response = await relay_module.relay(_request(), "getOpenSubsonicExtensions")
+
+    assert not isinstance(response, StreamingResponse)
+    root = ET.fromstring(response.body)  # noqa: S314 - server-generated XML
+    assert root.tag == "subsonic-response"
+    assert root.get("status") == "ok"
+    assert root.get("type") == "subshim"
+    assert root.get("serverVersion") == __version__
+
+
+async def test_passthrough_not_normalized_for_getsong(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    payload = (
+        b'{"subsonic-response":{"status":"ok","version":"9.9.9",'
+        b'"type":"upstream","serverVersion":"0.65.0"}}'
+    )
+    state = _Stub()
+    state.status = 200
+    state.headers = {"content-type": "application/json"}
+    state.stream = _Stream(_parts(payload))
+    _patch(monkeypatch, state)
+
+    response = await relay_module.relay(_request(), "getSong")
+
+    assert isinstance(response, StreamingResponse)
+    body = b"".join([cast(bytes, chunk) async for chunk in response.body_iterator])
+    assert body == payload

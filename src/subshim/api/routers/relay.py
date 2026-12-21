@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import json
 import re
 import time
 from collections.abc import AsyncIterator, Iterable
 from urllib.parse import parse_qsl, unquote_plus, urlencode
+from xml.etree import ElementTree as ET
 
 import httpx
 import structlog
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
+from subshim import __version__
 from subshim.api.auth import upstream_credentials
 from subshim.api.deps import get_format, render_response
 from subshim.api.errors import parse_error_envelope, subsonic_code_for_status
@@ -51,6 +54,49 @@ _CREDENTIAL_HEADER_PREFIXES = (
 _CREDENTIAL_MARKER = re.compile(
     r"(?i)(auth|token|session|passw|secret|credential|jwt|sid|api[-_]?key)"
 )
+
+
+# Subsonic/OpenSubsonic endpoints whose relayed envelopes are normalized
+# (per ADR-0013 as amended by ADR-0027 item 6).
+_NORMALIZE_PATHS = {"getScanStatus", "getArtistInfo2", "getOpenSubsonicExtensions"}
+
+
+def _normalize_envelope(body: bytes, content_type: str) -> tuple[bytes, str | None]:
+    """Normalize a relayed Subsonic envelope identity (JSON or XML).
+
+    Sets ``type`` to ``subshim`` and ``serverVersion`` to the installed
+    package version, leaving all other response values verbatim. Returns
+    the (possibly rewritten) body and the new content type, or the
+    original body and ``None`` when no envelope was found or parsed.
+
+    ``content_type`` is the upstream response content type; it selects
+    JSON vs XML handling regardless of the request's ``f`` parameter.
+    """
+    ct = content_type.split(";", 1)[0].strip().lower()
+
+    if ct == "application/xml":
+        try:
+            root = ET.fromstring(body)  # noqa: S314 - server-generated XML
+        except ET.ParseError:
+            return body, None
+        if root.tag.split("}", 1)[-1] != "subsonic-response":
+            return body, None
+        for name, value in (("type", "subshim"), ("serverVersion", __version__)):
+            root.set(name, value)
+        return ET.tostring(
+            root, encoding="utf-8", xml_declaration=True
+        ), "application/xml"
+
+    try:
+        data = json.loads(body)
+    except json.JSONDecodeError:
+        return body, None
+    envelope = data.get("subsonic-response") if isinstance(data, dict) else None
+    if not isinstance(envelope, dict):
+        return body, None
+    envelope["type"] = "subshim"
+    envelope["serverVersion"] = __version__
+    return json.dumps(data).encode("utf-8"), "application/json"
 
 
 class _BodyTooLarge(Exception):
@@ -329,6 +375,8 @@ async def relay(request: Request, path: str) -> Response:
         logger.warning(
             "relay_upstream_error",
             provider=upstream.name,
+            method=request.method,
+            url=safe_url,
             path=_redact(request.url.path),
             status=upstream_response.status_code,
             code=code,
@@ -337,12 +385,18 @@ async def relay(request: Request, path: str) -> Response:
         )
         response_format = get_format(request, request.query_params.get("f"))
         return render_response(
-            SubsonicErrorResponse(error=SubsonicError(code=code, message=message)),
+            SubsonicErrorResponse(
+                error=SubsonicError(
+                    code=code,
+                    message=message,
+                )
+            ),
             response_format,
         )
 
     if is_artist_info_endpoint(path):
         kind = response_kind(upstream_response.headers.get("content-type"))
+        content_type = upstream_response.headers.get("content-type", "").split(";")[0]
         declared_length = upstream_response.headers.get("content-length")
         within_limit = not (
             declared_length
@@ -366,13 +420,80 @@ async def relay(request: Request, path: str) -> Response:
                 bytes=len(upstream_body),
             )
             response_body = upstream_body if translated is None else translated
+            normalized_body, normalized_type = _normalize_envelope(
+                response_body, content_type
+            )
+            if normalized_type is not None:
+                response_body = normalized_body
+                response_headers.pop("content-type", None)
             response_headers.pop("content-encoding", None)
             response_headers["content-length"] = str(len(response_body))
             return Response(
                 content=response_body,
                 status_code=upstream_response.status_code,
+                media_type=normalized_type or content_type,
                 headers=response_headers,
             )
+
+    content_type = upstream_response.headers.get("content-type", "").split(";")[0]
+
+    if path in _NORMALIZE_PATHS and content_type == "application/json":
+        envelope_body = await upstream_response.aread()
+        normalized_body, normalized_type = _normalize_envelope(
+            envelope_body, content_type
+        )
+        if normalized_type is not None:
+            await upstream_response.aclose()
+            await client.aclose()
+            logger.debug(
+                "upstream_http",
+                method=request.method,
+                url=safe_url,
+                status=upstream_response.status_code,
+                duration_ms=round((time.perf_counter() - sent_at) * 1000, 1),
+                bytes=len(normalized_body),
+            )
+            return Response(
+                content=normalized_body,
+                status_code=upstream_response.status_code,
+                media_type=normalized_type or "application/json",
+            )
+        await upstream_response.aclose()
+        await client.aclose()
+        return Response(
+            content=envelope_body,
+            status_code=upstream_response.status_code,
+            media_type=content_type,
+        )
+
+    if path in _NORMALIZE_PATHS and content_type == "application/xml":
+        envelope_body = await upstream_response.aread()
+        normalized_body, normalized_type = _normalize_envelope(
+            envelope_body, content_type
+        )
+        if normalized_type is not None:
+            await upstream_response.aclose()
+            await client.aclose()
+            logger.debug(
+                "upstream_http",
+                method=request.method,
+                url=safe_url,
+                status=upstream_response.status_code,
+                duration_ms=round((time.perf_counter() - sent_at) * 1000, 1),
+                bytes=len(normalized_body),
+            )
+            return Response(
+                content=normalized_body,
+                status_code=upstream_response.status_code,
+                media_type=normalized_type or "application/xml",
+            )
+        await upstream_response.aclose()
+        await client.aclose()
+        return Response(
+            content=envelope_body,
+            status_code=upstream_response.status_code,
+            media_type=content_type,
+        )
 
     async def body() -> AsyncIterator[bytes]:
         total = 0

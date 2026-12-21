@@ -98,6 +98,13 @@ runs one smoke test per mode (standalone and gateway).
 
 None — this is the first revision.
 
+## Revision 2026-12-13
+
+Relayed Subsonic envelopes on `_NORMALIZE_PATHS` (`getScanStatus`,
+`getArtistInfo2`, `getOpenSubsonicExtensions`) are normalized:
+`type` is set to `subshim` and `serverVersion` to the installed package
+version (`__version__`), per ADR-0027 item 6.
+
 ## Revision 2026-12-12
 
 Relay request credentials now follow `server.mode`:

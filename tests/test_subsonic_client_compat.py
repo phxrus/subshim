@@ -17,6 +17,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from subshim import __version__
 from subshim.api.main import get_app
 from subshim.core.provider import ProviderRegistry
 from subshim.providers.subsonic.provider import SubsonicUpstreamProvider
@@ -655,9 +656,9 @@ def test_get_artist_info2_accepts_canonical_id_and_canonicalizes_similar(
     assert response.status_code == 200
     body = response.json()["subsonic-response"]
     assert body["status"] == "ok"
-    # Envelope identity stays upstream-owned here; item 53 normalizes relayed envelopes.
-    assert body["type"] == "navidrome"
-    assert body["serverVersion"] == "0.65.0"
+    # Relayed envelopes are normalized to subshim (ADR-0027 item 6).
+    assert body["type"] == "subshim"
+    assert body["serverVersion"] == __version__
     info = body["artistInfo2"]
     assert info["biography"] == "John Coltrane biography"
     similar = info["similarArtist"]
