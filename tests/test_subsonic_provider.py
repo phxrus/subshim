@@ -9,6 +9,7 @@ import pytest
 
 from subshim.core.models import Album, Artist, Quality, Track
 from subshim.providers.subsonic import provider as provider_module
+from subshim.providers.subsonic.api import SubsonicError
 from subshim.providers.subsonic.provider import SubsonicUpstreamProvider
 
 BASE_URL = "http://subsonic.example.com"
@@ -254,3 +255,47 @@ async def test_get_all_artists_falls_back_to_get_indexes() -> None:
     assert request_paths == ["getArtists", "getIndexes"]
     assert [artist.name for artist in artists] == ["Legacy"]
     assert artists[0].roles is None
+
+
+@pytest.mark.parametrize(
+    ("scan_status", "expected"),
+    [
+        (
+            {"scanning": False, "lastScan": "2026-12-20T18:45:00Z"},
+            "2026-12-20T18:45:00Z",
+        ),
+        ({"scanning": False, "lastScan": ""}, None),
+        ({"scanning": False, "lastScan": 12345}, None),
+        ({"scanning": False}, None),
+    ],
+)
+async def test_get_library_last_modified_reads_last_scan(
+    scan_status: dict[str, Any], expected: str | None
+) -> None:
+    provider = _provider(
+        {"subsonic-response": {"status": "ok", "scanStatus": scan_status}}
+    )
+
+    assert await provider.get_library_last_modified() == expected
+
+
+async def test_get_library_last_modified_missing_scan_status_returns_none() -> None:
+    provider = _provider({"subsonic-response": {"status": "ok"}})
+
+    assert await provider.get_library_last_modified() is None
+
+
+async def test_get_library_last_modified_upstream_failure_propagates() -> None:
+    provider = _provider(
+        {
+            "subsonic-response": {
+                "status": "failed",
+                "error": {"code": 70, "message": "Not supported"},
+            }
+        }
+    )
+
+    with pytest.raises(SubsonicError) as exc_info:
+        await provider.get_library_last_modified()
+
+    assert exc_info.value.code == 70

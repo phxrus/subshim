@@ -264,10 +264,20 @@ class SubsonicAPI:
         resp = await self._request("getIndexes")
         return resp.get("indexes")
 
+    async def get_indexes(self) -> dict[str, Any] | None:
+        resp = await self._request("getIndexes")
+        return resp.get("indexes")
+
     async def get_artists(self) -> dict[str, Any] | None:
         resp = await self._request("getArtists")
         artists = resp.get("artists")
         return dict(artists) if isinstance(artists, dict) else None
+
+    async def get_scan_status(self) -> dict[str, Any] | None:
+        """Fetch the upstream scan status (getScanStatus)."""
+        resp = await self._request("getScanStatus")
+        status = resp.get("scanStatus")
+        return dict(status) if isinstance(status, dict) else None
 
     async def get_album_list2(
         self, list_type: str, size: int, offset: int

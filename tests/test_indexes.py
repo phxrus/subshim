@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from unittest.mock import MagicMock
+from xml.etree import ElementTree as ET
 
 import pytest
 from fastapi import FastAPI
@@ -47,6 +48,28 @@ class FakeProvider(MusicProvider):
         if self._error is not None:
             raise self._error
         return self._artists
+
+
+class LastModifiedProvider(FakeProvider):
+    """Provider exposing the internal optional last-modified hook."""
+
+    id = "fake_last_modified"
+
+    def __init__(
+        self,
+        artists: list[Artist] | None = None,
+        *,
+        last_modified: str | None = None,
+        hook_error: Exception | None = None,
+    ) -> None:
+        super().__init__(artists)
+        self._last_modified = last_modified
+        self._hook_error = hook_error
+
+    async def get_library_last_modified(self) -> str | None:
+        if self._hook_error is not None:
+            raise self._hook_error
+        return self._last_modified
 
 
 def _artist(name: str, artist_id: str | None = None) -> Artist:
@@ -167,6 +190,63 @@ async def test_provider_error_returns_empty(
     logger.warning.assert_called_once()
 
 
+async def test_library_last_modified_uses_default_provider_hook() -> None:
+    """The default provider's internal optional hook supplies the timestamp."""
+    fallback = FakeProvider([_artist("Aphex Twin")])
+    default = LastModifiedProvider(
+        [_artist("Björk")], last_modified="2026-12-20T18:45:00Z"
+    )
+    registry = ProviderRegistry()
+    registry.register(fallback)
+    registry.register(default, default=True)
+    library = LibraryService(registry, MagicMock())
+
+    assert await library.get_library_last_modified() == "2026-12-20T18:45:00Z"
+
+
+async def test_library_last_modified_uses_explicit_provider() -> None:
+    provider = LastModifiedProvider(
+        [_artist("Björk")], last_modified="2026-12-20T18:45:00Z"
+    )
+    library = _library(FakeProvider())
+
+    assert await library.get_library_last_modified(provider) == "2026-12-20T18:45:00Z"
+
+
+async def test_library_last_modified_without_hook_returns_none() -> None:
+    assert await _library(FakeProvider()).get_library_last_modified() is None
+
+
+async def test_library_last_modified_without_provider_returns_none() -> None:
+    library = LibraryService(ProviderRegistry(), MagicMock())
+
+    assert await library.get_library_last_modified() is None
+
+
+@pytest.mark.parametrize("value", [None, ""])
+async def test_library_last_modified_ignores_empty_hook_values(
+    value: str | None,
+) -> None:
+    library = _library(LastModifiedProvider(last_modified=value))
+
+    assert await library.get_library_last_modified() is None
+
+
+async def test_library_last_modified_hook_error_returns_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import subshim.services.library as library_module
+
+    logger = MagicMock()
+    monkeypatch.setattr(library_module, "logger", logger)
+    library = _library(
+        LastModifiedProvider(hook_error=RuntimeError("scan status unavailable"))
+    )
+
+    assert await library.get_library_last_modified() is None
+    logger.warning.assert_called_once()
+
+
 @pytest.fixture
 def app() -> FastAPI:
     """App with authentication disabled."""
@@ -205,6 +285,90 @@ def test_router_getindexes_returns_artists(
         {"id": "fake:artist:Aphex Twin", "name": "Aphex Twin", "albumCount": 0}
     ]
     assert [entry["name"] for entry in index] == ["A", "B"]
+    assert data["indexes"]["lastModified"] == "2026-01-01T00:00:00Z"
+
+
+@pytest.mark.parametrize(
+    ("path", "container"),
+    [("getIndexes", "indexes"), ("getArtists", "artists")],
+)
+@pytest.mark.parametrize("response_format", ["json", "xml"])
+def test_router_indexes_use_provider_last_modified(
+    app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    container: str,
+    response_format: str,
+) -> None:
+    import subshim.api.routes as routes_module
+
+    timestamp = "2026-12-20T18:45:00Z"
+    library = _library(
+        LastModifiedProvider([_artist("Aphex Twin")], last_modified=timestamp)
+    )
+    monkeypatch.setattr(routes_module, "get_library", lambda: library)
+
+    response = TestClient(app).get(f"/rest/{path}", params={"f": response_format})
+
+    assert response.status_code == 200
+    if response_format == "xml":
+        root = ET.fromstring(response.content)  # noqa: S314 - server XML
+        assert root.findtext(f"{container}/lastModified") == timestamp
+    else:
+        data = response.json()["subsonic-response"]
+        assert data[container]["lastModified"] == timestamp
+
+
+@pytest.mark.parametrize(
+    ("path", "container"),
+    [("getIndexes", "indexes"), ("getArtists", "artists")],
+)
+@pytest.mark.parametrize("response_format", ["json", "xml"])
+def test_router_indexes_fall_back_when_last_modified_unavailable(
+    app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    container: str,
+    response_format: str,
+) -> None:
+    import subshim.api.routes as routes_module
+
+    library = _library(
+        LastModifiedProvider([_artist("Aphex Twin")], last_modified=None)
+    )
+    monkeypatch.setattr(routes_module, "get_library", lambda: library)
+
+    response = TestClient(app).get(f"/rest/{path}", params={"f": response_format})
+
+    assert response.status_code == 200
+    if response_format == "xml":
+        root = ET.fromstring(response.content)  # noqa: S314 - server XML
+        assert root.findtext(f"{container}/lastModified") == "2026-01-01T00:00:00Z"
+    else:
+        data = response.json()["subsonic-response"]
+        assert data[container]["lastModified"] == "2026-01-01T00:00:00Z"
+
+
+def test_router_indexes_keep_artists_when_last_modified_hook_fails(
+    app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subshim.api.routes as routes_module
+
+    library = _library(
+        LastModifiedProvider(
+            [_artist("Aphex Twin")],
+            hook_error=RuntimeError("scan status unavailable"),
+        )
+    )
+    monkeypatch.setattr(routes_module, "get_library", lambda: library)
+
+    response = TestClient(app).get("/rest/getIndexes")
+
+    assert response.status_code == 200
+    data = response.json()["subsonic-response"]
+    assert data["status"] == "ok"
+    assert data["indexes"]["lastModified"] == "2026-01-01T00:00:00Z"
+    assert data["indexes"]["index"][0]["artist"][0]["name"] == "Aphex Twin"
 
 
 def test_artist_entry_mapping_present_and_absent_fields() -> None:

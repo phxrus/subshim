@@ -21,7 +21,7 @@ Subshim does not implement it natively and relays it to the configured Subsonic
 upstream (only when an upstream exists); `unsupported` = Subshim neither
 implements nor relays it.
 
-All 33 natively implemented endpoints are marked `native`. The 10 missing
+All 34 natively implemented endpoints are marked `native`. The 10 missing
 client calls below are marked `relayed` where an upstream exists; without an
 upstream they return the Subsonic error envelope instead of 404
 ([ADR-0013](adr/0013-deployment-modes-and-passthrough.md)).
@@ -35,6 +35,7 @@ extension are recorded in
 | License | `GET /rest/getLicense` | native | supported | unknown | unknown | unknown | unknown |
 | Music folders | `GET /rest/getMusicFolders` | native | supported | unknown | unknown | unknown | unknown |
 | Current user | `GET /rest/getUser` | native | supported | unknown | unknown | unknown | unknown |
+| Authenticate | `GET /rest/authenticate` | native | supported | unknown | unknown | unknown | unknown |
 | Indexes | `GET /rest/getIndexes` | native | supported | unknown | unknown | unknown | unknown |
 | Artists | `GET /rest/getArtists` | native | supported | unknown | unknown | unknown | unknown |
 | Music directory | `GET /rest/getMusicDirectory` | native | supported | unknown | unknown | unknown | unknown |
@@ -96,7 +97,7 @@ external response contract.
 |---|---|
 | supported | Subshim implements and serves this endpoint (verified in `src/subshim/api/routers/`). |
 | unknown | The repository does not contain data on this client's support for the feature. Not claimed either way. |
-| native | Subshim serves the endpoint itself (one of the 33 natively implemented endpoints). |
+| native | Subshim serves the endpoint itself (one of the 34 natively implemented endpoints). |
 | relayed | Subshim relays the endpoint to the configured Subsonic upstream; only applies when an upstream exists. |
 | unsupported | Subshim neither implements nor relays the endpoint. |
 
@@ -105,8 +106,15 @@ external response contract.
 | Method | Subshim |
 |---|---|
 | HTTP Basic Auth (`Authorization: Basic …`) | supported |
-| Query params `u` + `p` | supported |
+| Query params `u` + `p` (plaintext) | supported |
+| Query params `u` + `p=enc:<hex>` (legacy hex-encoded UTF-8) | supported |
 | Token `t` + salt `s` | supported (`u` + `t` + `s`, `t` = hex MD5 of password+salt) |
+
+`p=enc:<hex>` accepts a case-insensitive `enc:` prefix and decodes the
+remainder as UTF-8 hex for every `/rest` endpoint; malformed hex or UTF-8 is a
+code 40 authentication failure. Token auth (`t` + `s`) takes precedence over
+`p`, and Basic Auth passwords are literal. Token auth is the recommended
+mechanism.
 
 ## Plugin API compatibility
 

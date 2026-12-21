@@ -607,6 +607,33 @@ class LibraryService:
 
         return self._group_artists(artists)
 
+    async def get_library_last_modified(
+        self, provider: MusicProvider | None = None
+    ) -> str | None:
+        """Return the selected provider's optional last-modified timestamp.
+
+        Consumes the internal optional ``get_library_last_modified`` hook
+        defensively with ``getattr``; the hook is not part of the
+        ``MusicProvider`` ABC or plugin_api v1.0. Missing hooks and hook
+        failures fall back to ``None`` with a warning.
+        """
+        provider = provider or self._registry.get_default()
+        if provider is None:
+            return None
+        hook = getattr(provider, "get_library_last_modified", None)
+        if not callable(hook):
+            return None
+        try:
+            value = await hook()
+        except Exception as exc:  # noqa: BLE001 - scan metadata must not fail indexes
+            logger.warning(
+                "get_library_last_modified_failed",
+                provider=provider.id,
+                error=str(exc),
+            )
+            return None
+        return value if isinstance(value, str) and value else None
+
     @staticmethod
     def _group_artists(artists: list[Artist]) -> list[ArtistIndex]:
         """Group artists by the first letter of the name (A-Z or "#")."""

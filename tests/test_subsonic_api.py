@@ -382,6 +382,76 @@ async def test_get_artists_missing_returns_none() -> None:
     assert await api.get_artists() is None
 
 
+@pytest.mark.asyncio
+async def test_get_scan_status_returns_scan_status() -> None:
+    """get_scan_status -> the nested scanStatus object."""
+    captured: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        return _json_response(
+            {
+                "subsonic-response": {
+                    "status": "ok",
+                    "scanStatus": {
+                        "scanning": False,
+                        "lastScan": "2026-12-20T18:45:00Z",
+                    },
+                }
+            }
+        )
+
+    transport = httpx.MockTransport(handler)
+    api = _make_api(transport)
+
+    result = await api.get_scan_status()
+
+    assert "/rest/getScanStatus" in captured["url"]
+    assert result == {
+        "scanning": False,
+        "lastScan": "2026-12-20T18:45:00Z",
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scan_status", [None, "", [], "not-a-dict"])
+async def test_get_scan_status_missing_or_malformed_returns_none(
+    scan_status: Any,
+) -> None:
+    payload: dict[str, Any] = {"status": "ok"}
+    if scan_status is not None:
+        payload["scanStatus"] = scan_status
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return _json_response({"subsonic-response": payload})
+
+    transport = httpx.MockTransport(handler)
+    api = _make_api(transport)
+
+    assert await api.get_scan_status() is None
+
+
+@pytest.mark.asyncio
+async def test_get_scan_status_failed_response_raises_subsonic_error() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return _json_response(
+            {
+                "subsonic-response": {
+                    "status": "failed",
+                    "error": {"code": 40, "message": "Not authorized"},
+                }
+            }
+        )
+
+    transport = httpx.MockTransport(handler)
+    api = _make_api(transport)
+
+    with pytest.raises(SubsonicError) as exc_info:
+        await api.get_scan_status()
+
+    assert exc_info.value.code == 40
+
+
 # --- get_album_list2 ---
 
 

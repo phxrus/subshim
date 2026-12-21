@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import re
 from enum import Enum
 
 from pydantic import BaseModel
 
 from subshim import __version__
 from subshim.core.models import Album, Artist, Track, canonical_entity_id
+
+_SONG_COVER_ART_HASH_RE = re.compile(r"^(mf-.+)_[0-9a-f]{16}$")
 
 
 class SubsonicStatus(str, Enum):  # noqa: UP042 - StrEnum changes str() output
@@ -136,6 +139,21 @@ class ChildEntry(BaseModel):
     artistName: str | None = None
 
 
+def normalize_song_cover_art(cover_art: str | None) -> str | None:
+    """Return a song cover-art ID in the unified hashless ``mf-<id>`` form.
+
+    Navidrome returns ``mf-<id>_<16-hex-hash>`` from some endpoints and
+    ``mf-<id>`` from others. Only media-file IDs with the 16-lowercase-hex
+    content-hash suffix are normalized; every other ID passes through.
+    """
+    if cover_art is None:
+        return None
+    match = _SONG_COVER_ART_HASH_RE.fullmatch(cover_art)
+    if match is None:
+        return cover_art
+    return match.group(1)
+
+
 def child_entry_from_track(
     track: Track, *, parent: str | None = None, starred: str | None = None
 ) -> ChildEntry:
@@ -149,7 +167,7 @@ def child_entry_from_track(
         track=track.track_number,
         year=track.year,
         genre=track.genre,
-        coverArt=track.cover_url,
+        coverArt=normalize_song_cover_art(track.cover_url),
         size=track.file_size,
         contentType=track.codec,
         suffix=track.codec,

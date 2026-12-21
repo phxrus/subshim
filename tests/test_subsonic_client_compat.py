@@ -26,6 +26,10 @@ BASE_URL = "http://navidrome:4533"
 SONG_ID = "subsonic_upstream:tr-1"
 ALBUM_ID = "subsonic_upstream:album:al-1"
 ARTIST_ID = "subsonic_upstream:artist:ar-1"
+UPSTREAM_LAST_SCAN = "2026-12-20T18:45:00Z"
+SONG_COVER = "mf-77"
+SONG_COVER_HASHED = "mf-77_0123456789abcdef"
+COVER_PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
 
 
 def _nested(container: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -64,7 +68,10 @@ SONG: dict[str, Any] = {
     "duration": 267,
     "bitRate": 320,
     "suffix": "mp3",
+    "coverArt": SONG_COVER_HASHED,
 }
+
+SONG_HASHLESS_COVER: dict[str, Any] = {**SONG, "coverArt": SONG_COVER}
 
 ALBUM: dict[str, Any] = {
     "id": "al-1",
@@ -104,7 +111,7 @@ def _upstream_handler(
                 json=_nested(
                     "indexes",
                     {
-                        "lastModified": 1,
+                        "lastModified": "2020-01-01T00:00:00Z",
                         "index": [
                             {
                                 "name": "J",
@@ -120,7 +127,7 @@ def _upstream_handler(
                 json=_nested(
                     "artists",
                     {
-                        "lastModified": 1,
+                        "lastModified": "2020-01-01T00:00:00Z",
                         "index": [
                             {
                                 "name": "J",
@@ -128,6 +135,14 @@ def _upstream_handler(
                             }
                         ],
                     },
+                ),
+            )
+        if path == "getScanStatus":
+            return httpx.Response(
+                200,
+                json=_nested(
+                    "scanStatus",
+                    {"scanning": False, "lastScan": UPSTREAM_LAST_SCAN},
                 ),
             )
         if path == "getArtist":
@@ -156,6 +171,33 @@ def _upstream_handler(
                     },
                 ),
             )
+        if path == "getRandomSongs":
+            return httpx.Response(200, json=_nested("randomSongs", {"song": [SONG]}))
+        if path == "getSongsByGenre":
+            return httpx.Response(
+                200,
+                json=_nested("songsByGenre", {"song": [SONG_HASHLESS_COVER]}),
+            )
+        if path == "getStarred2":
+            return httpx.Response(
+                200,
+                json=_nested("starred2", {"song": [SONG_HASHLESS_COVER]}),
+            )
+        if path == "getPlaylist":
+            return httpx.Response(
+                200,
+                json=_nested(
+                    "playlist",
+                    {
+                        "id": "pl-9",
+                        "name": "New Mix",
+                        "owner": "admin",
+                        "songCount": 1,
+                        "duration": 267,
+                        "entry": [SONG_HASHLESS_COVER],
+                    },
+                ),
+            )
         if path == "createPlaylist":
             return httpx.Response(
                 200,
@@ -171,6 +213,16 @@ def _upstream_handler(
                     },
                 ),
             )
+        if path == "getCoverArt":
+            cover_id = request.url.params.get("id", "")
+            state.setdefault("cover_ids", []).append(cover_id)
+            if cover_id in {SONG_COVER, SONG_COVER_HASHED}:
+                return httpx.Response(
+                    200,
+                    content=COVER_PNG,
+                    headers={"Content-Type": "image/png"},
+                )
+            return httpx.Response(404, text="Cover not found")
         return httpx.Response(200, json=_error(70, "Not found"))
 
     return handler
@@ -178,7 +230,7 @@ def _upstream_handler(
 
 @pytest.fixture
 def upstream() -> tuple[SubsonicUpstreamProvider, dict[str, Any]]:
-    state: dict[str, Any] = {"paths": []}
+    state: dict[str, Any] = {"paths": [], "cover_ids": []}
     provider = SubsonicUpstreamProvider(
         {"url": BASE_URL, "username": "admin", "password": "secret"}
     )
@@ -504,3 +556,112 @@ def test_get_song_missing_track_returns_error_envelope(
         root = ET.fromstring(response.content)  # noqa: S314 - server XML
         assert root.findtext("status") == "failed"
         assert root.findtext("error/code") == "70"
+
+
+@pytest.mark.parametrize(
+    ("path", "container"),
+    [("getIndexes", "indexes"), ("getArtists", "artists")],
+)
+@pytest.mark.parametrize("response_format", ["json", "xml"])
+def test_indexes_last_modified_comes_from_upstream_scan_status(
+    client: TestClient,
+    upstream: tuple[SubsonicUpstreamProvider, dict[str, Any]],
+    path: str,
+    container: str,
+    response_format: str,
+) -> None:
+    _, state = upstream
+    response = client.get(f"/rest/{path}", params={"f": response_format})
+
+    assert response.status_code == 200
+    if response_format == "xml":
+        root = ET.fromstring(response.content)  # noqa: S314 - server XML
+        assert root.findtext(f"{container}/lastModified") == UPSTREAM_LAST_SCAN
+    else:
+        body = response.json()["subsonic-response"]
+        assert body[container]["lastModified"] == UPSTREAM_LAST_SCAN
+    assert "getScanStatus" in state["paths"]
+
+
+@pytest.mark.parametrize("response_format", ["json", "xml"])
+def test_song_cover_art_is_hashless_across_endpoints(
+    client: TestClient, response_format: str
+) -> None:
+    cases: list[tuple[str, dict[str, str], tuple[Any, ...], str]] = [
+        (
+            "getAlbum",
+            {"id": ALBUM_ID},
+            ("album", "song", 0, "coverArt"),
+            "album/song/coverArt",
+        ),
+        (
+            "getRandomSongs",
+            {},
+            ("randomSongs", "song", 0, "coverArt"),
+            "randomSongs/song/coverArt",
+        ),
+        (
+            "getMusicDirectory",
+            {"id": ALBUM_ID},
+            ("directory", "child", 0, "coverArt"),
+            "directory/child/coverArt",
+        ),
+        (
+            "getStarred2",
+            {},
+            ("starred2", "song", 0, "coverArt"),
+            "starred2/song/coverArt",
+        ),
+        (
+            "getSongsByGenre",
+            {"genre": "Jazz"},
+            ("songsByGenre", "song", 0, "coverArt"),
+            "songsByGenre/song/coverArt",
+        ),
+        (
+            "getPlaylist",
+            {"id": "subsonic_upstream:pl-9"},
+            ("playlist", "entry", 0, "coverArt"),
+            "playlist/entry/coverArt",
+        ),
+        (
+            "search3",
+            {"query": "John"},
+            ("searchResult3", "song", 0, "coverArt"),
+            "searchResult3/song/coverArt",
+        ),
+        ("getSong", {"id": SONG_ID}, ("song", "coverArt"), "song/coverArt"),
+    ]
+    for endpoint, params, json_path, xml_path in cases:
+        response = client.get(
+            f"/rest/{endpoint}", params={**params, "f": response_format}
+        )
+        assert response.status_code == 200, endpoint
+        if response_format == "xml":
+            root = ET.fromstring(response.content)  # noqa: S314 - server XML
+            cover_art = root.findtext(xml_path)
+        else:
+            value: Any = response.json()["subsonic-response"]
+            for part in json_path:
+                value = value[part]
+            cover_art = value
+        assert cover_art == SONG_COVER, endpoint
+
+
+@pytest.mark.parametrize("cover_id", [SONG_COVER, SONG_COVER_HASHED])
+def test_get_cover_art_accepts_hashless_and_hashed_song_forms(
+    client: TestClient,
+    upstream: tuple[SubsonicUpstreamProvider, dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    cover_id: str,
+) -> None:
+    from subshim.core.config import get_settings
+
+    monkeypatch.setattr(get_settings().storage, "cover_cache_dir", "")
+    _, state = upstream
+
+    response = client.get("/rest/getCoverArt", params={"id": cover_id})
+
+    assert response.status_code == 200
+    assert response.content == COVER_PNG
+    assert state["cover_ids"][-1] == cover_id
