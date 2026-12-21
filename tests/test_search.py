@@ -44,7 +44,7 @@ def _mock_library(
     tracks: list[Track] | None = None,
     artists: list[Artist] | None = None,
     albums: list[Album] | None = None,
-) -> None:
+) -> MagicMock:
     import subshim.api.routes as routes_module
 
     mock_lib = MagicMock()
@@ -55,6 +55,7 @@ def _mock_library(
         )
     )
     monkeypatch.setattr(routes_module, "get_library", lambda: mock_lib)
+    return mock_lib
 
 
 def test_search3_returns_artists_and_albums(
@@ -200,6 +201,180 @@ def test_search_empty_result(
     assert data["artist"] == []
     assert data["album"] == []
     assert data["song"] == []
+
+
+@pytest.mark.parametrize("endpoint", ["search3", "search2"])
+def test_search_forwards_per_type_offsets_and_counts(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, endpoint: str
+) -> None:
+    mock_lib = _mock_library(monkeypatch)
+
+    resp = client.get(
+        f"/rest/{endpoint}",
+        params={
+            "query": "x",
+            "songOffset": 5,
+            "artistOffset": 2,
+            "albumOffset": 1,
+            "songCount": 3,
+            "artistCount": 4,
+            "albumCount": 6,
+        },
+    )
+
+    assert resp.status_code == 200
+    mock_lib.search_all.assert_awaited_once_with(
+        "x",
+        limit=3,
+        artist_count=4,
+        album_count=6,
+        song_offset=5,
+        artist_offset=2,
+        album_offset=1,
+    )
+
+
+@pytest.mark.parametrize("endpoint", ["search3", "search2"])
+def test_search_defaults_counts_and_zero_offsets(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, endpoint: str
+) -> None:
+    mock_lib = _mock_library(monkeypatch)
+
+    resp = client.get(f"/rest/{endpoint}?query=x")
+
+    assert resp.status_code == 200
+    mock_lib.search_all.assert_awaited_once_with(
+        "x",
+        limit=20,
+        artist_count=10,
+        album_count=10,
+        song_offset=0,
+        artist_offset=0,
+        album_offset=0,
+    )
+
+
+@pytest.mark.parametrize("endpoint", ["search3", "search2"])
+def test_search_legacy_offset_and_limit_are_aliases(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, endpoint: str
+) -> None:
+    mock_lib = _mock_library(monkeypatch)
+
+    resp = client.get(f"/rest/{endpoint}?query=x&offset=7&limit=9")
+
+    assert resp.status_code == 200
+    mock_lib.search_all.assert_awaited_once_with(
+        "x",
+        limit=9,
+        artist_count=10,
+        album_count=10,
+        song_offset=7,
+        artist_offset=0,
+        album_offset=0,
+    )
+
+
+@pytest.mark.parametrize("endpoint", ["search3", "search2"])
+def test_search_subsonic_names_win_over_legacy_aliases(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, endpoint: str
+) -> None:
+    mock_lib = _mock_library(monkeypatch)
+
+    resp = client.get(
+        f"/rest/{endpoint}?query=x&offset=7&limit=9&songOffset=2&songCount=4"
+    )
+
+    assert resp.status_code == 200
+    mock_lib.search_all.assert_awaited_once_with(
+        "x",
+        limit=4,
+        artist_count=10,
+        album_count=10,
+        song_offset=2,
+        artist_offset=0,
+        album_offset=0,
+    )
+
+
+def test_legacy_search_maps_offset_and_limit_to_song_page(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mock_lib = _mock_library(monkeypatch)
+
+    resp = client.get("/rest/search?query=x&offset=3&limit=5")
+
+    assert resp.status_code == 200
+    mock_lib.search_all.assert_awaited_once_with(
+        "x",
+        limit=5,
+        artist_count=10,
+        album_count=10,
+        song_offset=3,
+        artist_offset=0,
+        album_offset=0,
+    )
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "params"),
+    [
+        ("search3", {"songOffset": -1}),
+        ("search2", {"artistOffset": -1}),
+        ("search3", {"albumOffset": -1}),
+        ("search3", {"offset": -1}),
+        ("search2", {"songOffset": "abc"}),
+        ("search3", {"artistOffset": "1.5"}),
+        ("search2", {"albumOffset": "x"}),
+        ("search", {"offset": -1}),
+        ("search", {"offset": "nope"}),
+    ],
+)
+def test_search_invalid_offsets_return_code_10(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    endpoint: str,
+    params: dict[str, str | int],
+) -> None:
+    mock_lib = _mock_library(monkeypatch)
+
+    resp = client.get(f"/rest/{endpoint}", params={"query": "x", **params})
+
+    assert resp.status_code == 200
+    body = resp.json()["subsonic-response"]
+    assert body["status"] == "failed"
+    assert body["error"]["code"] == 10
+    mock_lib.search_all.assert_not_awaited()
+
+
+def test_search_slices_songs_to_song_count(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tracks = [
+        Track(
+            id=f"subsonic_upstream:t{i}",
+            provider="subsonic_upstream",
+            title=f"Song {i}",
+            artist="Artist",
+            album="Album",
+        )
+        for i in range(5)
+    ]
+    mock_lib = _mock_library(monkeypatch, tracks=tracks)
+
+    resp = client.get("/rest/search3?query=x&songCount=2")
+
+    assert resp.status_code == 200
+    data = resp.json()["subsonic-response"]["searchResult3"]
+    assert len(data["song"]) == 2
+    mock_lib.search_all.assert_awaited_once_with(
+        "x",
+        limit=2,
+        artist_count=10,
+        album_count=10,
+        song_offset=0,
+        artist_offset=0,
+        album_offset=0,
+    )
 
 
 @pytest.mark.parametrize(

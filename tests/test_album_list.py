@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import datetime
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -9,8 +11,13 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from subshim.api.main import get_app
-from subshim.core.models import Album
-from subshim.core.provider import MusicProvider, ProviderRegistry
+from subshim.core.models import Album, Quality, Track
+from subshim.core.provider import (
+    MusicProvider,
+    ProviderFeature,
+    ProviderRegistry,
+    StreamHandle,
+)
 from subshim.providers.subsonic.models import to_album
 
 
@@ -67,6 +74,80 @@ def provider(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     import subshim.api.routes as routes_module
 
     monkeypatch.setattr(routes_module, "get_provider_registry", lambda: registry)
+    return provider
+
+
+def _register_provider(monkeypatch: pytest.MonkeyPatch, provider: MagicMock) -> None:
+    registry = ProviderRegistry()
+    registry.register(provider)
+
+    import subshim.api.routes as routes_module
+
+    monkeypatch.setattr(routes_module, "get_provider_registry", lambda: registry)
+
+
+class _ClassYearProvider(MusicProvider):
+    """Provider defining get_album_list_by_year on its class."""
+
+    id = "mock"
+    name = "Class Year Provider"
+    capabilities = frozenset({ProviderFeature.ALBUM_LIST_BY_YEAR})
+
+    def __init__(self) -> None:
+        self.year_calls: list[dict[str, int | None]] = []
+
+    async def search(self, query: str, *, limit: int = 20) -> list[Track]:
+        return []
+
+    async def get_track(self, track_id: str) -> Track | None:
+        return None
+
+    async def get_album(self, album_id: str) -> Album | None:
+        return None
+
+    async def get_artist(self, artist_id: str) -> Any:
+        return None
+
+    async def open_stream(
+        self, track_id: str, *, quality: Quality | None = None
+    ) -> StreamHandle:
+        raise NotImplementedError
+
+    async def get_album_list(
+        self, list_type: str, *, size: int = 10, offset: int = 0
+    ) -> list[Album]:
+        raise AssertionError("legacy get_album_list must not be called")
+
+    async def get_album_list_by_year(
+        self,
+        *,
+        from_year: int | None = None,
+        to_year: int | None = None,
+        size: int = 10,
+        offset: int = 0,
+    ) -> list[Album]:
+        self.year_calls.append(
+            {
+                "from_year": from_year,
+                "to_year": to_year,
+                "size": size,
+                "offset": offset,
+            }
+        )
+        return [_album("filtered", "Filtered Album")]
+
+
+@pytest.fixture
+def year_provider(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    """Fake provider declaring ALBUM_LIST_BY_YEAR."""
+    provider = MagicMock()
+    provider.id = "mock"
+    provider.capabilities = frozenset({ProviderFeature.ALBUM_LIST_BY_YEAR})
+    provider.get_album_list = AsyncMock(return_value=[_album("legacy", "Legacy Album")])
+    provider.get_album_list_by_year = AsyncMock(
+        return_value=[_album("filtered", "Filtered Album")]
+    )
+    _register_provider(monkeypatch, provider)
     return provider
 
 
@@ -134,6 +215,203 @@ def test_album_list_accepts_by_year(
     data = response.json()["subsonic-response"]
     assert data["status"] == "ok"
     assert len(data[container]["album"]) == 2
+    provider.get_album_list.assert_awaited_once_with("byYear", size=10, offset=0)
+
+
+@pytest.mark.parametrize(
+    ("path", "container"),
+    [
+        ("/rest/getAlbumList", "albumList"),
+        ("/rest/getAlbumList2", "albumList2"),
+    ],
+)
+@pytest.mark.parametrize("response_format", ["json", "xml"])
+def test_album_list_accepts_highest(
+    client: TestClient,
+    provider: MagicMock,
+    path: str,
+    container: str,
+    response_format: str,
+) -> None:
+    response = client.get(
+        path,
+        params={"type": "highest", "size": 5, "offset": 1, "f": response_format},
+    )
+
+    assert response.status_code == 200
+    if response_format == "json":
+        body = response.json()["subsonic-response"]
+        assert body["status"] == "ok"
+        assert body[container]["album"][0]["name"] == "Album One"
+    else:
+        assert "<status>ok</status>" in response.text
+        assert f"<{container}>" in response.text
+    provider.get_album_list.assert_awaited_once_with("highest", size=5, offset=1)
+
+
+@pytest.mark.parametrize(
+    ("path", "container"),
+    [
+        ("/rest/getAlbumList", "albumList"),
+        ("/rest/getAlbumList2", "albumList2"),
+    ],
+)
+def test_by_year_forwards_bounds_when_capability_declared(
+    client: TestClient,
+    year_provider: MagicMock,
+    path: str,
+    container: str,
+) -> None:
+    response = client.get(
+        path, params={"type": "byYear", "fromYear": 1990, "toYear": 1999}
+    )
+
+    assert response.status_code == 200
+    body = response.json()["subsonic-response"]
+    assert body["status"] == "ok"
+    assert body[container]["album"][0]["name"] == "Filtered Album"
+    year_provider.get_album_list_by_year.assert_awaited_once_with(
+        from_year=1990, to_year=1999, size=10, offset=0
+    )
+    year_provider.get_album_list.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("path", "container"),
+    [
+        ("/rest/getAlbumList", "albumList"),
+        ("/rest/getAlbumList2", "albumList2"),
+    ],
+)
+def test_by_year_defaults_bounds(
+    client: TestClient,
+    year_provider: MagicMock,
+    path: str,
+    container: str,
+) -> None:
+    response = client.get(path, params={"type": "byYear"})
+
+    assert response.status_code == 200
+    body = response.json()["subsonic-response"]
+    assert body["status"] == "ok"
+    year_provider.get_album_list_by_year.assert_awaited_once_with(
+        from_year=2000,
+        to_year=datetime.datetime.now(datetime.UTC).year,
+        size=10,
+        offset=0,
+    )
+
+
+def test_by_year_forwards_to_class_defined_method(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = _ClassYearProvider()
+    registry = ProviderRegistry()
+    registry.register(provider)
+
+    import subshim.api.routes as routes_module
+
+    monkeypatch.setattr(routes_module, "get_provider_registry", lambda: registry)
+
+    response = client.get(
+        "/rest/getAlbumList2",
+        params={
+            "type": "byYear",
+            "fromYear": 1995,
+            "toYear": 1996,
+            "size": 3,
+            "offset": 1,
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()["subsonic-response"]
+    assert body["status"] == "ok"
+    assert body["albumList2"]["album"][0]["name"] == "Filtered Album"
+    assert provider.year_calls == [
+        {"from_year": 1995, "to_year": 1996, "size": 3, "offset": 1}
+    ]
+
+
+@pytest.mark.parametrize("path", ["/rest/getAlbumList", "/rest/getAlbumList2"])
+@pytest.mark.parametrize(
+    ("params", "expected_from", "expected_to"),
+    [
+        ({"fromYear": 0, "toYear": 0}, 0, 0),
+        ({"fromYear": 2025, "toYear": 0}, 2025, 0),
+        ({"fromYear": 2020}, 2020, datetime.datetime.now(datetime.UTC).year),
+        ({"toYear": 1980}, 2000, 1980),
+    ],
+)
+def test_by_year_passes_explicit_zero_and_reversed_bounds(
+    client: TestClient,
+    year_provider: MagicMock,
+    path: str,
+    params: dict[str, int],
+    expected_from: int,
+    expected_to: int,
+) -> None:
+    response = client.get(path, params={"type": "byYear", **params})
+
+    assert response.status_code == 200
+    year_provider.get_album_list_by_year.assert_awaited_once_with(
+        from_year=expected_from, to_year=expected_to, size=10, offset=0
+    )
+
+
+@pytest.mark.parametrize("path", ["/rest/getAlbumList", "/rest/getAlbumList2"])
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"type": "byYear", "fromYear": -1},
+        {"type": "byYear", "toYear": -2},
+        {"type": "byYear", "fromYear": "abc"},
+        {"type": "byYear", "toYear": "1.5"},
+    ],
+)
+def test_by_year_invalid_year_returns_code_10(
+    client: TestClient,
+    year_provider: MagicMock,
+    path: str,
+    params: dict[str, str | int],
+) -> None:
+    response = client.get(path, params=params)
+
+    assert response.status_code == 200
+    body = response.json()["subsonic-response"]
+    assert body["status"] == "failed"
+    assert body["error"]["code"] == 10
+    year_provider.get_album_list_by_year.assert_not_awaited()
+    year_provider.get_album_list.assert_not_awaited()
+
+
+@pytest.mark.parametrize("path", ["/rest/getAlbumList", "/rest/getAlbumList2"])
+def test_year_bounds_ignored_for_non_by_year_types(
+    client: TestClient, year_provider: MagicMock, path: str
+) -> None:
+    response = client.get(
+        path,
+        params={"type": "newest", "fromYear": -5, "toYear": 1999},
+    )
+
+    assert response.status_code == 200
+    body = response.json()["subsonic-response"]
+    assert body["status"] == "ok"
+    year_provider.get_album_list.assert_awaited_once_with("newest", size=10, offset=0)
+    year_provider.get_album_list_by_year.assert_not_awaited()
+
+
+@pytest.mark.parametrize("path", ["/rest/getAlbumList", "/rest/getAlbumList2"])
+def test_by_year_falls_back_without_capability(
+    client: TestClient, provider: MagicMock, path: str
+) -> None:
+    response = client.get(
+        path, params={"type": "byYear", "fromYear": 1990, "toYear": 1999}
+    )
+
+    assert response.status_code == 200
+    body = response.json()["subsonic-response"]
+    assert body["status"] == "ok"
     provider.get_album_list.assert_awaited_once_with("byYear", size=10, offset=0)
 
 

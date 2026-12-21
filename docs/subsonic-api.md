@@ -91,8 +91,8 @@ compatibility with clients that refuse unknown server types).
 |`GET /rest/getAlbum`|`id` (required)|Album info plus track list.|
 |`GET /rest/getArtist`|`id` (required)|Artist info plus albums.|
 |`GET /rest/getSong`|`id` (required)|Song metadata (`song`).|
-|`GET /rest/getAlbumList`|`type` (including `byYear`), `size`, `offset`|Album lists (`albumList`).|
-|`GET /rest/getAlbumList2`|`type` (including `byYear`), `size`, `offset`|Album lists in ID3 format (`albumList2`, OpenSubsonic).|
+|`GET /rest/getAlbumList`|`type` (`newest`, `random`, `frequent`, `recent`, `alphabeticalByName`, `alphabeticalByArtist`, `highest`, `starred`, `byYear`), `size`, `offset`, `fromYear`, `toYear`|Album lists (`albumList`).|
+|`GET /rest/getAlbumList2`|`type` (`newest`, `random`, `frequent`, `recent`, `alphabeticalByName`, `alphabeticalByArtist`, `highest`, `starred`, `byYear`), `size`, `offset`, `fromYear`, `toYear`|Album lists in ID3 format (`albumList2`, OpenSubsonic).|
 |`GET /rest/getRandomSongs`|`size`, `genre`, `fromYear`, `toYear`, `musicFolderId`|Random tracks.|
 |`GET /rest/getSongsByGenre`|`genre`, `count`, `offset`|Tracks by genre.|
 
@@ -112,14 +112,49 @@ scanned folders.
 
 |Method|Parameters|Description|
 |---|---|---|
-|`GET /rest/search3`|`query` (required), `offset`, `limit`, `artistCount`, `albumCount`, `songCount`|Full-text search (`searchResult3`, OpenSubsonic).|
-|`GET /rest/search2`|`query`, `offset`, `limit`, `artistCount`, `albumCount`, `songCount`|Legacy search (`searchResult2`, same results as search3).|
+|`GET /rest/search3`|`query` (required), `offset`, `limit`, `songOffset`, `artistOffset`, `albumOffset`, `artistCount`, `albumCount`, `songCount`|Full-text search (`searchResult3`, OpenSubsonic).|
+|`GET /rest/search2`|`query`, `offset`, `limit`, `songOffset`, `artistOffset`, `albumOffset`, `artistCount`, `albumCount`, `songCount`|Legacy search (`searchResult2`, same results as search3).|
 |`GET /rest/search`|`query`, `offset`, `limit`|Legacy search (`searchResult`, same results as search3).|
 
 Every endpoint returns the response key named after it: `getAlbumList` →
 `albumList`, `getAlbumList2` → `albumList2`, `search3` → `searchResult3`,
 `search2` → `searchResult2`, `search` → `searchResult`. See
 [ADR-0023](adr/0023-subsonic-response-keys-and-artist-albums.md).
+
+### Search offsets and album-list year bounds
+
+Per [ADR-0026](adr/0026-provider-search-offsets-and-year-filter.md), these
+parameters are forwarded only when the selected provider declares the
+corresponding capability; otherwise the legacy behavior is kept.
+
+- `search3` and `search2` accept `songOffset`, `artistOffset` and
+  `albumOffset` (non-negative integers, default `0`). The legacy `offset` and
+  `limit` parameters remain accepted as aliases for `songOffset` and
+  `songCount`; when both spellings are supplied, `songOffset` / `songCount`
+  win. `/rest/search` maps its `offset` / `limit` to `song_offset` /
+  `song_count` (artist and album offsets are `0`). Negative or non-integer
+  offsets and counts return Subsonic error code 10.
+- When a search-target provider declares `ProviderFeature.SEARCH_OFFSETS`
+  (`search_page`), Subshim forwards all per-type counts and offsets (still
+  under the per-provider timeout and failure isolation). Otherwise it calls
+  the legacy `search_all` without offsets: the request succeeds with
+  `status: ok`, the first page is returned, and a client that increases
+  `songOffset` receives the same page again. With multiple search-target
+  providers, every capable target receives the same offsets and results are
+  merged in priority order, deduplicated and truncated; exact pagination is
+  guaranteed only for a single search target.
+- `getAlbumList` and `getAlbumList2` accept `type=highest` and, for
+  `type=byYear`, optional `fromYear` / `toYear` integers. Non-integer values
+  and negative years return Subsonic error code 10. When a bound is omitted
+  it defaults to `fromYear=2000` and `toYear=<current UTC year>`; explicit
+  values including `0` are passed through, and `fromYear > toYear` is passed
+  through unchanged (OpenSubsonic reverse chronological ordering). Bounds are
+  ignored for `type` values other than `byYear`.
+- When the default provider declares `ProviderFeature.ALBUM_LIST_BY_YEAR`
+  (`get_album_list_by_year`), the resolved bounds, `size` and `offset` are
+  forwarded. Otherwise Subshim calls
+  `get_album_list("byYear", size=size, offset=offset)` and ignores the bounds,
+  returning `status: ok`.
 
 ### Stream / Download
 
@@ -441,6 +476,18 @@ Examples:
 
 Clients must not parse them — they just pass them back in subsequent  
 requests.
+
+Relayed `getArtistInfo2` and `getAlbumInfo2` accept canonical
+`subsonic_upstream` IDs as well as raw upstream IDs. Before relaying, a
+canonical `id` (`subsonic_upstream:artist:<id>`,
+`subsonic_upstream:album:<id>`, song/track forms, or the untyped
+`subsonic_upstream:<id>`) is mapped to the raw upstream ID. In a successful
+`getArtistInfo2` response, raw upstream IDs in `artistInfo2.similarArtist[]`
+are mapped back to canonical `subsonic_upstream:artist:<id>` IDs; `coverArt`
+is preserved when the upstream supplies it and omitted when empty so clients
+can fall back to the canonical ID. Raw upstream IDs and other provider
+prefixes pass through unchanged, and unknown IDs keep the upstream error
+(code 70).
 
 ---
 

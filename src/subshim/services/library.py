@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import shutil
 import time
+from collections.abc import Iterable
 from pathlib import Path
 
 import structlog
@@ -162,12 +163,17 @@ class LibraryService:
         limit: int = 20,
         artist_count: int = 10,
         album_count: int = 10,
+        song_offset: int = 0,
+        artist_offset: int = 0,
+        album_offset: int = 0,
     ) -> SearchResult:
         """Full-text search across all search-target providers in parallel.
 
         Tracks/artists/albums are merged in priority order and truncated
         to the respective limits. Duplicates are collapsed for tracks only
-        (ADR 0007 §4); artists and albums are left untouched.
+        (ADR 0007 §4); artists and albums are left untouched. Offsets are
+        forwarded only to providers declaring ``SEARCH_OFFSETS``; other
+        providers keep the legacy ``search_all`` call and ignore offsets.
         """
         targets = self._registry.search_targets()
         if not targets:
@@ -181,6 +187,9 @@ class LibraryService:
                     limit=limit,
                     artist_count=artist_count,
                     album_count=album_count,
+                    song_offset=song_offset,
+                    artist_offset=artist_offset,
+                    album_offset=album_offset,
                 )
                 for provider in targets
             ),
@@ -225,10 +234,26 @@ class LibraryService:
         limit: int,
         artist_count: int,
         album_count: int,
+        song_offset: int = 0,
+        artist_offset: int = 0,
+        album_offset: int = 0,
     ) -> SearchResult:
         """search_all for one provider with a timeout; error → warning and re-raise."""
         started = time.perf_counter()
         try:
+            if self._declares(provider, ProviderFeature.SEARCH_OFFSETS, "search_page"):
+                return await asyncio.wait_for(
+                    provider.search_page(
+                        query,
+                        song_count=limit,
+                        song_offset=song_offset,
+                        artist_count=artist_count,
+                        artist_offset=artist_offset,
+                        album_count=album_count,
+                        album_offset=album_offset,
+                    ),
+                    timeout=self._registry.timeout_for(provider.id),
+                )
             return await asyncio.wait_for(
                 provider.search_all(
                     query,
@@ -241,6 +266,20 @@ class LibraryService:
         except Exception as exc:
             self._log_search_failure(provider.id, exc, started)
             raise
+
+    @staticmethod
+    def _declares(
+        provider: MusicProvider, feature: ProviderFeature, method: str
+    ) -> bool:
+        """Return whether *provider* declares *feature* and defines *method*."""
+        capabilities: object = getattr(provider, "capabilities", frozenset())
+        if not isinstance(capabilities, Iterable) or feature not in capabilities:
+            return False
+        base_method = getattr(MusicProvider, method, None)
+        provider_method = getattr(type(provider), method, None)
+        if provider_method is not None and provider_method is not base_method:
+            return True
+        return method in getattr(provider, "__dict__", {})
 
     @staticmethod
     def _log_search_failure(
