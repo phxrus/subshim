@@ -175,7 +175,9 @@ def test_router_getindexes_returns_artists(
     assert data["status"] == "ok"
     index = data["indexes"]["index"]
     assert index[0]["name"] == "A"
-    assert index[0]["artist"] == [{"id": "fake:Aphex Twin", "name": "Aphex Twin"}]
+    assert index[0]["artist"] == [
+        {"id": "fake:artist:Aphex Twin", "name": "Aphex Twin"}
+    ]
     assert [entry["name"] for entry in index] == ["A", "B"]
 
 

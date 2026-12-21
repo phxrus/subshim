@@ -1,0 +1,445 @@
+"""End-to-end Subsonic client compatibility over a subsonic_upstream provider.
+
+These tests replay the PsySonic report: a client connects to Subshim with
+``SUBSHIM_UPSTREAM_*`` pointing at Navidrome and browses the library. The
+upstream is a fake httpx transport returning nested Navidrome-shaped payloads.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Generator
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock
+from xml.etree import ElementTree as ET
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from subshim.api.main import get_app
+from subshim.core.provider import ProviderRegistry
+from subshim.providers.subsonic.provider import SubsonicUpstreamProvider
+from subshim.services.library import LibraryService
+
+BASE_URL = "http://navidrome:4533"
+SONG_ID = "subsonic_upstream:tr-1"
+ALBUM_ID = "subsonic_upstream:album:al-1"
+ARTIST_ID = "subsonic_upstream:artist:ar-1"
+
+
+def _nested(container: str, body: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "subsonic-response": {
+            "status": "ok",
+            "version": "1.16.1",
+            "type": "navidrome",
+            "serverVersion": "0.65.0",
+            container: body,
+        }
+    }
+
+
+def _error(code: int, message: str) -> dict[str, Any]:
+    return {
+        "subsonic-response": {
+            "status": "failed",
+            "version": "1.16.1",
+            "error": {"code": code, "message": message},
+        }
+    }
+
+
+SONG: dict[str, Any] = {
+    "id": "tr-1",
+    "title": "Naima",
+    "artist": "John Coltrane",
+    "album": "Giant Steps",
+    "albumArtist": "John Coltrane",
+    "albumId": "al-1",
+    "artistId": "ar-1",
+    "track": 3,
+    "year": 1960,
+    "genre": "Jazz",
+    "duration": 267,
+    "bitRate": 320,
+    "suffix": "mp3",
+}
+
+ALBUM: dict[str, Any] = {
+    "id": "al-1",
+    "name": "Giant Steps",
+    "artist": "John Coltrane",
+    "artistId": "ar-1",
+    "coverArt": "al-1",
+    "songCount": 1,
+    "duration": 267,
+    "year": 1960,
+    "genre": "Jazz",
+}
+
+ARTIST: dict[str, Any] = {
+    "id": "ar-1",
+    "name": "John Coltrane",
+    "coverArt": "ar-1",
+    "album": [ALBUM],
+}
+
+
+def _upstream_handler(
+    state: dict[str, Any],
+) -> Callable[[httpx.Request], httpx.Response]:
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path.rsplit("/", 1)[-1].removesuffix(".view")
+        state["paths"].append(path)
+        if path == "getIndexes":
+            return httpx.Response(
+                200,
+                json=_nested(
+                    "indexes",
+                    {
+                        "lastModified": 1,
+                        "index": [
+                            {
+                                "name": "J",
+                                "artist": [{"id": "ar-1", "name": "John Coltrane"}],
+                            }
+                        ],
+                    },
+                ),
+            )
+        if path == "getArtists":
+            return httpx.Response(
+                200,
+                json=_nested(
+                    "artists",
+                    {
+                        "lastModified": 1,
+                        "index": [
+                            {
+                                "name": "J",
+                                "artist": [{"id": "ar-1", "name": "John Coltrane"}],
+                            }
+                        ],
+                    },
+                ),
+            )
+        if path == "getArtist":
+            if request.url.params.get("id") != "ar-1":
+                return httpx.Response(200, json=_error(70, "Artist not found"))
+            return httpx.Response(200, json=_nested("artist", ARTIST))
+        if path == "getAlbumList2":
+            return httpx.Response(200, json=_nested("albumList2", {"album": [ALBUM]}))
+        if path == "getAlbum":
+            if request.url.params.get("id") != "al-1":
+                return httpx.Response(200, json=_error(70, "Album not found"))
+            return httpx.Response(200, json=_nested("album", {**ALBUM, "song": [SONG]}))
+        if path == "getSong":
+            if request.url.params.get("id") != "tr-1":
+                return httpx.Response(200, json=_error(70, "Song not found"))
+            return httpx.Response(200, json=_nested("song", SONG))
+        if path == "search3":
+            return httpx.Response(
+                200,
+                json=_nested(
+                    "searchResult3",
+                    {
+                        "song": [SONG],
+                        "artist": [
+                            {"id": "ar-1", "name": "John Coltrane"},
+                        ],
+                        "album": [ALBUM],
+                    },
+                ),
+            )
+        if path == "createPlaylist":
+            return httpx.Response(
+                200,
+                json=_nested(
+                    "playlist",
+                    {
+                        "id": "pl-9",
+                        "name": "New Mix",
+                        "owner": "admin",
+                        "songCount": 1,
+                        "duration": 267,
+                        "entry": [SONG],
+                    },
+                ),
+            )
+        return httpx.Response(200, json=_error(70, "Not found"))
+
+    return handler
+
+
+@pytest.fixture
+def upstream() -> tuple[SubsonicUpstreamProvider, dict[str, Any]]:
+    state: dict[str, Any] = {"paths": []}
+    provider = SubsonicUpstreamProvider(
+        {"url": BASE_URL, "username": "admin", "password": "secret"}
+    )
+    provider._api._client = httpx.AsyncClient(
+        transport=httpx.MockTransport(_upstream_handler(state)),
+        base_url=BASE_URL,
+    )
+    return provider, state
+
+
+@pytest.fixture
+def client(
+    upstream: tuple[SubsonicUpstreamProvider, dict[str, Any]],
+    api_storage: Any,
+) -> Generator[TestClient, None, None]:
+    provider, _ = upstream
+    import subshim.api.main as main_module
+
+    registry = ProviderRegistry()
+    registry.register(provider, default=True)
+    main_module._provider_registry = registry
+    main_module._storage = api_storage
+    main_module._library_service = LibraryService(registry, api_storage)
+    main_module._stream_service = None
+
+    app: FastAPI = get_app()
+    from subshim.api.auth import get_current_client
+
+    app.dependency_overrides[get_current_client] = lambda: "testuser"
+    yield TestClient(app)
+    app.dependency_overrides.pop(get_current_client, None)
+    main_module._provider_registry = None
+    main_module._storage = None
+    main_module._library_service = None
+
+
+def test_indexes_to_music_directory_walk_returns_upstream_tracks(
+    client: TestClient,
+) -> None:
+    """Acceptance: getIndexes -> getMusicDirectory(artist) -> (album) -> tracks."""
+    indexes = client.get("/rest/getIndexes").json()["subsonic-response"]
+    artist_id = indexes["indexes"]["index"][0]["artist"][0]["id"]
+    assert artist_id == ARTIST_ID
+
+    artist_dir = client.get("/rest/getMusicDirectory", params={"id": artist_id}).json()[
+        "subsonic-response"
+    ]
+    assert artist_dir["status"] == "ok"
+    album_children = artist_dir["directory"]["child"]
+    assert len(album_children) == 1
+    assert album_children[0]["isDir"] is True
+    assert album_children[0]["id"] == ALBUM_ID
+    assert album_children[0]["title"] == "Giant Steps"
+
+    album_dir = client.get(
+        "/rest/getMusicDirectory", params={"id": album_children[0]["id"]}
+    ).json()["subsonic-response"]
+    assert album_dir["status"] == "ok"
+    tracks = album_dir["directory"]["child"]
+    assert len(tracks) == 1
+    assert tracks[0]["isDir"] is False
+    assert tracks[0]["id"] == SONG_ID
+    assert tracks[0]["title"] == "Naima"
+    assert tracks[0]["albumId"] == ALBUM_ID
+    assert tracks[0]["artistId"] == ARTIST_ID
+
+
+def test_artists_to_artist_to_album_walk_returns_upstream_tracks(
+    client: TestClient,
+) -> None:
+    """Acceptance: getArtists -> getArtist -> getAlbum -> getSong."""
+    artists = client.get("/rest/getArtists").json()["subsonic-response"]
+    assert artists["status"] == "ok"
+    artist_id = artists["artists"]["index"][0]["artist"][0]["id"]
+    assert artist_id == ARTIST_ID
+
+    artist = client.get("/rest/getArtist", params={"id": artist_id}).json()[
+        "subsonic-response"
+    ]["artist"]
+    assert artist["id"] == ARTIST_ID
+    assert len(artist["album"]) == 1
+    album_id = artist["album"][0]["id"]
+    assert album_id == ALBUM_ID
+
+    album = client.get("/rest/getAlbum", params={"id": album_id}).json()[
+        "subsonic-response"
+    ]["album"]
+    assert album["id"] == ALBUM_ID
+    assert len(album["song"]) == 1
+    song = album["song"][0]
+    assert song["id"] == SONG_ID
+    assert song["title"] == "Naima"
+    assert song["albumId"] == ALBUM_ID
+    assert song["artistId"] == ARTIST_ID
+
+    fetched = client.get("/rest/getSong", params={"id": SONG_ID}).json()[
+        "subsonic-response"
+    ]["song"]
+    assert fetched["id"] == SONG_ID
+    assert fetched["title"] == "Naima"
+
+
+def test_get_music_directory_accepts_raw_upstream_ids(client: TestClient) -> None:
+    """Raw IDs from relayed getArtists still browse through getMusicDirectory."""
+    artist_dir = client.get("/rest/getMusicDirectory", params={"id": "ar-1"}).json()[
+        "subsonic-response"
+    ]
+    assert artist_dir["status"] == "ok"
+    assert artist_dir["directory"]["child"][0]["id"] == ALBUM_ID
+
+    album_dir = client.get("/rest/getMusicDirectory", params={"id": "al-1"}).json()[
+        "subsonic-response"
+    ]
+    assert album_dir["status"] == "ok"
+    assert album_dir["directory"]["child"][0]["id"] == SONG_ID
+
+
+def test_get_music_directory_bare_provider_root(client: TestClient) -> None:
+    root = client.get(
+        "/rest/getMusicDirectory", params={"id": "subsonic_upstream"}
+    ).json()["subsonic-response"]
+    assert root["status"] == "ok"
+    assert root["directory"]["child"][0]["id"] == ARTIST_ID
+
+
+def test_album_list_keys_and_by_year(client: TestClient) -> None:
+    list2 = client.get("/rest/getAlbumList2", params={"type": "byYear"}).json()[
+        "subsonic-response"
+    ]
+    assert list2["status"] == "ok"
+    assert "albumList2" in list2
+    assert "albumList" not in list2
+    assert list2["albumList2"]["album"][0]["id"] == ALBUM_ID
+
+    legacy = client.get("/rest/getAlbumList", params={"type": "byYear"}).json()[
+        "subsonic-response"
+    ]
+    assert legacy["status"] == "ok"
+    assert "albumList" in legacy
+    assert legacy["albumList"]["album"][0]["id"] == ALBUM_ID
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "container"),
+    [
+        ("search3", "searchResult3"),
+        ("search2", "searchResult2"),
+        ("search", "searchResult"),
+    ],
+)
+def test_search_endpoints_use_their_response_key(
+    client: TestClient, endpoint: str, container: str
+) -> None:
+    body = client.get(f"/rest/{endpoint}", params={"query": "John"}).json()[
+        "subsonic-response"
+    ]
+    assert body["status"] == "ok"
+    assert container in body
+    result = body[container]
+    assert result["song"][0]["id"] == SONG_ID
+    assert result["album"][0]["id"] == ALBUM_ID
+    assert result["artist"][0]["id"] == ARTIST_ID
+
+
+@pytest.mark.parametrize("response_format", ["json", "xml"])
+def test_album_list2_and_search2_xml_keys(
+    client: TestClient, response_format: str
+) -> None:
+    response = client.get(
+        "/rest/getAlbumList2",
+        params={"type": "byYear", "f": response_format},
+    )
+    if response_format == "json":
+        assert "albumList2" in response.json()["subsonic-response"]
+    else:
+        root = ET.fromstring(response.content)  # noqa: S314 - server XML
+        assert root.find("albumList2/album") is not None
+
+    response = client.get(
+        "/rest/search2", params={"query": "John", "f": response_format}
+    )
+    if response_format == "json":
+        assert "searchResult2" in response.json()["subsonic-response"]
+    else:
+        root = ET.fromstring(response.content)  # noqa: S314 - server XML
+        assert root.find("searchResult2/song") is not None
+
+
+def test_create_playlist_returns_created_playlist(client: TestClient) -> None:
+    response = client.get(
+        "/rest/createPlaylist",
+        params={"name": "New Mix", "songId": SONG_ID},
+    )
+    body = response.json()["subsonic-response"]
+    assert body["status"] == "ok"
+    playlist = body["playlist"]
+    assert playlist["id"] == "subsonic_upstream:pl-9"
+    assert playlist["name"] == "New Mix"
+    assert playlist["songCount"] == 1
+    assert playlist["entry"][0]["id"] == SONG_ID
+
+
+@pytest.mark.parametrize("response_format", ["json", "xml"])
+def test_get_song_not_found_uses_error_envelope(
+    client: TestClient, response_format: str
+) -> None:
+    response = client.get(
+        "/rest/getSong",
+        params={"id": "subsonic_upstream:missing", "f": response_format},
+    )
+    if response_format == "json":
+        body = response.json()["subsonic-response"]
+        assert body["status"] == "failed"
+        assert body["error"]["code"] == 70
+    else:
+        root = ET.fromstring(response.content)  # noqa: S314 - server XML
+        assert root.findtext("status") == "failed"
+        assert root.findtext("error/code") == "70"
+
+
+def test_upstream_get_song_endpoint_is_used(
+    client: TestClient,
+    upstream: tuple[SubsonicUpstreamProvider, dict[str, Any]],
+) -> None:
+    _, state = upstream
+    client.get("/rest/getSong", params={"id": SONG_ID})
+    assert "getSong" in state["paths"]
+    assert "getTrack" not in state["paths"]
+
+
+@pytest.mark.parametrize("response_format", ["json", "xml"])
+def test_get_music_directory_unknown_raw_id_uses_error_envelope(
+    client: TestClient, response_format: str
+) -> None:
+    response = client.get(
+        "/rest/getMusicDirectory",
+        params={"id": "subsonic_upstream:missing", "f": response_format},
+    )
+    if response_format == "json":
+        body = response.json()["subsonic-response"]
+        assert body["status"] == "failed"
+        assert body["error"]["code"] == 70
+    else:
+        root = ET.fromstring(response.content)  # noqa: S314 - server XML
+        assert root.findtext("status") == "failed"
+        assert root.findtext("error/code") == "70"
+
+
+@pytest.mark.parametrize("response_format", ["json", "xml"])
+def test_get_song_missing_track_returns_error_envelope(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    response_format: str,
+) -> None:
+    import subshim.api.routes as routes_module
+
+    library = MagicMock()
+    library.get_track = AsyncMock(return_value=None)
+    monkeypatch.setattr(routes_module, "get_library", lambda: library)
+    response = client.get("/rest/getSong", params={"id": "x", "f": response_format})
+    if response_format == "json":
+        body = response.json()["subsonic-response"]
+        assert body["status"] == "failed"
+        assert body["error"]["code"] == 70
+    else:
+        root = ET.fromstring(response.content)  # noqa: S314 - server XML
+        assert root.findtext("status") == "failed"
+        assert root.findtext("error/code") == "70"

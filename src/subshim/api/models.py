@@ -4,6 +4,8 @@ from enum import Enum
 
 from pydantic import BaseModel
 
+from subshim.core.models import Album, Artist, Track, canonical_entity_id
+
 
 class SubsonicStatus(str, Enum):  # noqa: UP042 - StrEnum changes str() output
     OK = "ok"
@@ -121,6 +123,49 @@ class ChildEntry(BaseModel):
     artistName: str | None = None
 
 
+def child_entry_from_track(
+    track: Track, *, parent: str | None = None, starred: str | None = None
+) -> ChildEntry:
+    """Map an internal track to a Subsonic ``ChildEntry``."""
+    return ChildEntry(
+        id=track.id,
+        title=track.title,
+        artist=track.artist,
+        album=track.album,
+        duration=track.duration_seconds,
+        track=track.track_number,
+        year=track.year,
+        genre=track.genre,
+        coverArt=track.cover_url,
+        size=track.file_size,
+        contentType=track.codec,
+        suffix=track.codec,
+        bitRate=track.bitrate,
+        path=track.local_path,
+        isDir=False,
+        parent=parent,
+        albumId=(
+            canonical_entity_id(f"{track.provider}:{track.album_id}", "album")
+            if track.album_id
+            else None
+        ),
+        artistId=(
+            canonical_entity_id(f"{track.provider}:{track.artist_id}", "artist")
+            if track.artist_id
+            else None
+        ),
+        starred=starred,
+    )
+
+
+def artist_entry_from_artist(artist: Artist) -> ArtistEntry:
+    """Map an internal artist to a Subsonic ``ArtistEntry``."""
+    return ArtistEntry(
+        id=canonical_entity_id(artist.id, "artist"),
+        name=artist.name,
+    )
+
+
 # --- Album ---
 class AlbumResponse(SubsonicResponseBase):
     album: AlbumDetail
@@ -167,6 +212,23 @@ class AlbumEntry(BaseModel):
     genre: str | None = None
 
 
+def album_entry_from_album(album: Album) -> AlbumEntry:
+    """Map an internal album to a Subsonic ``AlbumEntry``."""
+    return AlbumEntry(
+        id=canonical_entity_id(album.id, "album"),
+        name=album.title,
+        coverArt=album.cover_url,
+        artist=album.artist or "",
+        artistId=(
+            canonical_entity_id(album.artist_id, "artist") if album.artist_id else ""
+        ),
+        songCount=album.track_count,
+        duration=album.duration_seconds,
+        year=album.year,
+        genre=album.genre,
+    )
+
+
 # --- Search3 (OpenSubsonic) ---
 class Search3Response(SubsonicResponseBase):
     searchResult3: SearchResult3
@@ -178,13 +240,35 @@ class SearchResult3(BaseModel):
     song: list[ChildEntry] = []
 
 
+class Search2Response(SubsonicResponseBase):
+    searchResult2: SearchResult3
+
+
+class SearchResponse(SubsonicResponseBase):
+    searchResult: SearchResult3
+
+
+# --- getSong ---
+class SongResponse(SubsonicResponseBase):
+    song: ChildEntry
+
+
 # --- Album List ---
 class AlbumListResponse(SubsonicResponseBase):
     albumList: AlbumList
 
 
+class AlbumList2Response(SubsonicResponseBase):
+    albumList2: AlbumList
+
+
 class AlbumList(BaseModel):
     album: list[AlbumEntry] = []
+
+
+# --- Artists (ID3 index) ---
+class ArtistsResponse(SubsonicResponseBase):
+    artists: Indexes
 
 
 # --- Random Songs ---

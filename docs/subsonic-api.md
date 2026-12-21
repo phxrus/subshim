@@ -6,7 +6,7 @@ modified: 2026-12-09T23:36:30+05:00
 
 Subshim implements Subsonic API v1.16.1 (OpenSubsonic compatible). This
 document lists supported endpoints, request/response formats, and
-deviations. 30 endpoints are mounted (each also with the `.view` suffix).
+deviations. 32 endpoints are mounted (each also with the `.view` suffix).
 
 **Base path:** `/rest`
 **Formats:** JSON (default), XML (via the `f=xml` query param)
@@ -83,11 +83,13 @@ compatibility with clients that refuse unknown server types).
 |---|---|---|
 |`GET /rest/getMusicFolders`|—|List of "music folders" (in Subshim: the list of upstreams).|
 |`GET /rest/getIndexes`|`ifModifiedSince` (optional)|Artist index grouped by first letter (`A`–`Z`; non-Latin and digits go into `#`).|
-|`GET /rest/getMusicDirectory`|`id` (required)|Contents of a folder/album/artist by ID.|
+|`GET /rest/getArtists`|`musicFolderId` (optional)|ID3 artist index (`artists.index[].artist`), same grouping as `getIndexes`.|
+|`GET /rest/getMusicDirectory`|`id` (required)|Contents of a folder/album/artist by ID. Accepts canonical IDs and raw upstream artist/album IDs.|
 |`GET /rest/getAlbum`|`id` (required)|Album info plus track list.|
 |`GET /rest/getArtist`|`id` (required)|Artist info plus albums.|
-|`GET /rest/getAlbumList`|`type` (newest/frequent/recent), `size`, `offset`|Album lists.|
-|`GET /rest/getAlbumList2`|`type`, `size`, `offset`|Album lists in ID3 format (OpenSubsonic).|
+|`GET /rest/getSong`|`id` (required)|Song metadata (`song`).|
+|`GET /rest/getAlbumList`|`type` (including `byYear`), `size`, `offset`|Album lists (`albumList`).|
+|`GET /rest/getAlbumList2`|`type` (including `byYear`), `size`, `offset`|Album lists in ID3 format (`albumList2`, OpenSubsonic).|
 |`GET /rest/getRandomSongs`|`size`, `genre`, `fromYear`, `toYear`, `musicFolderId`|Random tracks.|
 |`GET /rest/getSongsByGenre`|`genre`, `count`, `offset`|Tracks by genre.|
 
@@ -95,9 +97,13 @@ compatibility with clients that refuse unknown server types).
 
 |Method|Parameters|Description|
 |---|---|---|
-|`GET /rest/search3`|`query` (required), `offset`, `limit`, `artistCount`, `albumCount`, `songCount`|Full-text search (OpenSubsonic).|
-|`GET /rest/search2`|`query`, `offset`, `limit`, `artistCount`, `albumCount`, `songCount`|Legacy search (alias of search3).|
-|`GET /rest/search`|`query`, `offset`, `limit`|Legacy search (alias of search3).|
+|`GET /rest/search3`|`query` (required), `offset`, `limit`, `artistCount`, `albumCount`, `songCount`|Full-text search (`searchResult3`, OpenSubsonic).|
+|`GET /rest/search2`|`query`, `offset`, `limit`, `artistCount`, `albumCount`, `songCount`|Legacy search (`searchResult2`, same results as search3).|
+|`GET /rest/search`|`query`, `offset`, `limit`|Legacy search (`searchResult`, same results as search3).|
+
+Every endpoint returns the response key named after it: `getAlbumList` →
+`albumList`, `getAlbumList2` → `albumList2`, `search3` → `searchResult3`,
+`search2` → `searchResult2`, `search` → `searchResult`.
 
 ### Stream / Download
 
@@ -118,7 +124,7 @@ compatibility with clients that refuse unknown server types).
 |---|---|---|
 |`GET/POST /rest/getPlaylists`|—|List playlists.|
 |`GET/POST /rest/getPlaylist`|`id`|Playlist tracks.|
-|`GET/POST /rest/createPlaylist`|`name`, `songId*`|Create a playlist.|
+|`GET/POST /rest/createPlaylist`|`name`, `songId*`|Create a playlist; returns the created `playlist` object with its `id`.|
 |`GET/POST /rest/updatePlaylist`|`playlistId`, `name`, `songId*`|Update a playlist.|
 |`GET/POST /rest/deletePlaylist`|`playlistId`|Delete a playlist.|
 |`GET /rest/star`|`id`, `albumId`, `artistId`|Add to favourites.|

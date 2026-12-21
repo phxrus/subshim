@@ -173,9 +173,10 @@ def _subsonic_handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
             200, json={"subsonic-response": {"status": "ok", "song": songs}}
         )
-    if endpoint == "getTrack":
+    if endpoint in ("getSong", "getTrack"):
+        key = "song" if endpoint == "getSong" else "track"
         return httpx.Response(
-            200, json={"subsonic-response": {"status": "ok", "track": _SONG}}
+            200, json={"subsonic-response": {"status": "ok", key: _SONG}}
         )
     if endpoint == "stream":
         return httpx.Response(

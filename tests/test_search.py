@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from subshim.api.main import get_app
 from subshim.core.models import Album, Artist, Track
 from subshim.core.provider import SearchResult
+from subshim.services.library import ProviderUnavailableError
 
 
 @pytest.fixture
@@ -93,9 +94,9 @@ def test_search3_returns_artists_and_albums(
     resp = client.get("/rest/search3?query=test")
     data = resp.json()["subsonic-response"]["searchResult3"]
     assert len(data["artist"]) == 1
-    assert data["artist"][0]["id"] == "subsonic_upstream:artist1"
+    assert data["artist"][0]["id"] == "subsonic_upstream:artist:artist1"
     assert len(data["album"]) == 1
-    assert data["album"][0]["id"] == "subsonic_upstream:album1"
+    assert data["album"][0]["id"] == "subsonic_upstream:album:album1"
     assert len(data["song"]) == 1
 
 
@@ -138,3 +139,61 @@ def test_search_empty_result(
     assert data["artist"] == []
     assert data["album"] == []
     assert data["song"] == []
+
+
+@pytest.mark.parametrize(
+    ("path", "container"),
+    [
+        ("/rest/search3?query=test", "searchResult3"),
+        ("/rest/search2?query=test", "searchResult2"),
+        ("/rest/search?query=test", "searchResult"),
+    ],
+)
+def test_search_endpoints_use_their_response_key(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    container: str,
+) -> None:
+    _mock_library(
+        monkeypatch,
+        tracks=[
+            Track(
+                id="subsonic_upstream:track1",
+                provider="subsonic_upstream",
+                title="Test Song",
+                artist="Test Artist",
+                album="Test Album",
+            )
+        ],
+    )
+
+    resp = client.get(path)
+    body = resp.json()["subsonic-response"]
+    assert body["status"] == "ok"
+    assert len(body[container]["song"]) == 1
+
+
+@pytest.mark.parametrize("response_format", ["json", "xml"])
+@pytest.mark.parametrize("endpoint", ["search3", "search2", "search"])
+def test_search_provider_unavailable_uses_error_envelope(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    response_format: str,
+    endpoint: str,
+) -> None:
+    import subshim.api.routes as routes_module
+
+    mock_lib = MagicMock()
+    mock_lib.search_all = AsyncMock(side_effect=ProviderUnavailableError(["mock"]))
+    monkeypatch.setattr(routes_module, "get_library", lambda: mock_lib)
+
+    resp = client.get(f"/rest/{endpoint}", params={"query": "x", "f": response_format})
+    assert resp.status_code == 200
+    if response_format == "xml":
+        assert "<status>failed</status>" in resp.text
+        assert "<error>" in resp.text
+    else:
+        body = resp.json()["subsonic-response"]
+        assert body["status"] == "failed"
+        assert body["error"]["code"] == 0

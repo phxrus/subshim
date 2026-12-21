@@ -10,55 +10,17 @@ from subshim.api import routes
 from subshim.api.auth import get_current_client
 from subshim.api.errors import SubsonicError
 from subshim.api.models import (
-    AlbumEntry,
-    ArtistEntry,
-    ChildEntry,
     Starred,
     Starred2,
     Starred2Response,
     StarredResponse,
     SubsonicResponseBase,
+    album_entry_from_album,
+    artist_entry_from_artist,
+    child_entry_from_track,
 )
-from subshim.core.models import Album, Artist, Track
 
 router: APIRouter = APIRouter()
-
-
-def _child_from_track(track: Track) -> ChildEntry:
-    """Map a Track to a Subsonic ChildEntry."""
-    return ChildEntry(
-        id=track.id,
-        title=track.title,
-        artist=track.artist,
-        album=track.album,
-        duration=track.duration_seconds,
-        track=track.track_number,
-        year=track.year,
-        genre=track.genre,
-        coverArt=track.cover_url,
-        size=track.file_size,
-        contentType=track.codec,
-        suffix=track.codec,
-        bitRate=track.bitrate,
-    )
-
-
-def _artist_entry(artist: Artist) -> ArtistEntry:
-    return ArtistEntry(id=artist.id, name=artist.name)
-
-
-def _album_entry(album: Album) -> AlbumEntry:
-    return AlbumEntry(
-        id=album.id,
-        name=album.title,
-        coverArt=album.cover_url or "",
-        artist=album.artist or "",
-        artistId=album.artist_id or "",
-        songCount=album.track_count,
-        duration=album.duration_seconds,
-        year=album.year,
-        genre=album.genre,
-    )
 
 
 def _split_ids(*values: list[str] | None) -> list[str]:
@@ -166,9 +128,9 @@ async def get_starred2(
     return routes.render_response(
         Starred2Response(
             starred2=Starred2(
-                song=[_child_from_track(t) for t in starred.tracks],
-                artist=[_artist_entry(a) for a in starred.artists],
-                album=[_album_entry(a) for a in starred.albums],
+                song=[child_entry_from_track(t) for t in starred.tracks],
+                artist=[artist_entry_from_artist(a) for a in starred.artists],
+                album=[album_entry_from_album(a) for a in starred.albums],
             )
         ),
         f,
@@ -188,9 +150,9 @@ async def get_starred(
     return routes.render_response(
         StarredResponse(
             starred=Starred(
-                song=[_child_from_track(t) for t in starred.tracks],
-                artist=[_artist_entry(a) for a in starred.artists],
-                album=[_album_entry(a) for a in starred.albums],
+                song=[child_entry_from_track(t) for t in starred.tracks],
+                artist=[artist_entry_from_artist(a) for a in starred.artists],
+                album=[album_entry_from_album(a) for a in starred.albums],
             )
         ),
         f,

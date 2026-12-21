@@ -25,7 +25,7 @@ Key facts about the current shipped state:
 - Status: stable 1.0.0 (semver, plugin_api v1.0). Subshim 1.x releases stay
   backwards compatible under semantic versioning; breaking changes require a
   major release, and the provider contract is frozen at plugin_api v1.0.
-- Subshim speaks Subsonic API v1.16.1 (OpenSubsonic compatible) — 30 endpoints,
+- Subshim speaks Subsonic API v1.16.1 (OpenSubsonic compatible) — 32 endpoints,
   each also with the `.view` suffix. See
   [docs/subsonic-api.md](subsonic-api.md).
 - It has no web UI and renders no HTML; your Subsonic client is the UI.
