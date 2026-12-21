@@ -10,6 +10,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 - Default `logging.suppress` now also drops `httpx2` and `httpcore2` loggers, matching the HTTP stack installed by the optional MCP extra (and used by Starlette's test client when present), so default logs keep the same suppression behavior with or without the extra.
 
+### Fixed
+- Relayed `getArtistInfo2`/`getAlbumInfo2`: canonical `subsonic_upstream` request IDs (`subsonic_upstream:artist:<id>`, `subsonic_upstream:album:<id>`, song/track forms and the untyped `subsonic_upstream:<id>`) are translated to raw upstream IDs before the upstream call, and `getArtistInfo2.similarArtist[]` IDs are mapped back to canonical IDs with `coverArt` preserved when supplied and omitted when empty; unknown IDs keep upstream code 70 and other provider prefixes pass through unchanged. The response envelope identity is intentionally left to the relay envelope normalization change. Recorded in ADR-0027 (`docs/adr/0027-subsonic-compatibility-fixes.md`, PR #337): PR #339.
+
 ## [1.0.1] - 2026-12-21
 
 ### Added
