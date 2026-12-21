@@ -1,12 +1,14 @@
 """Unit tests for scripts/check_plugin_api.py proving the pure decision logic.
 
-Tests the `decide` function in isolation (no git, no filesystem):
+Tests the `decide` functions in isolation (no git, no filesystem):
 
 * ABC change without ADR and without version bump -> fail.
 * ABC change + ADR only -> fail.
 * ABC change + version bump only -> fail.
 * ABC change + ADR + version bump -> pass.
 * no ABC change (even with ADR/bump) -> pass.
+* additive ProviderFeature members and CAPABILITY_METHOD_MAP entries -> pass.
+* removed or value-changed ProviderFeature member / map entry -> fail.
 
 Tests `extract_surface` prove that adding/removing/renaming an abstract method
 and changing a signature are all detected as ABC surface changes.
@@ -21,7 +23,9 @@ sys.path.insert(0, "scripts")
 from check_plugin_api import (  # noqa: E402
     AbcSurface,
     FrozenSurface,
+    additive_violations,
     decide_abc,
+    decide_additive,
     decide_frozen,
     extract_abc_surface,
     extract_frozen_surface,
@@ -178,8 +182,6 @@ def test_frozen_surface_unchanged_passes() -> None:
     """No change to the strict frozen surface -> pass."""
     passed, message = decide_frozen(
         {
-            "ProviderFeature members": False,
-            "CAPABILITY_METHOD_MAP keys": False,
             "SearchResult fields": False,
             "Quality members": False,
             "StreamHandle.__init__ params": False,
@@ -188,51 +190,101 @@ def test_frozen_surface_unchanged_passes() -> None:
     )
     assert passed is True
     assert "PASS" in message
-
-
-def test_frozen_provider_feature_member_changes_fails() -> None:
-    """A changed ProviderFeature member fails the guard."""
-    base = _frozen(_PROVIDER_SOURCE, _MODELS_SOURCE)
-    # Member removed: rename SEARCH -> FIND changes the member set.
-    after_source = _PROVIDER_SOURCE.replace('SEARCH = "search"', 'FIND = "find"')
-    after = _frozen(after_source, _MODELS_SOURCE)
-    changed = base.provider_feature_members != after.provider_feature_members
-    assert changed
-    passed, message = decide_frozen(
+    passed_additive, additive_message = decide_additive(
         {
-            "ProviderFeature members": changed,
-            "CAPABILITY_METHOD_MAP keys": False,
-            "SearchResult fields": False,
-            "Quality members": False,
-            "StreamHandle.__init__ params": False,
-            "Track fields": False,
+            "ProviderFeature members": [],
+            "CAPABILITY_METHOD_MAP entries": [],
         }
     )
+    assert passed_additive is True
+    assert "PASS" in additive_message
+
+
+def test_adding_provider_feature_member_and_map_key_passes() -> None:
+    """Additive ProviderFeature members and map entries pass the guard."""
+    base = _frozen(_PROVIDER_SOURCE, _MODELS_SOURCE)
+    after_source = _PROVIDER_SOURCE.replace(
+        '    STREAM = "stream"\n',
+        '    STREAM = "stream"\n    SEARCH_OFFSETS = "search_offsets"\n',
+    ).replace(
+        '    ProviderFeature.STREAM: ["open_stream"],\n',
+        '    ProviderFeature.STREAM: ["open_stream"],\n'
+        '    ProviderFeature.SEARCH_OFFSETS: ["search_page"],\n',
+    )
+    after = _frozen(after_source, _MODELS_SOURCE)
+
+    added = {
+        name
+        for name, _ in after.provider_feature_members - base.provider_feature_members
+    }
+    assert added == {"SEARCH_OFFSETS"}
+    violations = additive_violations(base, after)
+    assert violations == {
+        "ProviderFeature members": [],
+        "CAPABILITY_METHOD_MAP entries": [],
+    }
+    passed, message = decide_additive(violations)
+    assert passed is True
+    assert "PASS" in message
+
+
+def test_removing_provider_feature_member_fails() -> None:
+    """Removing an existing ProviderFeature member fails the guard."""
+    base = _frozen(_PROVIDER_SOURCE, _MODELS_SOURCE)
+    after_source = _PROVIDER_SOURCE.replace('    STREAM = "stream"\n', "")
+    after = _frozen(after_source, _MODELS_SOURCE)
+    violations = additive_violations(base, after)
+    assert violations["ProviderFeature members"]
+    assert any("STREAM" in entry for entry in violations["ProviderFeature members"])
+    passed, message = decide_additive(violations)
     assert passed is False
     assert "ProviderFeature members" in message
 
 
-def test_frozen_capability_method_map_key_changes_fails() -> None:
-    """A changed CAPABILITY_METHOD_MAP key fails the guard."""
+def test_changing_provider_feature_value_fails() -> None:
+    """Changing an existing ProviderFeature value fails the guard."""
+    base = _frozen(_PROVIDER_SOURCE, _MODELS_SOURCE)
+    after_source = _PROVIDER_SOURCE.replace('SEARCH = "search"', 'SEARCH = "find"')
+    after = _frozen(after_source, _MODELS_SOURCE)
+    violations = additive_violations(base, after)
+    assert violations["ProviderFeature members"]
+    passed, message = decide_additive(violations)
+    assert passed is False
+    assert "ProviderFeature members" in message
+    assert "SEARCH" in message
+
+
+def test_removing_capability_method_map_key_fails() -> None:
+    """Removing an existing CAPABILITY_METHOD_MAP key fails the guard."""
     base = _frozen(_PROVIDER_SOURCE, _MODELS_SOURCE)
     after_source = _PROVIDER_SOURCE.replace(
-        "ProviderFeature.SEARCH", "ProviderFeature.FIND"
+        '    ProviderFeature.STREAM: ["open_stream"],\n', ""
     )
     after = _frozen(after_source, _MODELS_SOURCE)
-    changed = base.capability_method_map_keys != after.capability_method_map_keys
-    assert changed
-    passed, message = decide_frozen(
-        {
-            "ProviderFeature members": False,
-            "CAPABILITY_METHOD_MAP keys": changed,
-            "SearchResult fields": False,
-            "Quality members": False,
-            "StreamHandle.__init__ params": False,
-            "Track fields": False,
-        }
-    )
+    violations = additive_violations(base, after)
+    assert violations["ProviderFeature members"] == []
+    assert violations["CAPABILITY_METHOD_MAP entries"] == ["STREAM"]
+    passed, message = decide_additive(violations)
     assert passed is False
-    assert "CAPABILITY_METHOD_MAP keys" in message
+    assert "CAPABILITY_METHOD_MAP entries" in message
+    assert "STREAM" in message
+
+
+def test_changing_capability_method_map_entry_fails() -> None:
+    """Changing the mapped methods of an existing map key fails the guard."""
+    base = _frozen(_PROVIDER_SOURCE, _MODELS_SOURCE)
+    after_source = _PROVIDER_SOURCE.replace(
+        '    ProviderFeature.STREAM: ["open_stream"],',
+        '    ProviderFeature.STREAM: ["stream"],',
+    )
+    after = _frozen(after_source, _MODELS_SOURCE)
+    violations = additive_violations(base, after)
+    assert violations["ProviderFeature members"] == []
+    assert violations["CAPABILITY_METHOD_MAP entries"] == ["STREAM"]
+    passed, message = decide_additive(violations)
+    assert passed is False
+    assert "CAPABILITY_METHOD_MAP entries" in message
+    assert "STREAM" in message
 
 
 def test_frozen_track_field_changes_fails() -> None:
@@ -244,8 +296,6 @@ def test_frozen_track_field_changes_fails() -> None:
     assert changed
     passed, message = decide_frozen(
         {
-            "ProviderFeature members": False,
-            "CAPABILITY_METHOD_MAP keys": False,
             "SearchResult fields": False,
             "Quality members": False,
             "StreamHandle.__init__ params": False,
