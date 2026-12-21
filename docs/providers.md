@@ -1,5 +1,5 @@
 ---
-modified: 2026-12-21T00:00:00+05:00
+modified: 2026-12-21T18:10:00+05:00
 ---
 
 # Provider catalog
@@ -19,11 +19,181 @@ packages.
 
 ### Local Folder (`local`)
 
-Serves audio files from a local folder. `config["url"]` is the folder path
+Serves audio files from a local folder, including an OS-mounted WebDAV, SMB or
+NFS folder (see
+[Remote file sources (WebDAV/SMB/NFS)](#remote-file-sources-webdavsmbnfs)).
+`config["url"]` is the folder path
 (relative paths resolve against the folder; it is scanned lazily on first use).
 Declares `WRITE` and `DELETE` (atomic byte replacement and idempotent file
 removal), `LIBRARY_TRACKS` (hierarchical traversal: artists → albums → tracks),
 and `COVER_ART` (cover file in the album folder, else embedded APIC).
+
+### Remote file sources (WebDAV/SMB/NFS)
+
+Subshim has no WebDAV, SMB or NFS client. Mount the remote library at the
+operating-system level and point the built-in `local` provider at the mount
+path; Subshim then scans and streams it like any other local folder. The mount
+must be visible to the Subshim process (inside the container too, when running
+in Docker).
+
+Configure it as an `upstreams` entry: the config key is `upstreams` (`name`,
+`type`, `url`), not `providers`.
+
+```yaml
+upstreams:
+  - name: "mount"
+    type: "local"
+    url: "/mnt/music"
+    default: true
+
+clients:
+  - username: "player"
+    password: "secret"
+```
+
+Equivalently, the flat environment variables create one `local` upstream named
+`main`:
+
+```bash
+SUBSHIM_UPSTREAM_TYPE=local
+SUBSHIM_UPSTREAM_URL=/mnt/music
+SUBSHIM_CLIENT_USER=player
+SUBSHIM_CLIENT_PASS=secret
+SUBSHIM_DATA_DIR=/data
+```
+
+Several mounts need separate `upstreams` entries in YAML; the flat
+`SUBSHIM_UPSTREAM_*` variables update only the first entry.
+
+| Remote | Linux example (mount point `/mnt/music`) | Notes |
+|---|---|---|
+| WebDAV (rclone) | `rclone mount remote:music /mnt/music --vfs-cache-mode writes` | Needs FUSE. The default VFS cache mode does not support writes; use `--vfs-cache-mode writes` or `full` if WRITE/DELETE is needed, or `--read-only` otherwise. |
+| WebDAV (davfs2) | `sudo mount -t davfs https://dav.example.com/music /mnt/music` | Install `davfs2`; credentials go in `/etc/davfs2/secrets`. FUSE-based, so write caveats apply. |
+| SMB/CIFS | `sudo mount -t cifs //server/music /mnt/music -o credentials=/etc/samba/creds,uid=1000,gid=1000` | Kernel client (`cifs-utils`). Match uid/gid and read permissions to the user running Subshim. |
+| NFS | `sudo mount -t nfs server:/export/music /mnt/music -o vers=4.2` | Kernel client (`nfs-common`). Check export permissions and root squash. |
+
+Prefer `/etc/fstab` or a systemd mount/automount unit so the mount is present
+before Subshim starts and after a reboot.
+
+**macOS:** use the built-in `mount_smbfs` and `mount_nfs`, or Finder's
+Connect to Server (SMB/NFS/WebDAV); `rclone mount` needs macFUSE or FUSE-T.
+**Windows:** map an SMB share to a drive letter with `net use` or File
+Explorer's Map network drive, install the "Services for NFS" client feature
+for NFS, or use `rclone mount` with WinFsp; set `url` to the drive path, for
+example `Z:/Music`. **Docker:** bind-mount the host mount path into the
+container (`-v /mnt/music:/mnt/music:ro`) and keep `url: /mnt/music`; the
+image runs as uid/gid `1000:1000`, so ensure the mount is readable by that
+user (for example with `uid=1000,gid=1000` on CIFS/NFS).
+
+#### Caveats
+
+- **Read-only and FUSE mounts.** `local` declares `WRITE` and `DELETE`
+  unconditionally. `write_track` writes a sibling temp file, flushes and
+  `fsync`s it, then `os.replace`s the track; `delete_track` calls `unlink`.
+  On a read-only mount both fail (`PermissionError`/`OSError`), and some
+  FUSE/SMB servers do not support `fsync`, rename/replace or unlink. Any
+  operation that writes or deletes through the provider on that mount (for
+  example organizing or upgrading files there, or a download directory
+  configured onto the mount) therefore fails; streaming from the mount to the
+  local `download.downloads_dir` only reads and still works.
+- **mtime granularity.** The provider sets `downloaded_at` from `st_mtime`
+  and orders `newest`/`recent` albums by it; `subshim library scan` compares
+  size and mtime before hashing. SMB/FUSE mounts often expose coarse
+  timestamps (1-2 seconds or more), so rapid same-size rewrites can look
+  unchanged (missed changes) or a touched file can trigger a rehash (spurious
+  changes). The folder index is also built lazily once and cached for the
+  life of the server; restart Subshim after external changes on the mount.
+- **Symlinked directories.** The recursive scan does not descend into
+  symlinked directories. A symlinked audio file can still be indexed under
+  the link name, which may duplicate the target track.
+- **`open_stream` memory.** Each stream loads the whole file into memory
+  before yielding its chunks, so memory use scales with file size times
+  concurrent streams; large files on the mount can pressure the process.
+- **No remote HTTP streaming.** Subshim never speaks WebDAV/SMB/NFS itself
+  and does not use the remote server's own streaming or transcoding
+  endpoint; bytes are read through the mount. A remote URL that is not
+  mounted as files is not supported by this pattern.
+- **Network failures.** If the mount drops during a scan or stream, file
+  reads, `stat` calls or directory traversal raise I/O errors. A missing or
+  stale mount can fail the scan or a stream mid-response; prefer a mount
+  setup that fails cleanly or remounts automatically over one that hangs.
+
+#### Conformance on a mounted folder
+
+The conformance suite ships in the `subshim[testkit]` extra. In a clean
+Python 3.12 virtual environment, outside any checkout:
+
+```bash
+python3.12 -m venv .venv-conformance
+source .venv-conformance/bin/activate
+pip install "subshim[testkit]==1.0.1"
+pytest --conformance -v -o addopts=''
+```
+
+Exit `0` is the gate; with nothing from a checkout on disk, `subshim 1.0.1`
+reports `18 passed, 2 skipped` (the two skips are `WRITE` and `DELETE` for
+`subsonic_upstream`, which does not declare them). Add `--provider local` to
+run only the ten local checks: `10 passed`. See
+[provider-template.md](provider-template.md#5-conformance-testing-with-the-testkit-extra)
+for the selector and the other exit codes, and
+[release.md](release.md#verifying-a-release) for the release gate.
+
+The shipped suite does not read `config.yaml` and does not take a folder path:
+for `local` it constructs `LocalProvider` over a temporary folder of its own.
+It proves the `local` provider contract, not your mount. To point the testkit
+at the mount, put this read-only harness in a temporary directory in the same
+virtual environment:
+
+```python
+# test_mount_conformance.py
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from subshim.providers.local.provider import LocalProvider
+from subshim.testkit.plugin import (
+    check_capabilities,
+    check_cover_art,
+    check_get_track_idempotent,
+    check_lossless_fallback,
+    check_search,
+    check_stream,
+)
+
+MUSIC = "/mnt/music"
+
+
+@pytest.mark.conformance
+def test_mounted_folder_read_only_conformance() -> None:
+    provider_class = LocalProvider
+    instance = LocalProvider({"url": MUSIC})
+    check_capabilities(provider_class)
+    check_search(provider_class, instance=instance, query="", limit=10)
+    tracks = asyncio.run(instance.search("", limit=1))
+    if not tracks:
+        pytest.fail(f"no audio files found under {MUSIC}")
+    track_id = tracks[0].id.split(":", 1)[1]
+    check_get_track_idempotent(provider_class, instance=instance, track_id=track_id)
+    check_stream(provider_class, instance=instance, track_id=track_id)
+    check_lossless_fallback(provider_class, instance=instance, track_id=track_id)
+    album_id = track_id.rsplit("/", 1)[0] if "/" in track_id else ""
+    check_cover_art(provider_class, instance=instance, cover_id=album_id)
+```
+
+```bash
+pytest --conformance -v -o addopts='' -k mounted test_mount_conformance.py
+```
+
+A readable mount with at least one audio file reports `1 passed, 20
+deselected` (exit `0`). This is manual verification: CI has no WebDAV/SMB/NFS
+mount, so a real mounted path cannot be gated automatically. The harness
+deliberately omits the destructive `WRITE`/`DELETE` checks; on a read-only
+mount those would fail, and on a writable mount they would replace and remove
+the target track. To prove writes, use a scratch mount with disposable files
+and call `check_write`/`check_delete` there. The server configuration for the
+mount is the `upstreams` block above (`type: local`, `url: /mnt/music`).
 
 ### Subsonic Upstream (`subsonic_upstream`, alias `subsonic`)
 
