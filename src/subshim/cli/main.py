@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import importlib
 import json
 import os
 import platform
@@ -67,6 +68,12 @@ lyrics_app = typer.Typer(
     help="Lyrics lookup and export",
 )
 app.add_typer(lyrics_app, name="lyrics")
+
+mcp_app = typer.Typer(
+    name="mcp",
+    help="MCP server over stdio (requires the optional mcp extra)",
+)
+app.add_typer(mcp_app, name="mcp")
 
 
 @app.command()
@@ -287,6 +294,33 @@ def version() -> None:
     from subshim import __version__
 
     console.print(f"Subshim {__version__}")
+
+
+@mcp_app.command(name="serve")
+def mcp_serve(
+    config: Annotated[
+        Path,
+        typer.Option(
+            "--config",
+            "-c",
+            help="Path to the configuration file",
+        ),
+    ] = Path("./config.yaml"),
+) -> None:
+    """Start the MCP server over stdio (requires the optional mcp extra)."""
+    try:
+        importlib.import_module("mcp")
+        from subshim.mcp.server import serve_stdio
+    except ModuleNotFoundError as exc:
+        if exc.name is None or not (exc.name == "mcp" or exc.name.startswith("mcp.")):
+            raise
+        typer.echo(
+            'The MCP server requires the optional "mcp" extra. '
+            'Install it with: pip install "subshim[mcp]"',
+            err=True,
+        )
+        raise typer.Exit(code=1) from None
+    serve_stdio(config_path=config)
 
 
 @app.command()

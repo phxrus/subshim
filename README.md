@@ -176,6 +176,7 @@ Then point your client at:
 - [FAQ](docs/faq.md) — providers, config/secrets, rate limiting, lyrics/`.lrc`, playlist sync, performance, writing a provider
 - [Migration from octo-fiesta](docs/migration-from-octo-fiesta.md) — concept mapping, what is not supported, migration steps
 - [Provider catalog](docs/providers.md) — built-in and community providers, capabilities, install steps, plugin_api v1.0 handshake
+- [MCP server](docs/mcp.md) — optional `subshim[mcp]` stdio server with `library_status`, `diagnose`, `search` and `add_to_index` tools
 
 Full references: [docs/configuration.md](docs/configuration.md),
 [docs/subsonic-api.md](docs/subsonic-api.md), [docs/security.md](docs/security.md),
@@ -238,7 +239,7 @@ flowchart TB
 ```
 
 - The Service layer is separate from HTTP. This is what makes it  
-    possible to add a CLI or an MCP adapter later without rewriting  
+    possible to add a CLI or the optional MCP adapter without rewriting  
     the logic.
 - Providers are plugins loaded via entry_points. A third-party  
     provider installs without rebuilding the image. To write one, follow  

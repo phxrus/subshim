@@ -39,7 +39,7 @@ def strict_client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     return TestClient(create_app())
 
 
-def _error(response: httpx.Response, response_format: str) -> tuple[str, int, str]:
+def _error(response: Any, response_format: str) -> tuple[str, int, str]:
     assert response.status_code == 200
     if response_format == "xml":
         root = ET.fromstring(response.content)  # noqa: S314 - server-generated XML

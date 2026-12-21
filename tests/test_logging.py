@@ -320,7 +320,7 @@ def _test_settings(**overrides: Any) -> Settings:
             "level": "debug",
             "format": "json",
             "extra_fields": {"service": "subshim"},
-            "suppress": ["httpx", "httpcore"],
+            "suppress": ["httpx", "httpcore", "httpx2", "httpcore2"],
         },
     }
     data.update(overrides)
