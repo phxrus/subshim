@@ -130,8 +130,12 @@ class ProviderCandidateRegistry:
                 if upstream_config is None:
                     candidate.status = ProviderCandidateStatus.SKIPPED
                     candidate.reason = "no_config"
-                    logger.warning(
-                        "provider_no_config provider=%s configured_types=%s",
+                    # An installed provider without a matching upstream is
+                    # normal (for example a built-in beside one configured
+                    # upstream, or a defaults-only start). Keep it at debug so
+                    # startup logs do not warn for every unconfigured provider.
+                    logger.debug(
+                        "provider_unconfigured provider=%s configured_types=%s",
                         entry_point.name,
                         [u.type for u in settings.upstreams],
                     )
