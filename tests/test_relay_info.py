@@ -634,3 +634,132 @@ async def test_relay_info_unknown_id_keeps_code_70(
     assert envelope["error"]["code"] == 70
     assert envelope["type"] == "subshim"
     assert envelope["serverVersion"] == subshim.__version__
+
+
+def test_normalize_envelope_unknown_kind_returns_none() -> None:
+    assert relay_info.normalize_envelope("text", b"{}") is None
+
+
+def test_normalize_envelope_json_invalid_json_returns_none() -> None:
+    assert relay_info.normalize_envelope("json", b"not json") is None
+
+
+def test_normalize_envelope_json_not_dict_returns_none() -> None:
+    assert relay_info.normalize_envelope("json", b"[1,2,3]") is None
+
+
+def test_normalize_envelope_json_no_envelope_dict_returns_none() -> None:
+    assert (
+        relay_info.normalize_envelope("json", b'{"subsonic-response": "not a dict"}')
+        is None
+    )
+
+
+def test_normalize_envelope_json_already_normalized_returns_none() -> None:
+    body = (
+        b'{"subsonic-response":{"status":"ok","version":"1.16.1",'
+        b'"type":"subshim","serverVersion":"' + subshim.__version__.encode() + b'"}}'
+    )
+    assert relay_info.normalize_envelope("json", body) is None
+
+
+def test_normalize_envelope_json_missing_type_and_server_version() -> None:
+    body = b'{"subsonic-response":{"status":"ok","version":"1.16.1"}}'
+    result = relay_info.normalize_envelope("json", body)
+    assert result is not None
+    data = json.loads(result)
+    assert data["subsonic-response"]["type"] == "subshim"
+    assert data["subsonic-response"]["serverVersion"] == subshim.__version__
+    assert data["subsonic-response"]["status"] == "ok"
+
+
+def test_normalize_envelope_json_wrong_type_and_server_version() -> None:
+    body = (
+        b'{"subsonic-response":{"status":"ok","version":"1.16.1",'
+        b'"type":"navidrome","serverVersion":"0.65.0"}}'
+    )
+    result = relay_info.normalize_envelope("json", body)
+    assert result is not None
+    data = json.loads(result)
+    assert data["subsonic-response"]["type"] == "subshim"
+    assert data["subsonic-response"]["serverVersion"] == subshim.__version__
+
+
+def test_normalize_envelope_xml_invalid_xml_returns_none() -> None:
+    assert relay_info.normalize_envelope("xml", b"<not-closed") is None
+
+
+def test_normalize_envelope_xml_not_subsonic_response_returns_none() -> None:
+    assert relay_info.normalize_envelope("xml", b"<foo/>") is None
+
+
+def test_normalize_envelope_xml_already_normalized_returns_none() -> None:
+    body = (
+        b'<?xml version="1.0" encoding="UTF-8"?>'
+        b'<subsonic-response status="ok" version="1.16.1"'
+        b' type="subshim" serverVersion="' + subshim.__version__.encode() + b'"/>'
+    )
+    assert relay_info.normalize_envelope("xml", body) is None
+
+
+def test_normalize_envelope_xml_type_attr_and_sv_attr_wrong() -> None:
+    body = (
+        b'<subsonic-response status="ok" version="1.16.1"'
+        b' type="navidrome" serverVersion="0.65.0"/>'
+    )
+    result = relay_info.normalize_envelope("xml", body)
+    assert result is not None
+    assert b'type="subshim"' in result
+    assert b'serverVersion="' + subshim.__version__.encode() + b'"' in result
+
+
+def test_normalize_envelope_xml_type_child_element_wrong() -> None:
+    body = (
+        b'<subsonic-response status="ok" version="1.16.1">'
+        b"<type>navidrome</type>"
+        b"<serverVersion>0.65.0</serverVersion>"
+        b"</subsonic-response>"
+    )
+    result = relay_info.normalize_envelope("xml", body)
+    assert result is not None
+    assert b"<type>subshim</type>" in result
+    assert (
+        b"<serverVersion>" + subshim.__version__.encode() + b"</serverVersion>"
+        in result
+    )
+
+
+def test_normalize_envelope_xml_missing_type_and_server_version_child_elements() -> (
+    None
+):
+    body = b'<subsonic-response status="ok" version="1.16.1"/>'
+    result = relay_info.normalize_envelope("xml", body)
+    assert result is not None
+    assert b"<type>subshim</type>" in result
+    assert (
+        b"<serverVersion>" + subshim.__version__.encode() + b"</serverVersion>"
+        in result
+    )
+
+
+def test_normalize_envelope_xml_type_attr_correct_child_server_version_wrong() -> None:
+    body = (
+        b'<subsonic-response status="ok" version="1.16.1"'
+        b' type="subshim"><serverVersion>0.65.0</serverVersion></subsonic-response>'
+    )
+    result = relay_info.normalize_envelope("xml", body)
+    sv = subshim.__version__.encode()
+    assert result is not None
+    assert b'type="subshim"' in result
+    assert b"<serverVersion>" + sv + b"</serverVersion>" in result
+
+
+def test_normalize_envelope_xml_type_child_correct_server_version_attr_wrong() -> None:
+    body = (
+        b'<subsonic-response status="ok" version="1.16.1" serverVersion="0.65.0">'
+        b"<type>subshim</type></subsonic-response>"
+    )
+    result = relay_info.normalize_envelope("xml", body)
+    assert result is not None
+    assert b"<type>subshim</type>" in result
+    assert b'serverVersion="' + subshim.__version__.encode() + b'"' in result
