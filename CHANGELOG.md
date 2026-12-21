@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 - Optional MCP server extra (`pip install "subshim[mcp]"`): a stdio MCP adapter in `src/subshim/mcp/` calling the Service layer directly with tools `library_status`, `diagnose`, `search` and `add_to_index`, exposed through `subshim mcp serve --config PATH`. The base install pulls no MCP dependencies and `subshim --help` imports the SDK lazily; `add_to_index` validates paths under the configured `downloads`/`persisted` roots and records size, mtime and sha256 in `library-index.db` without touching media files. Documented in `docs/mcp.md`.
+- Native `GET /rest/authenticate` and `GET /rest/authenticate.view`, implemented locally and never relayed to an upstream: valid credentials (same auth paths as `ping`) return `status: ok`, envelope `type: subshim`, and the same `user` object as `getUser`, while invalid credentials return Subsonic error code 40; recorded in ADR-0027: PR #334.
 - Legacy Subsonic `p=enc:<hex>` password authentication: the `enc:` prefix is matched case-insensitively and the hex payload is decoded as UTF-8 in the shared authentication path for every `/rest` endpoint (standalone, gateway and guest-mode fallback), with malformed hex/UTF-8 returning code 40; token auth (`t`/`s`) keeps precedence and Basic auth passwords stay literal. Documented in `docs/subsonic-api.md` and `docs/compatibility.md`.
 
 ### Changed
