@@ -13,6 +13,8 @@ from subshim.api.models import (
     MusicFolder,
     MusicFolders,
     MusicFoldersResponse,
+    OpenSubsonicExtension,
+    OpenSubsonicExtensionsResponse,
     PingResponse,
     SubsonicResponseBase,
 )
@@ -123,3 +125,53 @@ async def authenticate(
 ) -> Response:
     """Validate credentials locally and return the authenticated user object."""
     return routes.render_response(AuthenticateResponse(user=_current_user(client)), f)
+
+
+class TranscodeDecision(SubsonicResponseBase):
+    """Transcode decision: subshim does not transcode (code 0 clean error)."""
+
+    code: int = 0
+
+
+class SubsonicTranscodeDecisionResponse(TranscodeDecision):
+    pass
+
+
+OPEN_SUBSONIC_EXTENSIONS = [
+    OpenSubsonicExtension(name="songLyrics", versions=[1]),
+]
+
+
+@router.get("/getOpenSubsonicExtensions")
+@router.get("/getOpenSubsonicExtensions.view")
+async def get_open_subsonic_extensions(
+    request: Request,
+    f: str = Depends(routes.get_format),
+) -> Response:
+    """List OpenSubsonic extensions supported by this server."""
+    return routes.render_response(
+        OpenSubsonicExtensionsResponse(openSubsonicExtensions=OPEN_SUBSONIC_EXTENSIONS),
+        f,
+    )
+
+
+@router.get("/getTranscodeDecision")
+@router.get("/getTranscodeDecision.view")
+@router.post("/getTranscodeDecision")
+@router.post("/getTranscodeDecision.view")
+async def get_transcode_decision(
+    request: Request,
+    f: str = Depends(routes.get_format),
+) -> Response:
+    """Transcode decision: subshim does not transcode."""
+    return routes.render_response(TranscodeDecision(code=0), f)
+
+
+@router.get("/getTranscodeStream")
+@router.get("/getTranscodeStream.view")
+async def get_transcode_stream(
+    request: Request,
+    f: str = Depends(routes.get_format),
+) -> Response:
+    """Transcode stream: subshim does not transcode."""
+    return routes.render_response(TranscodeDecision(code=0), f)

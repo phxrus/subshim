@@ -571,5 +571,7 @@ Subshim supports the following OpenSubsonic extensions:
 
 - `search3` (instead of legacy `search`/`search2`)
 - `getAlbumList2` (ID3 response format)
+- `getOpenSubsonicExtensions` — native endpoint returning `songLyrics` v1 only
+- `getTranscodeDecision` / `getTranscodeStream` — subshim does not transcode; both return a clean `code=0` error envelope without contacting upstream
 
 Full list: [https://opensubsonic.netlify.app/](https://opensubsonic.netlify.app/)

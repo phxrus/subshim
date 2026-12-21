@@ -56,8 +56,8 @@ extension are recorded in
 | getArtistInfo2 | `GET /rest/getArtistInfo2` | relayed | — | unknown | unknown | unknown | unknown |
 | getTopSongs | `GET /rest/getTopSongs` | relayed | — | unknown | unknown | unknown | unknown |
 | getSimilarSongs2 | `GET /rest/getSimilarSongs2` | relayed | — | unknown | unknown | unknown | unknown |
-| getTranscodeDecision | `GET /rest/getTranscodeDecision` | relayed | — | unknown | unknown | unknown | unknown |
-| getOpenSubsonicExtensions | `GET /rest/getOpenSubsonicExtensions` | relayed | — | unknown | unknown | unknown | unknown |
+| getTranscodeDecision | `GET /rest/getTranscodeDecision` | native | supported | unknown | unknown | unknown | unknown |
+| getOpenSubsonicExtensions | `GET /rest/getOpenSubsonicExtensions` | native | supported | unknown | unknown | unknown | unknown |
 | getScanStatus | `GET /rest/getScanStatus` | relayed | — | unknown | unknown | unknown | unknown |
 | getShares | `GET /rest/getShares` | relayed | — | unknown | unknown | unknown | unknown |
 | getBookmarks | `GET /rest/getBookmarks` | relayed | — | unknown | unknown | unknown | unknown |
