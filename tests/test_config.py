@@ -630,7 +630,7 @@ def test_upstream_tls_per_upstream_in_config_file(
 def test_upstream_tls_env_overrides_yaml(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A flat TLS env variable overrides the first YAML upstream only."""
+    """A flat verify env variable overrides the first YAML upstream only."""
     monkeypatch.setenv("SUBSHIM_UPSTREAM_VERIFY", "false")
     yaml_data = {
         "upstreams": [
@@ -655,6 +655,36 @@ def test_upstream_tls_env_overrides_yaml(
     assert settings.upstreams[0].verify is False
     assert settings.upstreams[0].url == "https://yaml.example.com"
     assert settings.upstreams[1].verify is True
+
+
+def test_upstream_ca_bundle_env_overrides_yaml(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SUBSHIM_UPSTREAM_CA_BUNDLE overrides the first YAML upstream only."""
+    ca = tmp_path / "ca.pem"
+    ca.write_text("-----BEGIN CERTIFICATE-----\n", encoding="utf-8")
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_CA_BUNDLE", str(ca))
+    yaml_data = {
+        "upstreams": [
+            {
+                "name": "main",
+                "type": "subsonic",
+                "url": "https://yaml.example.com",
+                "default": True,
+            },
+            {
+                "name": "second",
+                "type": "subsonic",
+                "url": "https://second.example.com",
+            },
+        ],
+        "clients": [{"username": "player", "password": "secret"}],
+    }
+
+    settings = Settings(**yaml_data, _env_file=None)  # type: ignore[call-arg,arg-type]
+
+    assert settings.upstreams[0].ca_bundle == str(ca)
+    assert settings.upstreams[1].ca_bundle == ""
 
 
 def test_upstream_verify_invalid_value_rejected(
