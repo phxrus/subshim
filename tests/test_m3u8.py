@@ -180,13 +180,35 @@ def test_posix_and_windows_relative_path_computation(tmp_path: Path) -> None:
     ]
 
 
-def test_relative_base_dir_is_resolved(
+def test_relative_base_dir_is_cwd_independent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.chdir(tmp_path)
-    track = tmp_path / "downloads" / "Artist" / "Album" / "track.flac"
+    """Relative base_dir never depends on the process working directory.
 
-    assert path_line(track, Path("playlists")) == "../downloads/Artist/Album/track.flac"
+    A relative ``base_dir`` is used as-is and never resolved against
+    ``Path.cwd()`` (the host-dependent behaviour removed for #277). Both
+    POSIX-style and Windows-style absolute local paths fall back to the file
+    name when relative computation is impossible, and that output is identical
+    regardless of cwd.
+    """
+    posix_local = Path("/music/Artist/track.flac")
+    windows_local = Path(r"C:\music\Artist\track.flac")
+
+    dir_a = tmp_path / "a"
+    dir_b = tmp_path / "deep" / "b"
+    for directory in (dir_a, dir_b):
+        directory.mkdir(parents=True, exist_ok=True)
+
+    base_dirs = [Path("playlists"), Path("nested/relative"), Path(".")]
+    locals_ = [posix_local, windows_local]
+    expected_name = "track.flac"
+    for base_dir in base_dirs:
+        for local in locals_:
+            monkeypatch.chdir(dir_a)
+            first = path_line(local, base_dir)
+            monkeypatch.chdir(dir_b)
+            second = path_line(local, base_dir)
+            assert first == second == expected_name
 
 
 def test_absolute_path_without_base_dir_falls_back_to_name() -> None:

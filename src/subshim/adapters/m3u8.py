@@ -33,11 +33,6 @@ def _sanitize(value: str) -> str:
     return value.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
 
 
-def _is_absolute_string(raw: str) -> bool:
-    """Whether a path string is absolute in POSIX or Windows syntax."""
-    return raw.startswith(("/", "\\")) or bool(PureWindowsPath(raw).drive)
-
-
 def _is_posix_style(raw: str) -> bool:
     """Whether a path string uses a POSIX root."""
     return raw.startswith("/")
@@ -49,11 +44,17 @@ def _is_windows_style(raw: str) -> bool:
 
 
 def _absolute_base(base_dir: Path) -> str:
-    """Return ``base_dir`` as an absolute path string."""
-    raw = str(base_dir)
-    if _is_absolute_string(raw):
-        return raw
-    return str(Path.cwd() / base_dir)
+    """Return ``base_dir`` as an absolute path string.
+
+    ``base_dir`` is documented as the m3u8 file's parent directory and is
+    passed absolute by callers (see ``playlist_sync.py``). It is used as-is:
+    a relative ``base_dir`` is never resolved against ``Path.cwd()``, which
+    would be host-dependent and is a known Windows CI failure mode
+    (see #277). Only absolute base_dir strings participate in relative-path
+    computation; anything else falls back to the file name in
+    :func:`path_line`.
+    """
+    return str(base_dir)
 
 
 def _relative_parts(
@@ -96,7 +97,9 @@ def path_line(local_path: Path, base_dir: Path | None = None) -> str:
     root, Windows drive, or UNC share) is rendered relative to ``base_dir``
     (the m3u8 file's parent directory); when that is not computable (for
     example different Windows drives, or a missing ``base_dir``) only the
-    file name is used.
+    file name is used. ``base_dir`` is used as-is: a relative ``base_dir``
+    is never resolved against the process working directory, so output does
+    not depend on host cwd.
     """
     raw = str(local_path)
     if _is_posix_style(raw):
