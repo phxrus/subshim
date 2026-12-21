@@ -7,7 +7,7 @@ upstream is a fake httpx transport returning nested Navidrome-shaped payloads.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Generator
+from collections.abc import AsyncIterator, Callable, Generator
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 from xml.etree import ElementTree as ET
@@ -206,6 +206,48 @@ def _upstream_handler(
                         "songCount": 1,
                         "duration": 267,
                         "entry": [SONG],
+                    },
+                ),
+            )
+        if path == "getArtistInfo2":
+            if request.url.params.get("id") != "ar-1":
+                return httpx.Response(200, json=_error(70, "data not found"))
+            return httpx.Response(
+                200,
+                json=_nested(
+                    "artistInfo2",
+                    {
+                        "biography": "John Coltrane biography",
+                        "similarArtist": [
+                            {
+                                "id": "ar-2",
+                                "name": "Miles Davis",
+                                "coverArt": "ar-2",
+                                "albumCount": 4,
+                            },
+                            {"id": "-1", "name": "Unknown"},
+                            {
+                                "id": "ar-3",
+                                "name": "No Cover",
+                                "coverArt": "",
+                            },
+                        ],
+                    },
+                ),
+            )
+        if path == "getAlbumInfo2":
+            if request.url.params.get("id") != "al-1":
+                return httpx.Response(200, json=_error(70, "data not found"))
+            return httpx.Response(
+                200,
+                json=_nested(
+                    "albumInfo",
+                    {
+                        "notes": "Giant Steps notes",
+                        "musicBrainzId": "mb-album-1",
+                        "smallImageUrl": "http://img/small",
+                        "mediumImageUrl": "http://img/medium",
+                        "largeImageUrl": "http://img/large",
                     },
                 ),
             )
@@ -495,6 +537,123 @@ def test_get_song_missing_track_returns_error_envelope(
         root = ET.fromstring(response.content)  # noqa: S314 - server XML
         assert root.findtext("status") == "failed"
         assert root.findtext("error/code") == "70"
+
+
+class _RelayStream(httpx.AsyncByteStream):
+    def __init__(self, body: bytes) -> None:
+        self.body = body
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        yield self.body
+
+
+def _patch_relay(
+    monkeypatch: pytest.MonkeyPatch,
+    state: dict[str, Any],
+) -> None:
+    from subshim.api.routers import relay as relay_module
+    from subshim.core.config import UpstreamConfig
+
+    upstream = UpstreamConfig(
+        name="navidrome",
+        type="subsonic",
+        url=BASE_URL,
+    )
+    base_handler = _upstream_handler(state)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        response = base_handler(request)
+        return httpx.Response(
+            response.status_code,
+            headers=response.headers,
+            stream=_RelayStream(response.content),
+        )
+
+    monkeypatch.setattr(relay_module, "_select_upstream", lambda: upstream)
+    monkeypatch.setattr(
+        relay_module,
+        "create_relay_client",
+        lambda timeout: httpx.AsyncClient(
+            transport=httpx.MockTransport(handler),
+            timeout=httpx.Timeout(timeout),
+            follow_redirects=False,
+        ),
+    )
+
+
+def test_get_artist_info2_accepts_canonical_id_and_canonicalizes_similar(
+    client: TestClient,
+    upstream: tuple[SubsonicUpstreamProvider, dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Canonical artist IDs reach the upstream raw; similar artists are canonical."""
+    _, state = upstream
+    _patch_relay(monkeypatch, state)
+    response = client.get("/rest/getArtistInfo2", params={"id": ARTIST_ID})
+
+    assert response.status_code == 200
+    body = response.json()["subsonic-response"]
+    assert body["status"] == "ok"
+    # Envelope identity stays upstream-owned here; item 53 normalizes relayed envelopes.
+    assert body["type"] == "navidrome"
+    assert body["serverVersion"] == "0.65.0"
+    info = body["artistInfo2"]
+    assert info["biography"] == "John Coltrane biography"
+    similar = info["similarArtist"]
+    assert similar[0]["id"] == "subsonic_upstream:artist:ar-2"
+    assert similar[0]["coverArt"] == "ar-2"
+    assert similar[0]["name"] == "Miles Davis"
+    assert similar[0]["albumCount"] == 4
+    assert similar[1]["id"] == "-1"
+    assert "coverArt" not in similar[1]
+    assert similar[2]["id"] == "subsonic_upstream:artist:ar-3"
+    assert "coverArt" not in similar[2]
+
+
+def test_get_album_info2_accepts_canonical_and_raw_ids(
+    client: TestClient,
+    upstream: tuple[SubsonicUpstreamProvider, dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, state = upstream
+    _patch_relay(monkeypatch, state)
+    for album_id in (ALBUM_ID, "al-1"):
+        response = client.get("/rest/getAlbumInfo2", params={"id": album_id})
+
+        assert response.status_code == 200
+        body = response.json()["subsonic-response"]
+        assert body["status"] == "ok"
+        info = body["albumInfo"]
+        assert info["notes"] == "Giant Steps notes"
+        assert info["musicBrainzId"] == "mb-album-1"
+        assert info["smallImageUrl"] == "http://img/small"
+        assert info["mediumImageUrl"] == "http://img/medium"
+        assert info["largeImageUrl"] == "http://img/large"
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "canonical_id"),
+    [
+        ("getArtistInfo2", "subsonic_upstream:artist:missing"),
+        ("getAlbumInfo2", "subsonic_upstream:album:missing"),
+    ],
+)
+def test_get_info2_unknown_canonical_id_keeps_code_70(
+    client: TestClient,
+    upstream: tuple[SubsonicUpstreamProvider, dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    endpoint: str,
+    canonical_id: str,
+) -> None:
+    _, state = upstream
+    _patch_relay(monkeypatch, state)
+    response = client.get(f"/rest/{endpoint}", params={"id": canonical_id})
+
+    assert response.status_code == 200
+    body = response.json()["subsonic-response"]
+    assert body["status"] == "failed"
+    assert body["error"]["code"] == 70
+    assert body["error"]["message"] == "data not found"
 
 
 @pytest.mark.parametrize(

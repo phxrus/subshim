@@ -441,6 +441,18 @@ Examples:
 Clients must not parse them — they just pass them back in subsequent  
 requests.
 
+Relayed `getArtistInfo2` and `getAlbumInfo2` accept canonical
+`subsonic_upstream` IDs as well as raw upstream IDs. Before relaying, a
+canonical `id` (`subsonic_upstream:artist:<id>`,
+`subsonic_upstream:album:<id>`, song/track forms, or the untyped
+`subsonic_upstream:<id>`) is mapped to the raw upstream ID. In a successful
+`getArtistInfo2` response, raw upstream IDs in `artistInfo2.similarArtist[]`
+are mapped back to canonical `subsonic_upstream:artist:<id>` IDs; `coverArt`
+is preserved when the upstream supplies it and omitted when empty so clients
+can fall back to the canonical ID. Raw upstream IDs and other provider
+prefixes pass through unchanged, and unknown IDs keep the upstream error
+(code 70).
+
 ---
 
 ## Authentication
