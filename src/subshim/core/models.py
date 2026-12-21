@@ -94,6 +94,10 @@ class Artist(BaseModel):
     album_count: int = 0
     track_count: int = 0
     albums: list[Album] = []
+    roles: list[str] | None = None
+    sort_name: str | None = None
+    musicbrainz_id: str | None = None
+    artist_image_url: str | None = None
 
 
 def canonical_entity_id(value: str, kind: str) -> str:
@@ -158,6 +162,11 @@ class Directory(BaseModel):
     parent: str | None = None
     artist: str | None = None
     cover_url: str | None = None
+    album_count: int | None = None
+    roles: list[str] | None = None
+    sort_name: str | None = None
+    musicbrainz_id: str | None = None
+    artist_image_url: str | None = None
     year: int | None = None
     children: list[Track] = []
     subdirectories: list[Directory] = []

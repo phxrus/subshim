@@ -348,6 +348,41 @@ async def test_get_indexes_returns_indexes() -> None:
 
 
 @pytest.mark.asyncio
+async def test_get_artists_returns_artists() -> None:
+    """get_artists -> the nested artists object."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return _json_response(
+            {
+                "subsonic-response": {
+                    "status": "ok",
+                    "artists": {"index": []},
+                }
+            }
+        )
+
+    transport = httpx.MockTransport(handler)
+    api = _make_api(transport)
+
+    result = await api.get_artists()
+    assert result is not None
+    assert result == {"index": []}
+
+
+@pytest.mark.asyncio
+async def test_get_artists_missing_returns_none() -> None:
+    """get_artists: no nested artists object -> None."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return _json_response({"subsonic-response": {"status": "ok"}})
+
+    transport = httpx.MockTransport(handler)
+    api = _make_api(transport)
+
+    assert await api.get_artists() is None
+
+
+@pytest.mark.asyncio
 async def test_get_scan_status_returns_scan_status() -> None:
     """get_scan_status -> the nested scanStatus object."""
     captured: dict[str, str] = {}

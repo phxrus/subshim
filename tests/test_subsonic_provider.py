@@ -144,6 +144,119 @@ async def test_search_and_search_all_parse_nested_result_aliases(
     assert album.title == "Blue Train"
 
 
+async def test_get_all_artists_uses_get_artists_list_fields_without_n_plus_one() -> (
+    None
+):
+    """getArtists ArtistID3 entries feed list fields with no getArtist calls."""
+    request_paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path.rsplit("/", 1)[-1].removesuffix(".view")
+        request_paths.append(path)
+        if path != "getArtists":
+            return httpx.Response(404, request=request)
+        return httpx.Response(
+            200,
+            json={
+                "subsonic-response": {
+                    "status": "ok",
+                    "artists": {
+                        "index": [
+                            {
+                                "name": "A",
+                                "artist": [
+                                    {
+                                        "id": "ar-1",
+                                        "name": "The Artist",
+                                        "coverArt": "ar-1",
+                                        "albumCount": 2,
+                                        "roles": [
+                                            "albumartist",
+                                            "artist",
+                                            "maincredit",
+                                        ],
+                                        "sortName": "Artist, The",
+                                        "musicBrainzId": "mbid-1",
+                                        "artistImageUrl": "https://img/ar-1.jpg",
+                                    }
+                                ],
+                            }
+                        ]
+                    },
+                }
+            },
+            request=request,
+        )
+
+    provider = SubsonicUpstreamProvider({"url": BASE_URL})
+    provider._api._client = httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url=BASE_URL
+    )
+
+    artists = await provider.get_all_artists()
+
+    assert request_paths == ["getArtists"]
+    assert len(artists) == 1
+    artist = artists[0]
+    assert artist.id == "subsonic_upstream:ar-1"
+    assert artist.cover_url == "ar-1"
+    assert artist.album_count == 2
+    assert artist.roles == ["albumartist", "artist", "maincredit"]
+    assert artist.sort_name == "Artist, The"
+    assert artist.musicbrainz_id == "mbid-1"
+    assert artist.artist_image_url == "https://img/ar-1.jpg"
+
+
+async def test_get_all_artists_falls_back_to_get_indexes() -> None:
+    """An upstream without getArtists still lists artists through getIndexes."""
+    request_paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path.rsplit("/", 1)[-1].removesuffix(".view")
+        request_paths.append(path)
+        if path == "getArtists":
+            return httpx.Response(
+                200,
+                json={
+                    "subsonic-response": {
+                        "status": "failed",
+                        "error": {"code": 0, "message": "not implemented"},
+                    }
+                },
+                request=request,
+            )
+        if path == "getIndexes":
+            return httpx.Response(
+                200,
+                json={
+                    "subsonic-response": {
+                        "status": "ok",
+                        "indexes": {
+                            "index": [
+                                {
+                                    "name": "L",
+                                    "artist": [{"id": "ar-2", "name": "Legacy"}],
+                                }
+                            ]
+                        },
+                    }
+                },
+                request=request,
+            )
+        return httpx.Response(404, request=request)
+
+    provider = SubsonicUpstreamProvider({"url": BASE_URL})
+    provider._api._client = httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url=BASE_URL
+    )
+
+    artists = await provider.get_all_artists()
+
+    assert request_paths == ["getArtists", "getIndexes"]
+    assert [artist.name for artist in artists] == ["Legacy"]
+    assert artists[0].roles is None
+
+
 @pytest.mark.parametrize(
     ("scan_status", "expected"),
     [

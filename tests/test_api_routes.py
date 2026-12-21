@@ -5,6 +5,7 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from subshim import __version__
@@ -371,3 +372,136 @@ def test_stream_endpoint_requires_auth(client: TestClient) -> None:
     """Test that stream endpoint runs without error."""
     client.get("/rest/stream?id=mock:123")
     # Should not crash
+
+
+# --- OpenSubsonic extensions ---
+
+
+def test_get_open_subsonic_extensions_json(client: TestClient) -> None:
+    """Native ``getOpenSubsonicExtensions`` returns only songLyrics v1."""
+    response = client.get("/rest/getOpenSubsonicExtensions")
+    assert response.status_code == 200
+    data = response.json()
+    env = data["subsonic-response"]
+    assert env["status"] == "ok"
+    assert env["type"] == "subshim"
+    assert env["serverVersion"] == __version__
+    assert env["openSubsonicExtensions"] == [{"name": "songLyrics", "versions": [1]}]
+
+
+def test_get_open_subsonic_extensions_xml(client: TestClient) -> None:
+    """Native ``getOpenSubsonicExtensions`` renders XML."""
+    response = client.get("/rest/getOpenSubsonicExtensions?f=xml")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/xml"
+    assert "<name>songLyrics</name>" in response.text
+    assert "<versions>1</versions>" in response.text
+    assert "<subsonic-response" in response.text
+
+
+# --- Transcode decision (clean error) ---
+
+
+def test_get_transcode_decision_json(client: TestClient) -> None:
+    """``getTranscodeDecision`` returns clean code 0 error without upstream."""
+    for method in ("get", "post"):
+        response = getattr(client, method)("/rest/getTranscodeDecision")
+        assert response.status_code == 200
+        data = response.json()
+        env = data["subsonic-response"]
+        assert env["status"] == "ok"
+        assert env["type"] == "subshim"
+        assert env["serverVersion"] == __version__
+        assert env["code"] == 0
+
+
+def test_get_transcode_decision_xml(client: TestClient) -> None:
+    """``getTranscodeDecision`` renders XML with code 0."""
+    response = client.get("/rest/getTranscodeDecision?f=xml")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/xml"
+    assert "<code>0</code>" in response.text
+
+
+# --- Transcode stream (clean error; companion route) ---
+
+
+def test_get_transcode_stream_json(client: TestClient) -> None:
+    """``getTranscodeStream`` returns clean code 0 error without upstream."""
+    response = client.get("/rest/getTranscodeStream")
+    assert response.status_code == 200
+    data = response.json()
+    env = data["subsonic-response"]
+    assert env["status"] == "ok"
+    assert env["type"] == "subshim"
+    assert env["serverVersion"] == __version__
+    assert env["code"] == 0
+
+
+def test_get_transcode_stream_xml(client: TestClient) -> None:
+    """``getTranscodeStream`` renders XML with code 0."""
+    response = client.get("/rest/getTranscodeStream?f=xml")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/xml"
+    assert "<code>0</code>" in response.text
+
+
+# --- Public (unauthenticated) behavior ---
+
+
+def test_open_subsonic_extensions_public(app: FastAPI) -> None:
+    """``getOpenSubsonicExtensions`` works without authentication."""
+    import subshim.api.main as main_module
+
+    main_module._provider_registry = None
+    main_module._storage = None
+    main_module._library_service = None
+    main_module._stream_service = None
+
+    app2 = main_module.get_app()
+    # Do NOT override get_current_client -> public routes should still work
+    c2 = TestClient(app2)
+    response = c2.get("/rest/getOpenSubsonicExtensions")
+    assert response.status_code == 200
+    data = response.json()
+    env = data["subsonic-response"]
+    assert env["status"] == "ok"
+    assert env["openSubsonicExtensions"] == [{"name": "songLyrics", "versions": [1]}]
+
+
+def test_transcode_decision_public(app: FastAPI) -> None:
+    """``getTranscodeDecision`` works without authentication."""
+    import subshim.api.main as main_module
+
+    main_module._provider_registry = None
+    main_module._storage = None
+    main_module._library_service = None
+    main_module._stream_service = None
+
+    app2 = main_module.get_app()
+    c2 = TestClient(app2)
+    response = c2.get("/rest/getTranscodeDecision")
+    assert response.status_code == 200
+    data = response.json()
+    env = data["subsonic-response"]
+    assert env["status"] == "ok"
+    assert env["code"] == 0
+
+
+def test_transcode_stream_public(app: FastAPI) -> None:
+    """``getTranscodeStream`` works without authentication."""
+    import subshim.api.main as main_module
+
+    main_module._provider_registry = None
+    main_module._storage = None
+    main_module._library_service = None
+    main_module._stream_service = None
+
+    app2 = main_module.get_app()
+    c2 = TestClient(app2)
+    response = c2.get("/rest/getTranscodeStream")
+    assert response.status_code == 200
+    data = response.json()
+    env = data["subsonic-response"]
+    assert env["status"] == "ok"
+    assert env["code"] == 0

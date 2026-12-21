@@ -113,6 +113,20 @@ async def test_get_cover(provider: LocalProvider) -> None:
     assert await provider.get_cover("local:Artist/Album2") is None
 
 
+async def test_get_all_artists_derives_roles_and_sort_name(
+    provider: LocalProvider,
+) -> None:
+    """Local artists expose derived roles, sort name and album count."""
+    artists = await provider.get_all_artists()
+
+    assert len(artists) == 1
+    artist = artists[0]
+    assert artist.name == "Artist"
+    assert artist.album_count == 2
+    assert artist.roles == ["albumartist", "artist", "maincredit"]
+    assert artist.sort_name == "Artist"
+
+
 async def test_get_album_list_newest(provider: LocalProvider) -> None:
     """get_album_list('newest') returns the albums with their ids."""
     albums = await provider.get_album_list("newest", size=10, offset=0)

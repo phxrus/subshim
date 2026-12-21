@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any, ClassVar
 
+import httpx
+
 from subshim.core.models import Album, Artist, Playlist, Quality, Track
 from subshim.core.provider import (
     MusicProvider,
@@ -9,7 +11,7 @@ from subshim.core.provider import (
     SearchResult,
     StreamHandle,
 )
-from subshim.providers.subsonic.api import SubsonicAPI
+from subshim.providers.subsonic.api import SubsonicAPI, SubsonicError
 from subshim.providers.subsonic.models import (
     to_album,
     to_artist,
@@ -110,13 +112,31 @@ class SubsonicUpstreamProvider(MusicProvider):
         return to_artist(raw, self.id) if raw else None
 
     async def get_all_artists(self) -> list[Artist]:
-        """All artists via the upstream getIndexes (index[].artist[])."""
-        indexes = await self._api.get_indexes()
-        if not indexes:
+        """All artists via the upstream getArtists, with getIndexes fallback.
+
+        getArtists returns ArtistID3 entries, which carry the optional
+        coverArt/roles/albumCount/sortName/musicBrainzId/artistImageUrl fields;
+        older servers that do not implement it fall back to getIndexes.
+        """
+        payload: dict[str, Any] | None
+        try:
+            payload = await self._api.get_artists()
+        except (SubsonicError, httpx.HTTPError):
+            payload = None
+        if payload is None:
+            payload = await self._api.get_indexes()
+        if not payload:
             return []
         artists: list[Artist] = []
-        for index in indexes.get("index", []):
-            artists.extend(to_artist(a, self.id) for a in index.get("artist", []))
+        for index in payload.get("index", []):
+            if not isinstance(index, dict):
+                continue
+            raw_artists = index.get("artist", [])
+            if not isinstance(raw_artists, list):
+                continue
+            artists.extend(
+                to_artist(a, self.id) for a in raw_artists if isinstance(a, dict)
+            )
         return artists
 
     async def get_library_last_modified(self) -> str | None:
