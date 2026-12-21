@@ -166,22 +166,40 @@ Epics (moved out of 0.4.0 by the owner decision of 2026-12-19; 4.4 MCP Server mo
 
 Exit criteria: playlist sync and lyrics work; tag v0.5.0.
 
-## Milestone 1.0.0 - Public Release (4-6 weeks)
+## Milestone 1.0.0 - Public Release (4-6 weeks) - DONE
 
 Goal: readiness for community.
+
+Tagged as `v1.0.0` on 2026-12-21 (to be cut from green `main` after this PR merges).
 
 Epics:
 
 - 5.1 Stability Freeze: plugin_api v1.0 frozen under semver; breaking changes
-  only with a major.
+  only with a major. - done: `plugin_api v1.0` recorded unchanged for 0.5.0,
+  `PLUGIN_API_VERSION` stays `"1"`, `check_plugin_api` guards the full frozen
+  v1.0 surface: PR #299.
 - 5.2 Security Audit: threat model, secret handling, pip-audit, rate limiting.
+  - done: `docs/security.md` threat model plus a blocking `pip-audit` CI step
+    (HIGH/CRITICAL); secret-handling review found no fix needed: PR #298.
 - 5.3 Performance Benchmarks: latency, throughput, memory, load test.
+  - done: `scripts/benchmark.py`, `docs/performance.md` with measured targets
+    and non-blocking `benchmark.yml` CI step: PR #297.
 - 5.4 End-User Docs: getting-started, FAQ, migration guide, provider catalog.
+  - done: `docs/getting-started.md`, `docs/faq.md`, `docs/migration-from-octo-fiesta.md`,
+    `docs/providers.md`, wired from README: PR #302; lyrics docs added to README
+    and `docs/subsonic-api.md`: PR #300.
 - 5.5 Community Infrastructure: CONTRIBUTING, CODE_OF_CONDUCT, issue/PR templates.
+  - done: `CODE_OF_CONDUCT.md` (Contributor Covenant, reporting path), referenced
+    from `CONTRIBUTING.md` and `README.md`, PR template aligned to process: PR #295.
 - 5.6 Docker Polish: multi-arch, image < 200MB, Trivy scan, healthcheck.
+  - done: multi-arch `linux/amd64` + `linux/arm64` release image manifest to
+    `ghcr.io/phxrus/subshim` on `v*` tags, Trivy image scan blocking on
+    HIGH/CRITICAL: PR #296; m3u8 `base_dir` cwd independence (Windows CI fix): PR #303;
+    release-image workflow expression fix: PR #301.
 - 5.7 PyPI Template Dependency: the community provider template must install
   `subshim` from PyPI, not from a git URL, because a public template pointing
   at git breaks for an external user; required for 1.0.0, not a 0.2.0 blocker.
+  - done: template installs `subshim` from PyPI: phxrus/subshim-provider-template #7.
 
 Exit criteria: tag v1.0.0, semver freeze, security audit passed, multi-arch image.
 
