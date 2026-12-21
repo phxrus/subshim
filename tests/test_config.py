@@ -113,7 +113,7 @@ def test_yaml_only_no_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_data_dir_sets_paths(monkeypatch: pytest.MonkeyPatch) -> None:
-    """data_dir updates sqlite_path, cover_cache_dir, downloads_dir."""
+    """data_dir updates sqlite_path, cover_cache_dir, downloads_dir, persisted_dir."""
     # Need minimal upstream/client to pass validators
     monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
     monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
@@ -124,6 +124,7 @@ def test_data_dir_sets_paths(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.storage.sqlite_path == "/custom/data/library.db"
     assert settings.storage.cover_cache_dir == "/custom/data/covers"
     assert settings.download.downloads_dir == "/custom/data/downloads"
+    assert settings.download.persisted_dir == "/custom/data/downloads-persisted"
 
 
 def test_data_dir_does_not_override_custom_paths(
@@ -140,7 +141,10 @@ def test_data_dir_does_not_override_custom_paths(
             "sqlite_path": "/custom/yaml/library.db",
             "cover_cache_dir": "/custom/yaml/covers",
         },
-        "download": {"downloads_dir": "/custom/yaml/downloads"},
+        "download": {
+            "downloads_dir": "/custom/yaml/downloads",
+            "persisted_dir": "/custom/yaml/persisted",
+        },
     }
 
     settings = Settings(**yaml_data, _env_file=None)  # type: ignore[call-arg,arg-type]
@@ -149,6 +153,7 @@ def test_data_dir_does_not_override_custom_paths(
     assert settings.storage.sqlite_path == "/custom/yaml/library.db"
     assert settings.storage.cover_cache_dir == "/custom/yaml/covers"
     assert settings.download.downloads_dir == "/custom/yaml/downloads"
+    assert settings.download.persisted_dir == "/custom/yaml/persisted"
 
 
 def test_path_template(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -268,6 +273,7 @@ def test_windows_default_data_dir_no_env(monkeypatch: pytest.MonkeyPatch) -> Non
     assert settings.storage.sqlite_path == f"{expected}/library.db"
     assert settings.storage.cover_cache_dir == f"{expected}/covers"
     assert settings.download.downloads_dir == f"{expected}/downloads"
+    assert settings.download.persisted_dir == f"{expected}/downloads-persisted"
 
 
 def test_windows_default_data_dir_not_applied_on_linux(
@@ -283,6 +289,7 @@ def test_windows_default_data_dir_not_applied_on_linux(
     assert settings.storage.sqlite_path == "/data/library.db"
     assert settings.storage.cover_cache_dir == "/data/covers"
     assert settings.download.downloads_dir == "downloads"
+    assert settings.download.persisted_dir == "downloads-persisted"
 
 
 def test_windows_data_dir_localappdata_set_expands() -> None:

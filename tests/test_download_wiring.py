@@ -145,11 +145,15 @@ async def test_second_stream_served_from_local_file(
 async def test_disabled_download_does_not_cache(
     env: tuple[Any, Any, Any, Any, httpx.AsyncClient],
 ) -> None:
-    """download.enabled=false - no background download, storage stays empty."""
+    """download.enabled=false - cache mode works without any download directory."""
     settings, storage, _provider, service, client = env
     object.__setattr__(
         settings, "download", settings.download.model_copy(update={"enabled": False})
     )
+    downloads_dir = Path(settings.download.downloads_dir)
+    persisted_dir = Path(settings.download.persisted_dir)
+    assert not downloads_dir.exists()
+    assert not persisted_dir.exists()
 
     response = await client.get("/stream", params={"id": "mock:1"})
 
@@ -157,6 +161,8 @@ async def test_disabled_download_does_not_cache(
     await asyncio.sleep(0.05)
     assert service._background_tasks == set()
     assert await storage.get("mock", "1") is None
+    assert not downloads_dir.exists()
+    assert not persisted_dir.exists()
 
 
 async def test_concurrent_streams_schedule_one_download(

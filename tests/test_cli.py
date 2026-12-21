@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import platform
 import sys
@@ -211,7 +212,9 @@ def test_download_track_not_found_fails(
 
 
 def test_serve_missing_config_warns_and_health_ok(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """serve: missing --config warns, starts with defaults, /health is 200."""
     os.environ.pop("SUBSHIM_SERVER_HOST", None)
@@ -251,9 +254,18 @@ def test_serve_missing_config_warns_and_health_ok(
 
     monkeypatch.setattr(uvicorn, "run", fake_run)
 
-    result = runner.invoke(app, ["serve", "--config", str(missing)])
+    with caplog.at_level(logging.WARNING):
+        result = runner.invoke(app, ["serve", "--config", str(missing)])
 
     assert result.exit_code == 0, result.output
+    provider_warnings = [
+        record
+        for record in caplog.records
+        if record.name.startswith("subshim")
+        and record.levelno >= logging.WARNING
+        and "provider" in record.getMessage()
+    ]
+    assert provider_warnings == []
     assert "WARNING" in result.stderr
     assert str(missing) in result.stderr
     assert "not found; starting with defaults and environment variables" in (
@@ -266,7 +278,9 @@ def test_serve_missing_config_warns_and_health_ok(
 
 
 def test_serve_empty_config_starts_without_provider_warning(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """serve: empty config file starts cleanly and /health answers 200."""
     os.environ.pop("SUBSHIM_SERVER_HOST", None)
@@ -304,11 +318,20 @@ def test_serve_empty_config_starts_without_provider_warning(
 
     monkeypatch.setattr(uvicorn, "run", fake_run)
 
-    result = runner.invoke(app, ["serve", "--config", str(config)])
+    with caplog.at_level(logging.WARNING):
+        result = runner.invoke(app, ["serve", "--config", str(config)])
 
     assert result.exit_code == 0, result.output
     assert statuses == [200]
     assert "provider_no_config" not in result.output
+    provider_warnings = [
+        record
+        for record in caplog.records
+        if record.name.startswith("subshim")
+        and record.levelno >= logging.WARNING
+        and "provider" in record.getMessage()
+    ]
+    assert provider_warnings == []
     assert "not found" not in result.stderr
 
 

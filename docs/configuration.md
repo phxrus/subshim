@@ -160,6 +160,19 @@ SQLite index; records with state `persisted` are left untouched. With
 `cache_ttl: 0`, cleanup is disabled (behavior is the same as `persist`: files  
 remain). On service shutdown, unfinished background downloads are cancelled.
 
+`storage_mode` only governs files produced by the download feature. With
+`download.enabled: false` (the default), `/rest/stream` proxies directly from
+the provider and neither `download.downloads_dir` nor `download.persisted_dir`
+is read or created, so `cache` mode works without any download directory.
+Actual caching/promotion requires `download.enabled: true` and both
+directories: downloads are staged in `download.downloads_dir` and promoted
+tracks move to `download.persisted_dir`. Both directories are created on
+demand (download and promotion); their defaults are relative to the process
+working directory unless `SUBSHIM_DATA_DIR` is set, which fills both
+`downloads_dir` and `persisted_dir` when they are not set explicitly. If a
+background download cannot create its directory, the failure is logged as
+`background_download_failed` and streaming still serves the provider bytes.
+
 ---
 
 ## Logging
@@ -344,8 +357,8 @@ variables work without a double underscore.
 |`SUBSHIM_PLAYLIST_SYNC__PLAYLISTS`|playlist_sync.playlists|playlist entries as a JSON array of objects|
 
 `SUBSHIM_DATA_DIR` fills in `storage.sqlite_path`, `storage.cover_cache_dir`,  
-and `download.downloads_dir`, but only when they are not set explicitly - a  
-value from YAML takes precedence.
+`download.downloads_dir`, and `download.persisted_dir`, but only when they are  
+not set explicitly - a value from YAML takes precedence.
 
 
 On Windows, when `SUBSHIM_DATA_DIR` is not set at all, Subshim falls back to `%LOCALAPPDATA%/Subshim` (e.g. `C:\Users\<user>\AppData\Local\Subshim`) so the database, covers, and downloads land in a user-writable location instead of the Linux-style `/data/` path. Startup logs a warning naming both paths.
@@ -371,7 +384,9 @@ started (validation error).
 
 Passthrough is always on when an upstream exists, in both modes. A rewrite into
 a proxy is out of scope: gateway is a deployment option, not a replacement for
-standalone.
+standalone. Relayed successful responses are forwarded from the upstream
+without value normalization; see
+[docs/compatibility.md](compatibility.md#passthrough-response-normalization).
 
 ## Guest/no-auth mode (`auth.guest_mode`)
 

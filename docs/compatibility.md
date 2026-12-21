@@ -65,6 +65,31 @@ extension are recorded in
 | getLyricsBySongId | `GET /rest/getLyricsBySongId` | native | supported | unknown | unknown | unknown | unknown |
 | .lrc sidecar | `.lrc` written next to a downloaded track | native | supported | unknown | unknown | unknown | unknown |
 
+## Passthrough response normalization
+
+Relayed `/rest/*` responses are passed through from the upstream without
+normalizing their values. This is the intended behaviour under
+[ADR-0013](adr/0013-deployment-modes-and-passthrough.md), not an omission:
+
+- the upstream HTTP status, non-hop-by-hop headers and response body bytes are
+  forwarded unchanged; Subshim does not parse or re-serialize successful
+  relayed responses;
+- IDs stay the upstream's raw IDs (they are not rewritten to Subshim canonical
+  IDs), and booleans, numbers, string numbers, OpenSubsonic wrappers and
+  `type`/`version`/`serverVersion` fields are whatever the upstream returned;
+- the response format (`f=json` or `f=xml`) follows the upstream; Subshim does
+  not convert a relayed response to the client's requested format;
+- an upstream HTTP 200 carrying a `subsonic-response` with `status: failed`
+  is also forwarded unchanged.
+
+Only failures are normalized: when the upstream is unreachable or returns
+HTTP >= 400, Subshim returns its own Subsonic error envelope (with Subshim's
+`version`/`serverVersion`). Clients that need Subshim-canonical IDs or field
+shapes must use the native endpoints; relayed IDs are upstream-scoped.
+Rewriting relayed bodies would require buffering and parsing every response,
+which contradicts the ADR-0013 streaming contract and would change the
+external response contract.
+
 ## Legend
 
 | Value | Meaning |

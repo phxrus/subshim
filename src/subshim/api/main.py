@@ -151,7 +151,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     global _provider_registry, _storage, _library_service, _stream_service  # noqa: PLW0602 - module-global service wiring in lifespan
 
     # Startup
-    logger.info("starting_subshim", version="0.1.0")
+    logger.info("starting_subshim", version=__version__)
 
     # Initialize storage
     _storage = get_storage()

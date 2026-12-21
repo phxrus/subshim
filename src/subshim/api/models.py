@@ -4,6 +4,7 @@ from enum import Enum
 
 from pydantic import BaseModel
 
+from subshim import __version__
 from subshim.core.models import Album, Artist, Track, canonical_entity_id
 
 
@@ -21,7 +22,7 @@ class SubsonicResponseBase(BaseModel):
     status: SubsonicStatus = SubsonicStatus.OK
     version: str = "1.16.1"
     type: str = "subshim"
-    serverVersion: str = "0.1.0"
+    serverVersion: str = __version__
     error: SubsonicError | None = None
 
 
