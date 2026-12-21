@@ -6,10 +6,12 @@ import base64
 from collections.abc import Iterator
 from contextlib import contextmanager
 from unittest.mock import AsyncMock, MagicMock, patch
+from xml.etree import ElementTree as ET
 
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from starlette.requests import Request
 
 from subshim.api import auth
@@ -19,6 +21,24 @@ from subshim.api.auth import (
     get_current_client,
     verify_credentials,
 )
+from subshim.core.config import Settings
+
+USER_FIELDS = {
+    "username",
+    "email",
+    "scrobblingEnabled",
+    "adminRole",
+    "settingsRole",
+    "downloadRole",
+    "uploadRole",
+    "playlistRole",
+    "coverArtRole",
+    "commentRole",
+    "podcastRole",
+    "shareRole",
+    "videoConversionRole",
+    "folder",
+}
 
 
 def _request(
@@ -378,3 +398,178 @@ def test_http_token_auth_succeeds(
     # Valid token -> reaches the router (200).
     response = client.get("/rest/getAlbumList?u=testuser&t=" + VALID_TOKEN + "&s=1234")
     assert response.status_code == 200
+
+
+# --- getUser and guest mode ---
+
+
+def _configured_client(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    clients: list[dict[str, str]] | None = None,
+    guest_mode: bool = False,
+) -> TestClient:
+    """Build a strict app whose settings include the auth section."""
+    import subshim.core.config as config_module
+    from subshim.api.main import create_app
+
+    if clients is None:
+        clients = [{"username": "testuser", "password": "testpass"}]
+    settings = Settings.model_validate(
+        {
+            "upstreams": [{"name": "test", "type": "local", "default": True}],
+            "clients": clients,
+            "auth": {"guest_mode": guest_mode},
+        }
+    )
+    monkeypatch.setattr(config_module, "settings", settings)
+    return TestClient(create_app())
+
+
+@pytest.mark.parametrize("path", ["getUser", "getUser.view"])
+@pytest.mark.parametrize("response_format", ["json", "xml"])
+def test_get_user_valid_credentials(
+    monkeypatch: pytest.MonkeyPatch, path: str, response_format: str
+) -> None:
+    client = _configured_client(monkeypatch)
+    response = client.get(f"/rest/{path}?u=testuser&p=testpass&f={response_format}")
+
+    assert response.status_code == 200
+    if response_format == "xml":
+        root = ET.fromstring(response.content)  # noqa: S314 - server-generated XML
+        assert root.findtext("status") == "ok"
+        assert root.findtext("user/username") == "testuser"
+        assert root.findtext("user/adminRole") == "true"
+        assert root.findtext("user/folder") == "1"
+        for field in USER_FIELDS:
+            assert root.find(f"user/{field}") is not None
+    else:
+        body = response.json()["subsonic-response"]
+        assert body["status"] == "ok"
+        user = body["user"]
+        assert USER_FIELDS <= set(user)
+        assert user["username"] == "testuser"
+        assert user["email"] == ""
+        assert user["adminRole"] is True
+        assert user["folder"] == [1]
+        for field in USER_FIELDS - {"username", "email", "adminRole", "folder"}:
+            assert isinstance(user[field], bool)
+
+
+def test_get_user_feishin_query_string(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The exact query Feishin Login sends is accepted."""
+    client = _configured_client(monkeypatch)
+    response = client.get(
+        "/rest/getUser.view?c=Feishin&f=json&v=1.13.0"
+        "&username=testuser&u=testuser&s=1234&t=" + VALID_TOKEN
+    )
+
+    assert response.status_code == 200
+    body = response.json()["subsonic-response"]
+    assert body["status"] == "ok"
+    assert body["user"]["username"] == "testuser"
+    assert body["user"]["adminRole"] is True
+
+
+@pytest.mark.parametrize("response_format", ["json", "xml"])
+@pytest.mark.parametrize(
+    "credentials",
+    [
+        "",
+        "&u=testuser&p=wrong",
+        "&u=other&p=testpass",
+        "&u=testuser&t=deadbeef&s=1234",
+        "&u=testuser&t=deadbeef",
+    ],
+)
+def test_get_user_auth_failure_returns_code_40_envelope(
+    monkeypatch: pytest.MonkeyPatch,
+    response_format: str,
+    credentials: str,
+) -> None:
+    client = _configured_client(monkeypatch)
+    query = f"f={response_format}" + (f"&{credentials}" if credentials else "")
+    response = client.get(f"/rest/getUser?{query}")
+
+    assert response.status_code == 200
+    if response_format == "xml":
+        root = ET.fromstring(response.content)  # noqa: S314 - server-generated XML
+        assert root.findtext("status") == "failed"
+        assert int(root.findtext("error/code") or "-1") == 40
+        assert root.findtext("error/message")
+    else:
+        body = response.json()["subsonic-response"]
+        assert body["status"] == "failed"
+        assert body["error"]["code"] == 40
+        assert body["error"]["message"]
+
+
+@pytest.mark.parametrize(
+    "query",
+    ["", "u=stranger&p=wrong", "u=testuser&t=deadbeef&s=1234"],
+)
+def test_guest_mode_off_rejects_empty_and_arbitrary_credentials(
+    monkeypatch: pytest.MonkeyPatch, query: str
+) -> None:
+    client = _configured_client(monkeypatch, guest_mode=False)
+    response = client.get("/rest/getUser?f=json" + (f"&{query}" if query else ""))
+
+    assert response.status_code == 200
+    body = response.json()["subsonic-response"]
+    assert body["status"] == "failed"
+    assert body["error"]["code"] == 40
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "",
+        "u=stranger&p=wrong",
+        "u=stranger&t=deadbeef&s=1234",
+        "u=stranger&t=deadbeef",
+        "c=Feishin&v=1.13.0&username=stranger&u=stranger&s=1234&t=deadbeef",
+    ],
+)
+def test_guest_mode_on_accepts_empty_and_arbitrary_credentials(
+    monkeypatch: pytest.MonkeyPatch, query: str
+) -> None:
+    client = _configured_client(monkeypatch, clients=[], guest_mode=True)
+    path = "/rest/getUser.view" if "c=Feishin" in query else "/rest/getUser"
+    response = client.get(f"{path}?f=json" + (f"&{query}" if query else ""))
+
+    assert response.status_code == 200
+    body = response.json()["subsonic-response"]
+    assert body["status"] == "ok"
+    user = body["user"]
+    assert user["username"] == "guest"
+    assert user["adminRole"] is False
+    assert user["folder"] == [1]
+
+
+def test_guest_mode_on_prefers_valid_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _configured_client(monkeypatch, guest_mode=True)
+    response = client.get("/rest/getUser?u=testuser&p=testpass&f=json")
+
+    assert response.status_code == 200
+    user = response.json()["subsonic-response"]["user"]
+    assert user["username"] == "testuser"
+    assert user["adminRole"] is True
+
+
+def test_guest_mode_config_default_env_and_without_clients(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
+    assert Settings(_env_file=None).auth.guest_mode is False  # type: ignore[call-arg]
+
+    monkeypatch.delenv("SUBSHIM_CLIENT_USER")
+    with pytest.raises(ValidationError, match="client"):
+        Settings(_env_file=None)  # type: ignore[call-arg]
+
+    monkeypatch.setenv("SUBSHIM_AUTH__GUEST_MODE", "true")
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+    assert settings.auth.guest_mode is True
+    assert settings.clients == []

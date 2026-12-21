@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Request, Response
+from pydantic import BaseModel
 
 from subshim.api import routes
-from subshim.api.auth import get_current_client
+from subshim.api.auth import GUEST_USERNAME, get_current_client
 from subshim.api.models import (
     LicenseInfo,
     LicenseResponse,
@@ -13,9 +14,51 @@ from subshim.api.models import (
     MusicFolders,
     MusicFoldersResponse,
     PingResponse,
+    SubsonicResponseBase,
 )
 
 router: APIRouter = APIRouter()
+
+
+class User(BaseModel):
+    """Subsonic user object returned by ``getUser``."""
+
+    username: str
+    email: str = ""
+    scrobblingEnabled: bool = True
+    adminRole: bool = True
+    settingsRole: bool = True
+    downloadRole: bool = True
+    uploadRole: bool = True
+    playlistRole: bool = True
+    coverArtRole: bool = True
+    commentRole: bool = True
+    podcastRole: bool = True
+    shareRole: bool = True
+    videoConversionRole: bool = True
+    folder: list[int] = [1]
+
+
+class GetUserResponse(SubsonicResponseBase):
+    user: User
+
+
+def _current_user(username: str) -> User:
+    if username == GUEST_USERNAME:
+        return User(
+            username=username,
+            adminRole=False,
+            settingsRole=False,
+            downloadRole=False,
+            uploadRole=False,
+            playlistRole=False,
+            coverArtRole=False,
+            commentRole=False,
+            podcastRole=False,
+            shareRole=False,
+            videoConversionRole=False,
+        )
+    return User(username=username)
 
 
 # --- Ping ---
@@ -53,3 +96,14 @@ async def get_music_folders(
     return routes.render_response(
         MusicFoldersResponse(musicFolders=MusicFolders(musicFolder=folders)), f
     )
+
+
+# --- Get User ---
+@router.get("/getUser")
+@router.get("/getUser.view")
+async def get_user(
+    request: Request,
+    f: str = Depends(routes.get_format),
+    client: str = Depends(get_current_client),
+) -> Response:
+    return routes.render_response(GetUserResponse(user=_current_user(client)), f)

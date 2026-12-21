@@ -6,7 +6,7 @@ modified: 2026-12-09T23:36:30+05:00
 
 Subshim implements Subsonic API v1.16.1 (OpenSubsonic compatible). This
 document lists supported endpoints, request/response formats, and
-deviations. 32 endpoints are mounted (each also with the `.view` suffix).
+deviations. 33 endpoints are mounted (each also with the `.view` suffix).
 
 **Base path:** `/rest`
 **Formats:** JSON (default), XML (via the `f=xml` query param)
@@ -76,6 +76,7 @@ compatibility with clients that refuse unknown server types).
 |---|---|
 |`GET /rest/ping`|Availability check. Returns `status: "ok"`.|
 |`GET /rest/getLicense`|License information (valid for clients).|
+|`GET /rest/getUser`|Authenticated user object: username, email, roles, and `folder` list (`[1]`). The synthetic `guest` user (guest mode) has all roles `false`.|
 
 ### Navigation / Library
 
@@ -218,6 +219,33 @@ Not implemented in MVP. They return empty lists or 404.
 }
 ```
 
+### getUser
+
+```json
+{
+  "subsonic-response": {
+    "status": "ok",
+    "version": "1.16.1",
+    "user": {
+      "username": "player",
+      "email": "",
+      "scrobblingEnabled": true,
+      "adminRole": true,
+      "settingsRole": true,
+      "downloadRole": true,
+      "uploadRole": true,
+      "playlistRole": true,
+      "coverArtRole": true,
+      "commentRole": true,
+      "podcastRole": true,
+      "shareRole": true,
+      "videoConversionRole": true,
+      "folder": [1]
+    }
+  }
+}
+```
+
 ### getIndexes
 
 ```json
@@ -347,6 +375,17 @@ HTTP Basic Auth (`Authorization: Basic ...`) and query params `u` + `p`
 plaintext.** If the request contains `t` and/or `s` without both, or with
 a bad username, the server returns 401. Malformed tokens and empty salts
 are authentication failures, never server errors.
+
+### Guest/no-auth mode (`auth.guest_mode`)
+
+Off by default. When enabled explicitly, requests with empty or arbitrary
+credentials are accepted as a synthetic non-admin user named `guest`
+(recommended only for trusted private networks). Valid configured credentials
+still take precedence. See
+[docs/configuration.md](configuration.md#guestno-auth-mode-authguest_mode).
+
+> **Warning:** enabling `auth.guest_mode` disables authentication for
+> `/rest/*`; never enable it on a publicly exposed server.
 
 ---
 
