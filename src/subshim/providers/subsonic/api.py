@@ -264,10 +264,6 @@ class SubsonicAPI:
         resp = await self._request("getIndexes")
         return resp.get("indexes")
 
-    async def get_indexes(self) -> dict[str, Any] | None:
-        resp = await self._request("getIndexes")
-        return resp.get("indexes")
-
     async def get_artists(self) -> dict[str, Any] | None:
         resp = await self._request("getArtists")
         artists = resp.get("artists")
