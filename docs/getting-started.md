@@ -128,6 +128,13 @@ Flags: `--config`/`-c` (path to the config file, default `./config.yaml`),
 `--port` (overrides config), `--host`. Env overrides take precedence over the
 file.
 
+If the file passed to `--config` does not exist (or is empty), `serve` logs a
+warning naming the missing path and starts with the built-in defaults plus any
+`SUBSHIM_*` environment variables instead of exiting. It does not create a
+config file. Other commands that take `--config` (for example `library scan`,
+`library upgrade` and `library trash purge`) still treat a missing file as an
+error and exit non-zero.
+
 ```bash
 # Example: override the port from the environment
 SUBSHIM_SERVER__PORT=8080 subshim serve --config ./config.yaml
@@ -140,7 +147,7 @@ The server listens on `http://localhost:8080` (or the configured host/port).
 The published multi-arch image (linux/amd64, linux/arm64) is
 `ghcr.io/phxrus/subshim`, built from `v*` tags and scanned on every PR with
 Trivy (blocking on HIGH and CRITICAL findings). It runs as non-root user
-`appuser` (uid 10000) and includes a HEALTHCHECK that polls
+`appuser` (uid 1000, gid 1000) and includes a HEALTHCHECK that polls
 `http://localhost:8080/health` every 30s.
 
 Pull and run:
@@ -177,7 +184,22 @@ full variable list (`SUBSHIM_STORAGE_MODE`, `SUBSHIM_CACHE_TTL`, …).
 
 The image's entry point is `subshim serve --config /config/config.yaml`; mount
 your own `config.yaml` to `/config/config.yaml` or supply `SUBSHIM_*` env vars
-at runtime.
+at runtime. If `/config/config.yaml` is missing (for example when an empty host
+directory is bind-mounted over `/config`), the server logs a warning naming
+`/config/config.yaml` and starts with built-in defaults and the `SUBSHIM_*`
+environment variables instead of crash-looping.
+
+**Upgrading from 1.0.0 or earlier:** the image now runs as uid/gid `1000`
+(previously uid `10000`) so bind-mounted `/config`, `/data` and `/downloads`
+match the usual first host user. Volumes created by the old image are still
+owned by `10000`; fix ownership once from the host, for example:
+
+```bash
+sudo chown -R 1000:1000 ./data ./config ./downloads
+```
+
+Inside the container the equivalent paths are `/data`, `/config` and
+`/downloads` (`chown -R 1000:1000 /data`).
 
 ## 4. Connect a Subsonic client
 

@@ -20,7 +20,7 @@ The service listens on HTTP (no TLS by default) and exposes:
 **Mitigations already present**
 
 - No inbound ports besides the configured HTTP port; the Docker image runs as a
-  non-root user (`appuser`, uid 10000).
+  non-root user (`appuser`, uid/gid 1000).
 - `/docs` is disabled unless `server.debug` is explicitly enabled.
 - `max_request_size` (100 MB default) caps request bodies; oversized requests
   are rejected with 413.
@@ -149,4 +149,3 @@ than application logic. This is listed as an open gap below.
 | Config secrets | Placeholder credentials ship in the default Docker config |
 | Sidecar writes | No file integrity verification; providers run in-process |
 | Auth rate limiting | No in-service rate limiting on `/rest/*` auth endpoints; edge-level rate limiting recommended |
-
