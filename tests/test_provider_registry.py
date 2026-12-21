@@ -395,6 +395,16 @@ class TestProviderFeature:
         assert ProviderFeature.STARRED.value == "starred"
         assert ProviderFeature.RATINGS.value == "ratings"
         assert ProviderFeature.LYRICS.value == "lyrics"
+        assert ProviderFeature.SEARCH_OFFSETS.value == "search_offsets"
+        assert ProviderFeature.ALBUM_LIST_BY_YEAR.value == "album_list_by_year"
+
+    def test_capability_method_map_entries(self) -> None:
+        from subshim.core.provider import CAPABILITY_METHOD_MAP, ProviderFeature
+
+        assert CAPABILITY_METHOD_MAP[ProviderFeature.SEARCH_OFFSETS] == ["search_page"]
+        assert CAPABILITY_METHOD_MAP[ProviderFeature.ALBUM_LIST_BY_YEAR] == [
+            "get_album_list_by_year"
+        ]
 
 
 class TestCapabilityValidation:
@@ -443,6 +453,12 @@ class TestCapabilityValidation:
                     return []
 
                 async def get_playlists(self) -> list[Any]:
+                    return []
+
+                async def search_page(self, query: str) -> Any:
+                    return None
+
+                async def get_album_list_by_year(self) -> list[Any]:
                     return []
 
         return _Provider
@@ -561,6 +577,100 @@ class TestCapabilityValidation:
         assert c is not None
         assert c.status == ProviderCandidateStatus.FAILED
         assert c.reason == "missing_method:ratings"
+        assert c.declared_capabilities is None
+
+    async def test_search_offsets_and_year_capabilities_with_methods_load(
+        self, mocker: Any
+    ) -> None:
+        """Declaring SEARCH_OFFSETS and ALBUM_LIST_BY_YEAR with methods loads."""
+        from subshim.core.provider import ProviderFeature
+
+        provider_class = self._make_provider_class(
+            capabilities={
+                ProviderFeature.SEARCH_OFFSETS,
+                ProviderFeature.ALBUM_LIST_BY_YEAR,
+            }
+        )
+
+        ep = _make_entry_point("test_provider", load_return=provider_class)
+        mocker.patch("importlib.metadata.entry_points", return_value=[ep])
+        settings = _make_settings(
+            [
+                MagicMock(
+                    type="test_provider", default=True, search_target=None, timeout=30
+                )
+            ]
+        )
+        registry = ProviderCandidateRegistry()
+        core_registry = MagicMock()
+        await registry.load_discovered(core_registry, settings)
+
+        c = registry.get("test_provider")
+        assert c is not None
+        assert c.status == ProviderCandidateStatus.LOADED
+        assert set(c.declared_capabilities or []) == {
+            ProviderFeature.SEARCH_OFFSETS,
+            ProviderFeature.ALBUM_LIST_BY_YEAR,
+        }
+
+    async def test_search_offsets_capability_without_method_fails(
+        self, mocker: Any
+    ) -> None:
+        """SEARCH_OFFSETS without search_page fails the load check."""
+        from subshim.core.provider import ProviderFeature
+
+        provider_class = self._make_provider_class(
+            capabilities={ProviderFeature.SEARCH_OFFSETS},
+            has_methods=False,
+        )
+
+        ep = _make_entry_point("test_provider", load_return=provider_class)
+        mocker.patch("importlib.metadata.entry_points", return_value=[ep])
+        settings = _make_settings(
+            [
+                MagicMock(
+                    type="test_provider", default=True, search_target=None, timeout=30
+                )
+            ]
+        )
+        registry = ProviderCandidateRegistry()
+        core_registry = MagicMock()
+        await registry.load_discovered(core_registry, settings)
+
+        c = registry.get("test_provider")
+        assert c is not None
+        assert c.status == ProviderCandidateStatus.FAILED
+        assert c.reason == "missing_method:search_offsets"
+        assert c.declared_capabilities is None
+
+    async def test_album_list_by_year_capability_without_method_fails(
+        self, mocker: Any
+    ) -> None:
+        """ALBUM_LIST_BY_YEAR without get_album_list_by_year fails the load check."""
+        from subshim.core.provider import ProviderFeature
+
+        provider_class = self._make_provider_class(
+            capabilities={ProviderFeature.ALBUM_LIST_BY_YEAR},
+            has_methods=False,
+        )
+
+        ep = _make_entry_point("test_provider", load_return=provider_class)
+        mocker.patch("importlib.metadata.entry_points", return_value=[ep])
+        settings = _make_settings(
+            [
+                MagicMock(
+                    type="test_provider", default=True, search_target=None, timeout=30
+                )
+            ]
+        )
+        registry = ProviderCandidateRegistry()
+        core_registry = MagicMock()
+        await registry.load_discovered(core_registry, settings)
+
+        c = registry.get("test_provider")
+        assert c is not None
+        assert c.status == ProviderCandidateStatus.FAILED
+        assert c.reason == "missing_method:album_list_by_year"
         assert c.declared_capabilities is None
 
     async def test_unknown_capability_fails(self, mocker: Any) -> None:
