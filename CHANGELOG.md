@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 - Optional MCP server extra (`pip install "subshim[mcp]"`): a stdio MCP adapter in `src/subshim/mcp/` calling the Service layer directly with tools `library_status`, `diagnose`, `search` and `add_to_index`, exposed through `subshim mcp serve --config PATH`. The base install pulls no MCP dependencies and `subshim --help` imports the SDK lazily; `add_to_index` validates paths under the configured `downloads`/`persisted` roots and records size, mtime and sha256 in `library-index.db` without touching media files. Documented in `docs/mcp.md`.
+- Native `GET /rest/authenticate` and `GET /rest/authenticate.view`, implemented locally and never relayed to an upstream: valid credentials (same auth paths as `ping`) return `status: ok`, envelope `type: subshim`, and the same `user` object as `getUser`, while invalid credentials return Subsonic error code 40; recorded in ADR-0027: PR #334.
 
 ### Changed
 - Default `logging.suppress` now also drops `httpx2` and `httpcore2` loggers, matching the HTTP stack installed by the optional MCP extra (and used by Starlette's test client when present), so default logs keep the same suppression behavior with or without the extra.

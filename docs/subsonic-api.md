@@ -6,7 +6,7 @@ modified: 2026-12-09T23:36:30+05:00
 
 Subshim implements Subsonic API v1.16.1 (OpenSubsonic compatible). This
 document lists supported endpoints, request/response formats, and
-deviations. 33 endpoints are mounted (each also with the `.view` suffix).
+deviations. 34 endpoints are mounted (each also with the `.view` suffix).
 
 **Base path:** `/rest`
 **Formats:** JSON (default), XML (via the `f=xml` query param)
@@ -76,6 +76,7 @@ compatibility with clients that refuse unknown server types).
 |---|---|
 |`GET /rest/ping`|Availability check. Returns `status: "ok"`.|
 |`GET /rest/getLicense`|License information (valid for clients).|
+|`GET /rest/authenticate`|Implemented locally, never relayed to an upstream. Validates credentials and returns the authenticated user object (same shape as `getUser`); invalid credentials return Subsonic error code 40.|
 |`GET /rest/getUser`|Authenticated user object: username, email, roles, and `folder` list (`[1]`). The synthetic `guest` user (guest mode) has all roles `false`.|
 
 ### Navigation / Library
@@ -201,6 +202,40 @@ Not implemented in MVP. They return empty lists or 404.
   }
 }
 ```
+
+### authenticate
+
+```json
+{
+  "subsonic-response": {
+    "status": "ok",
+    "version": "1.16.1",
+    "type": "subshim",
+    "serverVersion": "1.0.0",
+    "user": {
+      "username": "player",
+      "email": "",
+      "scrobblingEnabled": true,
+      "adminRole": true,
+      "settingsRole": true,
+      "downloadRole": true,
+      "uploadRole": true,
+      "playlistRole": true,
+      "coverArtRole": true,
+      "commentRole": true,
+      "podcastRole": true,
+      "shareRole": true,
+      "videoConversionRole": true,
+      "folder": [1]
+    }
+  }
+}
+```
+
+`authenticate` is served locally for the same credential paths as `ping`
+(HTTP Basic, `u`+`p`, and `u`+`t`+`s` token auth); it is never relayed to an
+upstream. Invalid credentials return HTTP 200 with `status: "failed"` and
+`error.code: 40`. The contract is recorded in ADR-0027.
 
 ### getMusicFolders
 
