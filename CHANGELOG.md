@@ -11,7 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Default `logging.suppress` now also drops `httpx2` and `httpcore2` loggers, matching the HTTP stack installed by the optional MCP extra (and used by Starlette's test client when present), so default logs keep the same suppression behavior with or without the extra.
 
 ### Fixed
-- `getCoverArt` resolves canonical artist/album/song IDs to the provider entity's cover art ID (`getArtist`/`getAlbum`/`getTrack`), and missing artwork (unknown ID, an entity without cover art) now answers HTTP 404 instead of an HTTP 200 Subsonic error envelope so clients fall back to their placeholder; raw cover art IDs (`ar-`/`al-`/`mf-`/`pl-` with or without hash) keep returning image bytes unchanged.
+- `getCoverArt` resolves canonical artist/album/song IDs to the provider entity's cover art ID (`getArtist`/`getAlbum`/`getTrack`), and missing artwork (unknown ID, an entity without cover art) now answers HTTP 404 instead of an HTTP 200 Subsonic error envelope so clients fall back to their placeholder; raw cover art IDs (`ar-`/`al-`/`mf-`/`pl-` with or without hash) keep returning image bytes unchanged: PR #335.
 
 ## [1.0.1] - 2026-12-21
 
