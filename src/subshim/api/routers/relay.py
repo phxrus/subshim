@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from subshim.api.auth import upstream_credentials
 from subshim.api.deps import get_format, render_response
+from subshim.api.errors import parse_error_envelope, subsonic_code_for_status
 from subshim.api.models import SubsonicError, SubsonicErrorResponse
 from subshim.core.config import UpstreamConfig, get_settings
 
@@ -262,7 +263,41 @@ async def relay(request: Request, path: str) -> Response:
             error=_redact(str(exc)),
             duration_ms=round((time.perf_counter() - started) * 1000, 1),
         )
-        return JSONResponse(status_code=502, content={"detail": "Relay failed"})
+        response_format = get_format(request, request.query_params.get("f"))
+        return render_response(
+            SubsonicErrorResponse(
+                error=SubsonicError(
+                    code=0,
+                    message="Upstream service unavailable",
+                )
+            ),
+            response_format,
+        )
+
+    if upstream_response.status_code >= 400:
+        upstream_body = await upstream_response.aread()
+        await upstream_response.aclose()
+        await client.aclose()
+        parsed = parse_error_envelope(upstream_body)
+        if parsed is not None:
+            code, message = parsed
+        else:
+            code = subsonic_code_for_status(upstream_response.status_code)
+            message = f"Upstream returned HTTP {upstream_response.status_code}"
+        logger.warning(
+            "relay_upstream_error",
+            provider=upstream.name,
+            path=_redact(request.url.path),
+            status=upstream_response.status_code,
+            code=code,
+            error=_redact(message),
+            duration_ms=round((time.perf_counter() - started) * 1000, 1),
+        )
+        response_format = get_format(request, request.query_params.get("f"))
+        return render_response(
+            SubsonicErrorResponse(error=SubsonicError(code=code, message=message)),
+            response_format,
+        )
 
     async def body() -> AsyncIterator[bytes]:
         try:

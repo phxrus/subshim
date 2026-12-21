@@ -59,7 +59,7 @@ def _install_settings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Settin
         ],
         clients=[ClientConfig(username="u", password="p")],
     )
-    cfg.settings = settings
+    monkeypatch.setattr(cfg, "settings", settings)
     return settings
 
 

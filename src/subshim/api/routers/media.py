@@ -3,19 +3,27 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query, Request, Response
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import StreamingResponse
 
 from subshim.api import routes
 from subshim.api.auth import get_current_client
-from subshim.api.models import (
+from subshim.api.errors import (
     SubsonicError,
-    SubsonicErrorResponse,
+    parse_error_envelope,
+    upstream_error,
 )
 from subshim.core.media import guess_image_content_type
 from subshim.core.models import Quality
 from subshim.services.stream import RangeNotSatisfiableError
 
 router: APIRouter = APIRouter()
+
+
+def _media_error(prefix: str, exc: Exception) -> SubsonicError:
+    expected = upstream_error(exc)
+    if expected is not None:
+        return SubsonicError(*expected)
+    return SubsonicError(code=0, message=f"{prefix}: {exc}")
 
 
 # --- Stream ---
@@ -57,20 +65,8 @@ async def stream(
             {"Content-Range": f"bytes */{exc.total}"} if exc.total is not None else None
         )
         return Response(status_code=416, headers=headers)
-    except Exception as e:  # noqa: BLE001 - API layer must never crash the request
-        code = getattr(e, "code", None)
-        message = getattr(e, "message", None)
-        if isinstance(code, int) and isinstance(message, str):
-            return routes.render_response(
-                SubsonicErrorResponse(error=SubsonicError(code=code, message=message)),
-                f,
-            )
-        return JSONResponse(
-            content=SubsonicErrorResponse(
-                error=SubsonicError(code=0, message=f"Stream failed: {e}")
-            ).model_dump(),
-            status_code=500,
-        )
+    except Exception as exc:  # noqa: BLE001 - API layer must never crash the request
+        raise _media_error("Stream failed", exc) from exc
 
     headers = {
         "Content-Type": handle.content_type,
@@ -101,13 +97,8 @@ async def download(
     stream_service = routes.get_stream()
     try:
         handle = await stream_service.open_stream(id)
-    except Exception as e:  # noqa: BLE001 - API layer must never crash the request
-        return JSONResponse(
-            content=SubsonicErrorResponse(
-                error=SubsonicError(code=0, message=f"Download failed: {e}")
-            ).model_dump(),
-            status_code=500,
-        )
+    except Exception as exc:  # noqa: BLE001 - API layer must never crash the request
+        raise _media_error("Download failed", exc) from exc
 
     headers = {
         "Content-Type": handle.content_type,
@@ -139,27 +130,17 @@ async def get_cover_art(
     try:
         cover_bytes = await stream_service.get_cover(id)
     except NotImplementedError:
-        return JSONResponse(
-            content=SubsonicErrorResponse(
-                error=SubsonicError(code=70, message="Cover art not available")
-            ).model_dump(),
-            status_code=404,
-        )
-    except Exception as e:  # noqa: BLE001 - API layer must never crash the request
-        return JSONResponse(
-            content=SubsonicErrorResponse(
-                error=SubsonicError(code=0, message=f"Cover failed: {e}")
-            ).model_dump(),
-            status_code=500,
-        )
+        raise SubsonicError(code=70, message="Cover art not available") from None
+    except Exception as exc:  # noqa: BLE001 - API layer must never crash the request
+        raise _media_error("Cover failed", exc) from exc
 
     if cover_bytes is None:
-        return JSONResponse(
-            content=SubsonicErrorResponse(
-                error=SubsonicError(code=70, message="Cover art not available")
-            ).model_dump(),
-            status_code=404,
-        )
+        raise SubsonicError(code=70, message="Cover art not available")
+
+    # Some upstreams return a 200 JSON error envelope instead of image bytes.
+    upstream_failure = parse_error_envelope(cover_bytes)
+    if upstream_failure is not None:
+        raise SubsonicError(*upstream_failure)
 
     content_type = guess_image_content_type(cover_bytes)
     if content_type == "application/octet-stream":

@@ -49,7 +49,7 @@ def test_config_mode_rules() -> None:
 
 
 def test_gateway_http_valid_and_invalid(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Valid password passes; local clients ignored; bad password gets 401."""
+    """Valid password passes; local clients ignored; bad password gets code 40."""
     from subshim.api.main import get_app
     from subshim.core.provider import MusicProvider, ProviderRegistry
 
@@ -80,8 +80,11 @@ def test_gateway_http_valid_and_invalid(monkeypatch: pytest.MonkeyPatch) -> None
 
     reply["code"] = 401
     response = TestClient(app).get("/rest/getAlbumList?u=testuser&p=wrong")
-    assert response.status_code == 401
-    assert "invalid credentials" in response.json()["detail"].lower()
+    assert response.status_code == 200
+    error = response.json()["subsonic-response"]
+    assert error["status"] == "failed"
+    assert error["error"]["code"] == 40
+    assert "invalid credentials" in error["error"]["message"].lower()
 
 
 def test_gateway_token_auth(monkeypatch: pytest.MonkeyPatch) -> None:

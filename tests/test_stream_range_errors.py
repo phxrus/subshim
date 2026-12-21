@@ -14,6 +14,7 @@ from fastapi import FastAPI
 import subshim.api.routes as routes_module
 import subshim.core.config as config_module
 from subshim.api.auth import get_current_client
+from subshim.api.errors import SubsonicErrorMiddleware, register_error_handlers
 from subshim.api.routers import media
 from subshim.core.provider import ProviderRegistry
 from subshim.providers.subsonic.provider import SubsonicUpstreamProvider
@@ -74,6 +75,8 @@ async def stream_env(
     await storage.initialize()
 
     app = FastAPI()
+    app.add_middleware(SubsonicErrorMiddleware)
+    register_error_handlers(app)
     app.include_router(media.router)
     app.dependency_overrides[get_current_client] = lambda: "testuser"
 
