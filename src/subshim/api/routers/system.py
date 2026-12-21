@@ -43,6 +43,10 @@ class GetUserResponse(SubsonicResponseBase):
     user: User
 
 
+class AuthenticateResponse(SubsonicResponseBase):
+    user: User
+
+
 def _current_user(username: str) -> User:
     if username == GUEST_USERNAME:
         return User(
@@ -107,3 +111,15 @@ async def get_user(
     client: str = Depends(get_current_client),
 ) -> Response:
     return routes.render_response(GetUserResponse(user=_current_user(client)), f)
+
+
+# --- Authenticate ---
+@router.get("/authenticate")
+@router.get("/authenticate.view")
+async def authenticate(
+    request: Request,
+    f: str = Depends(routes.get_format),
+    client: str = Depends(get_current_client),
+) -> Response:
+    """Validate credentials locally and return the authenticated user object."""
+    return routes.render_response(AuthenticateResponse(user=_current_user(client)), f)

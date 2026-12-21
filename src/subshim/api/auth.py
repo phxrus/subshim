@@ -1,9 +1,10 @@
 """Authentication for Subsonic API.
 
-Supports HTTP Basic Auth, query params ``u`` + ``p`` (plaintext), and Subsonic
-token auth: ``u`` (username), ``t`` (hex MD5 of password+salt), ``s`` (salt).
-Token auth is verified against the same password store as plaintext and is
-compared case-insensitively (clients send lowercase hex).
+Supports HTTP Basic Auth, query params ``u`` + ``p`` (plaintext or legacy
+``enc:<hex>`` UTF-8 encoding), and Subsonic token auth: ``u`` (username),
+``t`` (hex MD5 of password+salt), ``s`` (salt). Token auth is verified against
+the same password store as plaintext and is compared case-insensitively
+(clients send lowercase hex).
 """
 
 from __future__ import annotations
@@ -53,15 +54,37 @@ def _guest_mode(settings: Settings | None = None) -> bool:
     return getattr(getattr(resolved, "auth", None), "guest_mode", False) is True
 
 
+def _decode_query_password(password: str) -> str:
+    """Decode the Subsonic legacy ``p=enc:<hex>`` password form.
+
+    The ``enc:`` prefix is case-insensitive; the remainder is hex bytes
+    decoded as UTF-8. Malformed hex or UTF-8 is an authentication failure.
+    """
+    if password[:4].lower() != "enc:":
+        return password
+    payload = password[4:]
+    try:
+        decoded = binascii.unhexlify(payload)
+    except (binascii.Error, ValueError):
+        raise _unauthorized("Invalid credentials") from None
+    try:
+        return decoded.decode("utf-8")
+    except UnicodeDecodeError:
+        raise _unauthorized("Invalid credentials") from None
+
+
 def extract_credentials(request: Request) -> ClientCredentials | None:
     """Extract credentials from Basic auth header or Subsonic query params.
 
     Accepts Basic auth, plaintext ``u`` + ``p``, and Subsonic token auth
-    ``u`` + ``t`` + ``s``. Token auth requires both ``t`` and ``s``.
+    ``u`` + ``t`` + ``s``. The query password ``p`` also accepts the legacy
+    ``enc:<hex>`` form. Basic auth passwords are always literal, and token
+    auth takes precedence over ``p``. Token auth requires both ``t`` and ``s``.
 
     Raises:
         HTTPException: 401 when ``t`` or ``s`` is present without the other,
-            or when token auth is used without a username.
+            when token auth is used without a username, or when ``p`` starts
+            with ``enc:`` but is not valid UTF-8 hex.
     """
     auth = request.headers.get("Authorization")
     if auth and auth.startswith("Basic "):
@@ -86,8 +109,10 @@ def extract_credentials(request: Request) -> ClientCredentials | None:
 
     username = params.get("u")
     password = params.get("p")
-    if username and password:
-        return ClientCredentials(username=username, password=password)
+    if username and password is not None:
+        return ClientCredentials(
+            username=username, password=_decode_query_password(password)
+        )
     return None
 
 
@@ -203,7 +228,9 @@ def _verify_credentials(settings: Settings, creds: ClientCredentials) -> str:
         raise _unauthorized("Invalid credentials")
     if settings and hasattr(settings, "clients"):
         for client in settings.clients:
-            if not hmac.compare_digest(client.username, creds.username):
+            if not hmac.compare_digest(
+                client.username.encode("utf-8"), creds.username.encode("utf-8")
+            ):
                 continue
             if creds.token is not None:
                 if not creds.salt:
@@ -218,7 +245,7 @@ def _verify_credentials(settings: Settings, creds: ClientCredentials) -> str:
                 if hmac.compare_digest(token_bytes, expected):
                     return creds.username
             elif creds.password is not None and hmac.compare_digest(
-                client.password, creds.password
+                client.password.encode("utf-8"), creds.password.encode("utf-8")
             ):
                 return creds.username
     raise _unauthorized("Invalid credentials")
