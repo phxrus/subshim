@@ -1,5 +1,39 @@
 # Plugin API changelog
 
+## plugin_api v1.0 (additive, unchanged major) — 2026-12-21 (subshim 1.0.2)
+
+Provider search offsets and year-filtered album lists (ADR-0026). The v1.0
+contract stays backwards compatible and `PLUGIN_API_VERSION` stays `"1"`: the
+new `MusicProvider` methods are optional and have defaults, so installed
+third-party providers keep loading unchanged, and providers that do not declare
+the new capabilities keep their current `search_all` / `get_album_list`
+behaviour.
+
+- `ProviderFeature` adds `SEARCH_OFFSETS = "search_offsets"` and
+  `ALBUM_LIST_BY_YEAR = "album_list_by_year"`; existing members and values are
+  unchanged.
+- `CAPABILITY_METHOD_MAP[ProviderFeature.SEARCH_OFFSETS]` maps to
+  `["search_page"]`, and
+  `CAPABILITY_METHOD_MAP[ProviderFeature.ALBUM_LIST_BY_YEAR]` maps to
+  `["get_album_list_by_year"]`.
+- `MusicProvider` adds optional `search_page(query, *, song_count=20,
+  song_offset=0, artist_count=10, artist_offset=0, album_count=10,
+  album_offset=0) -> SearchResult`; its default ignores the offsets and
+  delegates to `search_all(query, limit=song_count,
+  artist_count=artist_count, album_count=album_count)`.
+- `MusicProvider` adds optional `get_album_list_by_year(*, from_year=None,
+  to_year=None, size=10, offset=0) -> list[Album]`; its default ignores the
+  year bounds and delegates to `get_album_list("byYear", size=size,
+  offset=offset)`.
+- Declaring either capability requires the mapped method on the provider class
+  itself; the testkit capability checks reject a declaration that only reaches
+  the inherited default. No provider implements either capability in this
+  change, so no provider behaviour changes.
+- `scripts/check_plugin_api.py` treats `ProviderFeature` members and
+  `CAPABILITY_METHOD_MAP` entries as additive surfaces: new members and keys
+  are permitted under additive-only semver, while removals, renames and
+  changes to existing values or mapped methods still fail.
+
 ## plugin_api v1.0 (additive, unchanged major) — 2026-12-21 (subshim 1.0.1)
 
 Annotation support for the Subsonic upstream provider. The v1.0 contract stays

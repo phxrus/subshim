@@ -61,6 +61,8 @@ class ProviderFeature(str, Enum):  # noqa: UP042 - StrEnum changes str() output
     WRITE = "write"
     DELETE = "delete"
     LYRICS = "lyrics"
+    SEARCH_OFFSETS = "search_offsets"
+    ALBUM_LIST_BY_YEAR = "album_list_by_year"
 
 
 # Feature -> method names on the provider instance.
@@ -79,6 +81,8 @@ CAPABILITY_METHOD_MAP: dict[ProviderFeature, list[str]] = {
     ProviderFeature.WRITE: ["write_track"],
     ProviderFeature.DELETE: ["delete_track"],
     ProviderFeature.LYRICS: ["get_lyrics"],
+    ProviderFeature.SEARCH_OFFSETS: ["search_page"],
+    ProviderFeature.ALBUM_LIST_BY_YEAR: ["get_album_list_by_year"],
 }
 
 
@@ -145,6 +149,34 @@ class MusicProvider(ABC):
         tracks = await self.search(query, limit=limit)
         return SearchResult(tracks=tracks)
 
+    async def search_page(
+        self,
+        query: str,
+        *,
+        song_count: int = 20,
+        song_offset: int = 0,
+        artist_count: int = 10,
+        artist_offset: int = 0,
+        album_count: int = 10,
+        album_offset: int = 0,
+    ) -> SearchResult:
+        """Page-aware full-text search.
+
+        Returns up to song_count tracks starting at song_offset, up to
+        artist_count artists starting at artist_offset and up to album_count
+        albums starting at album_offset. The base implementation ignores the
+        offsets and delegates to search_all(). Providers that do not declare
+        ``SEARCH_OFFSETS`` keep the current search_all() behaviour. Declaring
+        ``SEARCH_OFFSETS`` requires this method on the provider class itself
+        (inheriting this default is not enough).
+        """
+        return await self.search_all(
+            query,
+            limit=song_count,
+            artist_count=artist_count,
+            album_count=album_count,
+        )
+
     async def get_all_artists(self) -> list[Artist]:
         """All artists of the provider (for getIndexes).
 
@@ -178,6 +210,25 @@ class MusicProvider(ABC):
         Not supported by default - an empty list.
         """
         return []
+
+    async def get_album_list_by_year(
+        self,
+        *,
+        from_year: int | None = None,
+        to_year: int | None = None,
+        size: int = 10,
+        offset: int = 0,
+    ) -> list[Album]:
+        """Album list filtered by release year (Subsonic byYear).
+
+        from_year and to_year are inclusive; None means unbounded on that side.
+        The base implementation ignores the year bounds and delegates to
+        get_album_list("byYear", ...). Providers that do not declare
+        ``ALBUM_LIST_BY_YEAR`` keep the current get_album_list() behaviour.
+        Declaring ``ALBUM_LIST_BY_YEAR`` requires this method on the provider
+        class itself (inheriting this default is not enough).
+        """
+        return await self.get_album_list("byYear", size=size, offset=offset)
 
     async def get_random_songs(
         self,
