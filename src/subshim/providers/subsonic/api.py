@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import time
 import xml.etree.ElementTree as ET
 from collections.abc import AsyncIterator, Sequence
 from typing import Any
@@ -8,6 +10,39 @@ from typing import Any
 import httpx
 
 from subshim.core.models import StreamHandle
+
+logger = logging.getLogger(__name__)
+
+_CREDENTIAL_PARAMS = frozenset(
+    {
+        "u",
+        "p",
+        "t",
+        "s",
+        "user",
+        "username",
+        "password",
+        "pass",
+        "token",
+        "salt",
+        "api_key",
+        "apikey",
+        "access_token",
+    }
+)
+
+
+def _sanitize_url(url: httpx.URL) -> str:
+    """Return ``url`` with credential query parameters removed."""
+    safe = [
+        (key, value)
+        for key, value in url.params.multi_items()
+        if key.lower() not in _CREDENTIAL_PARAMS
+    ]
+    clean = url.copy_with(query=None)
+    if safe:
+        clean = clean.copy_with(params=safe)
+    return str(clean)
 
 
 def _parse_int(value: Any, default: int = 0) -> int:
@@ -129,13 +164,38 @@ class SubsonicAPI:
                 else:
                     all_params[key] = value
 
-        if http_method == "GET":
-            response = await self._client.get(f"/rest/{method}", params=all_params)
-        elif http_method == "POST":
-            response = await self._client.post(f"/rest/{method}", data=all_params)
-        else:
-            raise ValueError(f"Unsupported HTTP method: {http_method}")
+        started = time.perf_counter()
+        try:
+            if http_method == "GET":
+                response = await self._client.get(f"/rest/{method}", params=all_params)
+            elif http_method == "POST":
+                response = await self._client.post(f"/rest/{method}", data=all_params)
+            else:
+                raise ValueError(f"Unsupported HTTP method: {http_method}")
+        except httpx.HTTPError as exc:
+            logger.debug(
+                "upstream_http",
+                extra={
+                    "method": http_method,
+                    "url": _sanitize_url(httpx.URL(f"{self.base_url}/rest/{method}")),
+                    "status": None,
+                    "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+                    "bytes": 0,
+                    "error_type": type(exc).__name__,
+                },
+            )
+            raise
 
+        logger.debug(
+            "upstream_http",
+            extra={
+                "method": http_method,
+                "url": _sanitize_url(response.request.url),
+                "status": response.status_code,
+                "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+                "bytes": len(response.content),
+            },
+        )
         response.raise_for_status()
         data = response.json()
 
@@ -354,20 +414,50 @@ class SubsonicAPI:
         request = self._client.build_request(
             "GET", "/rest/stream", params=all_params, headers=headers
         )
-        response = await self._client.send(request, stream=True)
+        started = time.perf_counter()
+        safe_url = _sanitize_url(request.url)
+        try:
+            response = await self._client.send(request, stream=True)
+        except httpx.HTTPError as exc:
+            logger.debug(
+                "upstream_http",
+                extra={
+                    "method": "GET",
+                    "url": safe_url,
+                    "status": None,
+                    "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+                    "bytes": 0,
+                    "error_type": type(exc).__name__,
+                },
+            )
+            raise
+        status_code = response.status_code
 
-        if response.status_code == 416:
+        def log_upstream(bytes_sent: int) -> None:
+            logger.debug(
+                "upstream_http",
+                extra={
+                    "method": "GET",
+                    "url": safe_url,
+                    "status": status_code,
+                    "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+                    "bytes": bytes_sent,
+                },
+            )
+
+        if status_code == 416:
             content_range = response.headers.get("Content-Range")
             await response.aclose()
+            log_upstream(0)
             handle = StreamHandle(_empty_iterator(), "audio/mpeg", 0)
             handle.status_code = 416  # type: ignore[attr-defined]
             handle.content_range = content_range  # type: ignore[attr-defined]
             return handle
 
-        if response.status_code not in (200, 206):
-            status_code = response.status_code
+        if status_code not in (200, 206):
             body = await response.aread()
             await response.aclose()
+            log_upstream(len(body))
             error = _subsonic_error_from_payload(body)
             if error is not None:
                 raise SubsonicError(*error)
@@ -389,6 +479,7 @@ class SubsonicAPI:
         if not is_audio:
             body = await response.aread()
             await response.aclose()
+            log_upstream(len(body))
             error = _subsonic_error_from_payload(body)
             if error is not None:
                 raise SubsonicError(*error)
@@ -400,18 +491,20 @@ class SubsonicAPI:
 
         raw_length = _parse_int(response.headers.get("Content-Length"), -1)
         content_length = raw_length if raw_length >= 0 else None
-        status_code = response.status_code
         content_range = (
             response.headers.get("Content-Range") if status_code == 206 else None
         )
         content_type = raw_content_type or "audio/mpeg"
 
         async def byte_iterator() -> AsyncIterator[bytes]:
+            total = 0
             try:
                 async for chunk in response.aiter_bytes(8192):
+                    total += len(chunk)
                     yield chunk
             finally:
                 await response.aclose()
+                log_upstream(total)
 
         handle = StreamHandle(byte_iterator(), content_type, content_length)
         if status_code == 206:
@@ -422,9 +515,20 @@ class SubsonicAPI:
 
     async def get_cover(self, cover_id: str) -> bytes:
         """Fetch the cover art."""
+        started = time.perf_counter()
         resp = await self._client.get(
             "/rest/getCoverArt",
             params={**self._auth_params(), "id": cover_id},
+        )
+        logger.debug(
+            "upstream_http",
+            extra={
+                "method": "GET",
+                "url": _sanitize_url(resp.request.url),
+                "status": resp.status_code,
+                "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+                "bytes": len(resp.content),
+            },
         )
         resp.raise_for_status()
         return resp.content

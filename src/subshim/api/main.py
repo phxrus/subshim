@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+import time
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 import structlog
 from fastapi import FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from subshim import __version__
 from subshim.adapters.lrclib import LrclibClient
@@ -245,6 +247,63 @@ async def _check_upstreams() -> None:
 _app: FastAPI | None = None
 
 
+class _RequestLoggingMiddleware:
+    """Log each incoming ``/rest`` request at debug level."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        path = str(scope.get("path", ""))
+        if path != "/rest" and not path.startswith("/rest/"):
+            await self.app(scope, receive, send)
+            return
+        started = time.perf_counter()
+        response_status: int | None = None
+        logged = False
+
+        def emit(status: int) -> None:
+            nonlocal logged
+            if logged:
+                return
+            logged = True
+            state = scope.get("state")
+            auth = state.get("auth") if isinstance(state, Mapping) else None
+            if auth not in ("ok", "failed"):
+                auth = "failed" if status == 401 else "ok"
+            endpoint = path.removeprefix("/rest").lstrip("/") or "rest"
+            if endpoint.endswith(".view"):
+                endpoint = endpoint.removesuffix(".view")
+            logger.debug(
+                "rest_request",
+                http_method=scope.get("method", ""),
+                method=endpoint,
+                auth=auth,
+                status=status,
+                duration_ms=round((time.perf_counter() - started) * 1000, 1),
+            )
+
+        async def send_wrapper(message: Message) -> None:
+            nonlocal response_status
+            if message["type"] == "http.response.start":
+                response_status = int(message["status"])
+                emit(response_status)
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_wrapper)
+        except Exception:
+            if not logged:
+                emit(response_status or 500)
+            raise
+        finally:
+            if not logged:
+                emit(response_status or 500)
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     configure_logging(settings.logging)
@@ -257,8 +316,9 @@ def create_app() -> FastAPI:
         docs_url="/docs" if settings.server.debug else None,
         redoc_url=None,
     )
-
     app.add_middleware(SubsonicErrorMiddleware)
+    # Outermost so it records the status after error-layer envelope mapping.
+    app.add_middleware(_RequestLoggingMiddleware)
 
     # CORS
     if settings.server.cors_origins:

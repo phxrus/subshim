@@ -105,12 +105,24 @@ class LibraryService:
             provider = self._registry.get_default()
             if not provider:
                 raise ValueError("No providers available")
+            logger.debug(
+                "provider_resolved",
+                requested_id=track_id,
+                provider=provider.id,
+                default=True,
+            )
             return provider, track_id
 
         provider_id, external_id = track_id.split(":", 1)
         provider = self._registry.get(provider_id)
         if not provider:
             raise ValueError(f"Provider not found: {provider_id}")
+        logger.debug(
+            "provider_resolved",
+            requested_id=track_id,
+            provider=provider.id,
+            default=False,
+        )
         return provider, external_id
 
     async def search(self, query: str, *, limit: int = 20) -> list[Track]:
@@ -255,9 +267,21 @@ class LibraryService:
         # Check the storage cache first
         cached = await self._storage.get(provider.id, external_id)
         if cached:
+            logger.debug(
+                "cache_hit",
+                provider=provider.id,
+                external_id=external_id,
+                cache="metadata",
+            )
             # Convert TrackMapping to Track
             return self._mapping_to_track(cached, provider.id)
 
+        logger.debug(
+            "cache_miss",
+            provider=provider.id,
+            external_id=external_id,
+            cache="metadata",
+        )
         # Not in the cache — go to the provider
         track = await provider.get_track(external_id)
         return track

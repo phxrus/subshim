@@ -17,6 +17,7 @@ from subshim.api.deps import get_format, render_response
 from subshim.api.errors import parse_error_envelope, subsonic_code_for_status
 from subshim.api.models import SubsonicError, SubsonicErrorResponse
 from subshim.core.config import UpstreamConfig, get_settings
+from subshim.logging_setup import sanitize_url
 
 logger = structlog.get_logger()
 
@@ -52,7 +53,12 @@ class _BodyTooLarge(Exception):
 
 def _select_upstream() -> UpstreamConfig | None:
     ups = [u for u in get_settings().upstreams if u.url and u.type in _TYPES]
-    return next((u for u in ups if u.default), ups[0] if ups else None)
+    selected = next((u for u in ups if u.default), ups[0] if ups else None)
+    logger.debug(
+        "upstream_selected",
+        provider=selected.name if selected else None,
+    )
+    return selected
 
 
 def _redact(text: str) -> str:
@@ -249,6 +255,8 @@ async def relay(request: Request, path: str) -> Response:
         headers=headers,
         content=content,
     )
+    safe_url = sanitize_url(str(outbound.url))
+    sent_at = time.perf_counter()
     try:
         upstream_response = await client.send(outbound, stream=True)
     except _BodyTooLarge:
@@ -259,6 +267,8 @@ async def relay(request: Request, path: str) -> Response:
         logger.warning(
             "relay_failed",
             provider=upstream.name,
+            method=request.method,
+            url=safe_url,
             path=_redact(request.url.path),
             error=_redact(str(exc)),
             duration_ms=round((time.perf_counter() - started) * 1000, 1),
@@ -300,12 +310,22 @@ async def relay(request: Request, path: str) -> Response:
         )
 
     async def body() -> AsyncIterator[bytes]:
+        total = 0
         try:
             async for chunk in upstream_response.aiter_raw():
+                total += len(chunk)
                 yield chunk
         finally:
             await upstream_response.aclose()
             await client.aclose()
+            logger.debug(
+                "upstream_http",
+                method=request.method,
+                url=safe_url,
+                status=upstream_response.status_code,
+                duration_ms=round((time.perf_counter() - sent_at) * 1000, 1),
+                bytes=total,
+            )
 
     return StreamingResponse(
         body(),

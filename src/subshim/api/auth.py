@@ -14,11 +14,13 @@ import binascii
 import hashlib
 import hmac
 import logging
+import time
 
 from fastapi import HTTPException, Request
 from pydantic import BaseModel
 
 from subshim.core.config import Settings, UpstreamConfig, get_settings
+from subshim.logging_setup import sanitize_url
 
 logger = logging.getLogger(__name__)
 
@@ -114,13 +116,35 @@ async def _upstream_accepts(upstream: UpstreamConfig, creds: ClientCredentials) 
         params["p"] = creds.password or ""
 
     client = create_relay_client(upstream.timeout)
+    url = f"{base}/ping" if base.endswith("/rest") else f"{base}/rest/ping"
+    started = time.perf_counter()
     try:
-        response = await client.get(
-            f"{base}/ping" if base.endswith("/rest") else f"{base}/rest/ping",
-            params=params,
+        response = await client.get(url, params=params)
+    except Exception as exc:
+        logger.debug(
+            "upstream_http",
+            extra={
+                "method": "GET",
+                "url": sanitize_url(url),
+                "status": None,
+                "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+                "bytes": 0,
+                "error_type": type(exc).__name__,
+            },
         )
+        raise
     finally:
         await client.aclose()
+    logger.debug(
+        "upstream_http",
+        extra={
+            "method": "GET",
+            "url": sanitize_url(str(response.request.url)),
+            "status": response.status_code,
+            "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+            "bytes": len(response.content),
+        },
+    )
 
     if response.status_code != 200:
         return False
@@ -187,7 +211,13 @@ def get_current_client(request: Request) -> str:
     Credentials come from the Subsonic query params (u/p) or a Basic auth
     header. Tests override this dependency directly.
     """
-    creds = extract_credentials(request)
-    if creds is None:
-        raise _unauthorized("Authentication required")
-    return verify_credentials(creds)
+    try:
+        creds = extract_credentials(request)
+        if creds is None:
+            raise _unauthorized("Authentication required")
+        username = verify_credentials(creds)
+    except HTTPException:
+        request.state.auth = "failed"
+        raise
+    request.state.auth = "ok"
+    return username

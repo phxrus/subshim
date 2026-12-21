@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import time
+from collections.abc import AsyncIterator
+
+import structlog
 from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import StreamingResponse
 
@@ -13,10 +17,36 @@ from subshim.api.errors import (
     upstream_error,
 )
 from subshim.core.media import guess_image_content_type
-from subshim.core.models import Quality
+from subshim.core.models import Quality, StreamHandle
 from subshim.services.stream import RangeNotSatisfiableError
 
 router: APIRouter = APIRouter()
+logger = structlog.get_logger()
+
+
+async def _logged_stream(
+    handle: StreamHandle,
+    *,
+    track_id: str,
+    range_header: str | None,
+    status_code: int = 200,
+) -> AsyncIterator[bytes]:
+    started = time.perf_counter()
+    total = 0
+    try:
+        async for chunk in handle:
+            total += len(chunk)
+            yield chunk
+    finally:
+        logger.debug(
+            "stream_finished",
+            track_id=track_id,
+            range=range_header,
+            status=status_code,
+            bytes=total,
+            duration_ms=round((time.perf_counter() - started) * 1000, 1),
+        )
+        await handle.close()
 
 
 def _media_error(prefix: str, exc: Exception) -> SubsonicError:
@@ -56,9 +86,10 @@ async def stream(
         else:
             quality = Quality.LOW
 
+    range_header = request.headers.get("Range")
     try:
         handle = await stream_service.open_stream(
-            id, quality=quality, range_header=request.headers.get("Range")
+            id, quality=quality, range_header=range_header
         )
     except RangeNotSatisfiableError as exc:
         headers = (
@@ -68,6 +99,8 @@ async def stream(
     except Exception as exc:  # noqa: BLE001 - API layer must never crash the request
         raise _media_error("Stream failed", exc) from exc
 
+    status_code = int(getattr(handle, "status_code", 200))
+    logger.debug("stream_started", track_id=id, range=range_header, status=status_code)
     headers = {
         "Content-Type": handle.content_type,
         "Accept-Ranges": "bytes",
@@ -79,8 +112,13 @@ async def stream(
         headers["Content-Length"] = str(handle.content_length)
 
     return StreamingResponse(
-        handle,
-        status_code=int(getattr(handle, "status_code", 200)),
+        _logged_stream(
+            handle,
+            track_id=id,
+            range_header=range_header,
+            status_code=status_code,
+        ),
+        status_code=status_code,
         headers=headers,
         media_type=handle.content_type,
     )
