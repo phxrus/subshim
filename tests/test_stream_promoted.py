@@ -11,7 +11,7 @@ import pytest
 import subshim.core.config as config_module
 from subshim.core.models import StreamHandle, Track
 from subshim.core.provider import MusicProvider, ProviderRegistry
-from subshim.services.stream import StreamService
+from subshim.services.stream import RangeNotSatisfiableError, StreamService
 from subshim.storage.sqlite import SQLiteTrackIndex
 
 _NO_ENV = (
@@ -255,3 +255,51 @@ async def test_stream_prefers_persisted_over_downloads_when_both_exist(
     content = b"".join(chunks)
 
     assert content == b"PERSISTED_CONTENT"  # persisted wins
+
+
+@pytest.mark.asyncio
+async def test_local_file_range_is_sliced(
+    env_promoted: tuple[
+        config_module.Settings, SQLiteTrackIndex, MagicMock, StreamService
+    ],
+) -> None:
+    """A Range request on a local/promoted file returns a 206 slice."""
+    settings, storage, _provider, service = env_promoted
+    rel_path = "Artist/Range.flac"
+    payload = bytes(range(256)) * 80
+    persisted_file = Path(settings.download.persisted_dir) / rel_path
+    persisted_file.parent.mkdir(parents=True)
+    persisted_file.write_bytes(payload)
+
+    from datetime import UTC, datetime
+
+    from subshim.core.storage import TrackMapping
+
+    await storage.upsert(
+        TrackMapping(
+            provider="mock",
+            external_id="5",
+            local_path=rel_path,
+            state="persisted",
+            title="Range",
+            artist="Artist",
+            downloaded_at=datetime.now(UTC).isoformat(),
+            downloaded_quality="unknown",
+        )
+    )
+
+    handle = await service.open_stream("mock:5", range_header="bytes=2-5")
+    assert handle.content_length == 4
+    assert getattr(handle, "status_code", None) == 206
+    assert getattr(handle, "content_range", None) == f"bytes 2-5/{len(payload)}"
+    assert b"".join([chunk async for chunk in handle]) == payload[2:6]
+
+    # Exercises skipping a whole chunk and stopping before the next one.
+    handle = await service.open_stream("mock:5", range_header="bytes=10000-10009")
+    assert handle.content_length == 10
+    assert getattr(handle, "content_range", None) == f"bytes 10000-10009/{len(payload)}"
+    assert b"".join([chunk async for chunk in handle]) == payload[10000:10010]
+
+    with pytest.raises(RangeNotSatisfiableError) as exc_info:
+        await service.open_stream("mock:5", range_header="bytes=999999-")
+    assert exc_info.value.total == len(payload)

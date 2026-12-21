@@ -150,7 +150,11 @@ class SubsonicUpstreamProvider(MusicProvider):
         await self._api.delete_playlist(playlist_id)
 
     async def open_stream(
-        self, track_id: str, *, quality: Quality | None = None
+        self,
+        track_id: str,
+        *,
+        quality: Quality | None = None,
+        range_header: str | None = None,
     ) -> StreamHandle:
         # Subsonic stream endpoint supports bitRate parameter for transcoding
         bitrate = None
@@ -162,7 +166,9 @@ class SubsonicUpstreamProvider(MusicProvider):
             bitrate = 320
         # LOSSLESS = no transcoding (bitrate=0 or omit)
 
-        return await self._api.stream(track_id, bitrate=bitrate)
+        return await self._api.stream(
+            track_id, bitrate=bitrate, range_header=range_header
+        )
 
     async def get_cover(self, cover_id: str) -> bytes:
         return await self._api.get_cover(cover_id)
