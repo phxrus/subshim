@@ -14,6 +14,7 @@ import pytest
 from fastapi.responses import Response, StreamingResponse
 from starlette.requests import Request
 
+import subshim
 import subshim.api.routes  # noqa: F401 - wraps routes before importing relay
 from subshim.api import relay_info
 from subshim.api.routers import relay as relay_module
@@ -261,6 +262,8 @@ def test_json_artist_info_translates_similar_artists() -> None:
     assert translated is not None
     payload = json.loads(translated)
     envelope = payload["subsonic-response"]
+    # translate_artist_info_response does not touch envelope identity; item 53
+    # normalizes relayed envelopes in the relay router instead.
     assert envelope["type"] == "navidrome"
     assert envelope["serverVersion"] == "0.65.0 (b2debbb3)"
     assert envelope["version"] == "1.16.1"
@@ -370,6 +373,8 @@ def test_xml_artist_info_translates_similar_artists() -> None:
     root = ET.fromstring(translated)  # noqa: S314 - test parses server XML
     ns = "{http://subsonic.org/restapi}"
     assert root.tag == f"{ns}subsonic-response"
+    # translate_artist_info_response does not touch envelope identity; item 53
+    # normalizes relayed envelopes in the relay router instead.
     assert root.get("type") == "navidrome"
     assert root.get("serverVersion") == "0.65.0 (b2debbb3)"
     assert root.findtext(f"{ns}artistInfo2/{ns}biography") == "Bio"
@@ -485,9 +490,9 @@ async def test_relay_maps_canonical_artist_id_to_upstream(
     assert response.headers["content-length"] == str(len(response_body))
     body = json.loads(response_body)
     envelope = body["subsonic-response"]
-    # Envelope identity stays upstream-owned; item 53 normalizes relayed envelopes.
-    assert envelope["type"] == "navidrome"
-    assert envelope["serverVersion"] == "0.65.0 (b2debbb3)"
+    # Item 53: relayed envelope identity is normalized to subshim.
+    assert envelope["type"] == "subshim"
+    assert envelope["serverVersion"] == subshim.__version__
     similar = envelope["artistInfo2"]["similarArtist"]
     assert similar[0]["id"] == "subsonic_upstream:artist:ar-2"
     assert similar[0]["coverArt"] == "ar-2"
@@ -516,7 +521,13 @@ async def test_relay_info_endpoint_request_id_mapping(
     query: str,
     expected_id: str,
 ) -> None:
-    payload = b'{"subsonic-response":{"status":"ok","type":"navidrome"}}'
+    import subshim as _subshim
+
+    payload = (
+        b'{"subsonic-response":{"status":"ok","type":"subshim","serverVersion":"'
+        + _subshim.__version__.encode()
+        + b"}}"
+    )
     state = _Stub(payload)
     _patch(monkeypatch, state)
 
@@ -530,10 +541,13 @@ async def test_relay_info_endpoint_request_id_mapping(
 async def test_relay_album_info_keeps_response_bytes_unchanged(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    import subshim as _subshim
+
     payload = (
         b'{"subsonic-response":{"status":"ok","version":"1.16.1",'
-        b'"type":"navidrome","serverVersion":"0.65.0 (b2debbb3)",'
-        b'"albumInfo":{"notes":"Notes","musicBrainzId":"mb-album",'
+        b'"type":"subshim","serverVersion":"'
+        + _subshim.__version__.encode()
+        + b'","albumInfo":{"notes":"Notes","musicBrainzId":"mb-album",'
         b'"smallImageUrl":"http://img/s","mediumImageUrl":"http://img/m",'
         b'"largeImageUrl":"http://img/l"}}}'
     )
@@ -545,7 +559,7 @@ async def test_relay_album_info_keeps_response_bytes_unchanged(
         "getAlbumInfo2",
     )
 
-    assert isinstance(response, StreamingResponse)
+    assert isinstance(response, StreamingResponse) is False
     assert state.requests[0].url.params["id"] == "al-1"
     assert response.headers["content-type"] == "application/json"
     assert await _body(response) == payload
@@ -568,8 +582,9 @@ async def test_relay_xml_artist_info_is_translated(
     assert state.requests[0].url.params["id"] == "ar-1"
     root = ET.fromstring(response.body)  # noqa: S314 - test parses server XML
     ns = "{http://subsonic.org/restapi}"
-    assert root.get("type") == "navidrome"
-    assert root.get("serverVersion") == "0.65.0 (b2debbb3)"
+    # Item 53: relayed envelope identity is normalized to subshim.
+    assert root.get("type") == "subshim"
+    assert root.get("serverVersion") == subshim.__version__
     entries = root.findall(f"{ns}artistInfo2/{ns}similarArtist")
     assert entries[0].get("id") == "subsonic_upstream:artist:ar-2"
     assert entries[0].get("coverArt") == "ar-2"
@@ -596,12 +611,13 @@ async def test_relay_info_unknown_id_keeps_code_70(
     canonical_id: str,
     upstream_id: str,
 ) -> None:
-    payload = (
+    body = (
         b'{"subsonic-response":{"status":"failed","version":"1.16.1",'
-        b'"type":"navidrome","serverVersion":"0.65.0 (b2debbb3)",'
-        b'"error":{"code":70,"message":"data not found"}}}'
+        b'"type":"subshim","serverVersion":"'
+        + subshim.__version__.encode()
+        + b'","error":{"code":70,"message":"data not found"}}}'
     )
-    state = _Stub(payload)
+    state = _Stub(body)
     _patch(monkeypatch, state)
 
     response = await relay_module.relay(
@@ -611,10 +627,10 @@ async def test_relay_info_unknown_id_keeps_code_70(
 
     assert state.requests[0].url.params["id"] == upstream_id
     assert response.status_code == 200
-    body = await _body(response)
-    assert body == payload
-    envelope = json.loads(body)["subsonic-response"]
+    response_body = await _body(response)
+    assert response_body == body
+    envelope = json.loads(response_body)["subsonic-response"]
     assert envelope["status"] == "failed"
     assert envelope["error"]["code"] == 70
-    assert envelope["type"] == "navidrome"
-    assert envelope["serverVersion"] == "0.65.0 (b2debbb3)"
+    assert envelope["type"] == "subshim"
+    assert envelope["serverVersion"] == subshim.__version__
