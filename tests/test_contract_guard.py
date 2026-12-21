@@ -18,7 +18,14 @@ import sys
 
 sys.path.insert(0, "scripts")
 
-from check_plugin_api import AbcSurface, decide, extract_surface  # noqa: E402
+from check_plugin_api import (  # noqa: E402
+    AbcSurface,
+    FrozenSurface,
+    decide_abc,
+    decide_frozen,
+    extract_abc_surface,
+    extract_frozen_surface,
+)
 
 # Canonical MusicProvider source (module-level PLUGIN_API_VERSION, two
 # abstract methods, one non-abstract default).
@@ -84,12 +91,176 @@ def _source(methods: list[str], version: str = "1") -> str:
 
 
 def _parse(source: str) -> AbcSurface:
-    return extract_surface(source)
+    return extract_abc_surface(source)
+
+
+# Frozen-surface fixtures (provider.py + models.py fragments).
+_PROVIDER_SOURCE = """from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+from enum import Enum
+from typing import ClassVar
+
+PLUGIN_API_VERSION = "1"
+
+
+class ProviderFeature(str, Enum):
+    SEARCH = "search"
+    GET_TRACK = "get_track"
+    GET_ALBUM = "get_album"
+    GET_ARTIST = "get_artist"
+    STREAM = "stream"
+
+
+CAPABILITY_METHOD_MAP: dict = {
+    ProviderFeature.SEARCH: ["search"],
+    ProviderFeature.GET_TRACK: ["get_track"],
+    ProviderFeature.GET_ALBUM: ["get_album"],
+    ProviderFeature.GET_ARTIST: ["get_artist"],
+    ProviderFeature.STREAM: ["open_stream"],
+}
+
+class SearchResult:
+    tracks: list["Track"] = field(default_factory=list)
+
+
+class Quality(str, Enum):
+    LOW = "low"
+    HIGH = "high"
+
+
+class StreamHandle:
+    def __init__(self, iterator, content_type: str, content_length: int | None = None):
+        self.content_type = content_type
+        self.content_length = content_length
+
+
+class TrackMetadata:
+    title: str
+
+
+class Track(TrackMetadata):
+    id: str
+    provider: str
+"""
+_MODELS_SOURCE = """from __future__ import annotations
+
+from enum import Enum
+
+
+class Quality(str, Enum):
+    LOW = "low"
+    HIGH = "high"
+
+
+class StreamHandle:
+    def __init__(self, iterator, content_type: str, content_length: int | None = None):
+        self.content_type = content_type
+        self.content_length = content_length
+
+
+class TrackMetadata:
+    title: str
+
+
+class Track(TrackMetadata):
+    id: str
+    provider: str
+"""
+
+
+def _frozen(provider_source: str, models_source: str) -> FrozenSurface:
+    return extract_frozen_surface(provider_source, models_source)
+
+
+def test_frozen_surface_unchanged_passes() -> None:
+    """No change to the strict frozen surface -> pass."""
+    passed, message = decide_frozen(
+        {
+            "ProviderFeature members": False,
+            "CAPABILITY_METHOD_MAP keys": False,
+            "SearchResult fields": False,
+            "Quality members": False,
+            "StreamHandle.__init__ params": False,
+            "Track fields": False,
+        }
+    )
+    assert passed is True
+    assert "PASS" in message
+
+
+def test_frozen_provider_feature_member_changes_fails() -> None:
+    """A changed ProviderFeature member fails the guard."""
+    base = _frozen(_PROVIDER_SOURCE, _MODELS_SOURCE)
+    # Member removed: rename SEARCH -> FIND changes the member set.
+    after_source = _PROVIDER_SOURCE.replace('SEARCH = "search"', 'FIND = "find"')
+    after = _frozen(after_source, _MODELS_SOURCE)
+    changed = base.provider_feature_members != after.provider_feature_members
+    assert changed
+    passed, message = decide_frozen(
+        {
+            "ProviderFeature members": changed,
+            "CAPABILITY_METHOD_MAP keys": False,
+            "SearchResult fields": False,
+            "Quality members": False,
+            "StreamHandle.__init__ params": False,
+            "Track fields": False,
+        }
+    )
+    assert passed is False
+    assert "ProviderFeature members" in message
+
+
+def test_frozen_capability_method_map_key_changes_fails() -> None:
+    """A changed CAPABILITY_METHOD_MAP key fails the guard."""
+    base = _frozen(_PROVIDER_SOURCE, _MODELS_SOURCE)
+    after_source = _PROVIDER_SOURCE.replace(
+        "ProviderFeature.SEARCH", "ProviderFeature.FIND"
+    )
+    after = _frozen(after_source, _MODELS_SOURCE)
+    changed = base.capability_method_map_keys != after.capability_method_map_keys
+    assert changed
+    passed, message = decide_frozen(
+        {
+            "ProviderFeature members": False,
+            "CAPABILITY_METHOD_MAP keys": changed,
+            "SearchResult fields": False,
+            "Quality members": False,
+            "StreamHandle.__init__ params": False,
+            "Track fields": False,
+        }
+    )
+    assert passed is False
+    assert "CAPABILITY_METHOD_MAP keys" in message
+
+
+def test_frozen_track_field_changes_fails() -> None:
+    """A changed Track field fails the guard."""
+    base = _frozen(_PROVIDER_SOURCE, _MODELS_SOURCE)
+    after_source = _MODELS_SOURCE.replace("id: str", "external_id: str")
+    after = _frozen(_PROVIDER_SOURCE, after_source)
+    changed = base.track_fields != after.track_fields
+    assert changed
+    passed, message = decide_frozen(
+        {
+            "ProviderFeature members": False,
+            "CAPABILITY_METHOD_MAP keys": False,
+            "SearchResult fields": False,
+            "Quality members": False,
+            "StreamHandle.__init__ params": False,
+            "Track fields": changed,
+        }
+    )
+    assert passed is False
+    assert "Track fields" in message
 
 
 def test_abc_change_no_adr_no_bump_fails() -> None:
     """ABC change without ADR and without version bump -> fail."""
-    passed, message = decide(abc_changed=True, adr_changed=False, version_bumped=False)
+    passed, message = decide_abc(
+        abc_changed=True, adr_changed=False, version_bumped=False
+    )
     assert passed is False
     assert "FAIL" in message
     assert "an ADR file added or modified under docs/adr/" in message
@@ -98,35 +269,45 @@ def test_abc_change_no_adr_no_bump_fails() -> None:
 
 def test_abc_change_adr_only_fails() -> None:
     """ABC change + ADR only -> fail (version bump missing)."""
-    passed, message = decide(abc_changed=True, adr_changed=True, version_bumped=False)
+    passed, message = decide_abc(
+        abc_changed=True, adr_changed=True, version_bumped=False
+    )
     assert passed is False
     assert "PLUGIN_API_VERSION bumped" in message
 
 
 def test_abc_change_bump_only_fails() -> None:
     """ABC change + version bump only -> fail (ADR missing)."""
-    passed, message = decide(abc_changed=True, adr_changed=False, version_bumped=True)
+    passed, message = decide_abc(
+        abc_changed=True, adr_changed=False, version_bumped=True
+    )
     assert passed is False
     assert "an ADR file added or modified under docs/adr/" in message
 
 
 def test_abc_change_adr_and_bump_passes() -> None:
     """ABC change + ADR + version bump -> pass."""
-    passed, message = decide(abc_changed=True, adr_changed=True, version_bumped=True)
+    passed, message = decide_abc(
+        abc_changed=True, adr_changed=True, version_bumped=True
+    )
     assert passed is True
     assert "PASS" in message
 
 
 def test_no_abc_change_passes() -> None:
     """No ABC change -> pass even with ADR and bump."""
-    passed, message = decide(abc_changed=False, adr_changed=True, version_bumped=True)
+    passed, message = decide_abc(
+        abc_changed=False, adr_changed=True, version_bumped=True
+    )
     assert passed is True
     assert "unchanged" in message
 
 
 def test_no_abc_change_no_governance_passes() -> None:
     """No ABC change and no ADR/bump -> pass."""
-    passed, message = decide(abc_changed=False, adr_changed=False, version_bumped=False)
+    passed, message = decide_abc(
+        abc_changed=False, adr_changed=False, version_bumped=False
+    )
     assert passed is True
     assert "PASS" in message
 

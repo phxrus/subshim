@@ -1,5 +1,12 @@
 # Plugin API changelog
 
+## plugin_api v1.0 (unchanged) — 2026-12-20 (subshim 0.5.0)
+
+No plugin_api changes in subshim 0.5.0. The contract stays frozen at plugin_api
+v1.0 and `PLUGIN_API_VERSION` stays `"1"` (src/subshim/core/provider.py:41).
+
+---
+
 ## plugin_api v1.0 — 2026-12-19 (subshim 0.4.0)
 
 The provider contract is frozen at plugin_api v1.0. The core constant stays
@@ -40,9 +47,11 @@ A community provider declares exactly one `Provides-Extra` named
   no code change is required for existing providers.
 - **What stays:** `PLUGIN_API_VERSION = "1"`, the `MusicProvider` ABC with no
   signature changes, and all current optional-method defaults.
-- **4.5.x follow-ups:** 4.5.2 adds a deprecation policy, 4.5.3 adds stage
-  labels, 4.5.4 adds governance. None of these change v1.0.
+- **Delivered follow-ups:** the deprecation policy is in
+  docs/plugin-api/deprecation.md, stage labels are `MANIFEST_STAGE_LABELS`
+  (src/subshim/testkit/plugin.py:39-43), and governance is in
+  docs/plugin-governance.md. None of these change v1.0.
 - **ABC changes:** any change to the `MusicProvider` ABC from v1.0 requires an
-  ADR + version bump per ADR-0016 (checked by the upcoming 4.5.5 conformance
-  check). Changing the accepted extra token would break providers declaring
-  `subshim-plugin-api-1`, so it is not done in v1.0.
+  ADR + version bump per ADR-0016, guarded by scripts/check_plugin_api.py in
+  the CI check job (ci.yml:34-36). Changing the accepted extra token would break
+  providers declaring `subshim-plugin-api-1`, so it is not done in v1.0.
