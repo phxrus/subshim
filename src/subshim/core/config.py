@@ -4,7 +4,7 @@ import os
 import platform
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
 import yaml
 from pydantic import Field, ValidationInfo, field_validator, model_validator
@@ -248,6 +248,11 @@ class Settings(BaseSettings):
         extra="ignore",  # forward compat: unknown fields are a warning, not an error
     )
 
+    #: ``serve`` relaxes this when the config file is missing/empty so the
+    #: server can boot with built-in defaults and answer /health; all other
+    #: callers keep the strict deployment validation.
+    _require_deployment_config: ClassVar[bool] = True
+
     server: ServerConfig = Field(default_factory=ServerConfig)
     upstreams: list[UpstreamConfig] = Field(default_factory=list)
     clients: list[ClientConfig] = Field(default_factory=list)
@@ -307,7 +312,9 @@ class Settings(BaseSettings):
     @classmethod
     def validate_upstreams(cls, v: list[UpstreamConfig]) -> list[UpstreamConfig]:
         if not v:
-            raise ValueError("At least one upstream is required")
+            if cls._require_deployment_config:
+                raise ValueError("At least one upstream is required")
+            return v
         defaults = [u for u in v if u.default]
         if len(defaults) > 1:
             raise ValueError("Only one upstream can be default")
@@ -330,7 +337,7 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "server.mode=gateway requires a subsonic upstream with a url"
                 )
-        elif not self.clients:
+        elif type(self)._require_deployment_config and not self.clients:
             raise ValueError("At least one client is required")
         return self
 
@@ -437,6 +444,17 @@ class Settings(BaseSettings):
         return data
 
 
+class _DefaultsSettings(Settings):
+    """Settings for ``serve`` when the config file is missing or empty.
+
+    Environment overrides still load as usual; only the "at least one
+    upstream/client" checks are relaxed so the server can start and answer
+    /health until an operator supplies configuration.
+    """
+
+    _require_deployment_config = False
+
+
 def _windows_data_dir(
     *,
     data_dir: str | None,
@@ -503,15 +521,26 @@ def _load_yaml_config(config_path: Path | None = None) -> dict[str, Any]:
     return {}
 
 
-def load_config(config_path: Path | None = None) -> Settings:
-    """Load and validate the config. Fails on error."""
+def load_config(
+    config_path: Path | None = None, *, allow_missing: bool = False
+) -> Settings:
+    """Load and validate the config. Fails on error.
+
+    With ``allow_missing=True`` a missing or empty YAML file falls back to
+    built-in defaults plus ``SUBSHIM_*`` environment variables even when no
+    upstream or client is configured. Non-empty config files keep the strict
+    validation.
+    """
     global settings
 
     # Load the YAML first
     yaml_data = _load_yaml_config(config_path)
 
     # Then build Settings (pydantic-settings layers env vars on top)
-    settings = Settings(**yaml_data)
+    if allow_missing and not yaml_data:
+        settings = _DefaultsSettings(**yaml_data)
+    else:
+        settings = Settings(**yaml_data)
     return settings
 
 

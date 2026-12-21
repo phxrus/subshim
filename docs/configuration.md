@@ -10,6 +10,12 @@ Configuration is loaded in priority order (later overrides earlier):
 Environment variables override `config.yaml` field by field, including nested
 sections: for example `SUBSHIM_LOGGING__LEVEL=debug` overrides
 `logging.level` from the file without touching the other `logging` fields.
+
+For `subshim serve`, a missing or empty `--config` file is not fatal: `serve`
+logs a warning naming the path and starts with the built-in defaults and any
+`SUBSHIM_*` environment variables. It never creates the file. Other commands
+that take `--config` (`library scan`, `library upgrade`, `library trash purge`)
+still require an existing file and exit with an error if it is missing.
 Secrets come **only** from environment variables. `${VAR}` substitution
 inside `config.yaml` is not performed: pydantic does not expand it and
 reads the value literally. In YAML, write real values or nothing.

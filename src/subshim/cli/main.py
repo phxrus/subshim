@@ -76,9 +76,11 @@ def serve(
         typer.Option(
             "--config",
             "-c",
-            help="Path to the configuration file",
-            exists=True,
-            readable=True,
+            help=(
+                "Path to the configuration file. If it does not exist, serve "
+                "logs a warning and starts with defaults and environment "
+                "variables"
+            ),
         ),
     ] = Path("./config.yaml"),
     host: str | None = typer.Option(
@@ -95,6 +97,13 @@ def serve(
     if port:
         os.environ["SUBSHIM_SERVER__PORT"] = str(port)
 
+    if not config.exists():
+        typer.echo(
+            f"WARNING: config file {config} not found; starting with defaults "
+            "and environment variables",
+            err=True,
+        )
+
     # Load config through the environment
     os.environ["SUBSHIM_CONFIG_FILE"] = str(config)
 
@@ -104,7 +113,7 @@ def serve(
     from subshim.core.config import _windows_data_dir, get_settings, load_config
     from subshim.logging_setup import configure_logging
 
-    load_config(config)
+    load_config(config, allow_missing=True)
     settings = get_settings()
     configure_logging(settings.logging)
 

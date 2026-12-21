@@ -506,3 +506,33 @@ def test_playlist_entry_fields_must_not_be_empty(field: str) -> None:
             ValidationError, match=f"playlists.{field} must not be empty"
         ):
             PlaylistEntryConfig.model_validate(data)
+
+
+def test_load_config_missing_or_empty_uses_defaults_with_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """allow_missing: missing/empty file uses defaults plus env overrides."""
+    monkeypatch.setenv("SUBSHIM_SERVER__PORT", "9123")
+
+    missing = tmp_path / "missing.yaml"
+    settings = load_config(missing, allow_missing=True)
+    assert settings.upstreams == []
+    assert settings.clients == []
+    assert settings.server.port == 9123
+
+    empty = tmp_path / "empty.yaml"
+    empty.write_text("", encoding="utf-8")
+    settings = load_config(empty, allow_missing=True)
+    assert settings.upstreams == []
+    assert settings.clients == []
+    assert settings.server.port == 9123
+
+
+def test_empty_config_without_allow_missing_stays_strict(
+    tmp_path: Path,
+) -> None:
+    """A present config file keeps strict validation unless allow_missing."""
+    empty = tmp_path / "empty.yaml"
+    empty.write_text("", encoding="utf-8")
+    with pytest.raises(ValidationError, match="At least one upstream"):
+        load_config(empty)
