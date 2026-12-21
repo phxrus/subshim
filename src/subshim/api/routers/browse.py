@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from fastapi import APIRouter, Depends, Query, Request, Response
 
 from subshim.api import routes
@@ -26,8 +28,11 @@ from subshim.api.models import (
     child_entry_from_track,
 )
 from subshim.core.models import ArtistIndex, Track, canonical_entity_id
+from subshim.services.library import LibraryService
 
 router: APIRouter = APIRouter()
+
+_FALLBACK_LAST_MODIFIED = "2026-01-01T00:00:00Z"
 
 
 async def _starred_map(tracks: list[Track]) -> dict[str, str | None]:
@@ -56,6 +61,18 @@ def _index_entries(indexes_data: list[ArtistIndex]) -> list[IndexEntry]:
     ]
 
 
+async def _index_snapshot(library: LibraryService) -> tuple[list[IndexEntry], str]:
+    """Load the artist index and last-modified time concurrently."""
+    indexes, last_modified = await asyncio.gather(
+        library.get_indexes(),
+        library.get_library_last_modified(),
+    )
+    return (
+        _index_entries(indexes),
+        last_modified or _FALLBACK_LAST_MODIFIED,
+    )
+
+
 # --- Indexes (Artists) ---
 @router.get("/getIndexes")
 @router.get("/getIndexes.view")
@@ -67,10 +84,10 @@ async def get_indexes(
     musicFolderId: str | None = Query(None),
 ) -> Response:
     library = routes.get_library()
-    index_entries = _index_entries(await library.get_indexes())
+    index_entries, last_modified = await _index_snapshot(library)
     return routes.render_response(
         IndexesResponse(
-            indexes=Indexes(lastModified="2026-01-01T00:00:00Z", index=index_entries)
+            indexes=Indexes(lastModified=last_modified, index=index_entries)
         ),
         f,
     )
@@ -86,10 +103,10 @@ async def get_artists(
     musicFolderId: str | None = Query(None),
 ) -> Response:
     library = routes.get_library()
-    index_entries = _index_entries(await library.get_indexes())
+    index_entries, last_modified = await _index_snapshot(library)
     return routes.render_response(
         ArtistsResponse(
-            artists=Indexes(lastModified="2026-01-01T00:00:00Z", index=index_entries)
+            artists=Indexes(lastModified=last_modified, index=index_entries)
         ),
         f,
     )
