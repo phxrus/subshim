@@ -71,8 +71,8 @@ the package and class, update `id`/`name`/`capabilities`, the entry point, and
 
 ## How to install a provider
 
-1. Install the package (it declares `subshim>=0.5.0` from PyPI — never pin a
-   VCS revision):
+1. Install the package (it depends on a released `subshim` from PyPI — never
+   pin a VCS revision):
 
    ```bash
    pip install subshim-provider-yandex==0.3.0
@@ -103,10 +103,12 @@ the package and class, update `id`/`name`/`capabilities`, the entry point, and
 
 ## Provider API handshake (plugin_api v1.0)
 
-The provider contract is frozen at **plugin_api v1.0** as of subshim 0.4.0:
-`PLUGIN_API_VERSION = "1"` (src/subshim/core/provider.py:41). A community
-provider declares exactly one empty optional dependency named
-`subshim-plugin-api-1`:
+The provider contract is frozen at **plugin_api v1.0** as of subshim 0.4.0
+and frozen under semantic versioning at subshim 1.0.0:
+`PLUGIN_API_VERSION = "1"` (src/subshim/core/provider.py:41). Breaking changes
+to the contract require a major subshim release and a new plugin_api major
+version. A community provider declares exactly one empty optional dependency
+named `subshim-plugin-api-1`:
 
 ```toml
 [project.optional-dependencies]

@@ -122,13 +122,13 @@ trips).
 
 A provider is a separate installable Python package that subclasses
 `MusicProvider` and registers it in the `subshim.providers` entry-point group.
-Core is a PyPI dependency (`subshim>=0.5.0`); never pin a VCS revision.
+Core is a PyPI dependency (`subshim>=1.0.0`); never pin a VCS revision.
 
 Steps:
 1. Scaffold from the reference template:
    [github.com/phxrus/subshim-provider-template](https://github.com/phxrus/subshim-provider-template)
    (`git clone https://github.com/phxrus/subshim-provider-template.git my-provider`).
-2. Declare `subshim>=0.5.0` and exactly one extra `subshim-plugin-api-1` (the
+2. Declare `subshim>=1.0.0` and exactly one extra `subshim-plugin-api-1` (the
    plugin_api v1.0 handshake; `PLUGIN_API_VERSION = "1"`).
 3. Register the entry point in `pyproject.toml`:
    `[project.entry-points."subshim.providers"] myprovider =
@@ -151,6 +151,6 @@ planned.
 
 ### What version is shipping?
 
-The current shipped release is `0.5.0` (2026-12-20). `1.0.0` is not tagged
-yet — do not treat docs as describing a `1.0.0` release. See
+The current shipped release is `1.0.0` (2026-12-21). Subshim follows semantic
+versioning; the provider contract is frozen at plugin_api v1.0. See
 [CHANGELOG.md](../CHANGELOG.md).

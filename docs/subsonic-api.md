@@ -35,7 +35,7 @@ deviations. 30 endpoints are mounted (each also with the `.view` suffix).
     "status": "ok",
     "version": "1.16.1",
     "type": "navidrome",
-    "serverVersion": "0.1.0"
+    "serverVersion": "1.0.0"
   }
 }
 ```
@@ -143,7 +143,7 @@ handler.
 Lyrics come from [LRCLIB](https://lrclib.net) natively: Subshim queries LRCLIB
 directly instead of relaying the request to an upstream. The LRCLIB client is
 configured under `lyrics` in `config.yaml` (`base_url`, `timeout_seconds`,
-`user_agent`) — see [docs/configuration.md](docs/configuration.md).
+`user_agent`) — see [docs/configuration.md](configuration.md).
 
 Every method also accepts the `.view` suffix (for example,
 `getLyricsBySongId.view`), handled by the same handler.
@@ -189,7 +189,7 @@ Not implemented in MVP. They return empty lists or 404.
     "status": "ok",
     "version": "1.16.1",
     "type": "subshim",
-    "serverVersion": "0.1.0"
+    "serverVersion": "1.0.0"
   }
 }
 ```

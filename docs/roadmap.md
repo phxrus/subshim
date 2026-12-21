@@ -6,9 +6,9 @@ modified: 2026-12-19T09:40:00+05:00
 
 # Roadmap
 
-Project version: 0.2.0
+Project version: 1.0.0
 
-Roadmap version: 2026-12-18
+Roadmap version: 2026-12-21
 
 Milestone order is strict. Do not start the next milestone until the
 
@@ -137,7 +137,7 @@ Epics:
   - Freeze `MusicProvider` ABC as plugin_api v1.0;
     `docs/plugin-api/CHANGELOG.md` with migration notes.
   - Deprecation policy: deprecated methods live at least one minor with a
-    shim, removed in the next minor.
+    shim; removal only in the next major from 1.0.0 (semver freeze).
   - Stage labels in manifest: stable, beta, experimental, deprecated,
     unmaintained, internal; each label defines the support promise (who
     fixes, how fast).
@@ -170,7 +170,7 @@ Exit criteria: playlist sync and lyrics work; tag v0.5.0.
 
 Goal: readiness for community.
 
-Tagged as `v1.0.0` on 2026-12-21 (to be cut from green `main` after this PR merges).
+Tagged as `v1.0.0` on 2026-12-21.
 
 Epics:
 
@@ -215,4 +215,3 @@ Exit criteria: tag v1.0.0, semver freeze, security audit passed, multi-arch imag
 - AI auto-tagging (BPM, mood).
 - AcoustID fingerprinting.
 - Mobile app.
-
