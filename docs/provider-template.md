@@ -31,33 +31,32 @@ on the released `subshim` from PyPI:
 name = "subshim-provider-myprovider"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = ["subshim>=0.2.0", "httpx>=0.27.0"]
+dependencies = ["subshim>=1.0.0", "httpx>=0.27.0"]
 
 [project.optional-dependencies]
 "subshim-plugin-api-1" = []
-testkit = ["subshim[testkit]>=0.2.0"]
+testkit = ["subshim[testkit]>=1.0.0"]
 
 [project.entry-points."subshim.providers"]
 myprovider = "subshim_provider_myprovider.provider:MyProvider"
 ```
 
-`subshim` 0.2.0 is on PyPI (`subshim-0.2.0-py3-none-any.whl`), so the version
-floor in the snippet is satisfied by a normal install. Install core from PyPI
-and your own package in editable mode:
+`subshim` 1.0.0 is on PyPI, so the version floor in the snippet is satisfied by
+a normal install. Install core from PyPI and your own package in editable mode:
 
 ```bash
-pip install "subshim>=0.2.0"
+pip install "subshim>=1.0.0"
 pip install -e ".[testkit]"
 ```
 
-With uv, `uv add "subshim>=0.2.0"`, then `uv sync --all-extras` to pull the
+With uv, `uv add "subshim>=1.0.0"`, then `uv sync --all-extras` to pull the
 dev and testkit extras.
 
 Two rules about the dependency:
 
 - **Depend on a released version from PyPI.** A version specifier such as
-  `subshim>=0.2.0` is what the template uses and what a provider package must
-  ship with.
+  `subshim>=1.0.0` keeps the dependency installable from PyPI and compatible
+  with the frozen plugin_api v1.0 contract.
 - **Never pin a VCS revision.** A dependency entry pointing at the core
   repository and a commit/tag/branch makes the provider uninstallable for
   anyone who only uses PyPI, cannot be built in CI without repository access,
@@ -183,7 +182,7 @@ The stage documents the support promise: who fixes issues and how fast.
 | Stage | Who fixes | How fast |
 |---|---|---|
 | `stable` | The maintainers fix bugs and security issues. | On a normal cadence; security issues are patched as soon as practical. |
-| `beta` | The maintainers fix bugs; breaking changes are still possible before the 1.0 release. | Bug fixes land on the regular cadence; breaking changes are announced in release notes. |
+| `beta` | The maintainers fix bugs; breaking changes are still possible while the provider is at beta. | Bug fixes land on the regular cadence; breaking changes are announced in release notes. |
 | `experimental` | The maintainers fix bugs when they can; the feature may change or be removed without notice. | Best effort; fixes land when capacity allows. |
 | `deprecated` | Security fixes only; no new features or general bug fixes. | Security issues are patched on a best-effort cadence; other issues are not fixed. |
 | `unmaintained` | No one; the provider is not maintained. | No fixes are provided; migration away is recommended. |
@@ -380,7 +379,7 @@ disk: install the `testkit` extra into a virtual environment.
 
 ```bash
 python -m venv .venv
-.venv/bin/pip install "subshim[testkit]>=0.3.0"
+.venv/bin/pip install "subshim[testkit]>=1.0.0"
 source .venv/bin/activate
 ```
 
@@ -454,7 +453,7 @@ For a uv-managed provider project, declare the extra and sync everything:
 
 ```toml
 [project.optional-dependencies]
-testkit = ["subshim[testkit]>=0.3.0"]
+testkit = ["subshim[testkit]>=1.0.0"]
 ```
 
 ```bash
@@ -538,9 +537,9 @@ source: [ADR 0011](adr/0011-plugin-system-contract.md).
 The reference starting point is the public repository
 [`phxrus/subshim-provider-template`](https://github.com/phxrus/subshim-provider-template)
 (default branch `main`): the copy-me package layout, conformance wiring, and CI
-for a provider package. Its `pyproject.toml` depends on `subshim>=0.2.0` from
-PyPI, declares the `subshim-plugin-api-1` extra, and registers the provider in
-the `subshim.providers` entry-point group.
+for a provider package. Its `pyproject.toml` depends on a released `subshim`
+version from PyPI, declares the `subshim-plugin-api-1` extra, and registers the
+provider in the `subshim.providers` entry-point group.
 
 ```bash
 git clone https://github.com/phxrus/subshim-provider-template.git my-provider
@@ -591,8 +590,9 @@ on PyPI for this exact combination, and it must match the workflow file:
 Two packaging details that block an upload rather than a test run:
 
 - `Development Status` classifiers must be exact PyPI Trove values. Write
-  `Development Status :: 2 - Pre-Alpha`; a hand-typed variant such as
-  `PreAlpha` is rejected and the upload fails after the build succeeds.
+  `Development Status :: 5 - Production/Stable` (or another exact Trove
+  value); a hand-typed variant such as `PreAlpha` is rejected and the upload
+  fails after the build succeeds.
 - The package version is fixed per upload. Bump it in `pyproject.toml` before
   tagging, because PyPI refuses to replace an existing version.
 
@@ -607,7 +607,7 @@ and the pending-publisher fields.
 
 - [ ] Package name is `subshim-provider-<name>`, import package is
       `subshim_provider_<name>`.
-- [ ] `subshim>=0.2.0` is a PyPI dependency, with no VCS revision pin.
+- [ ] `subshim>=1.0.0` is a PyPI dependency, with no VCS revision pin.
 - [ ] `subshim.providers` entry point points at the provider class.
 - [ ] Package metadata declares exactly `subshim-plugin-api-1`.
 - [ ] `manifest.json` has static metadata, no `capabilities` key, and an optional `stage` that is one of `stable`, `beta`, `experimental`, `deprecated`, `unmaintained`, `internal` (absent defaults to `stable`).
