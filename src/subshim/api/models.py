@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import Any
 
 from pydantic import BaseModel
 
@@ -266,11 +265,3 @@ class PlaylistDetail(BaseModel):
     changed: str | None = None
     coverArt: str | None = None
     entry: list[ChildEntry] = []
-
-
-# --- Helpers for formatting the response ---
-def to_subsonic_response(data: Any, format: str = "json") -> dict[str, Any]:
-    """Convert a Pydantic model into a dict for the Subsonic response."""
-    if hasattr(data, "model_dump"):
-        return data.model_dump(mode="json", by_alias=True)  # type: ignore[no-any-return]
-    return {}
