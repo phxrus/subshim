@@ -17,8 +17,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from subshim.core.config import load_config
-
 
 @dataclass(frozen=True)
 class SelfCheckResult:
@@ -55,15 +53,20 @@ class DiagnoseTrackResult:
     all_pass: bool
 
 
-def self_check() -> DiagnoseResult:
-    """Run the CLI self-check (read-only)."""
+def self_check(config_path: Path | None = None) -> DiagnoseResult:
+    """Run the CLI self-check (read-only).
+
+    ``config_path`` lets another adapter (for example the MCP server) point the
+    config check at the same file it serves from; None keeps the CLI default
+    discovery.
+    """
     checks: list[SelfCheckResult] = []
 
     # 1. config
     try:
-        load_config()
-        from subshim.core.config import get_settings
+        from subshim.core.config import get_settings, load_config
 
+        load_config(config_path)
         get_settings()
         checks.append(SelfCheckResult("config", "pass", "config loaded"))
     except Exception as exc:  # noqa: BLE001 - surface any config failure
@@ -93,7 +96,7 @@ def self_check() -> DiagnoseResult:
             SelfCheckResult(
                 "conformance-command",
                 "fail",
-                f"{CONFORMANCE_MODULE}: {exc}",
+                f"subshim.testkit.conformance: {exc}",
             )
         )
 

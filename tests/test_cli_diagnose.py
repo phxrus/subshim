@@ -8,6 +8,7 @@ clean non-zero errors with no traceback on missing config / unreadable index DB.
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -151,3 +152,42 @@ def test_diagnose_help_lists_command() -> None:
     result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0
     assert "diagnose" in result.output
+
+
+def test_self_check_accepts_explicit_config_path(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """self_check(config_path=...) passes the path to load_config."""
+    import subshim.core.config as cfg_mod
+    from subshim.services.diagnose_service import self_check
+
+    seen: list[Path | None] = []
+    monkeypatch.setattr(
+        cfg_mod, "load_config", lambda config_path=None: seen.append(config_path)
+    )
+    monkeypatch.setattr(cfg_mod, "get_settings", lambda: MagicMock(upstreams=[]))
+    config_path = tmp_path / "config.yaml"
+
+    result = self_check(config_path)
+
+    assert seen == [config_path]
+    assert result.all_pass is True
+
+
+def test_self_check_missing_conformance_plugin_is_a_fail_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A missing pytest/conformance plugin reports a fail check, not a crash."""
+    import subshim.core.config as cfg_mod
+    from subshim.services.diagnose_service import self_check
+
+    monkeypatch.setattr(cfg_mod, "load_config", lambda config_path=None: None)
+    monkeypatch.setattr(cfg_mod, "get_settings", lambda: MagicMock(upstreams=[]))
+    monkeypatch.setitem(sys.modules, "subshim.testkit.conformance_plugin", None)
+
+    result = self_check()
+
+    check = next(c for c in result.checks if c.name == "conformance-command")
+    assert check.status == "fail"
+    assert "subshim.testkit.conformance" in check.detail
+    assert result.all_pass is False

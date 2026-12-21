@@ -40,6 +40,9 @@ The `testkit` extra installs the provider conformance suite:
 pip install "subshim[testkit]==1.0.0"
 ```
 
+The optional `mcp` extra installs the stdio MCP server (`subshim mcp serve`);
+the base install pulls no MCP dependencies. See [MCP server](mcp.md).
+
 ### Optional: a provider package
 
 The built-in `local` and `subsonic_upstream` providers ship with core. The
