@@ -4,6 +4,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-21
+
+### Added
+- Performance benchmarks: `scripts/benchmark.py` measuring search latency (p50/p95/p99), throughput, idle RSS and a 10-concurrent `open_stream` load test against LocalProvider with no network, plus `docs/performance.md` with targets and measured numbers, and a non-blocking `benchmark.yml` CI step: PR #297 (epic 5.3).
+- Community infrastructure: `CODE_OF_CONDUCT.md` (Contributor Covenant, reporting path `phxrus@users.noreply.github.com`), referenced from `CONTRIBUTING.md` and `README.md`, with `.github/pull_request_template.md` aligned to the actual process (scope rule, platform/windows note, Reviewer gate, do-not-merge-your-own-PR): PR #295 (epic 5.5).
+
+### Changed
+- Stability freeze: `plugin_api v1.0` recorded as unchanged for subshim 0.5.0 (`PLUGIN_API_VERSION` stays `"1"`), forward-looking 4.5 wording rewritten to past tense pointing at delivered `deprecation.md`, `MANIFEST_STAGE_LABELS`, `plugin-governance.md` and the `check_plugin_api` CI guard; `scripts/check_plugin_api.py` extended to guard the full frozen v1.0 surface (ProviderFeature members, CAPABILITY_METHOD_MAP keys, SearchResult/Quality/StreamHandle/Track fields); `subshim-provider-yandex` pin bumped to `0.3.0`: PR #299 (epic 5.1).
+- Provider template dependency: the community provider template installs `subshim` from PyPI, not from a git URL (phxrus/subshim-provider-template #7) (epic 5.7).
+
+### Fixed
+- m3u8 `base_dir` cwd independence: remove `Path.cwd()` from `_absolute_base` so a relative `base_dir` is used as-is instead of being resolved against the working directory (a Windows CI failure mode, #277): PR #303 (epic 5.6 tail fix).
+- release-image workflow expression fix: replace the non-existent `if()` function with valid `startsWith(...) && ... || ...` fallback syntax so the workflow parses and runs on every push instead of failing with zero jobs: PR #301 (epic 5.6 tail fix).
+
+### Documentation
+- End-user docs: `docs/getting-started.md` (install, config, `subshim serve`, first index scan), `docs/faq.md`, `docs/migration-from-octo-fiesta.md`, `docs/providers.md`, wired from the README Documentation section: PR #302 (epic 5.4).
+- Security audit: `docs/security.md` threat model (network exposure, provider API tokens, config secrets, sidecar writes, secrets-in-logs/DB, auth rate limiting) plus a blocking `pip-audit` step (HIGH/CRITICAL) in CI; secret-handling review found no fix needed: PR #298 (epic 5.2).
+- Docker polish docs: multi-arch `linux/amd64` + `linux/arm64` release image pushed as a single manifest to `ghcr.io/phxrus/subshim` on `v*` tags, Trivy image scan blocking on HIGH/CRITICAL, README multi-arch documentation: PR #296 (epic 5.6).
+- Lyrics docs: `getLyricsBySongId`/legacy `getLyrics` endpoints, lyrics config (`base_url`, `timeout_seconds`, `user_agent`), `tagging.embed_lyrics`, and the `.lrc` sidecar rule added to README and `docs/subsonic-api.md`: PR #300 (epic 5.4 tail fix).
+
 ## [0.5.0] - 2026-12-20
 
 ### Added
