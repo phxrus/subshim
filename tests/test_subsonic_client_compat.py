@@ -76,7 +76,6 @@ SONG: dict[str, Any] = {
     "albumArtist": "John Coltrane",
     "albumId": "al-1",
     "artistId": "ar-1",
-    "coverArt": "mf-1",
     "track": 3,
     "year": 1960,
     "genre": "Jazz",
