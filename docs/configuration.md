@@ -64,6 +64,8 @@ upstreams:
     timeout: 15                     # request timeout for this upstream
     max_connections: 20             # max concurrent connections
     search_target: true             # participates in search fan-out (search/search2/search3)
+    verify: true                    # verify upstream TLS certificates (default true)
+    ca_bundle: ""                   # optional custom CA bundle path (requires verify: true)
 
 # clients - accounts for Subsonic clients
 clients:
@@ -100,7 +102,7 @@ logging:
 # observability - monitoring and metrics
 observability:
   health_check_interval: 30       # upstream health check interval (seconds)
-  metrics_enabled: true           # enable /metrics (Prometheus)
+  metrics_enabled: true           # enable GET /metrics (prometheus_client defaults only; see Observability and metrics)
   metrics_path: "/metrics"        # metrics endpoint path
 
 # path_templates - path templates for downloaded files
@@ -235,6 +237,34 @@ operation quiet.
 
 ---
 
+## Observability and metrics
+
+Structured JSON logs are the supported observability surface today. The
+`logging` section above controls their level, format and fields; at `debug`
+they cover incoming `/rest/*` requests, provider selection, upstream HTTP
+calls, stream lifecycle and cache hit/miss events. `GET /health` returns the
+service status and installed version.
+
+### Metrics gap
+
+`observability.metrics_enabled` (default `true`) registers
+`GET <observability.metrics_path>` (default `/metrics`), which serves the
+`prometheus_client` default collectors only: Python runtime, process and
+garbage-collector series (`python_*`, `process_*`, `gc_*`). No Subshim-specific
+application metrics are registered today:
+
+- no HTTP request count, status or latency series;
+- no upstream request, error or health series;
+- no stream, download, cache, library or playlist-sync counters.
+
+The decision for 1.0.x is to document this gap rather than add an application
+metrics contract: operators should monitor via structured logs, `/health` and
+the process-level defaults. Adding Subshim-specific metric series (or changing
+the `/metrics` contract) is deferred and would require its own ADR. Set
+`observability.metrics_enabled: false` to remove the endpoint entirely.
+
+---
+
 
 ## Lyrics (`getLyricsBySongId` / legacy `getLyrics`)
 
@@ -322,6 +352,8 @@ variables work without a double underscore.
 |`SUBSHIM_UPSTREAM_URL`|upstream url|upstream server URL|
 |`SUBSHIM_UPSTREAM_USER`|upstream username|upstream username|
 |`SUBSHIM_UPSTREAM_PASS`|upstream password|upstream password|
+|`SUBSHIM_UPSTREAM_VERIFY`|upstreams[0].verify|verify the upstream TLS certificate (default `true`)|
+|`SUBSHIM_UPSTREAM_CA_BUNDLE`|upstreams[0].ca_bundle|path to a custom CA bundle file (requires `verify: true`)|
 |`SUBSHIM_CLIENT_USER`|clients[0].username|player username|
 |`SUBSHIM_CLIENT_PASS`|clients[0].password|player password|
 |`SUBSHIM_AUTH__GUEST_MODE`|auth.guest_mode|accept missing or arbitrary credentials as the synthetic `guest` user (default `false`); UNSAFE for public exposure|
@@ -422,6 +454,61 @@ auth:
 ```
 
 Environment variable: `SUBSHIM_AUTH__GUEST_MODE=true`.
+
+## Upstream TLS verification (`upstreams[].verify`, `upstreams[].ca_bundle`)
+
+Each entry in `upstreams` accepts two optional TLS fields:
+
+|Field|Type|Default|What it does|
+|---|---|---|---|
+|`upstreams[].verify`|bool|`true`|verify the upstream server's TLS certificate chain and hostname|
+|`upstreams[].ca_bundle`|str|`""`|path to an existing PEM file with additional/custom CA certificates to trust; empty means the system trust store|
+
+The default stays secure: an upstream with no TLS fields verifies certificates
+normally. To trust an upstream signed by a private CA, mount the CA PEM file
+into the container (or host) and point `ca_bundle` at it:
+
+```yaml
+upstreams:
+  - name: "main"
+    type: "subsonic_upstream"
+    url: "https://navidrome.internal:4533"
+    username: "me"
+    password: "secret"
+    default: true
+    verify: true
+    ca_bundle: "/config/ca.pem"
+```
+
+`verify: false` disables TLS certificate verification for that upstream. Use
+it only for trusted private networks or development; it makes upstream traffic
+vulnerable to man-in-the-middle attacks:
+
+```yaml
+upstreams:
+  - name: "main"
+    type: "subsonic_upstream"
+    url: "https://navidrome.internal:4533"
+    username: "me"
+    password: "secret"
+    default: true
+    verify: false
+```
+
+Environment variables: `SUBSHIM_UPSTREAM_VERIFY` and
+`SUBSHIM_UPSTREAM_CA_BUNDLE` update the first upstream, with the same
+environment-over-YAML precedence as the other flat `SUBSHIM_UPSTREAM_*`
+variables. Multiple upstreams configure TLS per entry in YAML.
+
+The settings apply to all HTTP calls to that upstream: the
+`subsonic_upstream` provider, passthrough `/rest/*` relay requests and the
+gateway authentication ping. Invalid configuration fails startup with a
+`ValidationError` naming the field: `verify` must be a boolean, a non-empty
+`ca_bundle` must name an existing file, and `ca_bundle` cannot be combined
+with `verify: false`.
+
+The decision is recorded in
+[ADR-0024](adr/0024-upstream-tls-verification-options.md).
 
 ### Yandex provider (installed plugin)
 
@@ -636,6 +723,10 @@ Environment variables:
 9. **`playlist_sync.interval_seconds`**: greater than zero; playlist entry
    `name`, `provider`, `playlist_id` and `output` must be non-empty, and entry
    `name` values must be unique across the list.
+10. **`upstreams[].verify`**: boolean (default `true`); `verify: false` is
+    accepted and disables TLS certificate verification for that upstream.
+11. **`upstreams[].ca_bundle`**: if non-empty, must name an existing file and
+    cannot be combined with `verify: false`.
 
 ---
 

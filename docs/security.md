@@ -31,9 +31,10 @@ The service listens on HTTP (no TLS by default) and exposes:
 - Traffic to/from the service is plaintext HTTP by default. TLS termination
   (reverse proxy or `ssl`/`ssl_cert`/`ssl_key`) is the deployment's
   responsibility and is not enforced by the service.
-- `/health` and `/metrics` are unauthenticated. `/metrics` may expose
-  provider/library statistics; it is opt-in via `observability.metrics_enabled`
-  and defaults to enabled.
+- `/health` and `/metrics` are unauthenticated. `/metrics` exposes only
+  `prometheus_client` default process/Python/GC metrics (no provider/library
+  statistics) and is enabled by default via `observability.metrics_enabled`
+  (set it to `false` to disable the route).
 
 ### 2. Provider API tokens
 
