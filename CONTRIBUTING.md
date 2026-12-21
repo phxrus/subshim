@@ -16,7 +16,7 @@ git clone [https://github.com/phxrus/subshim.git](https://github.com/phxrus/subs
 cd subshim
 ```
 
-Install dependencies (all extras: dev, test, docs):
+Install dependencies (all extras: dev, test, testkit):
 ```sh
 uv sync --all-extras
 ```
