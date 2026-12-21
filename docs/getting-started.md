@@ -1,5 +1,5 @@
 ---
-modified: 2026-12-21T00:00:00+05:00
+modified: 2026-12-21T18:10:00+05:00
 ---
 
 # Getting started with Subshim
@@ -9,7 +9,10 @@ your music clients (Symfonium, DSub, Feishin, substreamer, …) and each music
 source's native API to your providers (a Subsonic-compatible upstream such as
 Navidrome, a local folder, Yandex Music, or a community provider). Clients see
 one ordinary Subsonic server; Subshim decides where to fetch a track, how to
-save it, and what to name the file.
+save it, and what to name the file. A WebDAV, SMB or NFS library is supported
+by mounting it at the OS level and pointing the built-in `local` provider at
+the mount — see
+[Remote file sources (WebDAV/SMB/NFS)](providers.md#remote-file-sources-webdavsmbnfs).
 
 This guide walks through installing Subshim, configuring it, running it, and
 connecting a client for the first time.
