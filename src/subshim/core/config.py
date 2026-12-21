@@ -110,7 +110,7 @@ class LoggingConfig(BaseSettings):
     level: str = "info"
     format: str = "json"
     extra_fields: dict[str, str] = Field(default_factory=lambda: {"service": "subshim"})
-    suppress: list[str] = ["httpx", "httpcore"]
+    suppress: list[str] = ["httpx", "httpcore", "httpx2", "httpcore2"]
 
     @field_validator("level", mode="after")
     @classmethod

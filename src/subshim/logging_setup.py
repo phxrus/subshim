@@ -12,7 +12,7 @@ import logging
 import re
 import sys
 from collections.abc import Iterable, Mapping
-from typing import Any
+from typing import IO, Any
 
 import structlog
 from structlog.stdlib import ProcessorFormatter
@@ -248,8 +248,13 @@ class _SuppressFilter(logging.Filter):
         return True
 
 
-def configure_logging(config: LoggingConfig) -> None:
-    """Apply ``settings.logging`` to structlog and stdlib logging."""
+def configure_logging(config: LoggingConfig, *, stream: IO[str] | None = None) -> None:
+    """Apply ``settings.logging`` to structlog and stdlib logging.
+
+    The default writes to the current ``sys.stdout`` (server mode); adapters
+    whose own protocol owns stdout, such as the MCP stdio server, pass
+    ``stream=sys.stderr`` instead.
+    """
     level = _LEVELS.get(config.level.strip().lower(), logging.INFO)
     log_format = config.format.strip().lower()
     renderer: Processor
@@ -263,7 +268,11 @@ def configure_logging(config: LoggingConfig) -> None:
         foreign_pre_chain=processors,
         processors=[ProcessorFormatter.remove_processors_meta, renderer],
     )
-    handler = _SubshimStreamHandler(sys.stdout)
+    handler: logging.Handler = (
+        _SubshimStreamHandler(sys.stdout)
+        if stream is None
+        else logging.StreamHandler(stream)
+    )
     handler.setFormatter(formatter)
     handler.addFilter(_SuppressFilter(config.suppress))
 

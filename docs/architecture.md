@@ -169,7 +169,7 @@ class StreamService:
 ```
 
 **Why a separate layer:** (decided) [ADR-0002](adr/0002-service-layer-separation.md).
-- Makes it possible to add a CLI (`subshim search "..."`) or an MCP  
+- Makes it possible to add a CLI (`subshim search "..."`) or the optional MCP  
     adapter without rewriting logic.
 - Simplifies testing: Service is testable without HTTP.
 - Prevents "logic in routes" — a common disease of FastAPI projects.
@@ -505,11 +505,14 @@ the format (if `mutagen` cannot handle it) plus a mapping entry in
 line in `docs/configuration.md`.  
 **What it does NOT take:** HTTP/Service changes.
 
-### 7.4 New adapter (CLI, MCP) — MCP planned, CLI done
+### 7.4 New adapter (CLI, MCP)
 **CLI is implemented:** `subshim serve`, `subshim migrate-mappings`,  
 `subshim version` (`src/subshim/cli/main.py`), [`subshim library scan`](library.md)  
 and [`subshim library index`](library.md).  
-**MCP adapter is (planned):** a new module using the `Service` layer directly.  
+**MCP adapter is implemented as an optional extra:** `src/subshim/mcp/` uses
+the `Service` layer directly and ships in `subshim[mcp]`; entry point is
+`subshim mcp serve` (stdio). The base install pulls no MCP dependencies; see
+[docs/mcp.md](mcp.md).  
 **Why it is cheap:** the Service layer does not know about HTTP — see ADR-0002.
 
 ---

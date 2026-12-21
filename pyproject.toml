@@ -76,6 +76,12 @@ testkit = [
     "pytest>=8.2.0",
     "httpx>=0.27.0",
 ]
+# Optional MCP server (`subshim mcp serve`). The base install pulls no MCP
+# dependencies; `subshim --help` works without this extra and the server
+# module imports the SDK lazily.
+mcp = [
+    "mcp>=1.30.0,<3",
+]
 
 [project.entry-points."console_scripts"]
 subshim = "subshim.cli.main:main"

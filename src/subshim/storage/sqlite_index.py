@@ -155,6 +155,23 @@ class LibraryIndexStore:
         row = cursor.fetchone()
         return int(row[0]) if row else 0
 
+    async def get_attribution(
+        self, *, root: str, local_path: str
+    ) -> tuple[str | None, str | None] | None:
+        """Return ``(provider, external_id)`` for a row, or None when absent."""
+        if self._conn is None:
+            raise RuntimeError("Connection not initialized")
+        row = self._conn.execute(
+            "SELECT provider, external_id FROM library_files "
+            "WHERE root = ? AND local_path = ?",
+            (root, local_path),
+        ).fetchone()
+        if row is None:
+            return None
+        return str(row[0]) if row[0] is not None else None, (
+            str(row[1]) if row[1] is not None else None
+        )
+
     async def last_scan_id(self) -> int | None:
         """Return the last scan id from meta, or None if not set."""
         if self._conn is None:

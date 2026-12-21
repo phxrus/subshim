@@ -98,6 +98,8 @@ logging:
   suppress:
     - "httpx"
     - "httpcore"
+    - "httpx2"
+    - "httpcore2"
 
 # observability - monitoring and metrics
 observability:
@@ -188,10 +190,12 @@ upstream client):
 |`logging.level`|str|`info`|minimum level: `trace` (same as `debug`), `debug`, `info`, `warning`, `warn`, `error`, `critical`; case-insensitive|
 |`logging.format`|str|`json`|`json`: one JSON object per line on stdout; `console`: plain human-readable `key=value` lines without colors|
 |`logging.extra_fields`|object|`{"service": "subshim"}`|fields added to every log line; event fields win on a name collision|
-|`logging.suppress`|list|`["httpx", "httpcore"]`|logger names (and their children) dropped from output at every level|
+|`logging.suppress`|list|`["httpx", "httpcore", "httpx2", "httpcore2"]`|logger names (and their children) dropped from output at every level; the `httpx2`/`httpcore2` names cover the HTTP stack used by the optional MCP SDK and Starlette test client|
 
-All logs go to stdout. JSON lines contain at least `timestamp`, `level`,
-`event` and `logger`, plus `extra_fields` and the event's own fields.
+All logs go to stdout, except the MCP stdio server (`subshim mcp serve`),
+which writes them to stderr so stdout stays reserved for JSON-RPC. JSON lines
+contain at least `timestamp`, `level`, `event` and `logger`, plus
+`extra_fields` and the event's own fields.
 Invalid `logging.level` or `logging.format` values fail startup with a
 `ValidationError` naming the field.
 
@@ -220,7 +224,7 @@ SUBSHIM_LOGGING__LEVEL: debug
 `SUBSHIM_LOGGING__FORMAT=console` switches to the human-readable format.
 Nested values are supplied as JSON, for example
 `SUBSHIM_LOGGING__EXTRA_FIELDS={"service":"subshim","env":"prod"}` or
-`SUBSHIM_LOGGING__SUPPRESS=["httpx","httpcore"]`.
+`SUBSHIM_LOGGING__SUPPRESS=["httpx","httpcore","httpx2","httpcore2"]`.
 
 Credentials (plaintext `p`, token `t`, salt `s`, username `u`, `password`,
 `token`, `Authorization`/Bearer headers and configured upstream/client
@@ -381,7 +385,7 @@ variables work without a double underscore.
 |`SUBSHIM_LOGGING__LEVEL`|logging.level|log level: `trace`, `debug`, `info`, `warning`, `error`, `critical`; overrides `config.yaml`|
 |`SUBSHIM_LOGGING__FORMAT`|logging.format|log format: `json` (default) or `console`|
 |`SUBSHIM_LOGGING__EXTRA_FIELDS`|logging.extra_fields|JSON object of fields added to every log line|
-|`SUBSHIM_LOGGING__SUPPRESS`|logging.suppress|JSON array of logger names to drop (default `["httpx","httpcore"]`)|
+|`SUBSHIM_LOGGING__SUPPRESS`|logging.suppress|JSON array of logger names to drop (default `["httpx","httpcore","httpx2","httpcore2"]`)|
 |`SUBSHIM_OBSERVABILITY__METRICS_ENABLED`|observability.metrics_enabled|enable `/metrics`|
 |`SUBSHIM_OBSERVABILITY__METRICS_PATH`|observability.metrics_path|metrics endpoint path|
 |`SUBSHIM_PLAYLIST_SYNC__AUTO_UPDATE`|playlist_sync.auto_update|enable automatic playlist updates (default `false`)|
