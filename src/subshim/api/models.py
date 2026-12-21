@@ -29,6 +29,17 @@ class SubsonicResponseBase(BaseModel):
     error: SubsonicError | None = None
 
 
+class OpenSubsonicExtension(BaseModel):
+    """An OpenSubsonic extension supported by this server."""
+
+    name: str
+    versions: list[int]
+
+
+class OpenSubsonicExtensionsResponse(SubsonicResponseBase):
+    openSubsonicExtensions: list[OpenSubsonicExtension]
+
+
 class SubsonicErrorResponse(SubsonicResponseBase):
     status: SubsonicStatus = SubsonicStatus.FAILED
     error: SubsonicError
