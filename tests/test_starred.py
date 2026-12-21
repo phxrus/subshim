@@ -131,20 +131,23 @@ def test_legacy_starred_returns_starred(
     assert [s["id"] for s in data["starred"]["song"]] == ["mock:1"]
 
 
-def test_star_unknown_track_creates_known_placeholder(
+def test_star_unknown_track_does_not_create_tracks_row(
     client: TestClient, storage: SQLiteTrackIndex
 ) -> None:
-    """Starring a track with no local record creates a state='known' placeholder."""
+    """Starring an unknown track stores only flags, never a partial tracks row."""
     response = client.get("/rest/star?id=mock:9")
 
     assert response.status_code == 200
     assert response.json()["subsonic-response"]["status"] == "ok"
 
-    record = asyncio.run(storage.get("mock", "9"))
-    assert record is not None
-    assert record.state == "known"
-    assert record.local_path == ""
-    assert record.starred is True
+    assert asyncio.run(storage.get("mock", "9")) is None
+    assert asyncio.run(storage.count()) == 0
+    assert storage._conn is not None
+    flags = storage._conn.execute(
+        "SELECT starred FROM track_flags WHERE provider = 'mock' AND external_id = '9'"
+    ).fetchone()
+    assert flags is not None
+    assert flags["starred"] == 1
 
     starred = client.get("/rest/getStarred2").json()["subsonic-response"]
     assert [s["id"] for s in starred["starred2"]["song"]] == ["mock:9"]

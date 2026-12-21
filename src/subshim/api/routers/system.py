@@ -21,7 +21,11 @@ router: APIRouter = APIRouter()
 # --- Ping ---
 @router.get("/ping")
 @router.get("/ping.view")
-async def ping(request: Request, f: str = Depends(routes.get_format)) -> Response:
+async def ping(
+    request: Request,
+    f: str = Depends(routes.get_format),
+    client: str = Depends(get_current_client),
+) -> Response:
     return routes.render_response(PingResponse(), f)
 
 
@@ -29,7 +33,9 @@ async def ping(request: Request, f: str = Depends(routes.get_format)) -> Respons
 @router.get("/getLicense")
 @router.get("/getLicense.view")
 async def get_license(
-    request: Request, f: str = Depends(routes.get_format)
+    request: Request,
+    f: str = Depends(routes.get_format),
+    client: str = Depends(get_current_client),
 ) -> Response:
     return routes.render_response(LicenseResponse(license=LicenseInfo()), f)
 

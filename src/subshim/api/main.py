@@ -6,13 +6,12 @@ from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 import structlog
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
 
 from subshim import __version__
 from subshim.adapters.lrclib import LrclibClient
-from subshim.api.models import SubsonicError, SubsonicErrorResponse, SubsonicStatus
+from subshim.api.errors import SubsonicErrorMiddleware, register_error_handlers
 from subshim.api.routes import router as api_router
 from subshim.core.config import Settings, get_settings
 from subshim.core.provider import ProviderRegistry
@@ -259,6 +258,8 @@ def create_app() -> FastAPI:
         redoc_url=None,
     )
 
+    app.add_middleware(SubsonicErrorMiddleware)
+
     # CORS
     if settings.server.cors_origins:
         app.add_middleware(
@@ -269,18 +270,8 @@ def create_app() -> FastAPI:
             allow_headers=["*"],
         )
 
-    # Global exception handler for Subsonic format
-    @app.exception_handler(Exception)
-    async def subsonic_exception_handler(request: Request, exc: Exception) -> Response:
-        logger.error("unhandled_error", path=request.url.path, error=str(exc))
-        return JSONResponse(
-            content=SubsonicErrorResponse(
-                status=SubsonicStatus.FAILED,
-                error=SubsonicError(code=0, message="Internal server error"),
-            ).model_dump(mode="json", by_alias=True),
-            status_code=500,
-            media_type="application/xml",
-        )
+    # One error layer for /rest/*: Subsonic envelopes, format-aware errors
+    register_error_handlers(app)
 
     # Include API routes (relay is a catch-all, so it goes last)
     app.include_router(api_router)

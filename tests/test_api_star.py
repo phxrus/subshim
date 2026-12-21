@@ -109,23 +109,29 @@ def test_set_rating_calls_update_flags_with_rating(
     mock_storage.update_flags.assert_awaited_once_with("mock", "789", rating=4)
 
 
-def test_set_rating_out_of_range_returns_400(
+def test_set_rating_out_of_range_returns_envelope_error(
     client: TestClient, mock_storage: AsyncMock
 ) -> None:
-    """GET /rest/setRating?id=mock:123&rating=9 returns 400."""
+    """GET /rest/setRating?id=mock:123&rating=9 returns an envelope error."""
     response = client.get("/rest/setRating?id=mock:123&rating=9")
-    assert response.status_code == 400
+    assert response.status_code == 200
+    data = response.json()["subsonic-response"]
+    assert data["status"] == "failed"
+    assert data["error"]["code"] == 10
 
     # update_flags should NOT be called
     mock_storage.update_flags.assert_not_called()
 
 
-def test_set_rating_negative_returns_400(
+def test_set_rating_negative_returns_envelope_error(
     client: TestClient, mock_storage: AsyncMock
 ) -> None:
-    """GET /rest/setRating?id=mock:123&rating=-1 returns 400."""
+    """GET /rest/setRating?id=mock:123&rating=-1 returns an envelope error."""
     response = client.get("/rest/setRating?id=mock:123&rating=-1")
-    assert response.status_code == 400
+    assert response.status_code == 200
+    data = response.json()["subsonic-response"]
+    assert data["status"] == "failed"
+    assert data["error"]["code"] == 10
     mock_storage.update_flags.assert_not_called()
 
 

@@ -435,7 +435,7 @@ async def test_fresh_db_has_no_playlist_tables(storage: SQLiteTrackIndex) -> Non
         "SELECT MAX(version) FROM schema_version"
     ).fetchone()
     assert version is not None
-    assert version[0] == 5
+    assert version[0] == 6
 
 
 @pytest.mark.asyncio
@@ -500,7 +500,7 @@ async def test_migration_005_drops_playlist_tables_keeps_other_data(
             VALUES ('yandex', 'p1', 'Old');
         INSERT INTO playlist_tracks (playlist_id, track_id, position)
             SELECT 1, id, 0 FROM tracks WHERE external_id = 'legacy-1';
-        DELETE FROM schema_version WHERE version = 5;
+        DELETE FROM schema_version WHERE version >= 5;
         """
     )
     conn.commit()
@@ -522,7 +522,7 @@ async def test_migration_005_drops_playlist_tables_keeps_other_data(
             "SELECT MAX(version) FROM schema_version"
         ).fetchone()
         assert version is not None
-        assert version[0] == 5
+        assert version[0] == 6
 
         legacy = await migrated.get("yandex", "legacy-1")
         assert legacy is not None
@@ -566,7 +566,7 @@ async def test_migration_005_idempotent_without_playlist_tables(
         )
     )
     assert index._conn is not None
-    index._conn.execute("DELETE FROM schema_version WHERE version = 5")
+    index._conn.execute("DELETE FROM schema_version WHERE version >= 5")
     index._conn.commit()
     await index.close()
 
@@ -579,9 +579,134 @@ async def test_migration_005_idempotent_without_playlist_tables(
                 "SELECT MAX(version) FROM schema_version"
             ).fetchone()
             assert version is not None
-            assert version[0] == 5
+            assert version[0] == 6
             kept = await reopened.get("yandex", "keep-1")
             assert kept is not None
             assert kept.title == "Keep"
         finally:
             await reopened.close()
+
+
+@pytest.mark.asyncio
+async def test_fresh_db_has_track_flags_and_no_flag_columns(
+    storage: SQLiteTrackIndex,
+) -> None:
+    assert storage._conn is not None
+    columns = {
+        row["name"]
+        for row in storage._conn.execute("PRAGMA table_info(tracks)").fetchall()
+    }
+    assert {"starred", "rating", "play_count", "last_played"} & columns == set()
+    tables = {
+        row["name"]
+        for row in storage._conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+        ).fetchall()
+    }
+    assert "track_flags" in tables
+
+
+@pytest.mark.asyncio
+async def test_migration_006_moves_flags_out_of_tracks(tmp_path: Path) -> None:
+    """A version-5 DB keeps its flags after migration 006 and drops the columns."""
+    db_path = tmp_path / "legacy-flags.db"
+    conn = sqlite3.connect(db_path)
+    conn.executescript(
+        """
+        CREATE TABLE schema_version (
+            version INTEGER PRIMARY KEY,
+            applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+        );
+        INSERT INTO schema_version (version) VALUES (1), (2), (3), (4), (5);
+        CREATE TABLE tracks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            provider TEXT NOT NULL,
+            external_id TEXT NOT NULL,
+            local_path TEXT NOT NULL,
+            content_hash TEXT,
+            file_size INTEGER,
+            title TEXT NOT NULL,
+            artist TEXT NOT NULL,
+            album TEXT,
+            album_artist TEXT,
+            album_id TEXT,
+            artist_id TEXT,
+            duration_seconds INTEGER,
+            track_number INTEGER,
+            disc_number INTEGER,
+            year INTEGER,
+            genre TEXT,
+            artist_genres TEXT,
+            isrc TEXT,
+            explicit INTEGER,
+            cover_url TEXT,
+            downloaded_quality TEXT NOT NULL,
+            bitrate INTEGER,
+            codec TEXT,
+            downloaded_at TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            state TEXT NOT NULL DEFAULT 'tmp',
+            starred INTEGER NOT NULL DEFAULT 0,
+            rating INTEGER NOT NULL DEFAULT 0,
+            play_count INTEGER NOT NULL DEFAULT 0,
+            last_played TEXT,
+            UNIQUE (provider, external_id)
+        );
+        INSERT INTO tracks (
+            provider, external_id, local_path, title, artist,
+            downloaded_quality, downloaded_at, starred, rating,
+            play_count, last_played
+        ) VALUES
+            ('yandex', 'flagged', 'flagged.flac', 'Flagged', 'Artist',
+             'lossless', '2025-01-01T00:00:00Z', 1, 4, 2, '2025-02-01T00:00:00Z'),
+            ('yandex', 'clean', 'clean.flac', 'Clean', 'Artist',
+             'high', '2025-01-01T00:00:00Z', 0, 0, 0, NULL);
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    index = SQLiteTrackIndex(str(db_path))
+    await index.initialize()
+    try:
+        assert index._conn is not None
+        columns = {
+            row["name"]
+            for row in index._conn.execute("PRAGMA table_info(tracks)").fetchall()
+        }
+        assert {"starred", "rating", "play_count", "last_played"} & columns == set()
+        version = index._conn.execute(
+            "SELECT MAX(version) FROM schema_version"
+        ).fetchone()
+        assert version is not None
+        assert version[0] == 6
+
+        flagged = await index.get("yandex", "flagged")
+        assert flagged is not None
+        assert flagged.starred is True
+        assert flagged.rating == 4
+        assert flagged.play_count == 2
+        assert flagged.last_played == "2025-02-01T00:00:00Z"
+
+        clean = await index.get("yandex", "clean")
+        assert clean is not None
+        assert clean.starred is False
+        assert clean.rating == 0
+        assert clean.play_count == 0
+        rows = index._conn.execute("SELECT external_id FROM track_flags").fetchall()
+        assert [row["external_id"] for row in rows] == ["flagged"]
+    finally:
+        await index.close()
+
+
+@pytest.mark.asyncio
+async def test_star_track_does_not_create_partial_tracks_row(
+    storage: SQLiteTrackIndex,
+) -> None:
+    await storage.star_track("yandex", "unknown-1")
+    assert await storage.get("yandex", "unknown-1") is None
+    assert await storage.count() == 0
+    starred = await storage.list_starred()
+    assert [record.external_id for record in starred] == ["unknown-1"]
+    assert starred[0].starred is True

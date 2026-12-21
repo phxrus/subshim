@@ -128,7 +128,15 @@ def run_mode(m: str, up: dict[str, Any], p: int) -> None:
 
 
 def standalone(m: str, p: int) -> None:
-    ck(m, env(m, *get(p, "/rest/ping")).get("status") == "ok", "ping ok")
+    ping = env(m, *get(p, f"/rest/ping?u={USER}&p={PASS}"))
+    ck(m, ping.get("status") == "ok", "ping ok")
+    anonymous = env(m, *get(p, "/rest/ping"))
+    ck(
+        m,
+        anonymous.get("status") == "failed"
+        and (anonymous.get("error") or {}).get("code") == 40,
+        "ping requires authentication",
+    )
     native = env(m, *get(p, f"/rest/getMusicFolders?u={USER}&p={PASS}"))
     ck(m, native.get("status") == "ok" and "musicFolders" in native, "native ok")
     unknown = env(m, *get(p, f"/rest/unknown?u={USER}&p={PASS}"))
@@ -146,17 +154,25 @@ def standalone(m: str, p: int) -> None:
 
 
 def gateway(m: str, p: int) -> None:
-    ck(m, env(m, *get(p, "/rest/ping")).get("status") == "ok", "ping ok")
+    ping = env(m, *get(p, f"/rest/ping?u={USER}&p={PASS}"))
+    ck(m, ping.get("status") == "ok", "ping ok")
     native = env(m, *get(p, f"/rest/getMusicFolders?u={USER}&p={PASS}"))
     ok = native.get("status") == "ok" and pinged(PASS)
     ck(m, ok, "valid credentials accepted via the stub upstream")
-    status, body = get(p, f"/rest/unknown?u={USER}&p={PASS}")
-    ck(m, status == SS and body == SB, "relayed status and body preserved")
-    status, _ = get(p, f"/rest/getMusicFolders?u={USER}&p=wrong")
+    unknown = env(m, *get(p, f"/rest/unknown?u={USER}&p={PASS}"))
     ck(
         m,
-        status == 401 and pinged("wrong"),
-        "invalid credentials rejected; stub answered error code 40",
+        unknown.get("status") == "failed"
+        and (unknown.get("error") or {}).get("code") in (0, 70),
+        "relayed upstream error status becomes a Subsonic envelope",
+    )
+    rejected = env(m, *get(p, f"/rest/getMusicFolders?u={USER}&p=wrong"))
+    ck(
+        m,
+        rejected.get("status") == "failed"
+        and (rejected.get("error") or {}).get("code") == 40
+        and pinged("wrong"),
+        "invalid credentials rejected with Subsonic code 40",
     )
 
 

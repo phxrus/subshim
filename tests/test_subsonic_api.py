@@ -418,12 +418,13 @@ async def test_delete_playlist_get() -> None:
 
 @pytest.mark.asyncio
 async def test_stream_returns_iterator_and_reads_content() -> None:
-    """stream: returns a StreamHandle, the content is read in full."""
+    """stream: one GET, no HEAD preflight, content is read in full."""
 
     chunks = [b"chunk1", b"chunk2", b"chunk3"]
+    requests: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        # HEAD request for the headers
+        requests.append(request)
         return httpx.Response(
             200,
             content=b"".join(chunks),
@@ -444,6 +445,98 @@ async def test_stream_returns_iterator_and_reads_content() -> None:
 
     data = b"".join([chunk async for chunk in handle])
     assert data == b"chunk1chunk2chunk3"
+    assert [request.method for request in requests] == ["GET"]
+
+
+@pytest.mark.asyncio
+async def test_stream_bad_id_raises_subsonic_error() -> None:
+    """A 200 JSON Subsonic failure is raised with its upstream code/message."""
+    body = (
+        b'{"subsonic-response":{"status":"failed","error":'
+        b'{"code":70,"message":"Song not found"}}}'
+    )
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(
+            200,
+            content=body,
+            headers={
+                "Content-Type": "application/json",
+                "Content-Length": str(len(body)),
+            },
+            request=request,
+        )
+
+    transport = httpx.MockTransport(handler)
+    api = _make_api(transport)
+
+    with pytest.raises(SubsonicError) as exc_info:
+        await api.stream("missing")
+
+    assert exc_info.value.code == 70
+    assert exc_info.value.message == "Song not found"
+    assert [request.method for request in requests] == ["GET"]
+
+
+@pytest.mark.asyncio
+async def test_stream_xml_error_raises_subsonic_error() -> None:
+    """A 200 XML Subsonic failure is also turned into SubsonicError."""
+    body = (
+        b'<?xml version="1.0" encoding="UTF-8"?>'
+        b'<subsonic-response status="failed">'
+        b'<error code="70" message="Song not found"/></subsonic-response>'
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            content=body,
+            headers={"Content-Type": "application/xml"},
+            request=request,
+        )
+
+    transport = httpx.MockTransport(handler)
+    api = _make_api(transport)
+
+    with pytest.raises(SubsonicError) as exc_info:
+        await api.stream("missing")
+
+    assert exc_info.value.code == 70
+    assert exc_info.value.message == "Song not found"
+
+
+@pytest.mark.asyncio
+async def test_stream_forwards_range_and_relays_206() -> None:
+    """Range is forwarded upstream and 206 metadata is exposed on the handle."""
+    payload = bytes(range(64))
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(
+            206,
+            content=payload[:16],
+            headers={
+                "Content-Type": "audio/mpeg",
+                "Content-Length": "16",
+                "Content-Range": f"bytes 0-15/{len(payload)}",
+            },
+            request=request,
+        )
+
+    transport = httpx.MockTransport(handler)
+    api = _make_api(transport)
+
+    handle = await api.stream("track1", range_header="bytes=0-15")
+    assert getattr(handle, "status_code", None) == 206
+    assert getattr(handle, "content_range", None) == "bytes 0-15/64"
+    assert handle.content_length == 16
+    data = b"".join([chunk async for chunk in handle])
+    assert data == payload[:16]
+    assert len(requests) == 1
+    assert requests[0].headers["range"] == "bytes=0-15"
 
 
 @pytest.mark.asyncio
@@ -659,3 +752,92 @@ async def test_close() -> None:
     """close: closes the httpx client without errors."""
     api = SubsonicAPI(BASE_URL)
     await api.close()  # must not fail
+
+
+@pytest.mark.asyncio
+async def test_stream_http_error_raises_subsonic_error() -> None:
+    """A non-2xx upstream stream response becomes a SubsonicError."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(502, text="Bad Gateway", request=request)
+
+    api = _make_api(httpx.MockTransport(handler))
+
+    with pytest.raises(SubsonicError) as exc_info:
+        await api.stream("track1")
+
+    assert exc_info.value.code == 0
+    assert "HTTP 502" in exc_info.value.message
+
+
+@pytest.mark.parametrize(
+    ("content_type", "body", "code", "message"),
+    [
+        (
+            "application/json",
+            b'{"subsonic-response":{"status":"failed"}}',
+            0,
+            "Upstream Subsonic error",
+        ),
+        (
+            "application/json",
+            b'{"subsonic-response":{"status":"failed","error":'
+            b'{"code":"bad","message":"x"}}}',
+            0,
+            "x",
+        ),
+        (
+            "application/json",
+            b'{"other":1}',
+            0,
+            "Upstream stream returned non-audio content (application/json)",
+        ),
+        (
+            "application/json",
+            b"{not json",
+            0,
+            "Upstream stream returned non-audio content (application/json)",
+        ),
+        (
+            "text/plain",
+            b"",
+            0,
+            "Upstream stream returned non-audio content (text/plain)",
+        ),
+        (
+            "application/xml",
+            b'<subsonic-response status="failed"></subsonic-response>',
+            0,
+            "Upstream Subsonic error",
+        ),
+        (
+            "application/xml",
+            b'<ns:subsonic-response xmlns:ns="urn:x" status="failed">'
+            b'<ns:error code="70" message="Song not found"/>'
+            b"</ns:subsonic-response>",
+            70,
+            "Song not found",
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_stream_non_audio_error_payloads(
+    content_type: str, body: bytes, code: int, message: str
+) -> None:
+    """JSON/XML/plain non-audio stream bodies map to the right SubsonicError."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            content=body,
+            headers={"Content-Type": content_type},
+            request=request,
+        )
+
+    api = _make_api(httpx.MockTransport(handler))
+
+    with pytest.raises(SubsonicError) as exc_info:
+        await api.stream("missing")
+
+    assert exc_info.value.code == code
+    assert exc_info.value.message == message

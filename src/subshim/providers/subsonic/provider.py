@@ -17,6 +17,29 @@ from subshim.providers.subsonic.models import (
     to_track,
 )
 
+_ALBUM_LIST_KEYS = ("albumList2", "albumList")
+_SEARCH_RESULT_KEYS = ("searchResult3", "searchResult2", "searchResult")
+
+
+def _nested_dict(resp: dict[str, Any], keys: tuple[str, ...]) -> dict[str, Any]:
+    """Return the first nested response object under *keys*.
+
+    Falls back to the whole response for legacy flat payloads.
+    """
+    for key in keys:
+        value = resp.get(key)
+        if isinstance(value, dict):
+            return value
+    return resp
+
+
+def _dict_list(container: dict[str, Any], key: str) -> list[dict[str, Any]]:
+    """Return the dict entries of ``container[key]``, or an empty list."""
+    value = container.get(key, [])
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, dict)]
+
 
 class SubsonicUpstreamProvider(MusicProvider):
     """Provider for connecting to another Subsonic-compatible server."""
@@ -33,6 +56,8 @@ class SubsonicUpstreamProvider(MusicProvider):
             ProviderFeature.STREAM,
             ProviderFeature.COVER_ART,
             ProviderFeature.PLAYLISTS,
+            ProviderFeature.STARRED,
+            ProviderFeature.RATINGS,
         }
     )
 
@@ -47,7 +72,8 @@ class SubsonicUpstreamProvider(MusicProvider):
 
     async def search(self, query: str, *, limit: int = 20) -> list[Track]:
         raw_results = await self._api.search3(query, limit=limit)
-        return [to_track(t, self.id) for t in raw_results.get("song", [])]
+        result = _nested_dict(raw_results, _SEARCH_RESULT_KEYS)
+        return [to_track(t, self.id) for t in _dict_list(result, "song")]
 
     async def search_all(
         self,
@@ -63,9 +89,10 @@ class SubsonicUpstreamProvider(MusicProvider):
             artist_count=artist_count,
             album_count=album_count,
         )
-        tracks = [to_track(t, self.id) for t in raw_results.get("song", [])]
-        artists = [to_artist(a, self.id) for a in raw_results.get("artist", [])]
-        albums = [to_album(a, self.id) for a in raw_results.get("album", [])]
+        result = _nested_dict(raw_results, _SEARCH_RESULT_KEYS)
+        tracks = [to_track(t, self.id) for t in _dict_list(result, "song")]
+        artists = [to_artist(a, self.id) for a in _dict_list(result, "artist")]
+        albums = [to_album(a, self.id) for a in _dict_list(result, "album")]
         return SearchResult(tracks=tracks, artists=artists, albums=albums)
 
     async def get_track(self, track_id: str) -> Track | None:
@@ -94,7 +121,8 @@ class SubsonicUpstreamProvider(MusicProvider):
         self, list_type: str, *, size: int = 10, offset: int = 0
     ) -> list[Album]:
         resp = await self._api.get_album_list2(list_type, size, offset)
-        return [to_album(a, self.id) for a in resp.get("album", [])]
+        result = _nested_dict(resp, _ALBUM_LIST_KEYS)
+        return [to_album(a, self.id) for a in _dict_list(result, "album")]
 
     async def get_random_songs(
         self,
@@ -105,13 +133,15 @@ class SubsonicUpstreamProvider(MusicProvider):
         to_year: int | None = None,
     ) -> list[Track]:
         resp = await self._api.get_random_songs(size, genre, from_year, to_year)
-        return [to_track(t, self.id) for t in resp.get("song", [])]
+        result = _nested_dict(resp, ("randomSongs",))
+        return [to_track(t, self.id) for t in _dict_list(result, "song")]
 
     async def get_songs_by_genre(
         self, genre: str, *, count: int = 10, offset: int = 0
     ) -> list[Track]:
         resp = await self._api.get_songs_by_genre(genre, count, offset)
-        return [to_track(t, self.id) for t in resp.get("song", [])]
+        result = _nested_dict(resp, ("songsByGenre",))
+        return [to_track(t, self.id) for t in _dict_list(result, "song")]
 
     async def get_playlists(self) -> list[Playlist]:
         resp = await self._api.get_playlists()
@@ -149,8 +179,49 @@ class SubsonicUpstreamProvider(MusicProvider):
     async def delete_playlist(self, playlist_id: str) -> None:
         await self._api.delete_playlist(playlist_id)
 
+    async def get_starred_all(self) -> SearchResult:
+        """Starred songs, albums and artists from the upstream getStarred2."""
+        raw = await self._api.get_starred2()
+        tracks = [to_track(t, self.id) for t in raw.get("song", [])]
+        artists = [to_artist(a, self.id) for a in raw.get("artist", [])]
+        albums = [to_album(a, self.id) for a in raw.get("album", [])]
+        return SearchResult(tracks=tracks, artists=artists, albums=albums)
+
+    async def get_starred(self) -> list[Track]:
+        return (await self.get_starred_all()).tracks
+
+    async def star(self, track_id: str) -> None:
+        await self._api.star(song_ids=[track_id])
+
+    async def unstar(self, track_id: str) -> None:
+        await self._api.unstar(song_ids=[track_id])
+
+    async def star_album(self, album_id: str) -> None:
+        await self._api.star(album_ids=[album_id])
+
+    async def unstar_album(self, album_id: str) -> None:
+        await self._api.unstar(album_ids=[album_id])
+
+    async def star_artist(self, artist_id: str) -> None:
+        await self._api.star(artist_ids=[artist_id])
+
+    async def unstar_artist(self, artist_id: str) -> None:
+        await self._api.unstar(artist_ids=[artist_id])
+
+    async def set_rating(self, track_id: str, rating: int) -> None:
+        await self._api.set_rating(track_id, rating)
+
+    async def scrobble(
+        self, track_id: str, *, submission: bool = True, time: int | None = None
+    ) -> None:
+        await self._api.scrobble(track_id, submission=submission, time=time)
+
     async def open_stream(
-        self, track_id: str, *, quality: Quality | None = None
+        self,
+        track_id: str,
+        *,
+        quality: Quality | None = None,
+        range_header: str | None = None,
     ) -> StreamHandle:
         # Subsonic stream endpoint supports bitRate parameter for transcoding
         bitrate = None
@@ -162,7 +233,9 @@ class SubsonicUpstreamProvider(MusicProvider):
             bitrate = 320
         # LOSSLESS = no transcoding (bitrate=0 or omit)
 
-        return await self._api.stream(track_id, bitrate=bitrate)
+        return await self._api.stream(
+            track_id, bitrate=bitrate, range_header=range_header
+        )
 
     async def get_cover(self, cover_id: str) -> bytes:
         return await self._api.get_cover(cover_id)

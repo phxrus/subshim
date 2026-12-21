@@ -517,8 +517,7 @@ def test_check_capabilities_non_frozenset_fails() -> None:
 
 
 class UnknownCapabilityStub(MusicProvider):
-    """Provider declaring a capability with no mapped method
-    in CAPABILITY_METHOD_MAP (RATINGS still maps to [])."""
+    """Provider declaring RATINGS without implementing its mapped methods."""
 
     id = "test-unknown-cap"
     name = "Test UnknownCapability"
@@ -544,8 +543,8 @@ class UnknownCapabilityStub(MusicProvider):
 
 
 def test_check_capabilities_unknown_capability_fails() -> None:
-    """Fails when a capability has no mapped method."""
-    with pytest.raises(AssertionError, match="has no mapped method"):
+    """Fails when a declared capability is missing its mapped methods."""
+    with pytest.raises(AssertionError, match="requires method"):
         check_capabilities(UnknownCapabilityStub)
 
 

@@ -28,7 +28,10 @@ class _Body(httpx.AsyncByteStream):
 
 @pytest.fixture
 def client() -> TestClient:
+    from subshim.api.auth import get_current_client
+
     app: FastAPI = create_app()
+    app.dependency_overrides[get_current_client] = lambda: "testuser"
     return TestClient(app)
 
 
@@ -60,7 +63,14 @@ def test_unknown_rest_endpoint_returns_xml_envelope(client: TestClient) -> None:
 def test_native_rest_endpoint_unchanged(
     client: TestClient, response_format: str
 ) -> None:
-    response = client.get("/rest/ping", params={"f": response_format})
+    response = client.get(
+        "/rest/ping",
+        params={
+            "f": response_format,
+            "u": "testuser",
+            "p": "testpass",
+        },
+    )
 
     assert response.status_code == 200
     if response_format == "xml":

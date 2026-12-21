@@ -7,7 +7,7 @@ import importlib
 import os
 from collections.abc import Generator
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -259,3 +259,50 @@ def sample_artist() -> Artist:
         album_count=5,
         track_count=50,
     )
+
+
+@pytest.fixture(scope="session")
+def subsonic_responses() -> dict[str, dict[str, Any]]:
+    """Realistic nested ``subsonic-response`` payloads (Navidrome 0.65.0)."""
+    song: dict[str, Any] = {
+        "id": "tr-1",
+        "title": "Naima",
+        "artist": "John Coltrane",
+        "album": "Giant Steps",
+        "albumArtist": "John Coltrane",
+        "albumId": "al-2",
+        "artistId": "ar-1",
+        "track": 3,
+        "year": 1960,
+        "genre": "Jazz",
+        "duration": 267,
+        "bitRate": 320,
+        "suffix": "mp3",
+    }
+    album: dict[str, Any] = {
+        "id": "al-1",
+        "name": "Blue Train",
+        "artist": "John Coltrane",
+        "artistId": "ar-1",
+        "coverArt": "al-1",
+        "songCount": 5,
+        "duration": 2571,
+        "year": 1957,
+        "genre": "Jazz",
+    }
+    artist: dict[str, Any] = {"id": "ar-1", "name": "John Coltrane", "coverArt": "ar-1"}
+
+    def response(container: str, body: dict[str, Any]) -> dict[str, Any]:
+        payload = {"status": "ok", "version": "1.16.1", container: body}
+        return {"subsonic-response": payload}
+
+    responses = {
+        "albumList2": response("albumList2", {"album": [album]}),
+        "albumList": response("albumList", {"album": [album]}),
+        "randomSongs": response("randomSongs", {"song": [song]}),
+        "songsByGenre": response("songsByGenre", {"song": [song]}),
+    }
+    search_body = {"song": [song], "artist": [artist], "album": [album]}
+    for key in ("searchResult3", "searchResult2", "searchResult"):
+        responses[key] = response(key, search_body)
+    return responses

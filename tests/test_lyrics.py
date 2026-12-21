@@ -248,8 +248,9 @@ def test_unknown_provider_prefix_returns_subsonic_500(
 
     assert response.status_code == 500
     data = response.json()
-    assert data["status"] == "failed"
-    assert data["error"] == {"code": 0, "message": "Internal server error"}
+    body = data["subsonic-response"]
+    assert body["status"] == "failed"
+    assert body["error"] == {"code": 0, "message": "Internal server error"}
 
 
 def test_lyrics_artist_name_non_string_falls_back_to_none(
