@@ -393,6 +393,9 @@ example Feishin, which requires a non-empty username and password), and allows
 standalone mode to start with no `clients` entries. It is intended for trusted
 private networks only.
 
+The decision is recorded in
+[ADR-0022](adr/0022-guest-mode-and-getuser-endpoint.md).
+
 > **Warning:** `auth.guest_mode: true` disables authentication for `/rest/*`.
 > Anyone who can reach the server is treated as an authenticated user. Do not
 > enable it when Subshim is reachable from the public internet or an untrusted

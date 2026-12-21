@@ -246,6 +246,9 @@ Not implemented in MVP. They return empty lists or 404.
 }
 ```
 
+The native route and its contract are recorded in
+[ADR-0022](adr/0022-guest-mode-and-getuser-endpoint.md).
+
 ### getIndexes
 
 ```json
@@ -386,6 +389,9 @@ still take precedence. See
 
 > **Warning:** enabling `auth.guest_mode` disables authentication for
 > `/rest/*`; never enable it on a publicly exposed server.
+
+The decision is recorded in
+[ADR-0022](adr/0022-guest-mode-and-getuser-endpoint.md).
 
 ---
 
