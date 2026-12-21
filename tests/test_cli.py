@@ -239,12 +239,7 @@ def test_serve_invalid_config_fails(tmp_path: Path) -> None:
 def test_serve_uses_config_host_port(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """serve: valid config -> uvicorn.run uses config host/port.
-
-    Note: CLI --host/--port set env vars, but pydantic-settings gives init args
-    (YAML) priority over env vars, so CLI flags do not override config values.
-    This matches actual code behaviour (not the help text's claim of override).
-    """
+    """serve: valid config -> uvicorn.run uses config host/port."""
     os.environ.pop("SUBSHIM_SERVER_HOST", None)
     os.environ.pop("SUBSHIM_SERVER_PORT", None)
     os.environ.pop("SUBSHIM_CONFIG_FILE", None)
@@ -262,7 +257,11 @@ def test_serve_uses_config_host_port(
     import uvicorn
 
     def fake_run(
-        app_obj: object, host: str, port: int, log_config: object = None
+        app_obj: object,
+        host: str,
+        port: int,
+        log_config: object = None,
+        access_log: object = True,
     ) -> None:
         calls["host"] = host
         calls["port"] = port
@@ -278,8 +277,7 @@ def test_serve_uses_config_host_port(
 def test_serve_cli_flags_set_env_vars(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """serve: CLI --host/--port set env vars, but config values win
-    (pydantic priority)."""
+    """serve: CLI --host/--port env vars override values from config.yaml."""
     os.environ.pop("SUBSHIM_SERVER_HOST", None)
     os.environ.pop("SUBSHIM_SERVER_PORT", None)
     os.environ.pop("SUBSHIM_CONFIG_FILE", None)
@@ -297,7 +295,11 @@ def test_serve_cli_flags_set_env_vars(
     import uvicorn
 
     def fake_run(
-        app_obj: object, host: str, port: int, log_config: object = None
+        app_obj: object,
+        host: str,
+        port: int,
+        log_config: object = None,
+        access_log: object = True,
     ) -> None:
         calls["host"] = host
         calls["port"] = port
@@ -309,9 +311,9 @@ def test_serve_cli_flags_set_env_vars(
         ["serve", "--config", str(config), "--host", "127.0.0.1", "--port", "9999"],
     )
     assert result.exit_code == 0
-    # Config values win over CLI env vars (pydantic-settings: init args > env vars)
-    assert calls["host"] == "0.0.0.0"
-    assert calls["port"] == 8080
+    # Environment wins over YAML init values; CLI flags are applied as env vars.
+    assert calls["host"] == "127.0.0.1"
+    assert calls["port"] == 9999
 
 
 def test_migrate_mappings_dry_run(tmp_path: Path) -> None:
@@ -992,7 +994,11 @@ def test_serve_windows_default_data_dir_warns(
     import uvicorn
 
     def fake_run(
-        app_obj: object, host: str, port: int, log_config: object = None
+        app_obj: object,
+        host: str,
+        port: int,
+        log_config: object = None,
+        access_log: object = True,
     ) -> None:
         pass
 

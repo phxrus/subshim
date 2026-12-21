@@ -16,6 +16,7 @@ from subshim.api.routes import router as api_router
 from subshim.core.config import Settings, get_settings
 from subshim.core.provider import ProviderRegistry
 from subshim.core.storage import TrackIndex
+from subshim.logging_setup import configure_logging
 from subshim.services.library import LibraryService
 from subshim.services.lyrics import LyricsService
 from subshim.services.playlist_sync import run_auto_update_pass
@@ -246,6 +247,7 @@ _app: FastAPI | None = None
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    configure_logging(settings.logging)
 
     app = FastAPI(
         title="Subshim",

@@ -29,7 +29,7 @@ from subshim.core.models import Playlist
 from subshim.core.provider import ProviderFeature, ProviderRegistry
 from subshim.core.storage import TrackIndex, TrackMapping
 
-logger = structlog.get_logger("playlist_sync")
+logger = structlog.get_logger(__name__)
 
 
 class PlaylistSyncError(RuntimeError):

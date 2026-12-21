@@ -7,6 +7,9 @@ Configuration is loaded in priority order (later overrides earlier):
 1. `config.yaml` (file)
 2. Environment variables with the `SUBSHIM_` prefix
 3. CLI flags (when launching via `subshim serve`)
+Environment variables override `config.yaml` field by field, including nested
+sections: for example `SUBSHIM_LOGGING__LEVEL=debug` overrides
+`logging.level` from the file without touching the other `logging` fields.
 Secrets come **only** from environment variables. `${VAR}` substitution
 inside `config.yaml` is not performed: pydantic does not expand it and
 reads the value literally. In YAML, write real values or nothing.
@@ -37,7 +40,7 @@ server:
   ssl: false                # enable HTTPS (requires cert/key)
   ssl_cert: ""              # path to certificate (if ssl: true)
   ssl_key: ""               # path to key (if ssl: true)
-  debug: false              # debug mode (verbose errors, /docs enabled)
+  debug: false              # enable /docs (OpenAPI); errors are not made verbose
   cors_origins: []          # list of allowed CORS origins
   request_timeout: 30       # upstream request timeout (seconds)
   max_request_size: 104857600  # 100 MB max body size
@@ -74,9 +77,9 @@ storage:
   cover_cache_dir: "/data/covers" # cover cache directory
   cover_cache_max_size: 536870912 # max cover cache size (bytes, 512 MB)
 
-# logging - logging settings
+# logging - logging settings (environment variables override these values)
 logging:
-  level: "info"                   # trace | debug | info | warning | error
+  level: "info"                   # trace | debug | info | warning | error | critical
   format: "json"                  # json | console
   extra_fields:
     service: "subshim"
@@ -146,6 +149,57 @@ tmp-tracks older than `cache_ttl` minutes are removed from disk and from the
 SQLite index; records with state `persisted` are left untouched. With  
 `cache_ttl: 0`, cleanup is disabled (behavior is the same as `persist`: files  
 remain). On service shutdown, unfinished background downloads are cancelled.
+
+---
+
+## Logging
+
+The `logging` section configures both `structlog` events and stdlib loggers in
+the `subshim.*` namespace (provider discovery, provider loading, the Subsonic
+upstream client):
+
+|Field|Type|Default|What it does|
+|---|---|---|---|
+|`logging.level`|str|`info`|minimum level: `trace` (same as `debug`), `debug`, `info`, `warning`, `warn`, `error`, `critical`; case-insensitive|
+|`logging.format`|str|`json`|`json`: one JSON object per line on stdout; `console`: plain human-readable `key=value` lines without colors|
+|`logging.extra_fields`|object|`{"service": "subshim"}`|fields added to every log line; event fields win on a name collision|
+|`logging.suppress`|list|`["httpx", "httpcore"]`|logger names (and their children) dropped from output at every level|
+
+All logs go to stdout. JSON lines contain at least `timestamp`, `level`,
+`event` and `logger`, plus `extra_fields` and the event's own fields.
+Invalid `logging.level` or `logging.format` values fail startup with a
+`ValidationError` naming the field.
+
+### Enabling DEBUG
+
+Environment variables win over `config.yaml`, including the
+`logging.level: info` baked into the Docker image's default config. Enable
+debug output with:
+
+```bash
+SUBSHIM_LOGGING__LEVEL=debug
+```
+
+In Docker:
+
+```bash
+docker run -e SUBSHIM_LOGGING__LEVEL=debug ... subshim
+```
+
+or in `docker-compose.yml` under `environment:`:
+
+```yaml
+SUBSHIM_LOGGING__LEVEL: debug
+```
+
+`SUBSHIM_LOGGING__FORMAT=console` switches to the human-readable format.
+Nested values are supplied as JSON, for example
+`SUBSHIM_LOGGING__EXTRA_FIELDS={"service":"subshim","env":"prod"}` or
+`SUBSHIM_LOGGING__SUPPRESS=["httpx","httpcore"]`.
+
+Credentials (plaintext `p`, token `t`, salt `s`, username `u`, `password`,
+`token`, `Authorization`/Bearer headers and configured upstream/client
+credentials) are redacted before rendering at every level.
 
 ---
 
@@ -246,7 +300,7 @@ variables work without a double underscore.
 |`SUBSHIM_PROMOTE_MIN_RATING`|promote_min_rating|rating threshold 0–5 for promotion to the persistent folder|
 |`SUBSHIM_SERVER__HOST`|[server.host](https://server.host/)|bind interface|
 |`SUBSHIM_SERVER__PORT`|server.port|port|
-|`SUBSHIM_SERVER__DEBUG`|server.debug|debug mode|
+|`SUBSHIM_SERVER__DEBUG`|server.debug|enable `/docs` (OpenAPI)|
 |`SUBSHIM_SERVER__MODE`|server.mode|deployment mode: `standalone` (default) or `gateway`|
 |`SUBSHIM_STORAGE__SQLITE_PATH`|storage.sqlite_path|path to DB file|
 |`SUBSHIM_STORAGE__WAL_MODE`|storage.wal_mode|WAL mode|
@@ -259,8 +313,10 @@ variables work without a double underscore.
 |`SUBSHIM_LYRICS__BASE_URL`|lyrics.base_url|LRCLIB API base URL (default `https://lrclib.net/api`)|
 |`SUBSHIM_LYRICS__TIMEOUT_SECONDS`|lyrics.timeout_seconds|LRCLIB request timeout in seconds (default `3.0`, must be greater than 0)|
 |`SUBSHIM_LYRICS__USER_AGENT`|lyrics.user_agent|LRCLIB `User-Agent`; empty = `Subshim/<installed version>`|
-|`SUBSHIM_LOGGING__LEVEL`|logging.level|log level|
-|`SUBSHIM_LOGGING__FORMAT`|logging.format|log format|
+|`SUBSHIM_LOGGING__LEVEL`|logging.level|log level: `trace`, `debug`, `info`, `warning`, `error`, `critical`; overrides `config.yaml`|
+|`SUBSHIM_LOGGING__FORMAT`|logging.format|log format: `json` (default) or `console`|
+|`SUBSHIM_LOGGING__EXTRA_FIELDS`|logging.extra_fields|JSON object of fields added to every log line|
+|`SUBSHIM_LOGGING__SUPPRESS`|logging.suppress|JSON array of logger names to drop (default `["httpx","httpcore"]`)|
 |`SUBSHIM_OBSERVABILITY__METRICS_ENABLED`|observability.metrics_enabled|enable `/metrics`|
 |`SUBSHIM_OBSERVABILITY__METRICS_PATH`|observability.metrics_path|metrics endpoint path|
 |`SUBSHIM_PLAYLIST_SYNC__AUTO_UPDATE`|playlist_sync.auto_update|enable automatic playlist updates (default `false`)|
