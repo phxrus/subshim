@@ -226,23 +226,23 @@ Declaration rules:
 - A declared capability with no implemented method, or an unknown capability,
   makes the provider fail to load. It is not a silent skip.
 - `CAPABILITY_METHOD_MAP` maps each `ProviderFeature` to a list of method
-  names. An empty list means no method implements the feature yet (for example
-  `RATINGS`); declaring such a capability fails the load check until core
-  maps methods to it. `STARRED` maps to
+  names. `STARRED` maps to
   `["get_starred", "star", "unstar"]`, so a provider declaring `STARRED`
   must implement all three on its class. `PLAYLISTS` maps to
   `["get_playlists", "get_playlist"]`, so a provider declaring `PLAYLISTS`
-  must implement both.
+  must implement both. `RATINGS` maps to
+  `["set_rating", "scrobble"]`, so a provider declaring `RATINGS` must
+  implement both on its class.
 - The manifest is never consulted for capabilities.
 
 `ProviderFeature` defines `SEARCH`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`,
 `STREAM`, `COVER_ART`, `LIBRARY_TRACKS`, `PLAYLISTS`, `STARRED`, `RATINGS`,
 `WRITE`, `DELETE`, and `LYRICS`.
-Declare only the ones your provider actually serves. `RATINGS` still has an
-empty method list in `CAPABILITY_METHOD_MAP`, so declaring it fails the load
-check; `STARRED` maps to `get_starred`, `star` and `unstar`, all of which must
-be defined on the provider class itself — inheriting the `MusicProvider`
-defaults is not enough. `LYRICS` maps to `get_lyrics`, which must likewise be
+Declare only the ones your provider actually serves. `RATINGS` maps to
+`set_rating` and `scrobble`, and `STARRED` maps to
+`get_starred`, `star` and `unstar`, all of which must be defined on the
+provider class itself — inheriting the `MusicProvider` defaults is not
+enough. `LYRICS` maps to `get_lyrics`, which must likewise be
 defined on the provider class itself; the `MusicProvider` default returns
 `None` and is acceptable only when `LYRICS` is not declared. Note that
 `LIBRARY_TRACKS`
@@ -273,6 +273,7 @@ you declare `COVER_ART`.
 | `DELETE` | `async delete_track(self, track_id: str)` | `None`. Declaring it promises that the provider removes the track from the library, so it is no longer listed or served; a hard delete is allowed, because trash is core's business (`<library>/.trash/`, 3.2.4). |
 | `LYRICS` | `async get_lyrics(self, track_id: str)` | `Lyrics | None`. Returns the synced or plain lyrics for the track addressed by its external ID without the provider prefix (as in `get_track`); returns `None` when the provider has no lyrics for it. `MusicProvider` provides a default returning `None`; override it when the provider serves a lyrics collection. Declaring `LYRICS` requires `get_lyrics` on the provider class itself. |
 | `STARRED` | `async get_starred(self)` \| `async star(self, track_id: str)` \| `async unstar(self, track_id: str)` | `list[Track]` / `None` / `None`. `get_starred` returns the tracks the user has favourited (the default returns `[]`); `star` adds and `unstar` removes a track addressed by its external ID without the provider prefix (as in `get_track`). Both are idempotent and default to raising `UnsupportedOperation`. Declaring `STARRED` requires all three methods on the provider class itself. |
+| `RATINGS` | `async set_rating(self, track_id: str, rating: int)` \| `async scrobble(self, track_id: str, *, submission: bool = True, time: int \| None = None)` | `None` / `None`. `set_rating` sets the user rating (0–5); `scrobble` submits a play or now-playing entry. Both default to raising `UnsupportedOperation`. Declaring `RATINGS` requires both methods on the provider class itself. |
 
 The capability names and the method names differ for streaming and cover art:
 `ProviderFeature.STREAM` maps to `open_stream`, and `ProviderFeature.COVER_ART`
@@ -286,6 +287,11 @@ collection, and a provider that declares one must actually perform the
 action. The conformance suite checks the effect, not the absence of an
 exception. A provider that declares neither keeps working unchanged: the ABC
 methods default to raising `UnsupportedOperation`.
+
+Optional collection extensions (not required by `CAPABILITY_METHOD_MAP`):
+`get_starred_all` returns starred tracks, albums and artists together (the
+default wraps `get_starred`), and `star_album`, `unstar_album`, `star_artist`
+and `unstar_artist` default to raising `UnsupportedOperation`.
 
 ### `search`
 

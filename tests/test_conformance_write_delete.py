@@ -92,7 +92,7 @@ class NoCoverStub(LibraryStub):
 
 
 class RatedStub(LibraryStub):
-    """Declares RATINGS, which CAPABILITY_METHOD_MAP does not map yet."""
+    """Declares RATINGS but relies on the MusicProvider base defaults."""
 
     capabilities = frozenset({ProviderFeature.RATINGS})
 
@@ -168,7 +168,7 @@ def test_starred_abc_defaults() -> None:
 
 
 def test_capability_methods_rejects_unmapped_capability() -> None:
-    with pytest.raises(AssertionError, match="'ratings' maps to no method"):
+    with pytest.raises(AssertionError, match="only the MusicProvider base defines"):
         check_capability_methods(RatedStub)
 
 
@@ -257,8 +257,8 @@ def test_check_capability_methods_starred_all_passes() -> None:
 
 
 def test_check_capability_methods_ratings_still_fails() -> None:
-    """Declaring RATINGS, whose mapped method list is still empty, fails."""
-    with pytest.raises(AssertionError, match="maps to no method"):
+    """Declaring RATINGS without overriding its mapped methods fails."""
+    with pytest.raises(AssertionError, match="only the MusicProvider base defines"):
         check_capability_methods(RatedStub)
 
 

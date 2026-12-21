@@ -102,6 +102,7 @@ _ACTION: frozenset[ProviderFeature] = frozenset(
         ProviderFeature.WRITE,
         ProviderFeature.DELETE,
         ProviderFeature.STARRED,
+        ProviderFeature.RATINGS,
     }
 )
 

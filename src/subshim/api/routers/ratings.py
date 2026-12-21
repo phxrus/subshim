@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 
 from subshim.api import routes
 from subshim.api.auth import get_current_client
+from subshim.api.errors import SubsonicError
 from subshim.api.models import (
     AlbumEntry,
     ArtistEntry,
@@ -18,28 +19,60 @@ from subshim.api.models import (
     StarredResponse,
     SubsonicResponseBase,
 )
-from subshim.core.storage import TrackMapping
+from subshim.core.models import Album, Artist, Track
 
 router: APIRouter = APIRouter()
 
 
-def _child_from_mapping(mapping: TrackMapping) -> ChildEntry:
-    """Map an index record to a Subsonic ChildEntry."""
+def _child_from_track(track: Track) -> ChildEntry:
+    """Map a Track to a Subsonic ChildEntry."""
     return ChildEntry(
-        id=f"{mapping.provider}:{mapping.external_id}",
-        title=mapping.title,
-        artist=mapping.artist,
-        album=mapping.album,
-        duration=mapping.duration_seconds,
-        track=mapping.track_number,
-        year=mapping.year,
-        genre=mapping.genre,
-        coverArt=mapping.cover_url,
-        size=mapping.file_size,
-        contentType=mapping.codec,
-        suffix=mapping.codec,
-        bitRate=mapping.bitrate,
+        id=track.id,
+        title=track.title,
+        artist=track.artist,
+        album=track.album,
+        duration=track.duration_seconds,
+        track=track.track_number,
+        year=track.year,
+        genre=track.genre,
+        coverArt=track.cover_url,
+        size=track.file_size,
+        contentType=track.codec,
+        suffix=track.codec,
+        bitRate=track.bitrate,
     )
+
+
+def _artist_entry(artist: Artist) -> ArtistEntry:
+    return ArtistEntry(id=artist.id, name=artist.name)
+
+
+def _album_entry(album: Album) -> AlbumEntry:
+    return AlbumEntry(
+        id=album.id,
+        name=album.title,
+        coverArt=album.cover_url or "",
+        artist=album.artist or "",
+        artistId=album.artist_id or "",
+        songCount=album.track_count,
+        duration=album.duration_seconds,
+        year=album.year,
+        genre=album.genre,
+    )
+
+
+def _split_ids(*values: list[str] | None) -> list[str]:
+    """Flatten repeated and comma-separated Subsonic ID parameters."""
+    result: list[str] = []
+    for group in values:
+        if not group:
+            continue
+        for raw in group:
+            for item in raw.split(","):
+                stripped = item.strip()
+                if stripped:
+                    result.append(stripped)
+    return result
 
 
 # --- Star / Unstar / SetRating ---
@@ -49,16 +82,27 @@ async def star(
     request: Request,
     f: str = Depends(routes.get_format),
     client: str = Depends(get_current_client),
-    id: str = Query(...),
-    albumId: str | None = Query(None),
-    artistId: str | None = Query(None),
+    id: list[str] | None = Query(None),  # noqa: B008 - Subsonic optional ids
+    ids: list[str] | None = Query(None),  # noqa: B008 - Subsonic optional ids
+    albumId: list[str] | None = Query(None),  # noqa: B008 - Subsonic optional ids
+    artistId: list[str] | None = Query(None),  # noqa: B008 - Subsonic optional ids
 ) -> Response:
-    """Mark track as starred (starred=1)."""
-    storage = routes.get_storage()
-    provider, external_id = routes._resolve_track_id(id, storage)
-    await storage.star_track(provider, external_id)
+    """Mark tracks, albums and/or artists as starred."""
     library = routes.get_library()
-    await library.promote_if_needed(provider, external_id)
+    song_ids = _split_ids(id, ids)
+    album_ids = _split_ids(albumId)
+    artist_ids = _split_ids(artistId)
+    if not song_ids and not album_ids and not artist_ids:
+        raise SubsonicError(
+            code=10,
+            message="At least one of id, albumId or artistId is required",
+        )
+    for one in song_ids:
+        await library.star_track(one)
+    for one in album_ids:
+        await library.star_album(one)
+    for one in artist_ids:
+        await library.star_artist(one)
     return routes.render_response(SubsonicResponseBase(), f)
 
 
@@ -68,12 +112,27 @@ async def unstar(
     request: Request,
     f: str = Depends(routes.get_format),
     client: str = Depends(get_current_client),
-    id: str = Query(...),
+    id: list[str] | None = Query(None),  # noqa: B008 - Subsonic optional ids
+    ids: list[str] | None = Query(None),  # noqa: B008 - Subsonic optional ids
+    albumId: list[str] | None = Query(None),  # noqa: B008 - Subsonic optional ids
+    artistId: list[str] | None = Query(None),  # noqa: B008 - Subsonic optional ids
 ) -> Response:
-    """Unmark track as starred (starred=0)."""
-    storage = routes.get_storage()
-    provider, external_id = routes._resolve_track_id(id, storage)
-    await storage.update_flags(provider, external_id, starred=False)
+    """Remove tracks, albums and/or artists from starred."""
+    library = routes.get_library()
+    song_ids = _split_ids(id, ids)
+    album_ids = _split_ids(albumId)
+    artist_ids = _split_ids(artistId)
+    if not song_ids and not album_ids and not artist_ids:
+        raise SubsonicError(
+            code=10,
+            message="At least one of id, albumId or artistId is required",
+        )
+    for one in song_ids:
+        await library.unstar_track(one)
+    for one in album_ids:
+        await library.unstar_album(one)
+    for one in artist_ids:
+        await library.unstar_artist(one)
     return routes.render_response(SubsonicResponseBase(), f)
 
 
@@ -88,12 +147,8 @@ async def set_rating(
 ) -> Response:
     """Set track rating (0-5)."""
     if rating < 0 or rating > 5:
-        raise HTTPException(status_code=400, detail="Rating must be between 0 and 5")
-    storage = routes.get_storage()
-    provider, external_id = routes._resolve_track_id(id, storage)
-    await storage.update_flags(provider, external_id, rating=rating)
-    library = routes.get_library()
-    await library.promote_if_needed(provider, external_id)
+        raise SubsonicError(code=10, message="Rating must be between 0 and 5")
+    await routes.get_library().set_rating(id, rating)
     return routes.render_response(SubsonicResponseBase(), f)
 
 
@@ -107,37 +162,13 @@ async def get_starred2(
     musicFolderId: str | None = Query(None),
 ) -> Response:
     """List of starred tracks (OpenSubsonic starred2)."""
-    storage = routes.get_storage()
-    starred_records = await storage.list_starred()
-    album_records = await storage.list_starred_albums()
-    artist_records = await storage.list_starred_artists()
+    starred = await routes.get_library().get_starred()
     return routes.render_response(
         Starred2Response(
             starred2=Starred2(
-                song=[_child_from_mapping(m) for m in starred_records],
-                artist=[
-                    ArtistEntry(
-                        id=f"{m.provider}:artist:{m.external_id}",
-                        name=m.name,
-                    )
-                    for m in artist_records
-                ],
-                album=[
-                    AlbumEntry(
-                        id=f"{m.provider}:album:{m.external_id}",
-                        name=m.title,
-                        coverArt=m.cover_url or "",
-                        artist=m.artist or "",
-                        artistId=f"{m.provider}:artist:{m.artist_id}"
-                        if m.artist_id
-                        else "",
-                        songCount=m.track_count,
-                        duration=m.duration_seconds or 0,
-                        year=m.year,
-                        genre=m.genre,
-                    )
-                    for m in album_records
-                ],
+                song=[_child_from_track(t) for t in starred.tracks],
+                artist=[_artist_entry(a) for a in starred.artists],
+                album=[_album_entry(a) for a in starred.albums],
             )
         ),
         f,
@@ -153,34 +184,13 @@ async def get_starred(
     musicFolderId: str | None = Query(None),
 ) -> Response:
     """List of starred tracks (legacy getStarred)."""
-    storage = routes.get_storage()
-    starred_records = await storage.list_starred()
-    album_records = await storage.list_starred_albums()
-    artist_records = await storage.list_starred_artists()
+    starred = await routes.get_library().get_starred()
     return routes.render_response(
         StarredResponse(
             starred=Starred(
-                song=[_child_from_mapping(m) for m in starred_records],
-                artist=[
-                    ArtistEntry(id=f"{m.provider}:artist:{m.external_id}", name=m.name)
-                    for m in artist_records
-                ],
-                album=[
-                    AlbumEntry(
-                        id=f"{m.provider}:album:{m.external_id}",
-                        name=m.title,
-                        coverArt=m.cover_url or "",
-                        artist=m.artist or "",
-                        artistId=f"{m.provider}:artist:{m.artist_id}"
-                        if m.artist_id
-                        else "",
-                        songCount=m.track_count,
-                        duration=m.duration_seconds or 0,
-                        year=m.year,
-                        genre=m.genre,
-                    )
-                    for m in album_records
-                ],
+                song=[_child_from_track(t) for t in starred.tracks],
+                artist=[_artist_entry(a) for a in starred.artists],
+                album=[_album_entry(a) for a in starred.albums],
             )
         ),
         f,
@@ -205,12 +215,13 @@ async def scrobble(
     submission=false (started playing) - the counter grows the same way.
     The client time (ms) is accepted but unused: we store the server time.
     """
-    storage = routes.get_storage()
+    library = routes.get_library()
     played_at = datetime.now(UTC).isoformat()
     for one in id.split(","):
         one = one.strip()
         if not one:
             continue
-        provider, external_id = routes._resolve_track_id(one, storage)
-        await storage.record_play(provider, external_id, played_at)
+        await library.scrobble(
+            one, played_at=played_at, submission=submission, time=time
+        )
     return routes.render_response(SubsonicResponseBase(), f)

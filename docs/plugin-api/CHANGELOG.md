@@ -1,5 +1,20 @@
 # Plugin API changelog
 
+## plugin_api v1.0 (additive, unchanged major) — 2026-12-21 (subshim 1.0.1)
+
+Annotation support for the Subsonic upstream provider. The v1.0 contract stays
+backwards compatible and `PLUGIN_API_VERSION` stays `"1"`: the new
+`MusicProvider` methods are optional and have defaults, so installed
+third-party providers keep loading unchanged.
+
+- `MusicProvider` adds optional `get_starred_all`, `star_album`,
+  `unstar_album`, `star_artist`, `unstar_artist`, `set_rating` and `scrobble`
+  with defaults (collections default to empty/unsupported).
+- `CAPABILITY_METHOD_MAP[ProviderFeature.RATINGS]` maps to
+  `["set_rating", "scrobble"]` (previously `[]`). No provider could pass the
+  load check with `RATINGS` before, so no existing provider breaks.
+- `SubsonicUpstreamProvider` declares `STARRED` and `RATINGS`.
+
 ## plugin_api v1.0 (frozen under semver) — 2026-12-21 (subshim 1.0.0)
 
 No plugin_api changes in subshim 1.0.0. The contract stays frozen at plugin_api

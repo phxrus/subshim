@@ -12,6 +12,47 @@ def _now_iso() -> str:
     return datetime.fromtimestamp(time.time_ns() / 1e9, UTC).isoformat()
 
 
+_TRACK_FLAG_COLUMNS = (
+    "COALESCE(f.starred, 0) AS starred,"
+    " COALESCE(f.rating, 0) AS rating,"
+    " COALESCE(f.play_count, 0) AS play_count,"
+    " f.last_played AS last_played"
+)
+
+_TRACK_SELECT = (
+    "SELECT t.provider, t.external_id, t.local_path, t.content_hash,"
+    " t.file_size, t.title, t.artist, t.album, t.album_artist, t.album_id,"
+    " t.artist_id, t.duration_seconds, t.track_number, t.disc_number, t.year,"
+    " t.genre, t.artist_genres, t.isrc, t.explicit, t.cover_url,"
+    " t.downloaded_quality, t.bitrate, t.codec, t.downloaded_at,"
+    " t.created_at, t.updated_at, t.state,"
+    f" {_TRACK_FLAG_COLUMNS}"
+    " FROM tracks t"
+    " LEFT JOIN track_flags f"
+    " ON f.provider = t.provider AND f.external_id = t.external_id"
+)
+
+# Flags-driven query so a star flag for a track with no local row still lists
+# (with empty metadata) without creating a partial tracks row.
+_FLAGGED_TRACK_SELECT = (
+    "SELECT f.provider AS provider, f.external_id AS external_id,"
+    " COALESCE(t.local_path, '') AS local_path, t.content_hash, t.file_size,"
+    " COALESCE(t.title, '') AS title, COALESCE(t.artist, '') AS artist,"
+    " t.album, t.album_artist, t.album_id, t.artist_id, t.duration_seconds,"
+    " t.track_number, t.disc_number, t.year, t.genre, t.artist_genres, t.isrc,"
+    " t.explicit, t.cover_url,"
+    " COALESCE(t.downloaded_quality, 'unknown') AS downloaded_quality,"
+    " t.bitrate, t.codec, t.downloaded_at, t.created_at,"
+    " COALESCE(t.state, 'known') AS state,"
+    " COALESCE(f.updated_at, t.updated_at) AS updated_at,"
+    " f.starred AS starred, f.rating AS rating,"
+    " f.play_count AS play_count, f.last_played AS last_played"
+    " FROM track_flags f"
+    " LEFT JOIN tracks t"
+    " ON t.provider = f.provider AND t.external_id = f.external_id"
+)
+
+
 class SQLiteTrackIndex(TrackIndex):
     """SQLite implementation of TrackIndex."""
 
@@ -87,6 +128,20 @@ class SQLiteTrackIndex(TrackIndex):
         CREATE INDEX IF NOT EXISTS idx_tracks_downloaded_at ON tracks(downloaded_at);
         CREATE INDEX IF NOT EXISTS idx_tracks_content_hash
             ON tracks(content_hash) WHERE content_hash IS NOT NULL;
+
+        CREATE TABLE IF NOT EXISTS track_flags (
+            provider TEXT NOT NULL,
+            external_id TEXT NOT NULL,
+            starred INTEGER NOT NULL DEFAULT 0,
+            rating INTEGER NOT NULL DEFAULT 0,
+            play_count INTEGER NOT NULL DEFAULT 0,
+            last_played TEXT,
+            updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            PRIMARY KEY (provider, external_id)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_track_flags_starred
+            ON track_flags(starred) WHERE starred = 1;
 
         CREATE TABLE IF NOT EXISTS albums (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -198,6 +253,7 @@ class SQLiteTrackIndex(TrackIndex):
             3: self._migration_003_play_columns,
             4: self._migration_004_external_album_artist_ids,
             5: self._migration_005_drop_playlist_tables,
+            6: self._migration_006_track_flags,
         }
 
         for version in range(current_version + 1, max(migrations.keys()) + 1):
@@ -267,6 +323,63 @@ class SQLiteTrackIndex(TrackIndex):
         self._conn.execute("DROP TABLE IF EXISTS playlist_tracks")
         self._conn.execute("DROP TABLE IF EXISTS playlists")
 
+    async def _migration_006_track_flags(self) -> None:
+        """Move starred/rating/play columns out of the tracks table.
+
+        Flags live in ``track_flags`` keyed by (provider, external_id), so a
+        flag never requires a partial tracks row. Existing flags are copied
+        before the old columns are dropped; both steps are idempotent.
+        """
+        assert self._conn is not None, "Connection not initialized"
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS track_flags (
+                provider TEXT NOT NULL,
+                external_id TEXT NOT NULL,
+                starred INTEGER NOT NULL DEFAULT 0,
+                rating INTEGER NOT NULL DEFAULT 0,
+                play_count INTEGER NOT NULL DEFAULT 0,
+                last_played TEXT,
+                updated_at TEXT NOT NULL DEFAULT
+                    (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+                PRIMARY KEY (provider, external_id)
+            )
+            """
+        )
+        self._conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_track_flags_starred
+                ON track_flags(starred) WHERE starred = 1
+            """
+        )
+        existing = {
+            row["name"]
+            for row in self._conn.execute("PRAGMA table_info(tracks)").fetchall()
+        }
+        if {"starred", "rating", "play_count", "last_played"} <= existing:
+            self._conn.execute(
+                """
+                INSERT INTO track_flags (
+                    provider, external_id, starred, rating, play_count,
+                    last_played, updated_at
+                )
+                SELECT provider, external_id, starred, rating, play_count,
+                    last_played, updated_at
+                FROM tracks
+                WHERE starred <> 0 OR rating <> 0 OR play_count <> 0
+                    OR last_played IS NOT NULL
+                ON CONFLICT(provider, external_id) DO UPDATE SET
+                    starred = excluded.starred,
+                    rating = excluded.rating,
+                    play_count = excluded.play_count,
+                    last_played = excluded.last_played,
+                    updated_at = excluded.updated_at
+                """
+            )
+        for column in ("starred", "rating", "play_count", "last_played"):
+            if column in existing:
+                self._conn.execute(f"ALTER TABLE tracks DROP COLUMN {column}")
+
     async def close(self) -> None:
         if self._conn:
             self._conn.close()
@@ -310,7 +423,7 @@ class SQLiteTrackIndex(TrackIndex):
     async def get(self, provider: str, external_id: str) -> TrackMapping | None:
         assert self._conn is not None
         cursor = self._conn.execute(
-            "SELECT * FROM tracks WHERE provider = ? AND external_id = ?",
+            f"{_TRACK_SELECT} WHERE t.provider = ? AND t.external_id = ?",
             (provider, external_id),
         )
         row = cursor.fetchone()
@@ -409,25 +522,28 @@ class SQLiteTrackIndex(TrackIndex):
         if starred is None and rating is None:
             return  # Nothing to update
 
-        set_clauses = []
-        params: list[int | str] = []
-        if starred is not None:
-            set_clauses.append("starred = ?")
-            params.append(1 if starred else 0)
-        if rating is not None:
-            set_clauses.append("rating = ?")
-            params.append(rating)
-
-        # Always update updated_at
-        set_clauses.append("updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')")
-
-        params.extend([provider, external_id])
-
-        sql = (
-            f"UPDATE tracks SET {', '.join(set_clauses)} "
-            "WHERE provider = ? AND external_id = ?"
+        starred_value = (1 if starred else 0) if starred is not None else None
+        rating_value = rating
+        self._conn.execute(
+            """
+            INSERT INTO track_flags (
+                provider, external_id, starred, rating, updated_at
+            )
+            VALUES (?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+            ON CONFLICT(provider, external_id) DO UPDATE SET
+                starred = COALESCE(?, track_flags.starred),
+                rating = COALESCE(?, track_flags.rating),
+                updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+            """,
+            (
+                provider,
+                external_id,
+                starred_value or 0,
+                rating_value or 0,
+                starred_value,
+                rating_value,
+            ),
         )
-        self._conn.execute(sql, params)
         self._conn.commit()
 
     async def record_play(
@@ -437,25 +553,26 @@ class SQLiteTrackIndex(TrackIndex):
         assert self._conn is not None, "Connection not initialized"
         self._conn.execute(
             """
-            UPDATE tracks SET play_count = play_count + 1,
-                last_played = ?, updated_at = ?
-            WHERE provider = ? AND external_id = ?
+            INSERT INTO track_flags (
+                provider, external_id, play_count, last_played, updated_at
+            )
+            VALUES (?, ?, 1, ?, ?)
+            ON CONFLICT(provider, external_id) DO UPDATE SET
+                play_count = track_flags.play_count + 1,
+                last_played = excluded.last_played,
+                updated_at = excluded.updated_at
             """,
-            (played_at, played_at, provider, external_id),
+            (provider, external_id, played_at, played_at),
         )
         self._conn.commit()
 
     async def star_track(self, provider: str, external_id: str) -> None:
-        """Mark a track as starred: UPSERT without touching existing path/state."""
+        """Mark a track as starred without creating a partial tracks row."""
         assert self._conn is not None, "Connection not initialized"
         self._conn.execute(
             """
-            INSERT INTO tracks (provider, external_id, local_path, title, artist,
-                                downloaded_quality, downloaded_at, state, starred,
-                                updated_at)
-            VALUES (?, ?, '', '', '', '',
-                    strftime('%Y-%m-%dT%H:%M:%fZ','now'),
-                    'known', 1, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+            INSERT INTO track_flags (provider, external_id, starred, updated_at)
+            VALUES (?, ?, 1, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
             ON CONFLICT(provider, external_id) DO UPDATE SET
                 starred = 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
             """,
@@ -486,28 +603,28 @@ class SQLiteTrackIndex(TrackIndex):
         params = []
 
         if provider:
-            conditions.append("provider = ?")
+            conditions.append("t.provider = ?")
             params.append(provider)
         if artist:
-            conditions.append("artist LIKE ?")
+            conditions.append("t.artist LIKE ?")
             params.append(f"%{artist}%")
         if album:
-            conditions.append("album LIKE ?")
+            conditions.append("t.album LIKE ?")
             params.append(f"%{album}%")
         if genre:
-            conditions.append("genre LIKE ?")
+            conditions.append("t.genre LIKE ?")
             params.append(f"%{genre}%")
         if year:
-            conditions.append("year = ?")
+            conditions.append("t.year = ?")
             params.append(str(year))
         if query:
-            conditions.append("(title LIKE ? OR artist LIKE ? OR album LIKE ?)")
+            conditions.append("(t.title LIKE ? OR t.artist LIKE ? OR t.album LIKE ?)")
             params.extend([f"%{query}%"] * 3)
 
         where_clause = " WHERE " + " AND ".join(conditions) if conditions else ""
         sql = (
-            f"SELECT * FROM tracks{where_clause} "
-            "ORDER BY downloaded_at DESC LIMIT ? OFFSET ?"
+            f"{_TRACK_SELECT}{where_clause} "
+            "ORDER BY t.downloaded_at DESC LIMIT ? OFFSET ?"
         )
         params.extend([str(limit), str(offset)])
         cursor = self._conn.execute(sql, params)
@@ -516,7 +633,7 @@ class SQLiteTrackIndex(TrackIndex):
     async def get_by_hash(self, content_hash: str) -> TrackMapping | None:
         assert self._conn is not None
         cursor = self._conn.execute(
-            "SELECT * FROM tracks WHERE content_hash = ?", (content_hash,)
+            f"{_TRACK_SELECT} WHERE t.content_hash = ?", (content_hash,)
         )
         row = cursor.fetchone()
         return self._row_to_mapping(row) if row else None
@@ -524,7 +641,7 @@ class SQLiteTrackIndex(TrackIndex):
     async def get_recent(self, limit: int = 20) -> list[TrackMapping]:
         assert self._conn is not None
         cursor = self._conn.execute(
-            "SELECT * FROM tracks ORDER BY downloaded_at DESC LIMIT ?", (limit,)
+            f"{_TRACK_SELECT} ORDER BY t.downloaded_at DESC LIMIT ?", (limit,)
         )
         return [self._row_to_mapping(row) for row in cursor.fetchall()]
 
@@ -533,8 +650,8 @@ class SQLiteTrackIndex(TrackIndex):
     ) -> list[TrackMapping]:
         assert self._conn is not None
         cursor = self._conn.execute(
-            "SELECT * FROM tracks WHERE starred = 1 "
-            "ORDER BY updated_at DESC, external_id LIMIT ? OFFSET ?",
+            f"{_FLAGGED_TRACK_SELECT} WHERE f.starred = 1 "
+            "ORDER BY f.updated_at DESC, f.external_id LIMIT ? OFFSET ?",
             (limit, offset),
         )
         return [self._row_to_mapping(row) for row in cursor.fetchall()]
@@ -549,7 +666,7 @@ class SQLiteTrackIndex(TrackIndex):
         placeholders = ", ".join("(?, ?)" for _ in keys)
         flat = [item for pair in keys for item in pair]
         cursor = self._conn.execute(
-            f"SELECT provider, external_id, updated_at FROM tracks "
+            f"SELECT provider, external_id, updated_at FROM track_flags "
             f"WHERE starred = 1 AND (provider, external_id) IN ({placeholders})",
             flat,
         )
@@ -570,16 +687,19 @@ class SQLiteTrackIndex(TrackIndex):
         """
         assert self._conn is not None
         cursor = self._conn.execute(
-            "SELECT t.provider as provider, t.album as title, t.artist as artist,"
+            "SELECT t.provider as provider, MAX(f.updated_at) as updated_at,"
+            " t.album as title, t.artist as artist,"
             " MAX(t.album_id) as album_id, MAX(t.artist_id) as album_artist_id,"
             " MIN(t.year) as year, MAX(t.genre) as genre,"
             " MAX(t.cover_url) as cover_url, COUNT(*) as track_count,"
             " MAX(t.duration_seconds) as duration_seconds,"
-            " MAX(t.created_at) as created_at, MAX(t.updated_at) as updated_at"
+            " MAX(t.created_at) as created_at"
             " FROM tracks t"
-            " WHERE t.starred = 1 AND t.album IS NOT NULL AND t.album <> ''"
+            " JOIN track_flags f ON f.provider = t.provider"
+            " AND f.external_id = t.external_id"
+            " WHERE f.starred = 1 AND t.album IS NOT NULL AND t.album <> ''"
             " GROUP BY t.provider, t.album"
-            " ORDER BY MAX(t.updated_at) DESC, t.album"
+            " ORDER BY MAX(f.updated_at) DESC, t.album"
             " LIMIT ? OFFSET ?",
             (limit, offset),
         )
@@ -614,15 +734,18 @@ class SQLiteTrackIndex(TrackIndex):
         """
         assert self._conn is not None
         cursor = self._conn.execute(
-            "SELECT t.provider as provider, t.artist as name,"
+            "SELECT t.provider as provider, MAX(f.updated_at) as updated_at,"
+            " t.artist as name,"
             " MAX(t.artist_id) as artist_id,"
             " MAX(t.genre) as genres, MAX(t.cover_url) as cover_url,"
             " COUNT(DISTINCT t.album) as album_count, COUNT(*) as track_count,"
-            " MAX(t.created_at) as created_at, MAX(t.updated_at) as updated_at"
+            " MAX(t.created_at) as created_at"
             " FROM tracks t"
-            " WHERE t.starred = 1 AND t.artist IS NOT NULL AND t.artist <> ''"
+            " JOIN track_flags f ON f.provider = t.provider"
+            " AND f.external_id = t.external_id"
+            " WHERE f.starred = 1 AND t.artist IS NOT NULL AND t.artist <> ''"
             " GROUP BY t.provider, t.artist"
-            " ORDER BY MAX(t.updated_at) DESC, t.artist"
+            " ORDER BY MAX(f.updated_at) DESC, t.artist"
             " LIMIT ? OFFSET ?",
             (limit, offset),
         )
@@ -646,7 +769,7 @@ class SQLiteTrackIndex(TrackIndex):
         """Return tmp tracks downloaded earlier than before_iso."""
         assert self._conn is not None
         cursor = self._conn.execute(
-            "SELECT * FROM tracks WHERE state = 'tmp' AND downloaded_at < ?",
+            f"{_TRACK_SELECT} WHERE t.state = 'tmp' AND t.downloaded_at < ?",
             (before_iso,),
         )
         return [self._row_to_mapping(row) for row in cursor.fetchall()]

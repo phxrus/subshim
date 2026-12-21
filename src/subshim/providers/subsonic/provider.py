@@ -56,6 +56,8 @@ class SubsonicUpstreamProvider(MusicProvider):
             ProviderFeature.STREAM,
             ProviderFeature.COVER_ART,
             ProviderFeature.PLAYLISTS,
+            ProviderFeature.STARRED,
+            ProviderFeature.RATINGS,
         }
     )
 
@@ -176,6 +178,43 @@ class SubsonicUpstreamProvider(MusicProvider):
 
     async def delete_playlist(self, playlist_id: str) -> None:
         await self._api.delete_playlist(playlist_id)
+
+    async def get_starred_all(self) -> SearchResult:
+        """Starred songs, albums and artists from the upstream getStarred2."""
+        raw = await self._api.get_starred2()
+        tracks = [to_track(t, self.id) for t in raw.get("song", [])]
+        artists = [to_artist(a, self.id) for a in raw.get("artist", [])]
+        albums = [to_album(a, self.id) for a in raw.get("album", [])]
+        return SearchResult(tracks=tracks, artists=artists, albums=albums)
+
+    async def get_starred(self) -> list[Track]:
+        return (await self.get_starred_all()).tracks
+
+    async def star(self, track_id: str) -> None:
+        await self._api.star(song_ids=[track_id])
+
+    async def unstar(self, track_id: str) -> None:
+        await self._api.unstar(song_ids=[track_id])
+
+    async def star_album(self, album_id: str) -> None:
+        await self._api.star(album_ids=[album_id])
+
+    async def unstar_album(self, album_id: str) -> None:
+        await self._api.unstar(album_ids=[album_id])
+
+    async def star_artist(self, artist_id: str) -> None:
+        await self._api.star(artist_ids=[artist_id])
+
+    async def unstar_artist(self, artist_id: str) -> None:
+        await self._api.unstar(artist_ids=[artist_id])
+
+    async def set_rating(self, track_id: str, rating: int) -> None:
+        await self._api.set_rating(track_id, rating)
+
+    async def scrobble(
+        self, track_id: str, *, submission: bool = True, time: int | None = None
+    ) -> None:
+        await self._api.scrobble(track_id, submission=submission, time=time)
 
     async def open_stream(
         self,

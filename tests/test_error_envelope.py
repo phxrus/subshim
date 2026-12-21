@@ -105,7 +105,7 @@ def test_other_endpoint_rejects_missing_credentials(
     [
         "setRating?id=mock:123",
         "getAlbum",
-        "star?albumId=mock:album:1",
+        "scrobble",
     ],
 )
 def test_missing_required_parameter_is_code_10(
