@@ -16,6 +16,7 @@ from subshim.core.config import (
     PlaylistEntryConfig,
     PlaylistSyncConfig,
     Settings,
+    UpstreamConfig,
     _windows_data_dir,
     load_config,
 )
@@ -543,3 +544,180 @@ def test_empty_config_without_allow_missing_stays_strict(
     empty.write_text("", encoding="utf-8")
     with pytest.raises(ValidationError, match="At least one upstream"):
         load_config(empty)
+
+
+def test_upstream_tls_defaults_to_verify_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Absent TLS keys keep upstream verification on with no custom CA file."""
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
+
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    assert settings.upstreams[0].verify is True
+    assert settings.upstreams[0].ca_bundle == ""
+
+
+def test_upstream_verify_false_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """SUBSHIM_UPSTREAM_VERIFY=false disables verification for the first upstream."""
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_VERIFY", "false")
+
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    assert settings.upstreams[0].verify is False
+    assert settings.upstreams[0].ca_bundle == ""
+
+
+def test_upstream_ca_bundle_from_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SUBSHIM_UPSTREAM_CA_BUNDLE accepts an existing CA bundle path."""
+    ca = tmp_path / "ca.pem"
+    ca.write_text("-----BEGIN CERTIFICATE-----\n", encoding="utf-8")
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_CA_BUNDLE", str(ca))
+
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    assert settings.upstreams[0].verify is True
+    assert settings.upstreams[0].ca_bundle == str(ca)
+
+
+def test_upstream_tls_per_upstream_in_config_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A YAML config file sets TLS options independently per upstream."""
+    ca = tmp_path / "ca.pem"
+    ca.write_text("-----BEGIN CERTIFICATE-----\n", encoding="utf-8")
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        json.dumps(
+            {
+                "upstreams": [
+                    {
+                        "name": "insecure",
+                        "type": "subsonic",
+                        "url": "https://insecure.example.com",
+                        "verify": False,
+                        "default": True,
+                    },
+                    {
+                        "name": "private-ca",
+                        "type": "subsonic",
+                        "url": "https://private.example.com",
+                        "ca_bundle": str(ca),
+                    },
+                ],
+                "clients": [{"username": "player", "password": "secret"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(config_module, "settings", config_module.settings)
+
+    settings = load_config(config_path)
+
+    assert settings.upstreams[0].verify is False
+    assert settings.upstreams[0].ca_bundle == ""
+    assert settings.upstreams[1].verify is True
+    assert settings.upstreams[1].ca_bundle == str(ca)
+
+
+def test_upstream_tls_env_overrides_yaml(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A flat verify env variable overrides the first YAML upstream only."""
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_VERIFY", "false")
+    yaml_data = {
+        "upstreams": [
+            {
+                "name": "main",
+                "type": "subsonic",
+                "url": "https://yaml.example.com",
+                "verify": True,
+                "default": True,
+            },
+            {
+                "name": "second",
+                "type": "subsonic",
+                "url": "https://second.example.com",
+            },
+        ],
+        "clients": [{"username": "player", "password": "secret"}],
+    }
+
+    settings = Settings(**yaml_data, _env_file=None)  # type: ignore[call-arg,arg-type]
+
+    assert settings.upstreams[0].verify is False
+    assert settings.upstreams[0].url == "https://yaml.example.com"
+    assert settings.upstreams[1].verify is True
+
+
+def test_upstream_ca_bundle_env_overrides_yaml(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SUBSHIM_UPSTREAM_CA_BUNDLE overrides the first YAML upstream only."""
+    ca = tmp_path / "ca.pem"
+    ca.write_text("-----BEGIN CERTIFICATE-----\n", encoding="utf-8")
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_CA_BUNDLE", str(ca))
+    yaml_data = {
+        "upstreams": [
+            {
+                "name": "main",
+                "type": "subsonic",
+                "url": "https://yaml.example.com",
+                "default": True,
+            },
+            {
+                "name": "second",
+                "type": "subsonic",
+                "url": "https://second.example.com",
+            },
+        ],
+        "clients": [{"username": "player", "password": "secret"}],
+    }
+
+    settings = Settings(**yaml_data, _env_file=None)  # type: ignore[call-arg,arg-type]
+
+    assert settings.upstreams[0].ca_bundle == str(ca)
+    assert settings.upstreams[1].ca_bundle == ""
+
+
+def test_upstream_verify_invalid_value_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An invalid verify boolean fails validation and names the field."""
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_VERIFY", "sometimes")
+
+    with pytest.raises(ValidationError, match="verify"):
+        Settings(_env_file=None)  # type: ignore[call-arg]
+
+
+def test_upstream_ca_bundle_must_exist(tmp_path: Path) -> None:
+    """A ca_bundle path that is not an existing file fails validation clearly."""
+    missing = tmp_path / "missing-ca.pem"
+    with pytest.raises(ValidationError, match="ca_bundle"):
+        UpstreamConfig(name="main", type="subsonic", ca_bundle=str(missing))
+
+    with pytest.raises(ValidationError, match="ca_bundle"):
+        UpstreamConfig(name="main", type="subsonic", ca_bundle=str(tmp_path))
+
+
+def test_upstream_ca_bundle_with_verify_false_rejected(tmp_path: Path) -> None:
+    """Contradictory verify=false + ca_bundle config fails clearly."""
+    ca = tmp_path / "ca.pem"
+    ca.write_text("-----BEGIN CERTIFICATE-----\n", encoding="utf-8")
+
+    with pytest.raises(ValidationError, match="ca_bundle"):
+        UpstreamConfig(
+            name="main",
+            type="subsonic",
+            verify=False,
+            ca_bundle=str(ca),
+        )

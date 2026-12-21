@@ -56,8 +56,29 @@ class UpstreamConfig(BaseSettings):
     timeout: int = 15
     max_connections: int = 20
     search_target: bool = True
+    verify: bool = True
+    ca_bundle: str = ""
     # Additional parameters (type-specific)
     extra: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("ca_bundle", mode="after")
+    @classmethod
+    def validate_ca_bundle(cls, v: str) -> str:
+        value = v.strip()
+        if value and not Path(value).is_file():
+            raise ValueError(
+                f"upstreams[].ca_bundle must be an existing file path, got {v!r}"
+            )
+        return value
+
+    @model_validator(mode="after")
+    def validate_tls_options(self) -> UpstreamConfig:
+        if not self.verify and self.ca_bundle:
+            raise ValueError(
+                "upstreams[].ca_bundle cannot be combined with verify=false; "
+                "set verify=true or remove ca_bundle"
+            )
+        return self
 
 
 class ClientConfig(BaseSettings):
@@ -280,6 +301,8 @@ class Settings(BaseSettings):
     upstream_url: str | None = None
     upstream_user: str | None = None
     upstream_pass: str | None = None
+    upstream_verify: bool | None = None
+    upstream_ca_bundle: str | None = None
     client_user: str | None = None
     client_pass: str | None = None
     data_dir: str | None = None
@@ -368,6 +391,8 @@ class Settings(BaseSettings):
         upstream_url = data.get("upstream_url")
         upstream_user = data.get("upstream_user")
         upstream_pass = data.get("upstream_pass")
+        upstream_verify = data.get("upstream_verify")
+        upstream_ca_bundle = data.get("upstream_ca_bundle")
         client_user = data.get("client_user")
         client_pass = data.get("client_pass")
         data_dir = data.get("data_dir")
@@ -396,11 +421,16 @@ class Settings(BaseSettings):
                 download["persisted_dir"] = f"{data_dir}/downloads-persisted"
 
         # 2. upstream - create or update the first upstream
-        if upstream_url or upstream_user:
+        if (
+            upstream_url
+            or upstream_user
+            or upstream_verify is not None
+            or upstream_ca_bundle is not None
+        ):
             upstreams = data.get("upstreams")
             if not upstreams:
-                data["upstreams"] = [
-                    {
+                if upstream_url or upstream_user:
+                    new_upstream: dict[str, Any] = {
                         "name": "main",
                         "type": upstream_type or "subsonic",
                         "url": upstream_url,
@@ -408,7 +438,11 @@ class Settings(BaseSettings):
                         "password": upstream_pass,
                         "default": True,
                     }
-                ]
+                    if upstream_verify is not None:
+                        new_upstream["verify"] = upstream_verify
+                    if upstream_ca_bundle is not None:
+                        new_upstream["ca_bundle"] = upstream_ca_bundle
+                    data["upstreams"] = [new_upstream]
             else:
                 u = upstreams[0]
                 # Never overwrite with None values
@@ -420,6 +454,10 @@ class Settings(BaseSettings):
                     u["username"] = upstream_user
                 if upstream_pass:
                     u["password"] = upstream_pass
+                if upstream_verify is not None:
+                    u["verify"] = upstream_verify
+                if upstream_ca_bundle is not None:
+                    u["ca_bundle"] = upstream_ca_bundle
                 u["default"] = True
 
         # 3. client - create or update the first client

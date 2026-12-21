@@ -105,6 +105,15 @@ async def _empty_iterator() -> AsyncIterator[bytes]:
         yield b""
 
 
+def _client_verify(verify: bool, ca_bundle: str) -> bool | str:
+    """Translate the upstream TLS config into httpx's ``verify`` argument."""
+    if not verify:
+        return False
+    if ca_bundle:
+        return ca_bundle
+    return True
+
+
 class SubsonicAPI:
     """Client for the Subsonic/OpenSubsonic API."""
 
@@ -115,6 +124,8 @@ class SubsonicAPI:
         password: str | None = None,
         token: str | None = None,
         salt: str | None = None,
+        verify: bool = True,
+        ca_bundle: str = "",
     ) -> None:
         self.base_url = url.rstrip("/")
         self.username = username
@@ -126,6 +137,7 @@ class SubsonicAPI:
             base_url=self.base_url,
             timeout=30.0,
             headers={"User-Agent": f"Subshim/{__version__}"},
+            verify=_client_verify(verify, ca_bundle),
         )
 
     def _auth_params(self) -> dict[str, str | int | list[str]]:

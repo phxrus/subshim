@@ -68,6 +68,8 @@ class SubsonicUpstreamProvider(MusicProvider):
             password=config.get("password"),
             token=config.get("token"),
             salt=config.get("salt"),
+            verify=config.get("verify", True),
+            ca_bundle=config.get("ca_bundle", ""),
         )
 
     async def search(self, query: str, *, limit: int = 20) -> list[Track]:

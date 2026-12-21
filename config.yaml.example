@@ -21,6 +21,8 @@ upstreams:
     password: "your_upstream_password"
     default: true
     priority: 10
+    verify: true  # verify upstream TLS certificates (default true)
+    ca_bundle: ""  # optional custom CA bundle path (requires verify: true)
 
 clients:
   - username: "your_client_username"

@@ -341,10 +341,12 @@ class PathTemplate:
 - Logs: `structlog` -> JSON -> stdout. Fields: `timestamp`, `level`,  
     `event`, `trace_id`, `provider`, `duration_ms`.
 - `/health`: `{"status":"ok","version":"1.0.0"}` (the installed package version).
-- `/metrics`: Prometheus, enabled by  
-    `settings.observability.metrics_enabled` (default `true`). Path is  
+- `/metrics`: enabled by  
+    `settings.observability.metrics_enabled` (default `true`); path is  
     configured via `settings.observability.metrics_path` (default  
-    `/metrics`).
+    `/metrics`). It serves `prometheus_client` default process/Python/GC  
+    collectors only; no Subshim-specific application metrics are registered  
+    (see the metrics gap in `docs/configuration.md`).
 
 - **No admin UI. No web dashboard.
 

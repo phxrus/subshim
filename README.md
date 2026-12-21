@@ -297,8 +297,9 @@ or by email to the repository owner. Do not open a public issue.
 ## Monitoring
 - GET `/health` returns {"status":"ok","version":"1.0.0"} (the installed
     package version; no upstream field).
-- GET `/metrics` exposes Prometheus metrics, gated by  
-    `SUBSHIM_OBSERVABILITY_METRICS_ENABLED` (default true).
+- GET `/metrics` exposes `prometheus_client` default process metrics, gated by  
+    `SUBSHIM_OBSERVABILITY_METRICS_ENABLED` (default true); no Subshim-specific  
+    application metrics are collected yet (see `docs/configuration.md`).
 - Logs are structured JSON (structlog), readable with jq and  
     collectable by Loki/Grafana.
 

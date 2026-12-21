@@ -27,6 +27,64 @@ def _json_response(data: dict[str, Any], status: int = 200) -> httpx.Response:
     return httpx.Response(status, json=data)
 
 
+def _capture_client_kwargs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> dict[str, Any]:
+    captured: dict[str, Any] = {}
+
+    class _FakeAsyncClient:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            captured.update(kwargs)
+
+        async def aclose(self) -> None:
+            return None
+
+    monkeypatch.setattr(httpx, "AsyncClient", _FakeAsyncClient)
+    return captured
+
+
+# --- upstream TLS options ---
+
+
+@pytest.mark.asyncio
+async def test_client_defaults_to_tls_verification(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Default SubsonicAPI client tells httpx to verify upstream TLS."""
+    captured = _capture_client_kwargs(monkeypatch)
+
+    api = SubsonicAPI(BASE_URL)
+
+    assert captured["verify"] is True
+    await api.close()
+
+
+@pytest.mark.asyncio
+async def test_client_verify_false_disables_tls_verification(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """verify=False is passed through to httpx as verify=False."""
+    captured = _capture_client_kwargs(monkeypatch)
+
+    api = SubsonicAPI(BASE_URL, verify=False)
+
+    assert captured["verify"] is False
+    await api.close()
+
+
+@pytest.mark.asyncio
+async def test_client_ca_bundle_path_is_passed_to_httpx(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A configured ca_bundle becomes httpx's verify path."""
+    captured = _capture_client_kwargs(monkeypatch)
+
+    api = SubsonicAPI(BASE_URL, verify=True, ca_bundle="/etc/subshim/ca.pem")
+
+    assert captured["verify"] == "/etc/subshim/ca.pem"
+    await api.close()
+
+
 # --- _auth_params ---
 
 

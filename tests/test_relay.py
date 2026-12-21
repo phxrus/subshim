@@ -180,6 +180,70 @@ async def test_redirect_is_not_followed_off_the_upstream(
     assert state.requests[0].url.host == "upstream.example"
 
 
+@pytest.mark.parametrize(
+    ("verify", "ca_bundle", "expected"),
+    [
+        (True, "", True),
+        (False, "", False),
+        (True, "/etc/subshim/ca.pem", "/etc/subshim/ca.pem"),
+    ],
+)
+def test_create_relay_client_passes_tls_options(
+    monkeypatch: pytest.MonkeyPatch,
+    verify: bool,
+    ca_bundle: str,
+    expected: bool | str,
+) -> None:
+    """The relay HTTP client receives the resolved verify setting."""
+    captured: dict[str, Any] = {}
+
+    class _FakeAsyncClient:
+        def __init__(self, **kwargs: Any) -> None:
+            captured.update(kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", _FakeAsyncClient)
+
+    relay_module.create_relay_client(30, verify=verify, ca_bundle=ca_bundle)
+
+    assert captured["verify"] == expected
+    assert captured["follow_redirects"] is False
+
+
+async def test_relay_passes_upstream_tls_options(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Relay uses the selected upstream's verify/ca_bundle values."""
+    state = _Stub()
+    captured: dict[str, Any] = {}
+    upstream = UpstreamConfig(
+        name="up",
+        type="subsonic",
+        url=UP.url,
+        verify=False,
+    )
+
+    def factory(
+        timeout: int, *, verify: bool = True, ca_bundle: str = ""
+    ) -> httpx.AsyncClient:
+        captured.update(timeout=timeout, verify=verify, ca_bundle=ca_bundle)
+        return httpx.AsyncClient(
+            transport=httpx.MockTransport(state),
+            timeout=httpx.Timeout(timeout),
+            follow_redirects=False,
+        )
+
+    monkeypatch.setattr(relay_module, "_select_upstream", lambda: upstream)
+    monkeypatch.setattr(relay_module, "create_relay_client", factory)
+
+    response = await relay_module.relay(_request(), "getSong")
+
+    assert isinstance(response, StreamingResponse)
+    async for _ in response.body_iterator:
+        pass
+    assert captured["verify"] is False
+    assert captured["ca_bundle"] == ""
+
+
 async def test_streams_without_buffering(monkeypatch: pytest.MonkeyPatch) -> None:
     state = _Stub()
     gate = asyncio.Event()
