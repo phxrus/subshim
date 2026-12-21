@@ -56,3 +56,37 @@ def test_to_artist_ignores_non_list_album_field() -> None:
     )
     assert artist.album_count == 0
     assert artist.albums == []
+
+
+def test_to_artist_carries_list_metadata_fields() -> None:
+    """OpenSubsonic ArtistID3 fields map from a list payload (item 50)."""
+    artist = to_artist(
+        {
+            "id": "ar-1",
+            "name": "The Artist",
+            "coverArt": "ar-1",
+            "albumCount": 4,
+            "roles": ["albumartist", "artist", "maincredit"],
+            "sortName": "Artist, The",
+            "musicBrainzId": "mbid-1",
+            "artistImageUrl": "https://img.example/ar-1.jpg",
+        },
+        "upstream",
+    )
+    assert artist.cover_url == "ar-1"
+    assert artist.album_count == 4
+    assert artist.roles == ["albumartist", "artist", "maincredit"]
+    assert artist.sort_name == "Artist, The"
+    assert artist.musicbrainz_id == "mbid-1"
+    assert artist.artist_image_url == "https://img.example/ar-1.jpg"
+
+
+def test_to_artist_absent_list_metadata_is_none() -> None:
+    """A legacy upstream artist without optional fields maps to empty values."""
+    artist = to_artist({"id": "ar-2", "name": "Legacy"}, "upstream")
+    assert artist.cover_url is None
+    assert artist.album_count == 0
+    assert artist.roles is None
+    assert artist.sort_name is None
+    assert artist.musicbrainz_id is None
+    assert artist.artist_image_url is None

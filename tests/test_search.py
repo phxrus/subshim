@@ -101,6 +101,67 @@ def test_search3_returns_artists_and_albums(
     assert len(data["song"]) == 1
 
 
+def test_search3_artist_includes_list_metadata(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """search3.artist carries the same list fields as getArtists."""
+    _mock_library(
+        monkeypatch,
+        artists=[
+            Artist(
+                id="subsonic_upstream:artist1",
+                provider="subsonic_upstream",
+                name="Test Artist",
+                cover_url="ar-1",
+                album_count=2,
+                roles=["albumartist", "artist", "maincredit"],
+                sort_name="Artist, Test",
+                musicbrainz_id="mbid-1",
+                artist_image_url="https://img.example/ar-1.jpg",
+            )
+        ],
+    )
+
+    resp = client.get("/rest/search3?query=test")
+    artist = resp.json()["subsonic-response"]["searchResult3"]["artist"][0]
+
+    assert artist == {
+        "id": "subsonic_upstream:artist:artist1",
+        "name": "Test Artist",
+        "coverArt": "ar-1",
+        "albumCount": 2,
+        "roles": ["albumartist", "artist", "maincredit"],
+        "sortName": "Artist, Test",
+        "musicBrainzId": "mbid-1",
+        "artistImageUrl": "https://img.example/ar-1.jpg",
+    }
+
+
+def test_search3_artist_omits_absent_list_metadata(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Absent optional artist fields are omitted from search3.artist."""
+    _mock_library(
+        monkeypatch,
+        artists=[
+            Artist(
+                id="subsonic_upstream:artist2",
+                provider="subsonic_upstream",
+                name="Minimal Artist",
+            )
+        ],
+    )
+
+    resp = client.get("/rest/search3?query=minimal")
+    artist = resp.json()["subsonic-response"]["searchResult3"]["artist"][0]
+
+    assert artist == {
+        "id": "subsonic_upstream:artist:artist2",
+        "name": "Minimal Artist",
+        "albumCount": 0,
+    }
+
+
 def test_search3_respects_limits(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
