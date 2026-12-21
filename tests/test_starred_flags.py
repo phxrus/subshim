@@ -115,8 +115,10 @@ def _seed(index: SQLiteTrackIndex) -> None:
 
 def _starred_at(index: SQLiteTrackIndex) -> str | None:
     async def read() -> str | None:
-        mapping = await index.get("mock", "1")
-        return mapping.updated_at if mapping else None
+        for mapping in await index.list_starred():
+            if mapping.provider == "mock" and mapping.external_id == "1":
+                return mapping.updated_at
+        return None
 
     return asyncio.run(read())
 

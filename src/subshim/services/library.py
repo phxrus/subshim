@@ -9,8 +9,19 @@ import structlog
 
 from subshim.core.config import get_settings
 from subshim.core.models import Album, Artist, ArtistIndex, Directory, Quality, Track
-from subshim.core.provider import MusicProvider, ProviderRegistry, SearchResult
-from subshim.core.storage import TrackIndex, TrackMapping
+from subshim.core.provider import (
+    MusicProvider,
+    ProviderFeature,
+    ProviderRegistry,
+    SearchResult,
+    UnsupportedOperation,
+)
+from subshim.core.storage import (
+    AlbumMapping,
+    ArtistMapping,
+    TrackIndex,
+    TrackMapping,
+)
 from subshim.services.dedupe import dedupe_tracks
 
 logger = structlog.get_logger()
@@ -22,6 +33,10 @@ def mapping_to_track(mapping: TrackMapping, provider_id: str) -> Track:
     Pure conversion with no service state; used by the CLI and by
     LibraryService._mapping_to_track.
     """
+    try:
+        downloaded_quality = Quality(mapping.downloaded_quality or "")
+    except ValueError:
+        downloaded_quality = Quality.UNKNOWN
     return Track(
         id=f"{provider_id}:{mapping.external_id}",
         provider=provider_id,
@@ -40,7 +55,7 @@ def mapping_to_track(mapping: TrackMapping, provider_id: str) -> Track:
         cover_url=mapping.cover_url,
         bitrate=mapping.bitrate,
         codec=mapping.codec,
-        downloaded_quality=Quality(mapping.downloaded_quality),
+        downloaded_quality=downloaded_quality,
         local_path=mapping.local_path,
         content_hash=mapping.content_hash,
         file_size=mapping.file_size,
@@ -463,6 +478,236 @@ class LibraryService:
     def _mapping_to_track(self, mapping: TrackMapping, provider_id: str) -> Track:
         """Converts a TrackMapping from storage into a Track."""
         return mapping_to_track(mapping, provider_id)
+
+    @staticmethod
+    def _has_capability(
+        provider: MusicProvider | None, feature: ProviderFeature
+    ) -> bool:
+        if provider is None:
+            return False
+        capabilities: object = getattr(provider, "capabilities", frozenset())
+        if not isinstance(capabilities, frozenset):
+            return False
+        return feature in capabilities
+
+    def _resolve_provider_optional(
+        self, item_id: str
+    ) -> tuple[MusicProvider | None, str, str]:
+        """Resolve a composite ID, allowing providers absent from the registry.
+
+        Absent providers keep the local-flags behaviour (no capability).
+        """
+        if ":" in item_id:
+            provider_id, external_id = item_id.split(":", 1)
+            return self._registry.get(provider_id), provider_id, external_id
+        provider = self._registry.get_default()
+        if provider is None:
+            raise ValueError("No providers available")
+        return provider, provider.id, item_id
+
+    def _resolve_collection(
+        self, collection_id: str, kind: str
+    ) -> tuple[MusicProvider | None, str]:
+        provider, _provider_id, external_id = self._resolve_provider_optional(
+            collection_id
+        )
+        prefix = f"{kind}:"
+        if external_id.startswith(prefix):
+            external_id = external_id[len(prefix) :]
+        return provider, external_id
+
+    async def star_track(self, track_id: str) -> None:
+        """Star a track upstream when supported, then in the local flags table."""
+        provider, provider_id, external_id = self._resolve_provider_optional(track_id)
+        if provider is not None and self._has_capability(
+            provider, ProviderFeature.STARRED
+        ):
+            await provider.star(external_id)
+        await self._storage.star_track(provider_id, external_id)
+        await self.promote_if_needed(provider_id, external_id)
+
+    async def unstar_track(self, track_id: str) -> None:
+        """Unstar a track upstream when supported, then locally."""
+        provider, provider_id, external_id = self._resolve_provider_optional(track_id)
+        if provider is not None and self._has_capability(
+            provider, ProviderFeature.STARRED
+        ):
+            await provider.unstar(external_id)
+        await self._storage.update_flags(provider_id, external_id, starred=False)
+
+    async def star_album(self, album_id: str) -> None:
+        """Star an album upstream; never write an album id into tracks/flags."""
+        provider, external_id = self._resolve_collection(album_id, "album")
+        if provider is None or not self._has_capability(
+            provider, ProviderFeature.STARRED
+        ):
+            return
+        try:
+            await provider.star_album(external_id)
+        except UnsupportedOperation:
+            logger.info("star_album_unsupported", provider=provider.id)
+
+    async def unstar_album(self, album_id: str) -> None:
+        """Unstar an album upstream; never write an album id into tracks/flags."""
+        provider, external_id = self._resolve_collection(album_id, "album")
+        if provider is None or not self._has_capability(
+            provider, ProviderFeature.STARRED
+        ):
+            return
+        try:
+            await provider.unstar_album(external_id)
+        except UnsupportedOperation:
+            logger.info("unstar_album_unsupported", provider=provider.id)
+
+    async def star_artist(self, artist_id: str) -> None:
+        """Star an artist upstream; never write an artist id into tracks/flags."""
+        provider, external_id = self._resolve_collection(artist_id, "artist")
+        if provider is None or not self._has_capability(
+            provider, ProviderFeature.STARRED
+        ):
+            return
+        try:
+            await provider.star_artist(external_id)
+        except UnsupportedOperation:
+            logger.info("star_artist_unsupported", provider=provider.id)
+
+    async def unstar_artist(self, artist_id: str) -> None:
+        """Unstar an artist upstream; never write an artist id into tracks/flags."""
+        provider, external_id = self._resolve_collection(artist_id, "artist")
+        if provider is None or not self._has_capability(
+            provider, ProviderFeature.STARRED
+        ):
+            return
+        try:
+            await provider.unstar_artist(external_id)
+        except UnsupportedOperation:
+            logger.info("unstar_artist_unsupported", provider=provider.id)
+
+    async def set_rating(self, track_id: str, rating: int) -> None:
+        """Set a rating upstream when supported, then in the local flags table."""
+        provider, provider_id, external_id = self._resolve_provider_optional(track_id)
+        if provider is not None and self._has_capability(
+            provider, ProviderFeature.RATINGS
+        ):
+            await provider.set_rating(external_id, rating)
+        await self._storage.update_flags(provider_id, external_id, rating=rating)
+        await self.promote_if_needed(provider_id, external_id)
+
+    async def scrobble(
+        self,
+        track_id: str,
+        *,
+        played_at: str,
+        submission: bool = True,
+        time: int | None = None,
+    ) -> None:
+        """Proxy a scrobble when supported and record the play locally."""
+        provider, provider_id, external_id = self._resolve_provider_optional(track_id)
+        if provider is not None and self._has_capability(
+            provider, ProviderFeature.RATINGS
+        ):
+            await provider.scrobble(external_id, submission=submission, time=time)
+        await self._storage.record_play(provider_id, external_id, played_at)
+
+    @staticmethod
+    def _strip_provider(provider_id: str, composite: str) -> str:
+        prefix = f"{provider_id}:"
+        return composite[len(prefix) :] if composite.startswith(prefix) else composite
+
+    @staticmethod
+    def _local_album(mapping: AlbumMapping) -> Album:
+        return Album(
+            id=f"{mapping.provider}:album:{mapping.external_id}",
+            provider=mapping.provider,
+            title=mapping.title,
+            artist=mapping.artist,
+            artist_id=(
+                f"{mapping.provider}:artist:{mapping.artist_id}"
+                if mapping.artist_id
+                else None
+            ),
+            year=mapping.year,
+            genre=mapping.genre,
+            cover_url=mapping.cover_url,
+            track_count=mapping.track_count,
+            duration_seconds=mapping.duration_seconds or 0,
+        )
+
+    @staticmethod
+    def _local_artist(mapping: ArtistMapping) -> Artist:
+        return Artist(
+            id=f"{mapping.provider}:artist:{mapping.external_id}",
+            provider=mapping.provider,
+            name=mapping.name,
+            cover_url=mapping.cover_url,
+            album_count=mapping.album_count,
+            track_count=mapping.track_count,
+        )
+
+    def _upstream_album(self, provider_id: str, album: Album) -> Album:
+        raw_id = self._strip_provider(provider_id, album.id)
+        artist_id = album.artist_id
+        if artist_id is not None:
+            raw_artist = self._strip_provider(provider_id, artist_id)
+            artist_id = f"{provider_id}:artist:{raw_artist}"
+        return album.model_copy(
+            update={"id": f"{provider_id}:album:{raw_id}", "artist_id": artist_id}
+        )
+
+    def _upstream_artist(self, provider_id: str, artist: Artist) -> Artist:
+        raw_id = self._strip_provider(provider_id, artist.id)
+        return artist.model_copy(update={"id": f"{provider_id}:artist:{raw_id}"})
+
+    async def get_starred(self) -> SearchResult:
+        """Starred tracks/albums/artists from upstream providers plus local flags."""
+        result = SearchResult()
+        seen_tracks: set[str] = set()
+        seen_albums: set[str] = set()
+        seen_artists: set[str] = set()
+
+        for provider in self._registry.all():
+            if not self._has_capability(provider, ProviderFeature.STARRED):
+                continue
+            try:
+                upstream = await provider.get_starred_all()
+            except Exception as exc:  # noqa: BLE001 - fall back to local flags
+                logger.warning(
+                    "get_starred_provider_failed",
+                    provider=provider.id,
+                    error=str(exc) or type(exc).__name__,
+                )
+                continue
+            for track in upstream.tracks:
+                if track.id not in seen_tracks:
+                    seen_tracks.add(track.id)
+                    result.tracks.append(track)
+            for album in upstream.albums:
+                normalized = self._upstream_album(provider.id, album)
+                if normalized.id not in seen_albums:
+                    seen_albums.add(normalized.id)
+                    result.albums.append(normalized)
+            for artist in upstream.artists:
+                normalized_artist = self._upstream_artist(provider.id, artist)
+                if normalized_artist.id not in seen_artists:
+                    seen_artists.add(normalized_artist.id)
+                    result.artists.append(normalized_artist)
+
+        for mapping in await self._storage.list_starred():
+            track = mapping_to_track(mapping, mapping.provider)
+            if track.id not in seen_tracks:
+                seen_tracks.add(track.id)
+                result.tracks.append(track)
+        for album_mapping in await self._storage.list_starred_albums():
+            album = self._local_album(album_mapping)
+            if album.id not in seen_albums:
+                seen_albums.add(album.id)
+                result.albums.append(album)
+        for artist_mapping in await self._storage.list_starred_artists():
+            local_artist = self._local_artist(artist_mapping)
+            if local_artist.id not in seen_artists:
+                seen_artists.add(local_artist.id)
+                result.artists.append(local_artist)
+        return result
 
     async def promote_if_needed(self, provider: str, external_id: str) -> None:
         """Move a track to the permanent folder if it is starred or rating >= threshold.

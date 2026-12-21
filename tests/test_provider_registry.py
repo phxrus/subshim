@@ -529,8 +529,8 @@ class TestCapabilityValidation:
         assert c.reason == "missing_method:search"
         assert c.declared_capabilities is None
 
-    async def test_capability_with_empty_method_list_fails(self, mocker: Any) -> None:
-        """A declared capability whose mapped method list is empty — load fails."""
+    async def test_ratings_capability_without_methods_fails(self, mocker: Any) -> None:
+        """RATINGS maps to set_rating/scrobble, so a provider without them fails."""
         from subshim.core.provider import ProviderFeature
 
         provider_class = self._make_provider_class(
@@ -560,7 +560,7 @@ class TestCapabilityValidation:
         c = registry.get("test_provider")
         assert c is not None
         assert c.status == ProviderCandidateStatus.FAILED
-        assert c.reason == "no_mapped_method:ratings"
+        assert c.reason == "missing_method:ratings"
         assert c.declared_capabilities is None
 
     async def test_unknown_capability_fails(self, mocker: Any) -> None:

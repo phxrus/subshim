@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import xml.etree.ElementTree as ET
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from typing import Any
 
 import httpx
@@ -229,6 +229,75 @@ class SubsonicAPI:
     async def get_playlist(self, playlist_id: str) -> dict[str, Any]:
         """Fetch a playlist by ID (getPlaylist)."""
         return await self._request("getPlaylist", {"id": playlist_id})
+
+    async def get_starred2(self) -> dict[str, Any]:
+        """Fetch starred songs, albums and artists (getStarred2)."""
+        resp = await self._request("getStarred2")
+        starred = resp.get("starred2")
+        return dict(starred) if isinstance(starred, dict) else {}
+
+    async def _star(
+        self,
+        method: str,
+        *,
+        song_ids: Sequence[str] = (),
+        album_ids: Sequence[str] = (),
+        artist_ids: Sequence[str] = (),
+    ) -> None:
+        params: dict[str, str | int | list[str]] = {}
+        if song_ids:
+            params["id"] = list(song_ids)
+        if album_ids:
+            params["albumId"] = list(album_ids)
+        if artist_ids:
+            params["artistId"] = list(artist_ids)
+        await self._request(method, params)
+
+    async def star(
+        self,
+        *,
+        song_ids: Sequence[str] = (),
+        album_ids: Sequence[str] = (),
+        artist_ids: Sequence[str] = (),
+    ) -> None:
+        """Add songs, albums and/or artists to favourites (star)."""
+        await self._star(
+            "star",
+            song_ids=song_ids,
+            album_ids=album_ids,
+            artist_ids=artist_ids,
+        )
+
+    async def unstar(
+        self,
+        *,
+        song_ids: Sequence[str] = (),
+        album_ids: Sequence[str] = (),
+        artist_ids: Sequence[str] = (),
+    ) -> None:
+        """Remove songs, albums and/or artists from favourites (unstar)."""
+        await self._star(
+            "unstar",
+            song_ids=song_ids,
+            album_ids=album_ids,
+            artist_ids=artist_ids,
+        )
+
+    async def set_rating(self, track_id: str, rating: int) -> None:
+        """Set the user rating (0-5) of a song (setRating)."""
+        await self._request("setRating", {"id": track_id, "rating": rating})
+
+    async def scrobble(
+        self, track_id: str, *, submission: bool = True, time: int | None = None
+    ) -> None:
+        """Submit a play or now-playing entry (scrobble)."""
+        params: dict[str, str | int | list[str]] = {
+            "id": track_id,
+            "submission": "true" if submission else "false",
+        }
+        if time is not None:
+            params["time"] = time
+        await self._request("scrobble", params)
 
     async def create_playlist(self, name: str, song_ids: list[str]) -> dict[str, Any]:
         """Create a playlist (createPlaylist)."""

@@ -1,5 +1,5 @@
 -- Subshim Storage Schema
--- Version: 5
+-- Version: 6
 -- Applied at startup via the schema_version table
 
 -- Schema version table (for migrations)
@@ -51,10 +51,6 @@ CREATE TABLE IF NOT EXISTS tracks (
 
     -- Cached track state
     state               TEXT NOT NULL DEFAULT 'tmp',-- 'tmp' | 'ready' | 'error' | ...
-    starred             INTEGER NOT NULL DEFAULT 0, -- 0/1 (bool)
-    rating              INTEGER NOT NULL DEFAULT 0, -- 0-5 or a similar scale
-    play_count          INTEGER NOT NULL DEFAULT 0, -- number of plays
-    last_played         TEXT,                       -- ISO8601, last play time
 
     -- Uniqueness: one external ID per provider
     UNIQUE (provider, external_id)
@@ -78,6 +74,22 @@ CREATE INDEX IF NOT EXISTS idx_tracks_downloaded_at
 
 CREATE INDEX IF NOT EXISTS idx_tracks_content_hash
     ON tracks(content_hash) WHERE content_hash IS NOT NULL;
+
+-- Per-track user flags, kept out of tracks so starring never requires a partial
+-- tracks row. Rows may exist for tracks that are not in the local index yet.
+CREATE TABLE IF NOT EXISTS track_flags (
+    provider            TEXT NOT NULL,
+    external_id         TEXT NOT NULL,
+    starred             INTEGER NOT NULL DEFAULT 0, -- 0/1 (bool)
+    rating              INTEGER NOT NULL DEFAULT 0, -- 0-5 or a similar scale
+    play_count          INTEGER NOT NULL DEFAULT 0, -- number of plays
+    last_played         TEXT,                       -- ISO8601, last play time
+    updated_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    PRIMARY KEY (provider, external_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_track_flags_starred
+    ON track_flags(starred) WHERE starred = 1;
 
 -- Albums table (aggregated, to speed up getAlbum / getMusicDirectory)
 CREATE TABLE IF NOT EXISTS albums (

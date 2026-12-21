@@ -75,7 +75,7 @@ CAPABILITY_METHOD_MAP: dict[ProviderFeature, list[str]] = {
     ProviderFeature.LIBRARY_TRACKS: ["get_all_artists"],
     ProviderFeature.PLAYLISTS: ["get_playlists", "get_playlist"],
     ProviderFeature.STARRED: ["get_starred", "star", "unstar"],
-    ProviderFeature.RATINGS: [],
+    ProviderFeature.RATINGS: ["set_rating", "scrobble"],
     ProviderFeature.WRITE: ["write_track"],
     ProviderFeature.DELETE: ["delete_track"],
     ProviderFeature.LYRICS: ["get_lyrics"],
@@ -277,6 +277,14 @@ class MusicProvider(ABC):
         """
         return []
 
+    async def get_starred_all(self) -> SearchResult:
+        """Starred tracks plus artists and albums when the provider serves them.
+
+        The base implementation returns the tracks from :meth:`get_starred`
+        with empty artist and album lists.
+        """
+        return SearchResult(tracks=await self.get_starred())
+
     async def star(self, track_id: str) -> None:
         """Add a track to the user's favourites.
 
@@ -302,6 +310,51 @@ class MusicProvider(ABC):
         requires this method on the provider class itself.
         """
         raise UnsupportedOperation(f"{self.id}: unstar() is not supported")
+
+    async def star_album(self, album_id: str) -> None:
+        """Add an album to the user's favourites.
+
+        The default raises :class:`UnsupportedOperation`; override it when the
+        provider can favourite albums.
+        """
+        raise UnsupportedOperation(f"{self.id}: star_album() is not supported")
+
+    async def unstar_album(self, album_id: str) -> None:
+        """Remove an album from the user's favourites.
+
+        The default raises :class:`UnsupportedOperation`.
+        """
+        raise UnsupportedOperation(f"{self.id}: unstar_album() is not supported")
+
+    async def star_artist(self, artist_id: str) -> None:
+        """Add an artist to the user's favourites.
+
+        The default raises :class:`UnsupportedOperation`.
+        """
+        raise UnsupportedOperation(f"{self.id}: star_artist() is not supported")
+
+    async def unstar_artist(self, artist_id: str) -> None:
+        """Remove an artist from the user's favourites.
+
+        The default raises :class:`UnsupportedOperation`.
+        """
+        raise UnsupportedOperation(f"{self.id}: unstar_artist() is not supported")
+
+    async def set_rating(self, track_id: str, rating: int) -> None:
+        """Set the user's rating (0-5) for a track.
+
+        The default raises :class:`UnsupportedOperation`.
+        """
+        raise UnsupportedOperation(f"{self.id}: set_rating() is not supported")
+
+    async def scrobble(
+        self, track_id: str, *, submission: bool = True, time: int | None = None
+    ) -> None:
+        """Report a play (or now-playing) to the provider.
+
+        The default raises :class:`UnsupportedOperation`.
+        """
+        raise UnsupportedOperation(f"{self.id}: scrobble() is not supported")
 
     async def close(self) -> None:  # noqa: B027 - optional no-op hook by design
         """Close connections/resources. Called on shutdown."""
