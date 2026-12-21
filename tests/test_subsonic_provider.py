@@ -99,6 +99,95 @@ async def test_get_album_list_returns_typed_albums(
     assert album.duration_seconds == 2571
 
 
+@pytest.mark.parametrize("key", ["searchResult3", "searchResult2", "searchResult"])
+async def test_search_page_forwards_counts_and_offsets_upstream(
+    subsonic_responses: dict[str, dict[str, Any]], key: str
+) -> None:
+    """search_page: forwards song/artist/album counts and offsets to upstream."""
+    captured: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        return httpx.Response(200, json=subsonic_responses[key], request=request)
+
+    transport = httpx.MockTransport(handler)
+    provider = SubsonicUpstreamProvider({"url": BASE_URL})
+    provider._api._client = httpx.AsyncClient(transport=transport, base_url=BASE_URL)
+
+    result = await provider.search_page(
+        "John Coltrane",
+        song_count=5,
+        song_offset=3,
+        artist_count=2,
+        artist_offset=1,
+        album_count=4,
+        album_offset=0,
+    )
+
+    assert "/rest/search3" in captured["url"]
+    assert "songCount=5" in captured["url"]
+    assert "songOffset=3" in captured["url"]
+    assert "artistCount=2" in captured["url"]
+    assert "artistOffset=1" in captured["url"]
+    assert "albumCount=4" in captured["url"]
+    assert "albumOffset" not in captured["url"]
+
+    assert len(result.tracks) == 1
+    assert len(result.artists) == 1
+    assert len(result.albums) == 1
+
+
+async def test_get_album_list_by_year_forwards_type_and_bounds_upstream(
+    subsonic_responses: dict[str, dict[str, Any]],
+) -> None:
+    """get_album_list_by_year: sends type=byYear plus fromYear/toYear when set."""
+    captured: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        return httpx.Response(
+            200, json=subsonic_responses["albumList2"], request=request
+        )
+
+    transport = httpx.MockTransport(handler)
+    provider = SubsonicUpstreamProvider({"url": BASE_URL})
+    provider._api._client = httpx.AsyncClient(transport=transport, base_url=BASE_URL)
+
+    albums = await provider.get_album_list_by_year(
+        from_year=1950, to_year=1970, size=5, offset=0
+    )
+
+    assert "/rest/getAlbumList2" in captured["url"]
+    assert "type=byYear" in captured["url"]
+    assert "fromYear=1950" in captured["url"]
+    assert "toYear=1970" in captured["url"]
+    assert len(albums) == 1
+    assert albums[0].id == "subsonic_upstream:al-1"
+
+
+async def test_get_album_list_by_year_omits_bounds_when_none(
+    subsonic_responses: dict[str, dict[str, Any]],
+) -> None:
+    """get_album_list_by_year: no fromYear/toYear when both bounds are None."""
+    captured: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        return httpx.Response(
+            200, json=subsonic_responses["albumList2"], request=request
+        )
+
+    transport = httpx.MockTransport(handler)
+    provider = SubsonicUpstreamProvider({"url": BASE_URL})
+    provider._api._client = httpx.AsyncClient(transport=transport, base_url=BASE_URL)
+
+    await provider.get_album_list_by_year(size=5, offset=0)
+
+    assert "type=byYear" in captured["url"]
+    assert "fromYear" not in captured["url"]
+    assert "toYear" not in captured["url"]
+
+
 @pytest.mark.parametrize(
     ("key", "method"),
     [("randomSongs", "random"), ("songsByGenre", "genre")],

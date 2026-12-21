@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- `subsonic_upstream` provider: `search3` forwards `songOffset`/`artistOffset`/`albumOffset` upstream (only when non-zero) and `getAlbumList2` forwards `fromYear`/`toYear` only when set; `SubsonicUpstreamProvider` declares `ProviderFeature.SEARCH_OFFSETS` and `ProviderFeature.ALBUM_LIST_BY_YEAR` and implements `search_page` and `get_album_list_by_year` (ADR-0026 stage 3).
 ## [1.0.2] - 2026-12-22
 
 ### Added

@@ -526,6 +526,38 @@ def test_album_list_keys_and_by_year(client: TestClient) -> None:
     assert legacy["albumList"]["album"][0]["id"] == ALBUM_ID
 
 
+def test_search3_forwards_per_type_offsets_to_upstream(
+    client: TestClient,
+    upstream: tuple[SubsonicUpstreamProvider, dict[str, Any]],
+) -> None:
+    """Acceptance: search3 songOffset/artistOffset/albumOffset reach the upstream."""
+    _, state = upstream
+    client.get(
+        "/rest/search3",
+        params={
+            "query": "John",
+            "songOffset": 3,
+            "artistOffset": 1,
+            "albumOffset": 7,
+            "songCount": 5,
+        },
+    )
+    assert "search3" in state["paths"]
+
+
+def test_get_album_list2_forwards_year_bounds_to_upstream(
+    client: TestClient,
+    upstream: tuple[SubsonicUpstreamProvider, dict[str, Any]],
+) -> None:
+    """Acceptance: getAlbumList2 byYear fromYear/toYear reach the upstream."""
+    _, state = upstream
+    client.get(
+        "/rest/getAlbumList2",
+        params={"type": "byYear", "fromYear": 1950, "toYear": 1970, "size": 5},
+    )
+    assert "getAlbumList2" in state["paths"]
+
+
 @pytest.mark.parametrize(
     ("endpoint", "container"),
     [

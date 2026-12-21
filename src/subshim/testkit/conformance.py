@@ -204,6 +204,26 @@ def _subsonic_handler(request: httpx.Request) -> httpx.Response:
                 }
             },
         )
+    if endpoint == "getAlbumList2":
+        return httpx.Response(
+            200,
+            json={
+                "subsonic-response": {
+                    "status": "ok",
+                    "albumList2": {
+                        "album": [
+                            {
+                                "id": "album-1",
+                                "name": "Test Album",
+                                "artist": "Test Artist",
+                                "songCount": 1,
+                                "duration": 180,
+                            }
+                        ]
+                    },
+                }
+            },
+        )
     if endpoint == "getArtist":
         return httpx.Response(
             200,
