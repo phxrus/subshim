@@ -168,7 +168,7 @@ corresponding capability; otherwise the legacy behavior is kept.
 
 |Method|Parameters|Description|
 |---|---|---|
-|`GET /rest/getCoverArt`|`id` (required), `size` (optional)|Album/track/artist cover art.|
+|`GET /rest/getCoverArt`|`id` (required), `size` (optional)|Album/track/artist cover art. Accepts canonical IDs and raw cover art IDs; HTTP 404 when artwork is missing.|
 
 ### Playlists, ratings, scrobble
 
@@ -454,11 +454,21 @@ artist's albums. Album and root directories omit those fields.
 - Returns a binary image (`image/jpeg`, `image/png`).
 - Headers: `Content-Type`, `Content-Length`,  
     `Cache-Control: public, max-age=31536000`.
+- Accepts raw cover art IDs (`ar-...`, `al-...`, `mf-...`, `pl-...`, with or
+  without the upstream hash) and canonical entity IDs: canonical artist and
+  album IDs (`<provider>:artist:<up>`, `<provider>:album:<up>`) resolve
+  through `getArtist`/`getAlbum` to the entity's `coverArt` ID before the
+  image is fetched, and song IDs (`<provider>:<song>`, `<provider>:song:<up>`)
+  resolve to their artwork or pass through to the provider.
 - Song `coverArt` values are unified to the hashless `mf-<id>` form on every
     song-bearing endpoint (album songs, random songs, music-directory children,
     starred songs, genre songs, playlist entries, search results and `getSong`).
     `getCoverArt` continues to accept both `mf-<id>` and the hashed
     `mf-<id>_<hash>` form unchanged, as well as canonical entity IDs.
+- When the ID is unknown, the canonical entity does not exist, or the entity
+  has no cover art, the endpoint answers **HTTP 404** with the Subsonic error
+  envelope (`code: 70`). Successful covers keep HTTP 200 and the headers
+  above.
 
 ---
 

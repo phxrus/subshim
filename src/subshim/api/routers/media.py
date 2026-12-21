@@ -56,6 +56,15 @@ def _media_error(prefix: str, exc: Exception) -> SubsonicError:
     return SubsonicError(code=0, message=f"{prefix}: {exc}")
 
 
+def _cover_error(code: int, message: str) -> SubsonicError:
+    """Cover not-found errors answer HTTP 404; other errors keep the envelope."""
+    return SubsonicError(
+        code=code,
+        message=message,
+        status_code=404 if code == 70 else 200,
+    )
+
+
 # --- Stream ---
 @router.get("/stream")
 @router.get("/stream.view")
@@ -168,17 +177,20 @@ async def get_cover_art(
     try:
         cover_bytes = await stream_service.get_cover(id)
     except NotImplementedError:
-        raise SubsonicError(code=70, message="Cover art not available") from None
+        raise _cover_error(70, "Cover art not available") from None
     except Exception as exc:  # noqa: BLE001 - API layer must never crash the request
+        expected = upstream_error(exc)
+        if expected is not None:
+            raise _cover_error(*expected) from exc
         raise _media_error("Cover failed", exc) from exc
 
     if cover_bytes is None:
-        raise SubsonicError(code=70, message="Cover art not available")
+        raise _cover_error(70, "Cover art not available")
 
     # Some upstreams return a 200 JSON error envelope instead of image bytes.
     upstream_failure = parse_error_envelope(cover_bytes)
     if upstream_failure is not None:
-        raise SubsonicError(*upstream_failure)
+        raise _cover_error(*upstream_failure)
 
     content_type = guess_image_content_type(cover_bytes)
     if content_type == "application/octet-stream":

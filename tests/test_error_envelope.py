@@ -39,8 +39,10 @@ def strict_client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     return TestClient(create_app())
 
 
-def _error(response: Any, response_format: str) -> tuple[str, int, str]:
-    assert response.status_code == 200
+def _error(
+    response: Any, response_format: str, status_code: int = 200
+) -> tuple[str, int, str]:
+    assert response.status_code == status_code
     if response_format == "xml":
         root = ET.fromstring(response.content)  # noqa: S314 - server-generated XML
         return (
@@ -214,9 +216,58 @@ def test_get_cover_art_upstream_error_body_becomes_envelope(
         params={"id": "bad", "f": response_format, **GOOD},
     )
 
-    status, code, message = _error(response, response_format)
+    status, code, message = _error(response, response_format, 404)
     assert status == "failed"
     assert (code, message) == (70, "Cover not found")
+
+
+@pytest.mark.parametrize("response_format", ["json", "xml"])
+def test_get_cover_art_upstream_not_found_error_returns_404(
+    strict_client: TestClient,
+    response_format: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import subshim.api.routes as routes_module
+
+    stream = MagicMock()
+    stream.get_cover = AsyncMock(
+        side_effect=UpstreamSubsonicError(70, "Artwork not found")
+    )
+    monkeypatch.setattr(routes_module, "get_stream", lambda: stream)
+
+    response = strict_client.get(
+        "/rest/getCoverArt",
+        params={"id": "bad", "f": response_format, **GOOD},
+    )
+
+    status, code, message = _error(response, response_format, 404)
+    assert status == "failed"
+    assert (code, message) == (70, "Artwork not found")
+
+
+@pytest.mark.parametrize("response_format", ["json", "xml"])
+def test_get_cover_art_upstream_http_404_returns_404(
+    strict_client: TestClient,
+    response_format: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import subshim.api.routes as routes_module
+
+    class _MissingArtwork(Exception):
+        response = SimpleNamespace(status_code=404)
+
+    stream = MagicMock()
+    stream.get_cover = AsyncMock(side_effect=_MissingArtwork())
+    monkeypatch.setattr(routes_module, "get_stream", lambda: stream)
+
+    response = strict_client.get(
+        "/rest/getCoverArt",
+        params={"id": "bad", "f": response_format, **GOOD},
+    )
+
+    status, code, message = _error(response, response_format, 404)
+    assert status == "failed"
+    assert (code, message) == (70, "Upstream returned HTTP 404")
 
 
 def test_stream_upstream_error_passes_code(

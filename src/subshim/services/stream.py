@@ -355,14 +355,26 @@ class StreamService:
         3. Miss — query the provider, write the file and the record (with LRU eviction).
         4. `cover_cache_dir` is empty — proxy without caching.
 
-        Returns ``None`` when the provider has no cover for ``cover_id``.
+        Canonical entity IDs (``artist:<id>``, ``album:<id>``, ``song:<id>``
+        or ``track:<id>``) resolve to the entity's cover art ID before the
+        provider is called. Raw cover art IDs pass through unchanged.
+
+        Returns ``None`` when the provider has no cover for ``cover_id`` or
+        the canonical entity does not exist or has no artwork.
         """
-        provider, external_id = self._resolve_provider(cover_id)
+        try:
+            provider, external_id = self._resolve_provider(cover_id)
+        except ValueError:
+            logger.debug("cover_provider_not_found", cover_id=cover_id)
+            return None
 
         settings = get_settings()
         cache_dir = settings.storage.cover_cache_dir
         if not cache_dir:
-            return await provider.get_cover(external_id)
+            cover_target = await self._resolve_cover_target(provider, external_id)
+            if cover_target is None:
+                return None
+            return await provider.get_cover(cover_target)
 
         url_hash = hashlib.sha256(cover_id.encode()).hexdigest()[:32]
 
@@ -389,7 +401,10 @@ class StreamService:
             cache="cover",
         )
         # Not in the cache — ask the provider
-        cover_bytes = await provider.get_cover(external_id)
+        cover_target = await self._resolve_cover_target(provider, external_id)
+        if cover_target is None:
+            return None
+        cover_bytes = await provider.get_cover(cover_target)
         if cover_bytes is None:
             return None
 
@@ -404,6 +419,55 @@ class StreamService:
                 error=str(exc),
             )
         return cover_bytes
+
+    @staticmethod
+    def _is_not_found(error: BaseException) -> bool:
+        """Return whether a provider error means the requested entity is absent."""
+        if getattr(error, "code", None) == 70:
+            return True
+        response = getattr(error, "response", None)
+        return getattr(response, "status_code", None) in (404, 410)
+
+    async def _resolve_cover_target(
+        self, provider: MusicProvider, external_id: str
+    ) -> str | None:
+        """Resolve a canonical entity ID to the provider's cover art ID.
+
+        ``artist:<id>``, ``album:<id>`` and ``song:<id>``/``track:<id>`` are
+        canonical Subshim entity IDs; their artwork ID comes from the entity's
+        ``cover_url``. Raw cover art IDs (``ar-...``, ``al-...``, ``mf-...``,
+        ``pl-...``) pass through unchanged. Returns ``None`` when the entity
+        does not exist or has no cover art.
+        """
+        kind, sep, raw_id = external_id.partition(":")
+        if not sep or kind not in {"artist", "album", "song", "track"}:
+            return external_id
+
+        raw_id = raw_id.removeprefix(f"{provider.id}:")
+        try:
+            if kind == "artist":
+                artist = await provider.get_artist(raw_id)
+                cover_url = artist.cover_url if artist else None
+            elif kind == "album":
+                album = await provider.get_album(raw_id)
+                cover_url = album.cover_url if album else None
+            else:
+                track = await provider.get_track(raw_id)
+                cover_url = track.cover_url if track else None
+        except Exception as exc:  # noqa: BLE001 - missing entity becomes no artwork
+            if not self._is_not_found(exc):
+                raise
+            logger.debug(
+                "cover_entity_not_found",
+                provider=provider.id,
+                entity_type=kind,
+                external_id=raw_id,
+            )
+            return None
+
+        if not cover_url:
+            return None
+        return cover_url.removeprefix(f"{provider.id}:")
 
     async def _tag_downloaded_file(
         self,
