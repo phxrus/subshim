@@ -28,7 +28,7 @@ jobs:
         # Builds linux/amd64 and linux/arm64 and pushes a single multi-arch
         # manifest list. Push only happens on tag pushes; a manual
         # workflow_dispatch run builds without publishing (tag-only publishing).
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/amd64,linux/arm64
