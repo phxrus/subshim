@@ -1,11 +1,72 @@
 from __future__ import annotations
 
+import json
+import xml.etree.ElementTree as ET
 from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
 
 from subshim.core.models import StreamHandle
+
+
+def _parse_int(value: Any, default: int = 0) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _subsonic_error_from_json(payload: dict[str, Any]) -> tuple[int, str] | None:
+    response = payload.get("subsonic-response")
+    if not isinstance(response, dict):
+        return None
+    error = response.get("error")
+    if isinstance(error, dict):
+        return (
+            _parse_int(error.get("code"), 0),
+            str(error.get("message", "Unknown error")),
+        )
+    if response.get("status") == "failed":
+        return 0, "Upstream Subsonic error"
+    return None
+
+
+def _subsonic_error_from_payload(body: bytes) -> tuple[int, str] | None:
+    """Extract (code, message) from a JSON or XML Subsonic error body."""
+    text = body.decode("utf-8", errors="replace").strip()
+    if not text:
+        return None
+    if text.startswith("{"):
+        try:
+            payload = json.loads(text)
+        except json.JSONDecodeError:
+            payload = None
+        if isinstance(payload, dict):
+            return _subsonic_error_from_json(payload)
+    try:
+        root = ET.fromstring(text)  # noqa: S314 - upstream error XML, no entity expansion
+    except ET.ParseError:
+        return None
+    error = root.find("error")
+    if error is None:
+        for child in root:
+            if child.tag == "error" or child.tag.endswith("}error"):
+                error = child
+                break
+    if error is not None:
+        return (
+            _parse_int(error.get("code"), 0),
+            error.get("message", "Unknown error"),
+        )
+    if root.get("status") == "failed":
+        return 0, "Upstream Subsonic error"
+    return None
+
+
+async def _empty_iterator() -> AsyncIterator[bytes]:
+    if False:  # pragma: no cover - makes this an async generator
+        yield b""
 
 
 class SubsonicAPI:
@@ -199,37 +260,93 @@ class SubsonicAPI:
         """Delete a playlist (deletePlaylist)."""
         return await self._request("deletePlaylist", {"id": playlist_id})
 
-    async def stream(self, track_id: str, bitrate: int | None = None) -> StreamHandle:
-        """Open a streaming response.
+    async def stream(
+        self,
+        track_id: str,
+        bitrate: int | None = None,
+        range_header: str | None = None,
+    ) -> StreamHandle:
+        """Open a streaming response with a single GET request.
 
-        Returns a StreamHandle with an async iterator of bytes.
+        The response is inspected before returning the handle: upstream
+        Subsonic error envelopes become ``SubsonicError``, and Range headers
+        are forwarded and relayed when honoured by the upstream.
         """
-        params = {"id": track_id}
+        params: dict[str, Any] = {"id": track_id}
         if bitrate:
             params["bitRate"] = str(bitrate)
 
-        # Use a streaming response
         all_params = self._auth_params()
         all_params.update(params)
+        headers = {"Range": range_header} if range_header else None
+        request = self._client.build_request(
+            "GET", "/rest/stream", params=all_params, headers=headers
+        )
+        response = await self._client.send(request, stream=True)
+
+        if response.status_code == 416:
+            content_range = response.headers.get("Content-Range")
+            await response.aclose()
+            handle = StreamHandle(_empty_iterator(), "audio/mpeg", 0)
+            handle.status_code = 416  # type: ignore[attr-defined]
+            handle.content_range = content_range  # type: ignore[attr-defined]
+            return handle
+
+        if response.status_code not in (200, 206):
+            status_code = response.status_code
+            body = await response.aread()
+            await response.aclose()
+            error = _subsonic_error_from_payload(body)
+            if error is not None:
+                raise SubsonicError(*error)
+            raise SubsonicError(
+                0, f"Upstream stream request failed (HTTP {status_code})"
+            )
+
+        raw_content_type = response.headers.get("Content-Type")
+        media_type = (
+            raw_content_type.split(";", 1)[0].strip().lower()
+            if raw_content_type
+            else ""
+        )
+        is_audio = (
+            not raw_content_type
+            or media_type.startswith("audio/")
+            or (media_type in {"application/ogg", "video/mp4"})
+        )
+        if not is_audio:
+            body = await response.aread()
+            await response.aclose()
+            error = _subsonic_error_from_payload(body)
+            if error is not None:
+                raise SubsonicError(*error)
+            raise SubsonicError(
+                0,
+                "Upstream stream returned non-audio content "
+                f"({raw_content_type or 'unknown content type'})",
+            )
+
+        raw_length = _parse_int(response.headers.get("Content-Length"), -1)
+        content_length = raw_length if raw_length >= 0 else None
+        status_code = response.status_code
+        content_range = (
+            response.headers.get("Content-Range") if status_code == 206 else None
+        )
+        content_type = raw_content_type or "audio/mpeg"
 
         async def byte_iterator() -> AsyncIterator[bytes]:
-            async with self._client.stream(
-                "GET", "/rest/stream", params=all_params
-            ) as response:
-                response.raise_for_status()
+            try:
                 async for chunk in response.aiter_bytes(8192):
                     yield chunk
+            finally:
+                await response.aclose()
 
-        # Fetch the headers for content-type and content-length:
-        # first make a HEAD request
-        head_resp = await self._client.head("/rest/stream", params=all_params)
-        head_resp.raise_for_status()
-
-        content_type = head_resp.headers.get("Content-Type", "audio/mpeg")
-        content_length = head_resp.headers.get("Content-Length")
-        content_length = int(content_length) if content_length else None
-
-        return StreamHandle(byte_iterator(), content_type, content_length)
+        handle = StreamHandle(byte_iterator(), content_type, content_length)
+        if status_code == 206:
+            handle.status_code = 206  # type: ignore[attr-defined]
+            if content_range is not None:
+                handle.content_range = content_range  # type: ignore[attr-defined]
+        return handle
 
     async def get_cover(self, cover_id: str) -> bytes:
         """Fetch the cover art."""

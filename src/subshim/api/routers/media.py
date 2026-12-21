@@ -13,6 +13,7 @@ from subshim.api.models import (
 )
 from subshim.core.media import guess_image_content_type
 from subshim.core.models import Quality
+from subshim.services.stream import RangeNotSatisfiableError
 
 router: APIRouter = APIRouter()
 
@@ -27,6 +28,7 @@ async def stream(
     format_: str | None = Query(
         None, alias="format"
     ),  # Subsonic format param (mp3, flac, etc.)
+    f: str = Depends(routes.get_format),
     bitRate: int | None = Query(None),
     timeOffset: str | None = Query(None),
     size: int | None = Query(None),
@@ -47,8 +49,22 @@ async def stream(
             quality = Quality.LOW
 
     try:
-        handle = await stream_service.open_stream(id, quality=quality)
+        handle = await stream_service.open_stream(
+            id, quality=quality, range_header=request.headers.get("Range")
+        )
+    except RangeNotSatisfiableError as exc:
+        headers = (
+            {"Content-Range": f"bytes */{exc.total}"} if exc.total is not None else None
+        )
+        return Response(status_code=416, headers=headers)
     except Exception as e:  # noqa: BLE001 - API layer must never crash the request
+        code = getattr(e, "code", None)
+        message = getattr(e, "message", None)
+        if isinstance(code, int) and isinstance(message, str):
+            return routes.render_response(
+                SubsonicErrorResponse(error=SubsonicError(code=code, message=message)),
+                f,
+            )
         return JSONResponse(
             content=SubsonicErrorResponse(
                 error=SubsonicError(code=0, message=f"Stream failed: {e}")
@@ -56,16 +72,19 @@ async def stream(
             status_code=500,
         )
 
-    request.headers.get("Range")
     headers = {
         "Content-Type": handle.content_type,
         "Accept-Ranges": "bytes",
     }
-    if handle.content_length:
+    content_range = getattr(handle, "content_range", None)
+    if content_range:
+        headers["Content-Range"] = str(content_range)
+    if handle.content_length is not None:
         headers["Content-Length"] = str(handle.content_length)
 
     return StreamingResponse(
         handle,
+        status_code=int(getattr(handle, "status_code", 200)),
         headers=headers,
         media_type=handle.content_type,
     )

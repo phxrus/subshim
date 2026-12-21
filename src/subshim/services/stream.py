@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import inspect
 import os
 import time
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -26,6 +28,119 @@ from subshim.services.lyrics import (
 )
 
 logger = structlog.get_logger()
+
+
+class RangeNotSatisfiableError(Exception):
+    """The requested Range cannot be satisfied for the stream."""
+
+    def __init__(self, total: int | None = None) -> None:
+        self.total = total
+        super().__init__("Range not satisfiable")
+
+
+@dataclass(frozen=True)
+class _ByteRange:
+    start: int | None = None
+    end: int | None = None
+    suffix: int | None = None
+
+
+def parse_range_header(value: str) -> _ByteRange:
+    """Parse a single ``bytes=`` Range header.
+
+    Raises RangeNotSatisfiableError for malformed or multi-range values.
+    """
+    unit, sep, rest = value.strip().partition("=")
+    rest = rest.strip()
+    if not sep or unit.strip().lower() != "bytes" or not rest or "," in rest:
+        raise RangeNotSatisfiableError
+    if rest.startswith("-"):
+        digits = rest[1:]
+        if not digits.isdigit() or int(digits) <= 0:
+            raise RangeNotSatisfiableError
+        return _ByteRange(suffix=int(digits))
+    start_text, sep, end_text = rest.partition("-")
+    if not sep or not start_text.isdigit():
+        raise RangeNotSatisfiableError
+    start = int(start_text)
+    if not end_text:
+        return _ByteRange(start=start)
+    if not end_text.isdigit():
+        raise RangeNotSatisfiableError
+    end = int(end_text)
+    if end < start:
+        raise RangeNotSatisfiableError
+    return _ByteRange(start=start, end=end)
+
+
+def resolve_byte_range(byte_range: _ByteRange, total: int) -> tuple[int, int]:
+    """Resolve a parsed Range against ``total``; raise RangeNotSatisfiableError."""
+    if total <= 0:
+        raise RangeNotSatisfiableError(total)
+    if byte_range.suffix is not None:
+        start = max(0, total - byte_range.suffix)
+        return start, total - 1
+    start = byte_range.start or 0
+    if start >= total:
+        raise RangeNotSatisfiableError(total)
+    end = total - 1 if byte_range.end is None else min(byte_range.end, total - 1)
+    return start, end
+
+
+def _content_range_total(value: str | None) -> int | None:
+    if not value:
+        return None
+    _, sep, total_text = value.rpartition("/")
+    if sep and total_text.isdigit():
+        return int(total_text)
+    return None
+
+
+def _accepts_range_header(provider: MusicProvider) -> bool:
+    try:
+        return "range_header" in inspect.signature(provider.open_stream).parameters
+    except (TypeError, ValueError):
+        return False
+
+
+async def _slice_handle(
+    handle: StreamHandle, byte_range: _ByteRange, total: int | None
+) -> StreamHandle:
+    """Slice a full 200 stream to the requested Range, setting 206 metadata."""
+    if total is None:
+        return handle
+    try:
+        start, end = resolve_byte_range(byte_range, total)
+    except RangeNotSatisfiableError:
+        await handle.close()
+        raise
+    length = end - start + 1
+    content_range = f"bytes {start}-{end}/{total}"
+
+    async def ranged_iterator() -> AsyncIterator[bytes]:
+        skipped = 0
+        remaining = length
+        try:
+            async for chunk in handle:
+                if remaining <= 0:
+                    break
+                if skipped < start:
+                    if skipped + len(chunk) <= start:
+                        skipped += len(chunk)
+                        continue
+                    chunk = chunk[start - skipped :]
+                    skipped = start
+                if len(chunk) > remaining:
+                    chunk = chunk[:remaining]
+                remaining -= len(chunk)
+                yield chunk
+        finally:
+            await handle.close()
+
+    ranged = StreamHandle(ranged_iterator(), handle.content_type, length)
+    ranged.status_code = 206  # type: ignore[attr-defined]
+    ranged.content_range = content_range  # type: ignore[attr-defined]
+    return ranged
 
 
 class StreamService:
@@ -56,7 +171,12 @@ class StreamService:
         return provider, external_id
 
     async def open_stream(
-        self, track_id: str, *, quality: Quality | None = None, cache: bool = True
+        self,
+        track_id: str,
+        *,
+        quality: Quality | None = None,
+        cache: bool = True,
+        range_header: str | None = None,
     ) -> StreamHandle:
         """Open a stream for playback.
 
@@ -65,17 +185,41 @@ class StreamService:
         2. If it does — serve it from the file (Range requests are supported)
         3. If not — proxy from the provider and, with ``cache=True``,
            schedule the track download in the background (without waiting)
+
+        When ``range_header`` is set it is forwarded to providers that accept
+        it; if the upstream ignores it, the stream is sliced locally so the
+        response still carries the correct status and Content-Length.
         """
+        byte_range = parse_range_header(range_header) if range_header else None
         provider, external_id = self._resolve_provider(track_id)
 
         # Check the local cache
         mapping = await self._storage.get(provider.id, external_id)
         if mapping and mapping.local_path:
             # File exists locally — serve it from the file
-            return await self._open_local_file(mapping.local_path)
+            local_handle = await self._open_local_file(mapping.local_path)
+            if byte_range is not None:
+                return await _slice_handle(
+                    local_handle, byte_range, local_handle.content_length
+                )
+            return local_handle
 
         # No file — proxy from the provider
-        handle = await provider.open_stream(external_id, quality=quality)
+        if byte_range is not None and _accepts_range_header(provider):
+            handle = await provider.open_stream(  # type: ignore[call-arg]
+                external_id, quality=quality, range_header=range_header
+            )
+        else:
+            handle = await provider.open_stream(external_id, quality=quality)
+
+        status_code = int(getattr(handle, "status_code", 200))
+        if status_code == 416:
+            total = _content_range_total(getattr(handle, "content_range", None))
+            await handle.close()
+            raise RangeNotSatisfiableError(total)
+        if byte_range is not None and status_code == 200:
+            handle = await _slice_handle(handle, byte_range, handle.content_length)
+
         if cache:
             self._schedule_download(provider.id, external_id, quality)
         return handle
