@@ -47,14 +47,14 @@ fetch a track, how to save it, and what to name the file.
 
 ## Features
 
-- ☑ Subsonic/OpenSubsonic API: 28 endpoints - `ping`, `getLicense`,  
+- ☑ Subsonic/OpenSubsonic API: 30 endpoints - `ping`, `getLicense`,  
     `getMusicFolders`, `getIndexes`, `getMusicDirectory`, `getAlbum`,  
     `getArtist`, `getAlbumList`, `getAlbumList2`, `getRandomSongs`,  
     `getSongsByGenre`, `search`, `search2`, `search3`, `stream`, `download`,  
     `getCoverArt`, `getPlaylists`, `getPlaylist`, `createPlaylist`,  
     `updatePlaylist`, `deletePlaylist`, `star`, `unstar`, `setRating`,  
-    `scrobble`, `getStarred`, `getStarred2`. 
-    Each also accepts the `.view` suffix.
+    `scrobble`, `getStarred`, `getStarred2`, `getLyricsBySongId`,  
+    `getLyrics`. Each also accepts the `.view` suffix.
 - ☑ Providers as plugins (entry_points): `subsonic_upstream` (upstream  
     Subsonic server) and `local` (local folder) ship with core. `yandex`  
     is the external package `subshim-provider-yandex`  
@@ -73,6 +73,35 @@ fetch a track, how to save it, and what to name the file.
     `storage.cover_cache_max_size`, default 512 MB).
 - ☑ /health and /metrics for monitoring.
 - ☑ Config via config.yaml plus environment variables.
+- ☑ Lyrics from [LRCLIB](https://lrclib.net): `getLyricsBySongId` (native, LRCLIB-backed) and legacy `getLyrics` stub, plus an `.lrc` sidecar written next to downloaded audio when LRCLIB returns lyrics — see [Lyrics](#lyrics).
+
+## Lyrics
+
+Subshim fetches lyrics from [LRCLIB](https://lrclib.net) directly instead of relaying the request to an upstream. The LRCLIB client is configured under `lyrics` in `config.yaml`:
+
+```yaml
+lyrics:
+  base_url: "https://lrclib.net/api"
+  timeout_seconds: 3.0
+  user_agent: ""
+```
+
+- `lyrics.base_url` — LRCLIB API base URL (default `https://lrclib.net/api`).
+- `lyrics.timeout_seconds` — request timeout in seconds; must be greater than `0` (default `3.0`).
+- `lyrics.user_agent` — `User-Agent` header; empty resolves to `Subshim/<installed package version>` (default `""`).
+
+Endpoints:
+
+| Endpoint | Behaviour |
+|---|---|
+| `GET /rest/getLyricsBySongId` | Returns OpenSubsonic `lyricsList.structuredLyrics` from LRCLIB. Synced lyrics carry millisecond start stamps; plain lyrics are returned without stamps. When LRCLIB has nothing for the track or is unreachable, the response is an empty `lyricsList` with HTTP 200. |
+| `GET /rest/getLyrics` | Legacy stub: always HTTP 200 with an empty `lyrics` element. |
+
+`.lrc` sidecar on download: when a track download runs and LRCLIB returns lyrics, Subshim writes an `.lrc` file next to the audio file with the same stem and parent directory (for example `song.mp3` and `song.lrc`). Synced lyrics are written with timestamps; unsynced lyrics are written as plain lines. If LRCLIB returns nothing, no sidecar is written. A failed sidecar write is logged and never fails the download.
+
+Optional tag embedding: with `tagging.enabled: true` and `tagging.embed_lyrics: true`, the plain-text lyrics from the same LRCLIB result are embedded in the audio file's lyrics tag (ID3v2.4 `USLT` for MP3, Vorbis `LYRICS` for FLAC/OGG/Opus, MP4 `©lyr` for M4A/MP4). See [docs/configuration.md](docs/configuration.md) for the full `lyrics` and `tagging` reference and environment-variable overrides.
+
+Full reference: [docs/configuration.md](docs/configuration.md). API details: [docs/subsonic-api.md](docs/subsonic-api.md).
 
 ## Quick start
 
