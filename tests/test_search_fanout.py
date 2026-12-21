@@ -8,7 +8,12 @@ from collections.abc import AsyncIterator
 import pytest
 
 from subshim.core.models import Album, Artist, Quality, StreamHandle, Track
-from subshim.core.provider import MusicProvider, ProviderRegistry, SearchResult
+from subshim.core.provider import (
+    MusicProvider,
+    ProviderFeature,
+    ProviderRegistry,
+    SearchResult,
+)
 from subshim.services.library import LibraryService, ProviderUnavailableError
 from subshim.storage.sqlite import SQLiteTrackIndex
 
@@ -69,6 +74,107 @@ class FakeProvider(MusicProvider):
         self, track_id: str, *, quality: Quality | None = None
     ) -> StreamHandle:
         raise NotImplementedError
+
+
+class PagedFakeProvider(FakeProvider):
+    """Provider declaring SEARCH_OFFSETS and recording search_page calls."""
+
+    capabilities = frozenset({ProviderFeature.SEARCH_OFFSETS})
+
+    def __init__(
+        self,
+        provider_id: str,
+        *,
+        tracks: list[Track] | None = None,
+        delay: float = 0.0,
+        error: Exception | None = None,
+    ) -> None:
+        super().__init__(provider_id, tracks=tracks, delay=delay, error=error)
+        self.page_calls: list[dict[str, object]] = []
+        self.search_all_calls: list[dict[str, object]] = []
+
+    async def search_page(
+        self,
+        query: str,
+        *,
+        song_count: int = 20,
+        song_offset: int = 0,
+        artist_count: int = 10,
+        artist_offset: int = 0,
+        album_count: int = 10,
+        album_offset: int = 0,
+    ) -> SearchResult:
+        await self._respond()
+        self.page_calls.append(
+            {
+                "query": query,
+                "song_count": song_count,
+                "song_offset": song_offset,
+                "artist_count": artist_count,
+                "artist_offset": artist_offset,
+                "album_count": album_count,
+                "album_offset": album_offset,
+            }
+        )
+        return SearchResult(
+            tracks=list(self._tracks)[song_offset : song_offset + song_count],
+            artists=[_artist(self.id)][artist_offset : artist_offset + artist_count],
+            albums=[_album(self.id)][album_offset : album_offset + album_count],
+        )
+
+    async def search_all(
+        self,
+        query: str,
+        *,
+        limit: int = 20,
+        artist_count: int = 10,
+        album_count: int = 10,
+    ) -> SearchResult:
+        self.search_all_calls.append(
+            {
+                "query": query,
+                "limit": limit,
+                "artist_count": artist_count,
+                "album_count": album_count,
+            }
+        )
+        return await super().search_all(
+            query, limit=limit, artist_count=artist_count, album_count=album_count
+        )
+
+
+class LegacyFakeProvider(FakeProvider):
+    """Provider without a capabilities attribute, recording search_all calls."""
+
+    def __init__(self, provider_id: str, *, tracks: list[Track] | None = None) -> None:
+        super().__init__(provider_id, tracks=tracks)
+        self.search_all_calls: list[dict[str, object]] = []
+
+    async def search_all(
+        self,
+        query: str,
+        *,
+        limit: int = 20,
+        artist_count: int = 10,
+        album_count: int = 10,
+    ) -> SearchResult:
+        self.search_all_calls.append(
+            {
+                "query": query,
+                "limit": limit,
+                "artist_count": artist_count,
+                "album_count": album_count,
+            }
+        )
+        return await super().search_all(
+            query, limit=limit, artist_count=artist_count, album_count=album_count
+        )
+
+
+class InheritedPagedProvider(LegacyFakeProvider):
+    """Declares SEARCH_OFFSETS but only inherits the base search_page."""
+
+    capabilities = frozenset({ProviderFeature.SEARCH_OFFSETS})
 
 
 def _track(provider_id: str, n: int) -> Track:
@@ -217,6 +323,134 @@ async def test_search_all_no_targets_returns_empty(library: LibraryService) -> N
     assert result.tracks == []
     assert result.artists == []
     assert result.albums == []
+
+
+async def test_search_all_forwards_offsets_to_paged_provider(
+    library: LibraryService,
+) -> None:
+    provider = PagedFakeProvider(
+        "paged", tracks=[_track("paged", i) for i in range(10)]
+    )
+    library._registry = _registry((provider, True, None))
+
+    result = await library.search_all(
+        "q",
+        limit=3,
+        artist_count=2,
+        album_count=4,
+        song_offset=5,
+        artist_offset=1,
+        album_offset=2,
+    )
+
+    assert provider.page_calls == [
+        {
+            "query": "q",
+            "song_count": 3,
+            "song_offset": 5,
+            "artist_count": 2,
+            "artist_offset": 1,
+            "album_count": 4,
+            "album_offset": 2,
+        }
+    ]
+    assert provider.search_all_calls == []
+    assert [t.id for t in result.tracks] == ["paged:5", "paged:6", "paged:7"]
+
+
+async def test_search_all_page_zero_matches_legacy_counts(
+    library: LibraryService,
+) -> None:
+    provider = PagedFakeProvider("paged", tracks=[_track("paged", i) for i in range(3)])
+    library._registry = _registry((provider, True, None))
+
+    await library.search_all("q", limit=2, artist_count=1, album_count=1)
+
+    assert provider.page_calls == [
+        {
+            "query": "q",
+            "song_count": 2,
+            "song_offset": 0,
+            "artist_count": 1,
+            "artist_offset": 0,
+            "album_count": 1,
+            "album_offset": 0,
+        }
+    ]
+
+
+async def test_search_all_falls_back_without_search_offsets(
+    library: LibraryService,
+) -> None:
+    provider = LegacyFakeProvider("legacy", tracks=[_track("legacy", 1)])
+    library._registry = _registry((provider, True, None))
+
+    result = await library.search_all(
+        "q",
+        limit=2,
+        artist_count=3,
+        album_count=4,
+        song_offset=5,
+        artist_offset=6,
+        album_offset=7,
+    )
+
+    assert provider.search_all_calls == [
+        {"query": "q", "limit": 2, "artist_count": 3, "album_count": 4}
+    ]
+    assert [t.id for t in result.tracks] == ["legacy:1"]
+
+
+async def test_search_all_requires_class_defined_search_page(
+    library: LibraryService,
+) -> None:
+    provider = InheritedPagedProvider("inherited", tracks=[_track("inherited", 1)])
+    library._registry = _registry((provider, True, None))
+
+    result = await library.search_all("q", limit=1, song_offset=4)
+
+    assert provider.search_all_calls == [
+        {"query": "q", "limit": 1, "artist_count": 10, "album_count": 10}
+    ]
+    assert [t.id for t in result.tracks] == ["inherited:1"]
+
+
+async def test_search_all_mixed_capabilities_forwards_per_target(
+    library: LibraryService,
+) -> None:
+    paged = PagedFakeProvider("paged", tracks=[_track("paged", i) for i in range(3)])
+    legacy = LegacyFakeProvider("legacy", tracks=[_track("legacy", 1)])
+    library._registry = _registry((paged, True, None), (legacy, True, None))
+
+    result = await library.search_all("q", limit=2, song_offset=1)
+
+    assert paged.page_calls[0]["song_offset"] == 1
+    assert legacy.search_all_calls == [
+        {"query": "q", "limit": 2, "artist_count": 10, "album_count": 10}
+    ]
+    assert [t.id for t in result.tracks] == ["paged:1", "paged:2"]
+
+
+async def test_search_page_failure_is_isolated(library: LibraryService) -> None:
+    broken = PagedFakeProvider("broken", error=RuntimeError("boom"))
+    ok = FakeProvider("ok", tracks=[_track("ok", 1)])
+    library._registry = _registry((broken, True, None), (ok, True, None))
+
+    result = await library.search_all("q", song_offset=1)
+
+    assert broken.page_calls == []
+    assert [t.id for t in result.tracks] == ["ok:1"]
+
+
+async def test_search_page_timeout_is_isolated(library: LibraryService) -> None:
+    slow = PagedFakeProvider("slow", tracks=[_track("slow", 1)], delay=0.2)
+    fast = PagedFakeProvider("fast", tracks=[_track("fast", 0), _track("fast", 1)])
+    library._registry = _registry((slow, True, 0.01), (fast, True, 1.0))
+
+    result = await library.search_all("q", song_offset=1)
+
+    assert slow.page_calls == []
+    assert [t.id for t in result.tracks] == ["fast:1"]
 
 
 def test_search_targets_default_true_without_config() -> None:

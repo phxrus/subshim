@@ -28,18 +28,23 @@ async def _search_payload(
     query: str,
     *,
     f: str,
-    limit: int,
-    artist_count: int,
-    album_count: int,
     song_count: int,
+    song_offset: int,
+    artist_count: int,
+    artist_offset: int,
+    album_count: int,
+    album_offset: int,
 ) -> SearchResult3 | Response:
     library = routes.get_library()
     try:
         result = await library.search_all(
             query,
-            limit=max(song_count, limit),
+            limit=song_count,
             artist_count=artist_count,
             album_count=album_count,
+            song_offset=song_offset,
+            artist_offset=artist_offset,
+            album_offset=album_offset,
         )
     except ProviderUnavailableError as exc:
         logger.warning("search_all_failed", error=str(exc))
@@ -59,6 +64,25 @@ async def _search_payload(
     )
 
 
+def _resolve_song_params(
+    request: Request,
+    *,
+    offset: int,
+    limit: int,
+    song_offset: int,
+    song_count: int,
+) -> tuple[int, int]:
+    """Resolve ``songOffset``/``songCount`` with legacy aliases as fallbacks.
+
+    The Subsonic per-type spelling wins when both spellings are supplied;
+    otherwise ``offset``/``limit`` remain accepted aliases.
+    """
+    params = request.query_params
+    resolved_offset = song_offset if "songOffset" in params else offset
+    resolved_count = song_count if "songCount" in params else limit
+    return resolved_count, resolved_offset
+
+
 # --- Search3 (OpenSubsonic) ---
 @router.get("/search3")
 @router.get("/search3.view")
@@ -67,19 +91,31 @@ async def search3(
     f: str = Depends(routes.get_format),
     client: str = Depends(get_current_client),
     query: str = Query(...),
-    offset: int = Query(0),
-    limit: int = Query(20),
-    artistCount: int = Query(10),
-    albumCount: int = Query(10),
-    songCount: int = Query(20),
+    offset: int = Query(0, ge=0),
+    limit: int = Query(20, ge=0),
+    songOffset: int = Query(0, ge=0),
+    artistCount: int = Query(10, ge=0),
+    artistOffset: int = Query(0, ge=0),
+    albumCount: int = Query(10, ge=0),
+    albumOffset: int = Query(0, ge=0),
+    songCount: int = Query(20, ge=0),
 ) -> Response:
+    resolved_song_count, resolved_song_offset = _resolve_song_params(
+        request,
+        offset=offset,
+        limit=limit,
+        song_offset=songOffset,
+        song_count=songCount,
+    )
     payload = await _search_payload(
         query,
         f=f,
-        limit=max(songCount, limit),
+        song_count=resolved_song_count,
+        song_offset=resolved_song_offset,
         artist_count=artistCount,
+        artist_offset=artistOffset,
         album_count=albumCount,
-        song_count=songCount,
+        album_offset=albumOffset,
     )
     if isinstance(payload, Response):
         return payload
@@ -94,19 +130,31 @@ async def search2(
     f: str = Depends(routes.get_format),
     client: str = Depends(get_current_client),
     query: str = Query(...),
-    offset: int = Query(0),
-    limit: int = Query(20),
-    artistCount: int = Query(10),
-    albumCount: int = Query(10),
-    songCount: int = Query(20),
+    offset: int = Query(0, ge=0),
+    limit: int = Query(20, ge=0),
+    songOffset: int = Query(0, ge=0),
+    artistCount: int = Query(10, ge=0),
+    artistOffset: int = Query(0, ge=0),
+    albumCount: int = Query(10, ge=0),
+    albumOffset: int = Query(0, ge=0),
+    songCount: int = Query(20, ge=0),
 ) -> Response:
+    resolved_song_count, resolved_song_offset = _resolve_song_params(
+        request,
+        offset=offset,
+        limit=limit,
+        song_offset=songOffset,
+        song_count=songCount,
+    )
     payload = await _search_payload(
         query,
         f=f,
-        limit=max(songCount, limit),
+        song_count=resolved_song_count,
+        song_offset=resolved_song_offset,
         artist_count=artistCount,
+        artist_offset=artistOffset,
         album_count=albumCount,
-        song_count=songCount,
+        album_offset=albumOffset,
     )
     if isinstance(payload, Response):
         return payload
@@ -121,16 +169,18 @@ async def search(
     f: str = Depends(routes.get_format),
     client: str = Depends(get_current_client),
     query: str = Query(...),
-    offset: int = Query(0),
-    limit: int = Query(20),
+    offset: int = Query(0, ge=0),
+    limit: int = Query(20, ge=0),
 ) -> Response:
     payload = await _search_payload(
         query,
         f=f,
-        limit=limit,
-        artist_count=10,
-        album_count=10,
         song_count=limit,
+        song_offset=offset,
+        artist_count=10,
+        artist_offset=0,
+        album_count=10,
+        album_offset=0,
     )
     if isinstance(payload, Response):
         return payload
