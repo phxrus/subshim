@@ -8,6 +8,7 @@ import httpx
 import pytest
 
 from subshim.core.models import Album, Artist, Quality, Track
+from subshim.providers.subsonic import provider as provider_module
 from subshim.providers.subsonic.provider import SubsonicUpstreamProvider
 
 BASE_URL = "http://subsonic.example.com"
@@ -20,6 +21,39 @@ def _provider(payload: dict[str, Any]) -> SubsonicUpstreamProvider:
     )
     provider._api._client = httpx.AsyncClient(transport=transport, base_url=BASE_URL)
     return provider
+
+
+@pytest.mark.parametrize(
+    ("config", "expected_verify", "expected_ca_bundle"),
+    [
+        ({"url": BASE_URL}, True, ""),
+        ({"url": BASE_URL, "verify": False}, False, ""),
+        (
+            {"url": BASE_URL, "verify": True, "ca_bundle": "/etc/subshim/ca.pem"},
+            True,
+            "/etc/subshim/ca.pem",
+        ),
+    ],
+)
+def test_provider_passes_upstream_tls_options(
+    monkeypatch: pytest.MonkeyPatch,
+    config: dict[str, Any],
+    expected_verify: bool,
+    expected_ca_bundle: str,
+) -> None:
+    """The provider forwards verify and ca_bundle from upstream config."""
+    captured: dict[str, Any] = {}
+
+    class _FakeAPI:
+        def __init__(self, **kwargs: Any) -> None:
+            captured.update(kwargs)
+
+    monkeypatch.setattr(provider_module, "SubsonicAPI", _FakeAPI)
+
+    SubsonicUpstreamProvider(config)
+
+    assert captured["verify"] is expected_verify
+    assert captured["ca_bundle"] == expected_ca_bundle
 
 
 def _assert_track(track: Track) -> None:

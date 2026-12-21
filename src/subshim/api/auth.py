@@ -114,7 +114,7 @@ def _gateway_upstream(settings: Settings) -> UpstreamConfig | None:
 
 
 async def _upstream_accepts(upstream: UpstreamConfig, creds: ClientCredentials) -> bool:
-    from subshim.api.routers.relay import create_relay_client
+    from subshim.api.routers.relay import create_relay_client_for
 
     base = (upstream.url or "").rstrip("/")
     # Never log the password, token or salt carried in these params.
@@ -124,7 +124,7 @@ async def _upstream_accepts(upstream: UpstreamConfig, creds: ClientCredentials) 
     else:
         params["p"] = creds.password or ""
 
-    client = create_relay_client(upstream.timeout)
+    client = create_relay_client_for(upstream, upstream.timeout)
     url = f"{base}/ping" if base.endswith("/rest") else f"{base}/rest/ping"
     started = time.perf_counter()
     try:

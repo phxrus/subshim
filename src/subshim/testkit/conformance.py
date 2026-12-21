@@ -240,8 +240,18 @@ class _MockedSubsonicAPI(SubsonicAPI):
         password: str | None = None,
         token: str | None = None,
         salt: str | None = None,
+        verify: bool = True,
+        ca_bundle: str = "",
     ) -> None:
-        super().__init__(url, username, password, token, salt)
+        super().__init__(
+            url,
+            username,
+            password,
+            token,
+            salt,
+            verify=verify,
+            ca_bundle=ca_bundle,
+        )
         self._client = httpx.AsyncClient(
             transport=httpx.MockTransport(_subsonic_handler),
             base_url=self.base_url,

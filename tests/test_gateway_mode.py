@@ -30,7 +30,8 @@ def cfg(m: str = "gateway", c: Any = None, u: Any = None) -> Settings:
 def wire(monkeypatch: pytest.MonkeyPatch, handler: Any) -> None:
     def factory(t: int) -> httpx.AsyncClient:
         return httpx.AsyncClient(
-            transport=httpx.MockTransport(handler), timeout=httpx.Timeout(t)
+            transport=httpx.MockTransport(handler),
+            timeout=httpx.Timeout(t),
         )
 
     monkeypatch.setattr(relay, "create_relay_client", factory)
@@ -110,6 +111,27 @@ def test_gateway_token_auth(monkeypatch: pytest.MonkeyPatch) -> None:
     assert exc.value.status_code == 401
     with pytest.raises(HTTPException):
         verify_credentials(ClientCredentials(username="u", token="down", salt="1"))
+
+
+def test_gateway_auth_passes_upstream_tls_options(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Gateway ping uses the upstream's verify/ca_bundle values."""
+    captured: dict[str, Any] = {}
+
+    def factory(t: int, **kwargs: Any) -> httpx.AsyncClient:
+        captured.update(kwargs)
+        return httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda request: httpx.Response(200, json=OK)),
+            timeout=httpx.Timeout(t),
+        )
+
+    monkeypatch.setattr(relay, "create_relay_client", factory)
+    monkeypatch.setattr(auth, "get_settings", lambda: cfg(u=[dict(UP, verify=False)]))
+
+    assert verify_credentials(ClientCredentials(username="u", password="p")) == "u"
+    assert captured["verify"] is False
+    assert captured["ca_bundle"] == ""
 
 
 def test_standalone_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:

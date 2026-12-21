@@ -195,8 +195,31 @@ async def _read_body(request: Request, limit: int) -> bytes:
     return b"".join(chunks)
 
 
-def create_relay_client(timeout: int) -> httpx.AsyncClient:
-    return httpx.AsyncClient(timeout=httpx.Timeout(timeout), follow_redirects=False)
+def create_relay_client(
+    timeout: int,
+    *,
+    verify: bool = True,
+    ca_bundle: str = "",
+) -> httpx.AsyncClient:
+    client_verify: bool | str = ca_bundle if verify and ca_bundle else verify
+    return httpx.AsyncClient(
+        timeout=httpx.Timeout(timeout),
+        follow_redirects=False,
+        verify=client_verify,
+    )
+
+
+def create_relay_client_for(
+    upstream: UpstreamConfig, timeout: int
+) -> httpx.AsyncClient:
+    """Create the relay client with the upstream's TLS settings."""
+    if upstream.verify and not upstream.ca_bundle:
+        return create_relay_client(timeout)
+    return create_relay_client(
+        timeout,
+        verify=upstream.verify,
+        ca_bundle=upstream.ca_bundle,
+    )
 
 
 router: APIRouter = APIRouter(tags=["relay"])
@@ -224,7 +247,10 @@ async def relay(request: Request, path: str) -> Response:
     started = time.perf_counter()
     mode = _deployment_mode()
     strip_credentials = mode == "standalone"
-    client = create_relay_client(get_settings().server.request_timeout)
+    client = create_relay_client_for(
+        upstream,
+        get_settings().server.request_timeout,
+    )
     headers = _headers(
         request.headers.raw,
         True,
