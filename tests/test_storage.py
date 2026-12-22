@@ -435,7 +435,7 @@ async def test_fresh_db_has_no_playlist_tables(storage: SQLiteTrackIndex) -> Non
         "SELECT MAX(version) FROM schema_version"
     ).fetchone()
     assert version is not None
-    assert version[0] == 6
+    assert version[0] == 7
 
 
 @pytest.mark.asyncio
@@ -522,7 +522,7 @@ async def test_migration_005_drops_playlist_tables_keeps_other_data(
             "SELECT MAX(version) FROM schema_version"
         ).fetchone()
         assert version is not None
-        assert version[0] == 6
+        assert version[0] == 7
 
         legacy = await migrated.get("yandex", "legacy-1")
         assert legacy is not None
@@ -579,7 +579,7 @@ async def test_migration_005_idempotent_without_playlist_tables(
                 "SELECT MAX(version) FROM schema_version"
             ).fetchone()
             assert version is not None
-            assert version[0] == 6
+            assert version[0] == 7
             kept = await reopened.get("yandex", "keep-1")
             assert kept is not None
             assert kept.title == "Keep"
@@ -680,7 +680,7 @@ async def test_migration_006_moves_flags_out_of_tracks(tmp_path: Path) -> None:
             "SELECT MAX(version) FROM schema_version"
         ).fetchone()
         assert version is not None
-        assert version[0] == 6
+        assert version[0] == 7
 
         flagged = await index.get("yandex", "flagged")
         assert flagged is not None
@@ -710,3 +710,121 @@ async def test_star_track_does_not_create_partial_tracks_row(
     starred = await storage.list_starred()
     assert [record.external_id for record in starred] == ["unknown-1"]
     assert starred[0].starred is True
+
+
+@pytest.mark.asyncio
+async def test_migration_007_adds_extra_column_keeps_rows(tmp_path: Path) -> None:
+    """A DB at version 6 gains the extra column without losing existing rows."""
+    db_path = tmp_path / "legacy.db"
+    conn = sqlite3.connect(db_path)
+    conn.executescript(
+        """
+        CREATE TABLE schema_version (
+            version INTEGER PRIMARY KEY,
+            applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+        );
+        INSERT INTO schema_version (version) VALUES (1), (2), (3), (4), (5), (6);
+        CREATE TABLE tracks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            provider TEXT NOT NULL,
+            external_id TEXT NOT NULL,
+            local_path TEXT NOT NULL,
+            content_hash TEXT,
+            file_size INTEGER,
+            title TEXT NOT NULL,
+            artist TEXT NOT NULL,
+            album TEXT,
+            album_artist TEXT,
+            album_id TEXT,
+            artist_id TEXT,
+            duration_seconds INTEGER,
+            track_number INTEGER,
+            disc_number INTEGER,
+            year INTEGER,
+            genre TEXT,
+            artist_genres TEXT,
+            isrc TEXT,
+            explicit INTEGER,
+            cover_url TEXT,
+            downloaded_quality TEXT NOT NULL,
+            bitrate INTEGER,
+            codec TEXT,
+            downloaded_at TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            state TEXT NOT NULL DEFAULT 'tmp',
+            starred INTEGER NOT NULL DEFAULT 0,
+            rating INTEGER NOT NULL DEFAULT 0,
+            play_count INTEGER NOT NULL DEFAULT 0,
+            last_played TEXT,
+            UNIQUE (provider, external_id)
+        );
+        INSERT INTO tracks (provider, external_id, local_path, title, artist,
+                            downloaded_quality, downloaded_at)
+        VALUES ('yandex', 'legacy-1', 'legacy.flac', 'Legacy', 'Artist',
+                'lossless', '2025-01-01T00:00:00Z');
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    index = SQLiteTrackIndex(str(db_path))
+    await index.initialize()
+    try:
+        legacy = await index.get("yandex", "legacy-1")
+        assert legacy is not None
+        assert legacy.title == "Legacy"
+        assert legacy.extra is None
+
+        columns = {
+            row[1]
+            for row in index._conn.execute("PRAGMA table_info(tracks)").fetchall()  # type: ignore[union-attr]
+        }
+        assert "extra" in columns
+
+        version = index._conn.execute(  # type: ignore[union-attr]
+            "SELECT MAX(version) FROM schema_version"
+        ).fetchone()
+        assert version is not None
+        assert version[0] == 7
+    finally:
+        await index.close()
+
+
+@pytest.mark.asyncio
+async def test_fresh_db_has_extra_column(tmp_path: Path) -> None:
+    """A fresh database creates the extra column and lands at version 7."""
+    db_path = tmp_path / "fresh.db"
+    index = SQLiteTrackIndex(str(db_path))
+    await index.initialize()
+    try:
+        assert index._conn is not None
+        columns = {
+            row["name"]
+            for row in index._conn.execute("PRAGMA table_info(tracks)").fetchall()
+        }
+        assert "extra" in columns
+
+        version = index._conn.execute(
+            "SELECT MAX(version) FROM schema_version"
+        ).fetchone()
+        assert version is not None
+        assert version[0] == 7
+
+        # Round-trip still works on a fresh DB.
+        mapping = TrackMapping(
+            provider="yandex",
+            external_id="fresh-1",
+            local_path="fresh.flac",
+            title="Fresh",
+            artist="Artist",
+            downloaded_quality="lossless",
+            downloaded_at="2026-01-01T00:00:00Z",
+            extra={"k": "v"},
+        )
+        await index.upsert(mapping)
+        got = await index.get("yandex", "fresh-1")
+        assert got is not None
+        assert got.extra == {"k": "v"}
+    finally:
+        await index.close()
