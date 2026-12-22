@@ -442,3 +442,308 @@ async def test_close_cancels_pending() -> None:
     await runner.close()
     # close() returns without hanging; the task is cancelled.
     assert fut.done() or fut.cancelled()
+
+
+# --------------------------------------------------------------------------- #
+# Diff-coverage gap tests (uncovered branches in enrichment_runner.py)
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.asyncio
+async def test_max_concurrent_must_be_positive() -> None:
+    get, set_, _ = _storage()
+    with pytest.raises(ValueError, match="max_concurrent must be >= 1"):
+        EnrichmentRunner(get_enrichment=get, set_enrichment=set_, max_concurrent=0)
+
+
+class _NoPatchKeysEnricher(EnricherProvider):
+    """Enricher with empty capabilities -> no patch keys at all."""
+
+    id = "nopk"
+    name = "NoPatchKeys"
+    capabilities = frozenset()
+    rate_limited = False
+
+    async def enrich(
+        self, track: Track, *, audio: AudioSource | None = None
+    ) -> MetadataPatch:
+        return MetadataPatch()
+
+
+@pytest.mark.asyncio
+async def test_enricher_with_no_patch_keys_is_still_scheduled() -> None:
+    get, set_, store = _storage()
+    runner = EnrichmentRunner(get_enrichment=get, set_enrichment=set_)
+    track = _make_track()
+    result = await runner.enrich(track, enrichers=[_NoPatchKeysEnricher()])
+    assert result.ok
+    await runner.close()
+
+
+@pytest.mark.asyncio
+async def test_swr_missing_refresh_after_is_stale() -> None:
+    get, set_, store = _storage()
+    now = datetime.now(UTC)
+    # Source exists but has no refresh_after -> treated as stale.
+    store["t1"] = {
+        "version": 1,
+        "fields": {"bpm": 999},
+        "sources": {
+            "bpm": {
+                "enricher": "ok",
+                "enriched_at": now.isoformat(),
+            }
+        },
+    }
+    calls = 0
+
+    class _CountingOk(_OkEnricher):
+        async def enrich(
+            self, track: Track, *, audio: AudioSource | None = None
+        ) -> MetadataPatch:
+            nonlocal calls
+            calls += 1
+            return await super().enrich(track, audio=audio)
+
+    enricher = _CountingOk()
+    runner = EnrichmentRunner(get_enrichment=get, set_enrichment=set_)
+    track = _make_track()
+    result = await runner.enrich(track, enrichers=[enricher])
+    assert result.ok
+    assert calls == 1  # enricher called because cached value is stale
+    await runner.close()
+
+
+@pytest.mark.asyncio
+async def test_swr_invalid_refresh_after_is_stale() -> None:
+    get, set_, store = _storage()
+    store["t1"] = {
+        "version": 1,
+        "fields": {"bpm": 999},
+        "sources": {
+            "bpm": {
+                "enricher": "ok",
+                "enriched_at": "2024-01-01T00:00:00+00:00",
+                "refresh_after": "not-a-date",
+            }
+        },
+    }
+    calls = 0
+
+    class _CountingOk(_OkEnricher):
+        async def enrich(
+            self, track: Track, *, audio: AudioSource | None = None
+        ) -> MetadataPatch:
+            nonlocal calls
+            calls += 1
+            return await super().enrich(track, audio=audio)
+
+    enricher = _CountingOk()
+    runner = EnrichmentRunner(get_enrichment=get, set_enrichment=set_)
+    track = _make_track()
+    result = await runner.enrich(track, enrichers=[enricher])
+    assert result.ok
+    assert calls == 1  # enricher called because refresh_after is unparseable
+    await runner.close()
+
+
+@pytest.mark.asyncio
+async def test_swr_naive_refresh_after_treated_as_utc() -> None:
+    get, set_, store = _storage()
+    now = datetime.now(UTC)
+    future = now + timedelta(days=30)
+    # Truly naive (no tzinfo) refresh_after far in future -> treated as UTC,
+    # fresh.
+    naive_future = future.replace(tzinfo=None)
+    store["t1"] = {
+        "version": 1,
+        "fields": {"bpm": 999},
+        "sources": {
+            "bpm": {
+                "enricher": "ok",
+                "enriched_at": now.isoformat(),
+                "refresh_after": naive_future.isoformat(),  # no tzinfo
+            }
+        },
+    }
+    calls = 0
+
+    class _CountingOk(_OkEnricher):
+        async def enrich(
+            self, track: Track, *, audio: AudioSource | None = None
+        ) -> MetadataPatch:
+            nonlocal calls
+            calls += 1
+            return await super().enrich(track, audio=audio)
+
+    enricher = _CountingOk()
+    runner = EnrichmentRunner(get_enrichment=get, set_enrichment=set_)
+    track = _make_track()
+    result = await runner.enrich(track, enrichers=[enricher])
+    assert result.ok
+    assert result.patch["fields"]["bpm"] == 999  # cached, not overwritten
+    assert calls == 0  # enricher not called because fresh
+    await runner.close()
+
+
+@pytest.mark.asyncio
+async def test_empty_validate_patch_fields_skipped() -> None:
+    """validate_patch returns empty dict -> fields not merged (line 254)."""
+    get, set_, store = _storage()
+    runner = EnrichmentRunner(get_enrichment=get, set_enrichment=set_)
+    track = _make_track()
+
+    class _EmptyPatch(EnricherProvider):
+        id = "empty"
+        name = "Empty"
+        capabilities = frozenset({ProviderFeature.BPM})
+        rate_limited = False
+
+        async def enrich(
+            self, track: Track, *, audio: AudioSource | None = None
+        ) -> MetadataPatch:
+            return MetadataPatch()  # no fields -> validate_patch returns {}
+
+    result = await runner.enrich(track, enrichers=[_EmptyPatch()])
+    assert result.ok
+    assert result.patch["fields"] == {}
+    await runner.close()
+
+
+@pytest.mark.asyncio
+async def test_set_enrichment_failure_logged_not_raised() -> None:
+    """Persistence failure is logged, not raised (lines 298-299)."""
+    get, set_, store = _storage()
+
+    def boom(track_id: str, enrichment: dict[str, object]) -> None:
+        raise RuntimeError("db down")
+
+    runner = EnrichmentRunner(get_enrichment=get, set_enrichment=boom)
+    track = _make_track()
+    result = await runner.enrich(track, enrichers=[_OkEnricher()])
+    assert result.ok  # enrichment still succeeds despite persistence failure
+    await runner.close()
+
+
+@pytest.mark.asyncio
+async def test_close_idempotent() -> None:
+    get, set_, _ = _storage()
+    runner = EnrichmentRunner(get_enrichment=get, set_enrichment=set_)
+    await runner.close()
+    await runner.close()  # second close is a no-op, no error
+
+
+class _CancelledDuringCall(EnricherProvider):
+    id = "cancel"
+    name = "Cancel"
+    capabilities = frozenset({ProviderFeature.BPM})
+    rate_limited = False
+
+    async def enrich(
+        self, track: Track, *, audio: AudioSource | None = None
+    ) -> MetadataPatch:
+        # Never completes; close() cancels the queue worker.
+        await asyncio.sleep(100)
+        return MetadataPatch(bpm=1)
+
+
+@pytest.mark.asyncio
+async def test_close_cancels_in_flight_queue_worker() -> None:
+    """close() cancels _run_enricher_queue worker (lines 386-389)."""
+    get, set_, _ = _storage()
+    runner = EnrichmentRunner(get_enrichment=get, set_enrichment=set_, max_concurrent=1)
+    track = _make_track()
+
+    fut = asyncio.get_running_loop().create_task(
+        runner.enrich(track, enrichers=[_CancelledDuringCall()])
+    )
+    await asyncio.sleep(0.05)  # let the queue worker start
+    await runner.close()
+    assert fut.done() or fut.cancelled()
+
+
+# --------------------------------------------------------------------------- #
+# Remaining diff-coverage gap tests
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.asyncio
+async def test_swr_past_refresh_after_is_stale() -> None:
+    """refresh_dt <= now_utc -> stale (lines 216-217)."""
+    get, set_, store = _storage()
+    now = datetime.now(UTC)
+    past = now - timedelta(days=1)
+    store["t1"] = {
+        "version": 1,
+        "fields": {"bpm": 999},
+        "sources": {
+            "bpm": {
+                "enricher": "ok",
+                "enriched_at": past.isoformat(),
+                "refresh_after": past.isoformat(),
+            }
+        },
+    }
+    calls = 0
+
+    class _CountingOk(_OkEnricher):
+        async def enrich(
+            self, track: Track, *, audio: AudioSource | None = None
+        ) -> MetadataPatch:
+            nonlocal calls
+            calls += 1
+            return await super().enrich(track, audio=audio)
+
+    enricher = _CountingOk()
+    runner = EnrichmentRunner(get_enrichment=get, set_enrichment=set_)
+    track = _make_track()
+    result = await runner.enrich(track, enrichers=[enricher])
+    assert result.ok
+    assert result.patch["fields"]["bpm"] == 120  # fresh value overwrites stale
+    assert calls == 1
+    await runner.close()
+
+
+class _WrongCapabilityEnricher(EnricherProvider):
+    id = "wrongcap"
+    name = "WrongCapability"
+    rate_limited = False
+
+    def __init__(self) -> None:
+        self.capabilities: frozenset[ProviderFeature] = frozenset(  # type: ignore[misc]
+            {ProviderFeature.GENRE}
+        )
+
+    async def enrich(
+        self, track: Track, *, audio: AudioSource | None = None
+    ) -> MetadataPatch:
+        # Returns bpm, which maps to ProviderFeature.BPM via FIELD_TO_FEATURE,
+        # but the enricher only declares GENRE -> _primary_feature returns None.
+        return MetadataPatch(bpm=120)
+
+
+@pytest.mark.asyncio
+async def test_unknown_capability_feature_skipped() -> None:
+    """cap_feature is None -> enricher skipped (lines 257, 472-476)."""
+    get, set_, _ = _storage()
+    runner = EnrichmentRunner(get_enrichment=get, set_enrichment=set_)
+    track = _make_track()
+    result = await runner.enrich(track, enrichers=[_WrongCapabilityEnricher()])
+    assert result.ok
+    assert result.patch["fields"] == {}  # nothing merged
+    await runner.close()
+
+
+@pytest.mark.asyncio
+async def test_enrich_and_apply_persistence_failure_logged() -> None:
+    """set_enrichment failure logged, not raised (lines 295, 298-299)."""
+
+    def boom(track_id: str, enrichment: dict[str, object]) -> None:
+        raise RuntimeError("db down")
+
+    get, set_, _ = _storage()
+    runner = EnrichmentRunner(get_enrichment=get, set_enrichment=boom)
+    track = _make_track()
+    result = await runner.enrich_and_apply(track, enrichers=[_OkEnricher()])
+    assert result.ok  # enrichment succeeds despite persistence failure
+    await runner.close()
