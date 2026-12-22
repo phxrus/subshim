@@ -12,6 +12,8 @@ from pydantic import ValidationError
 
 from subshim.core import config as config_module
 from subshim.core.config import (
+    EnricherConfig,
+    EnrichmentConfig,
     LibraryConfig,
     PlaylistEntryConfig,
     PlaylistSyncConfig,
@@ -721,3 +723,97 @@ def test_upstream_ca_bundle_with_verify_false_rejected(tmp_path: Path) -> None:
             verify=False,
             ca_bundle=str(ca),
         )
+
+
+def test_enrichment_config_defaults() -> None:
+    """Absent enrichment.enrichers keeps defaults: master off, empty map."""
+    ec = EnrichmentConfig()
+    assert ec.enabled is False
+    assert dict(ec.enrichers) == {}
+    assert EnricherConfig().enabled is True
+    assert EnricherConfig().priority is None
+
+
+def test_enricher_config_yaml(monkeypatch: pytest.MonkeyPatch) -> None:
+    """enrichment.enrichers.<id>.enabled/priority load from YAML."""
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
+
+    yaml_data = {
+        "enrichment": {
+            "enabled": True,
+            "enrichers": {
+                "acoustid": {"enabled": True, "priority": 50},
+                "ai_tagger": {"enabled": False, "priority": 100},
+            },
+        },
+    }
+    settings = Settings(**yaml_data, _env_file=None)  # type: ignore[call-arg,arg-type]
+
+    assert settings.enrichment.enabled is True
+    e = settings.enrichment.enrichers
+    assert e["acoustid"].enabled is True
+    assert e["acoustid"].priority == 50
+    assert e["ai_tagger"].enabled is False
+    assert e["ai_tagger"].priority == 100
+
+
+def test_enricher_priority_defaults_to_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An enricher entry without priority keeps the class default (None)."""
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
+
+    yaml_data = {
+        "enrichment": {"enrichers": {"acoustid": {"enabled": True}}},
+    }
+    settings = Settings(**yaml_data, _env_file=None)  # type: ignore[call-arg,arg-type]
+
+    assert settings.enrichment.enrichers["acoustid"].enabled is True
+    assert settings.enrichment.enrichers["acoustid"].priority is None
+
+
+@pytest.mark.parametrize("field,value", [("enabled", "yes"), ("priority", "high")])
+def test_enricher_invalid_type_fails(
+    monkeypatch: pytest.MonkeyPatch, field: str, value: str
+) -> None:
+    """Non-boolean enabled / non-integer priority fails startup validation."""
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
+    monkeypatch.setenv(f"SUBSHIM_ENRICHMENT__ENRICHERS__FOO__{field.upper()}", value)
+
+    with pytest.raises(ValidationError, match=f"enrichers.foo.{field}"):
+        Settings(_env_file=None)  # type: ignore[call-arg]
+
+
+def test_enricher_env_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
+    """SUBSHIM_ENRICHMENT__ENRICHERS__<ID>__ENABLED / __PRIORITY override YAML."""
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
+    monkeypatch.setenv("SUBSHIM_ENRICHMENT__ENRICHERS__ACOUSTID__ENABLED", "false")
+    monkeypatch.setenv("SUBSHIM_ENRICHMENT__ENRICHERS__ACOUSTID__PRIORITY", "7")
+
+    yaml_data = {
+        "enrichment": {
+            "enabled": True,
+            "enrichers": {
+                "acoustid": {"enabled": True, "priority": 50},
+            },
+        },
+    }
+    settings = Settings(**yaml_data, _env_file=None)  # type: ignore[call-arg,arg-type]
+
+    e = settings.enrichment.enrichers["acoustid"]
+    assert e.enabled is False
+    assert e.priority == 7
+
+
+def test_enricher_env_key_lowercased(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Env id portion is case-insensitive and stored lower-cased."""
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
+    monkeypatch.setenv("SUBSHIM_ENRICHMENT__ENRICHERS__AcOuStId__ENABLED", "false")
+
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    assert settings.enrichment.enrichers["acoustid"].enabled is False
+    assert "AcOuStId" not in settings.enrichment.enrichers

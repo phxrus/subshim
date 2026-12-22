@@ -163,8 +163,32 @@ class LyricsConfig(BaseSettings):
         return v
 
 
+class EnricherConfig(BaseSettings):
+    """Per-enricher overrides (keyed by enricher ``id`` in ``enrichment.enrichers``)."""
+
+    enabled: bool = True
+    priority: int | None = None
+
+    @field_validator("enabled", mode="before")
+    @classmethod
+    def validate_enabled_strict_bool(cls, v: Any) -> Any:
+        """Reject ambiguous boolean strings (e.g. "yes"/"no") as invalid types.
+
+        pydantic-settings coerces ``"yes"``/``"no"`` to booleans, but the
+        enrichment config treats them as invalid: only strict booleans and the
+        canonical string forms ``"true"``/``"false"``/``"1"``/``"0"`` are
+        accepted, matching the YAML boolean representation.
+        """
+        if isinstance(v, str):
+            if v.strip().lower() in {"true", "false", "1", "0"}:
+                return v
+            raise ValueError(f"enricher.enabled must be a boolean, got {v!r}")
+        return v
+
+
 class EnrichmentConfig(BaseSettings):
     enabled: bool = False
+    enrichers: dict[str, EnricherConfig] = Field(default_factory=dict)
 
 
 class DownloadConfig(BaseSettings):
