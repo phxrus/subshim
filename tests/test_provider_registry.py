@@ -397,6 +397,10 @@ class TestProviderFeature:
         assert ProviderFeature.LYRICS.value == "lyrics"
         assert ProviderFeature.SEARCH_OFFSETS.value == "search_offsets"
         assert ProviderFeature.ALBUM_LIST_BY_YEAR.value == "album_list_by_year"
+        assert ProviderFeature.ACOUSTID.value == "acoustid"
+        assert ProviderFeature.BPM.value == "bpm"
+        assert ProviderFeature.MOOD.value == "mood"
+        assert ProviderFeature.GENRE.value == "genre"
 
     def test_capability_method_map_entries(self) -> None:
         from subshim.core.provider import CAPABILITY_METHOD_MAP, ProviderFeature
@@ -708,6 +712,53 @@ class TestCapabilityValidation:
         assert c.status == ProviderCandidateStatus.FAILED
         assert c.reason == "unknown_capability:not_a_real_feature"
         assert c.declared_capabilities is None
+
+    async def test_enricher_feature_without_mapped_method_fails(
+        self, mocker: Any
+    ) -> None:
+        """A MusicProvider declaring an enricher-only feature fails ('no mapped
+        method'): each of the four new members is not in
+        CAPABILITY_METHOD_MAP and fails the load check on its own."""
+        from subshim.core.provider import CAPABILITY_METHOD_MAP, ProviderFeature
+
+        for feature in (
+            ProviderFeature.ACOUSTID,
+            ProviderFeature.BPM,
+            ProviderFeature.MOOD,
+            ProviderFeature.GENRE,
+        ):
+            assert feature not in CAPABILITY_METHOD_MAP
+            provider_class = self._make_provider_class(
+                capabilities={feature}, has_methods=False
+            )
+
+            ep = _make_entry_point("test_provider", load_return=provider_class)
+
+            mocker.patch(
+                "importlib.metadata.entry_points",
+                return_value=[ep],
+            )
+
+            settings = _make_settings(
+                [
+                    MagicMock(
+                        type="test_provider",
+                        default=True,
+                        search_target=None,
+                        timeout=30,
+                    )
+                ]
+            )
+
+            registry = ProviderCandidateRegistry()
+            core_registry = MagicMock()
+            await registry.load_discovered(core_registry, settings)
+
+            c = registry.get("test_provider")
+            assert c is not None
+            assert c.status == ProviderCandidateStatus.FAILED
+            assert c.reason == f"no_mapped_method:{feature.value}"
+            assert c.declared_capabilities is None
 
     async def test_no_capabilities_declared_loads(self, mocker: Any) -> None:
         """A provider with no declared capabilities loads without any."""
