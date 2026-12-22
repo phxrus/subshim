@@ -23,6 +23,11 @@ from subshim.services.library import ProviderUnavailableError
 router: APIRouter = APIRouter()
 logger = structlog.get_logger()
 
+#: Hard cap on ``songCount`` (``songCount`` query param) so a single search
+#: response cannot be inflated past a sane page size. Clients that need more
+#: page through results with ``songOffset``.
+MAX_SONG_COUNT = 50
+
 
 async def _search_payload(
     query: str,
@@ -36,10 +41,11 @@ async def _search_payload(
     album_offset: int,
 ) -> SearchResult3 | Response:
     library = routes.get_library()
+    capped_song_count = min(song_count, MAX_SONG_COUNT)
     try:
         result = await library.search_all(
             query,
-            limit=song_count,
+            limit=capped_song_count,
             artist_count=artist_count,
             album_count=album_count,
             song_offset=song_offset,

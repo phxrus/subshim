@@ -78,6 +78,47 @@ def test_search3(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     assert "searchResult3" in data["subsonic-response"]
 
 
+def test_search3_caps_song_count(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """songCount is clamped to MAX_SONG_COUNT before reaching search_all."""
+    import subshim.api.routes as routes_module
+    from subshim.api.routers.search import MAX_SONG_COUNT
+    from subshim.core.provider import SearchResult
+
+    mock_library = MagicMock()
+    mock_library.search_all = AsyncMock(
+        return_value=SearchResult(tracks=[], artists=[], albums=[])
+    )
+    monkeypatch.setattr(routes_module, "get_library", lambda: mock_library)
+
+    response = client.get(f"/rest/search3?query=test&songCount={MAX_SONG_COUNT * 2}")
+    assert response.status_code == 200
+
+    called_limit = mock_library.search_all.call_args.kwargs["limit"]
+    assert called_limit == MAX_SONG_COUNT
+
+
+def test_search3_respects_lower_song_count(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """songCount below the cap is passed through unchanged."""
+    import subshim.api.routes as routes_module
+    from subshim.core.provider import SearchResult
+
+    mock_library = MagicMock()
+    mock_library.search_all = AsyncMock(
+        return_value=SearchResult(tracks=[], artists=[], albums=[])
+    )
+    monkeypatch.setattr(routes_module, "get_library", lambda: mock_library)
+
+    response = client.get("/rest/search3?query=test&songCount=5")
+    assert response.status_code == 200
+
+    called_limit = mock_library.search_all.call_args.kwargs["limit"]
+    assert called_limit == 5
+
+
 def test_get_music_directory(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -155,7 +155,10 @@ class LibraryService:
             tracks.extend(outcome)
         self._raise_if_all_failed(failures, len(targets))
 
-        return dedupe_tracks(tracks)[:limit]
+        # A single search-target provider returns its own order unchanged.
+        if len(targets) > 1:
+            tracks = dedupe_tracks(tracks)
+        return tracks[:limit]
 
     async def search_all(
         self,
@@ -208,7 +211,10 @@ class LibraryService:
             merged.albums.extend(outcome.albums)
         self._raise_if_all_failed(failures, len(targets))
 
-        merged.tracks = dedupe_tracks(merged.tracks)[:limit]
+        # A single search-target provider returns its own order unchanged.
+        if len(targets) > 1:
+            merged.tracks = dedupe_tracks(merged.tracks)
+        merged.tracks = merged.tracks[:limit]
         merged.artists = merged.artists[:artist_count]
         merged.albums = merged.albums[:album_count]
         return merged
