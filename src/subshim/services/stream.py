@@ -690,6 +690,7 @@ class StreamService:
             codec=track.codec,
             downloaded_at=now,
             state=state,
+            extra=track.extra,
         )
         await self._storage.upsert(mapping)
         return mapping

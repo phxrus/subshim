@@ -713,6 +713,76 @@ async def test_star_track_does_not_create_partial_tracks_row(
 
 
 @pytest.mark.asyncio
+async def test_extra_round_trip(storage: SQLiteTrackIndex) -> None:
+    """TrackMapping.extra persists through upsert -> get (nested JSON)."""
+    mapping = TrackMapping(
+        provider="yandex",
+        external_id="extra-1",
+        local_path="Artist/Album/01 - Track.flac",
+        title="Track",
+        artist="Artist",
+        downloaded_quality="lossless",
+        downloaded_at="2026-01-01T00:00:00Z",
+        extra={
+            "r128_gain": -5.2,
+            "format": "flac",
+            "enrichment": {"source": "musicbrainz", "confidence": 0.94},
+        },
+    )
+    await storage.upsert(mapping)
+
+    retrieved = await storage.get("yandex", "extra-1")
+    assert retrieved is not None
+    assert retrieved.extra == {
+        "r128_gain": -5.2,
+        "format": "flac",
+        "enrichment": {"source": "musicbrainz", "confidence": 0.94},
+    }
+
+
+@pytest.mark.asyncio
+async def test_extra_defaults_to_none(storage: SQLiteTrackIndex) -> None:
+    """A mapping without extra stores NULL and reads back as None."""
+    mapping = TrackMapping(
+        provider="yandex",
+        external_id="extra-2",
+        local_path="Artist/Album/01 - Track.flac",
+        title="Track",
+        artist="Artist",
+        downloaded_quality="high",
+        downloaded_at="2026-01-01T00:00:00Z",
+    )
+    await storage.upsert(mapping)
+
+    retrieved = await storage.get("yandex", "extra-2")
+    assert retrieved is not None
+    assert retrieved.extra is None
+
+
+@pytest.mark.asyncio
+async def test_extra_is_replaced_by_re_upsert(storage: SQLiteTrackIndex) -> None:
+    """Re-upserting with different extra replaces the previous value."""
+    mapping = TrackMapping(
+        provider="yandex",
+        external_id="extra-3",
+        local_path="Artist/Album/01 - Track.flac",
+        title="Track",
+        artist="Artist",
+        downloaded_quality="high",
+        downloaded_at="2026-01-01T00:00:00Z",
+        extra={"a": 1},
+    )
+    await storage.upsert(mapping)
+
+    mapping.extra = {"b": 2}
+    await storage.upsert(mapping)
+
+    retrieved = await storage.get("yandex", "extra-3")
+    assert retrieved is not None
+    assert retrieved.extra == {"b": 2}
+
+
+@pytest.mark.asyncio
 async def test_migration_007_adds_extra_column_keeps_rows(tmp_path: Path) -> None:
     """A DB at version 6 gains the extra column without losing existing rows."""
     db_path = tmp_path / "legacy.db"
