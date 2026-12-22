@@ -1,12 +1,12 @@
 ---
 
-modified: 2026-12-22T02:51:00+05:00
+modified: 2026-12-22T03:00:00+05:00
 
 ---
 
 # Roadmap
 
-Project version: 1.0.2
+Project version: 1.1.0
 
 Roadmap version: 2026-12-22
 
@@ -269,6 +269,25 @@ Work items:
 - MCP server extra: PR #332.
 
 Exit criteria: tag v1.0.2, conformance release gate passed.
+
+## Milestone 1.1.0 - ADR-0026 provider stages 3-6 + enricher - IN PROGRESS
+
+Goal: ship search offsets and year filtering end to end across all providers,
+and record the Enricher plugin type ADR.
+
+Work items (scope 27-33):
+
+- 27. ADR-0026 stage 3: `subsonic_upstream` search offsets and year filter — PR #345 (`feat/local: ADR-0026 stage 4 search offsets and year filter (#346)` covers stages 3-4 in subshim).
+- 28. ADR-0026 stage 4: `local` provider `search_page`/`get_album_list_by_year` declaring `SEARCH_OFFSETS`/`ALBUM_LIST_BY_YEAR` — PR #346.
+- 29. ADR-0026 stage 5: `subshim-provider-yandex` `SEARCH_OFFSETS` + `search_page` — PR #36 (min subshim `>=1.0.2`).
+- 30. ADR-0026 stage 6: `subshim-provider-kion` `SEARCH_OFFSETS` + `search_page`, package `0.1.0` — PR #2 (min subshim `>=1.0.2`).
+- 31. Yandex issues #8/#9/#10 (quality-aware streaming, favourites, lyrics) shipped in `0.4.0`/`0.4.1`; `manifest.json` packaged as package data (issue #56).
+- 32. WebDAV/SMB mount docs: `docs/providers.md` "Remote file sources (WebDAV/SMB/NFS)" with rclone/davfs2/cifs/NFS examples and conformance-on-mount harness.
+- 33. Enricher plugin type ADR-0025 (`docs/adr/0025-enricher-plugin-type.md`): separate `EnricherProvider` type, `subshim.enrichers` entry-point group, `ProviderFeature.ACOUSTID/BPM/MOOD/GENRE`, `Track.extra["enrichment"]` patch, additive only, `PLUGIN_API_VERSION` stays `"1"`.
+
+Reference (prior scope, not 1.1.0 work): MCP server extra shipped in 1.0.2 (PR #332); ADR-0027 Subsonic compatibility fixes shipped in 1.0.2 (PRs #337/#339/#342).
+
+Exit criteria: tag `v1.1.0`, conformance release gate passed.
 
 ## Non-goals (do not do without an ADR)
 
