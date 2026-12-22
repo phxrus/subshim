@@ -16,6 +16,7 @@ from typer.testing import CliRunner
 
 from subshim import __version__
 from subshim.cli.main import app
+from subshim.core.provider import ProviderFeature
 
 runner = CliRunner()
 
@@ -751,16 +752,24 @@ def _make_ep_mock(
 
 
 def _patch_entry_points(
-    monkeypatch: pytest.MonkeyPatch, entry_points: list[object]
+    monkeypatch: pytest.MonkeyPatch,
+    entry_points: list[object] | None = None,
+    enricher_entry_points: list[object] | None = None,
 ) -> None:
-    """Patch importlib.metadata.entry_points for the subshim.providers group."""
+    """Patch importlib.metadata.entry_points for providers and/or enrichers."""
     import importlib.metadata
 
-    monkeypatch.setattr(
-        importlib.metadata,
-        "entry_points",
-        lambda group=None: entry_points if group == "subshim.providers" else [],
-    )
+    providers = entry_points or []
+    enrichers = enricher_entry_points or []
+
+    def _entry_points(group=None) -> list[object]:
+        if group == "subshim.providers":
+            return providers
+        if group == "subshim.enrichers":
+            return enrichers
+        return []
+
+    monkeypatch.setattr(importlib.metadata, "entry_points", _entry_points)
 
 
 def _patch_settings(
@@ -989,6 +998,141 @@ def test_plugins_list_mixed_statuses_exit_zero(monkeypatch: pytest.MonkeyPatch) 
     assert "failed" in result.output
     assert "skipped" in result.output
     assert "boom" in result.output
+
+
+# ---------------------------------------------------------------------------
+# plugins list: enrichers
+# ---------------------------------------------------------------------------
+
+
+def _make_enricher_ep_mock(
+    name: str,
+    *,
+    dist_name: str = "subshim-enricher-acoustid",
+    version: str = "0.1.0",
+    load_side_effect: BaseException | None = None,
+    load_return: Any = None,
+    provides_extra: str | None = None,
+) -> object:
+    """Fake enricher entry point with dist and package version."""
+    dist = MagicMock()
+    metadata = MagicMock()
+    metadata.get.side_effect = lambda key, default=None: {
+        "Name": dist_name,
+        "Version": version,
+    }.get(key, default)
+    if provides_extra is not None:
+        metadata.get_all.return_value = [f"subshim-plugin-api-{provides_extra}"]
+    else:
+        metadata.get_all.return_value = []
+    dist.metadata = metadata
+
+    ep = MagicMock()
+    ep.name = name
+    ep.group = "subshim.enrichers"
+    ep.dist = dist
+    ep.load = MagicMock()
+    if load_side_effect is not None:
+        ep.load.side_effect = load_side_effect
+    else:
+        ep.load.return_value = (
+            load_return if load_return is not None else MagicMock(id=name)
+        )
+    return ep
+
+
+def _patch_enricher_entry_points(
+    monkeypatch: pytest.MonkeyPatch, entry_points: list[object]
+) -> None:
+    """Patch importlib.metadata.entry_points for the subshim.enrichers group."""
+    import importlib.metadata
+
+    monkeypatch.setattr(
+        importlib.metadata,
+        "entry_points",
+        lambda group=None: entry_points if group == "subshim.enrichers" else [],
+    )
+
+
+class _FakeGoodEnricher:
+    id = "acoustid"
+    name = "AcoustID Enricher"
+    capabilities = frozenset({ProviderFeature.ACOUSTID})
+    priority = 50
+
+    async def enrich(self, track, *, audio=None) -> None:
+        return None
+
+
+class _FakeBadEnricher:
+    id = "bad_enricher"
+    name = "Bad Enricher"
+    capabilities = frozenset({"not_a_real_feature"})
+
+
+def test_plugins_list_enrichers_ok(monkeypatch: pytest.MonkeyPatch) -> None:
+    """plugins list: a valid enricher shows id, status, capabilities, priority."""
+    _patch_settings(monkeypatch)
+    _wide_console(monkeypatch)
+    _patch_enricher_entry_points(
+        monkeypatch,
+        [
+            _make_enricher_ep_mock(
+                "acoustid", provides_extra="1", load_return=_FakeGoodEnricher
+            )
+        ],
+    )
+
+    result = runner.invoke(app, ["plugins", "list"])
+    assert result.exit_code == 0
+    assert "acoustid" in result.output
+    assert "loaded" in result.output
+    assert "Enrichers" in result.output
+    assert "Priority" in result.output
+    assert "Enabled" in result.output
+
+
+def test_plugins_list_enrichers_failed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """plugins list: a failing enricher shows failed + error, exit 0."""
+    _patch_settings(monkeypatch)
+    _wide_console(monkeypatch)
+    _patch_enricher_entry_points(
+        monkeypatch,
+        [
+            _make_enricher_ep_mock(
+                "bad_enricher",
+                provides_extra="1",
+                load_side_effect=ImportError("No module named 'fpcalc'"),
+            )
+        ],
+    )
+
+    result = runner.invoke(app, ["plugins", "list"])
+    assert result.exit_code == 0
+    assert "bad_enricher" in result.output
+    assert "failed" in result.output
+    assert "No module named 'fpcalc'" in result.output
+
+
+def test_plugins_list_enrichers_invalid_capabilities(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """plugins list: an enricher with invalid capabilities shows failed."""
+    _patch_settings(monkeypatch)
+    _wide_console(monkeypatch)
+    _patch_enricher_entry_points(
+        monkeypatch,
+        [
+            _make_enricher_ep_mock(
+                "bad_enricher", provides_extra="1", load_return=_FakeBadEnricher
+            )
+        ],
+    )
+
+    result = runner.invoke(app, ["plugins", "list"])
+    assert result.exit_code == 0
+    assert "bad_enricher" in result.output
+    assert "failed" in result.output
 
 
 def test_preview_path_renders_default_template() -> None:

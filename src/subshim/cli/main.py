@@ -592,6 +592,9 @@ def plugins_list(
         get_settings,
         load_config,
     )
+    from subshim.core.enricher_registry import (
+        EnricherCandidateRegistry,
+    )
     from subshim.core.provider import (
         PLUGIN_API_VERSION,
     )
@@ -652,6 +655,53 @@ def plugins_list(
             c.reason or "—",
             c.error or "—",
             caps,
+        )
+
+    console.print(table)
+
+    # Enrichers (subshim.enrichers entry-point group)
+    enricher_registry = EnricherCandidateRegistry()
+    asyncio.run(enricher_registry.load_discovered())
+
+    # Package versions by entry point name for enrichers
+    enricher_versions: dict[str, str | None] = {}
+    for ep in importlib.metadata.entry_points(group="subshim.enrichers"):
+        enricher_versions[ep.name] = (
+            ep.dist.metadata.get("Version") if ep.dist is not None else None
+        )
+
+    table = Table(title="Enrichers")
+    table.add_column("Name", style="cyan", overflow="fold")
+    table.add_column("ID", style="green", overflow="fold")
+    table.add_column("Source", style="magenta", overflow="fold")
+    table.add_column("Package version")
+    table.add_column("Plugin API (declared / expected)")
+    table.add_column("Status", style="green", overflow="fold", min_width=8)
+    table.add_column("Skip reason", overflow="fold")
+    table.add_column("Error", overflow="fold")
+    table.add_column("Capabilities", overflow="fold", min_width=20)
+    table.add_column("Priority", overflow="fold", min_width=8)
+    table.add_column("Enabled", overflow="fold", min_width=8)
+
+    for ec in enricher_registry.candidates():
+        declared = ec.declared_plugin_api or "—"
+        caps = (
+            ", ".join(cap.value for cap in (ec.declared_capabilities or []))
+            if ec.declared_capabilities
+            else "—"
+        )
+        table.add_row(
+            ec.name,
+            ec.id or "—",
+            ec.source or "—",
+            enricher_versions.get(ec.name) or "—",
+            f"{declared} / {PLUGIN_API_VERSION}",
+            ec.status.value,
+            ec.reason or "—",
+            ec.error or "—",
+            caps,
+            str(ec.priority) if ec.priority is not None else "—",
+            "true",  # E3 per-enricher enabled override - placeholder, always true
         )
 
     console.print(table)
