@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 import time
 from datetime import UTC, datetime
+from typing import Any, cast
 
 from subshim.core.storage import AlbumMapping, ArtistMapping, TrackIndex, TrackMapping
 
@@ -10,6 +12,24 @@ from subshim.core.storage import AlbumMapping, ArtistMapping, TrackIndex, TrackM
 def _now_iso() -> str:
     """Monotonically increasing ISO timestamp (nanoseconds) for LRU ordering."""
     return datetime.fromtimestamp(time.time_ns() / 1e9, UTC).isoformat()
+
+
+def _encode_extra(extra: dict[str, Any] | None) -> str | None:
+    """JSON-serialise ``extra`` for storage, or ``None`` when empty/absent."""
+    if not extra:
+        return None
+    return json.dumps(extra)
+
+
+def _decode_extra(value: str | None) -> dict[str, Any] | None:
+    """JSON-deserialise ``extra`` from storage, or ``None`` when absent."""
+    if value is None:
+        return None
+    try:
+        return cast("dict[str, Any] | None", json.loads(value))
+    except json.JSONDecodeError:
+        # A corrupt payload must not kill reads; return None rather than clobber.
+        return None
 
 
 _TRACK_FLAG_COLUMNS = (
@@ -25,7 +45,7 @@ _TRACK_SELECT = (
     " t.artist_id, t.duration_seconds, t.track_number, t.disc_number, t.year,"
     " t.genre, t.artist_genres, t.isrc, t.explicit, t.cover_url,"
     " t.downloaded_quality, t.bitrate, t.codec, t.downloaded_at,"
-    " t.created_at, t.updated_at, t.state,"
+    " t.created_at, t.updated_at, t.state, t.extra,"
     f" {_TRACK_FLAG_COLUMNS}"
     " FROM tracks t"
     " LEFT JOIN track_flags f"
@@ -44,6 +64,7 @@ _FLAGGED_TRACK_SELECT = (
     " COALESCE(t.downloaded_quality, 'unknown') AS downloaded_quality,"
     " t.bitrate, t.codec, t.downloaded_at, t.created_at,"
     " COALESCE(t.state, 'known') AS state,"
+    " t.extra,"
     " COALESCE(f.updated_at, t.updated_at) AS updated_at,"
     " f.starred AS starred, f.rating AS rating,"
     " f.play_count AS play_count, f.last_played AS last_played"
@@ -116,6 +137,7 @@ class SQLiteTrackIndex(TrackIndex):
             rating INTEGER NOT NULL DEFAULT 0,
             play_count INTEGER NOT NULL DEFAULT 0,
             last_played TEXT,
+            extra TEXT,
             UNIQUE (provider, external_id)
         );
 
@@ -254,6 +276,7 @@ class SQLiteTrackIndex(TrackIndex):
             4: self._migration_004_external_album_artist_ids,
             5: self._migration_005_drop_playlist_tables,
             6: self._migration_006_track_flags,
+            7: self._migration_007_extra_column,
         }
 
         for version in range(current_version + 1, max(migrations.keys()) + 1):
@@ -380,6 +403,20 @@ class SQLiteTrackIndex(TrackIndex):
             if column in existing:
                 self._conn.execute(f"ALTER TABLE tracks DROP COLUMN {column}")
 
+    async def _migration_007_extra_column(self) -> None:
+        """Add nullable JSON ``extra`` column to the tracks table if missing.
+
+        Existing rows get ``extra = NULL``; no data is lost. Fresh installs get
+        the column via ``_create_tables`` (version 7 schema).
+        """
+        assert self._conn is not None, "Connection not initialized"
+        existing = {
+            row["name"]
+            for row in self._conn.execute("PRAGMA table_info(tracks)").fetchall()
+        }
+        if "extra" not in existing:
+            self._conn.execute("ALTER TABLE tracks ADD COLUMN extra TEXT")
+
     async def close(self) -> None:
         if self._conn:
             self._conn.close()
@@ -418,6 +455,7 @@ class SQLiteTrackIndex(TrackIndex):
             rating=row["rating"],
             play_count=row["play_count"],
             last_played=row["last_played"],
+            extra=_decode_extra(row["extra"]),
         )
 
     async def get(self, provider: str, external_id: str) -> TrackMapping | None:
@@ -439,10 +477,10 @@ class SQLiteTrackIndex(TrackIndex):
                 duration_seconds,
                 track_number, disc_number, year, genre, artist_genres,
                 isrc, explicit, cover_url, downloaded_quality,
-                bitrate, codec, downloaded_at, state
+                bitrate, codec, downloaded_at, state, extra
             ) VALUES (
                 ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
             )
             ON CONFLICT(provider, external_id) DO UPDATE SET
                 local_path = excluded.local_path,
@@ -468,6 +506,7 @@ class SQLiteTrackIndex(TrackIndex):
                 codec = excluded.codec,
                 downloaded_at = excluded.downloaded_at,
                 state = excluded.state,
+                extra = excluded.extra,
                 updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
         """,
             (
@@ -496,6 +535,7 @@ class SQLiteTrackIndex(TrackIndex):
                 record.codec,
                 record.downloaded_at,
                 record.state,
+                _encode_extra(record.extra),
             ),
         )
         self._conn.commit()
