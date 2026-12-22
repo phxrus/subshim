@@ -2,12 +2,12 @@
 
 ## plugin_api v1.0 (additive, unchanged major) — 2026-12-21 (subshim 1.0.2)
 
-Provider search offsets and year-filtered album lists (ADR-0026). The v1.0
-contract stays backwards compatible and `PLUGIN_API_VERSION` stays `"1"`: the
-new `MusicProvider` methods are optional and have defaults, so installed
-third-party providers keep loading unchanged, and providers that do not declare
-the new capabilities keep their current `search_all` / `get_album_list`
-behaviour.
+Provider search offsets and year-filtered album lists (ADR-0026), plus enricher
+plugin type additions (ADR-0025, Phase 1). The v1.0 contract stays backwards
+compatible and `PLUGIN_API_VERSION` stays `"1"`: the new `MusicProvider`
+methods are optional and have defaults, so installed third-party providers keep
+loading unchanged, and providers that do not declare the new capabilities keep
+their current `search_all` / `get_album_list` behaviour.
 
 - `ProviderFeature` adds `SEARCH_OFFSETS = "search_offsets"` and
   `ALBUM_LIST_BY_YEAR = "album_list_by_year"`; existing members and values are
@@ -29,10 +29,17 @@ behaviour.
   itself; the testkit capability checks reject a declaration that only reaches
   the inherited default. No provider implements either capability in this
   change, so no provider behaviour changes.
-- `scripts/check_plugin_api.py` treats `ProviderFeature` members and
-  `CAPABILITY_METHOD_MAP` entries as additive surfaces: new members and keys
-  are permitted under additive-only semver, while removals, renames and
-  changes to existing values or mapped methods still fail.
+
+Enricher additions (ADR-0025 Phase 1):
+
+- `ProviderFeature` adds `ACOUSTID = "acoustid"`, `BPM = "bpm"`, `MOOD = "mood"`,
+  and `GENRE = "genre"`; existing members and values are unchanged.
+- The four new members are enricher-only: `CAPABILITY_METHOD_MAP` is unchanged
+  (same keys and values, per ADR-0017). `ENRICHER_CAPABILITY_MAP` maps each of
+  the four to `["enrich"]`; `ENRICHER_FEATURES` is their frozenset.
+- `scripts/check_plugin_api.py` treats `ProviderFeature` members as additive:
+  new members are permitted under additive-only semver, while removals,
+  renames and value changes still fail.
 
 ## plugin_api v1.0 (additive, unchanged major) — 2026-12-21 (subshim 1.0.1)
 
