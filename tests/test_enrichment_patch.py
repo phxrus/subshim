@@ -24,6 +24,7 @@ from subshim.core.provider import ProviderFeature
 from subshim.services.enrichment import (
     ENRICHMENT_KEY,
     ENRICHMENT_SCHEMA_VERSION,
+    _is_json_compatible,
     merge_candidates,
     merge_patch,
     validate_patch,
@@ -259,3 +260,44 @@ def test_merge_candidates_fresh_beats_stale_regardless_of_priority() -> None:
 def test_enrichment_key_and_version_constants() -> None:
     assert ENRICHMENT_KEY == "enrichment"
     assert ENRICHMENT_SCHEMA_VERSION == 1
+
+
+# ---------------------------------------------------------------------------
+# _is_json_compatible (missing-line coverage)
+# ---------------------------------------------------------------------------
+
+
+def test_is_json_compatible_none_is_true() -> None:
+    assert _is_json_compatible(None) is True
+
+
+def test_is_json_compatible_list_of_scalars_is_true() -> None:
+    assert _is_json_compatible([1, "two", 3.0, True, None]) is True
+
+
+def test_is_json_compatible_list_with_non_scalar_is_false() -> None:
+    assert _is_json_compatible([1, object()]) is False
+
+
+def test_is_json_compatible_dict_with_str_keys_is_true() -> None:
+    assert _is_json_compatible({"a": 1, "b": None}) is True
+
+
+def test_is_json_compatible_dict_with_non_str_key_is_false() -> None:
+    assert _is_json_compatible({1: "a"}) is False
+
+
+def test_is_json_compatible_unknown_object_is_false() -> None:
+    assert _is_json_compatible(object()) is False
+
+
+# ---------------------------------------------------------------------------
+# validate_patch malformed value (missing-line coverage)
+# ---------------------------------------------------------------------------
+
+
+def test_validate_patch_drops_malformed_value_without_raising() -> None:
+    """A non-JSON-compatible value is logged and dropped, never raised."""
+    patch = MetadataPatch.model_construct(bpm=object())  # bypasses pydantic coercion
+    out = validate_patch(patch, ENRICHER_FEATURES)
+    assert out == {}
