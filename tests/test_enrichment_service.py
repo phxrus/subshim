@@ -132,6 +132,7 @@ async def test_enrich_track_noop_when_disabled(service: EnrichmentService) -> No
     assert not service.is_enabled
     service.enrich_track("t1", track, audio=_FakeAudio())
     assert track.extra == {}
+    assert service._background_tasks == set()
 
 
 @pytest.mark.asyncio
