@@ -14,6 +14,9 @@ from subshim.api.deps import (
     get_current_client as _deps_get_current_client,
 )
 from subshim.api.deps import (
+    get_enrichment_service as _deps_get_enrichment_service,
+)
+from subshim.api.deps import (
     get_format as _deps_get_format,
 )
 from subshim.api.deps import (
@@ -38,6 +41,7 @@ from subshim.api.models import (
 )
 from subshim.core.provider import ProviderRegistry
 from subshim.core.storage import TrackIndex
+from subshim.services.enrichment_service import EnrichmentService
 from subshim.services.library import LibraryService
 from subshim.services.lyrics import LyricsService
 from subshim.services.stream import StreamService
@@ -90,6 +94,10 @@ def get_library() -> LibraryService:
 
 def get_stream() -> StreamService:
     return _deps_get_stream()
+
+
+def get_enrichment_service() -> EnrichmentService:
+    return _deps_get_enrichment_service()
 
 
 def get_lyrics_service() -> LyricsService:

@@ -108,6 +108,12 @@ async def stream(
     except Exception as exc:  # noqa: BLE001 - API layer must never crash the request
         raise _media_error("Stream failed", exc) from exc
 
+    enrichment_service = routes.get_enrichment_service()
+    if enrichment_service.is_enabled:
+        track = await routes.get_library().get_track(id)
+        if track is not None:
+            enrichment_service.enrich_track(id, track, audio=None)
+
     status_code = int(getattr(handle, "status_code", 200))
     logger.debug("stream_started", track_id=id, range=range_header, status=status_code)
     headers = {
@@ -146,6 +152,12 @@ async def download(
         handle = await stream_service.open_stream(id)
     except Exception as exc:  # noqa: BLE001 - API layer must never crash the request
         raise _media_error("Download failed", exc) from exc
+
+    enrichment_service = routes.get_enrichment_service()
+    if enrichment_service.is_enabled:
+        track = await routes.get_library().get_track(id)
+        if track is not None:
+            enrichment_service.enrich_track(id, track, audio=None)
 
     headers = {
         "Content-Type": handle.content_type,

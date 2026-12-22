@@ -43,6 +43,8 @@ class EnricherCandidate:
     status: EnricherCandidateStatus = EnricherCandidateStatus.PENDING
     reason: str | None = None
     error: str | None = None
+    # The loaded enricher class (populated by load_discovered on success).
+    instance: Any = None
 
 
 class EnricherCandidateRegistry:
@@ -149,6 +151,7 @@ class EnricherCandidateRegistry:
                 )
                 candidate.priority = priority
                 candidate.enabled = enabled
+                candidate.instance = enricher_class
                 candidate.status = EnricherCandidateStatus.LOADED
                 logger.info(
                     "enricher_loaded enricher=%s id=%s", entry_point.name, enricher_id

@@ -14,6 +14,7 @@ from subshim.api.auth import get_current_client
 from subshim.api.models import SubsonicErrorResponse
 from subshim.core.provider import ProviderRegistry
 from subshim.core.storage import TrackIndex
+from subshim.services.enrichment_service import EnrichmentService
 from subshim.services.library import LibraryService
 from subshim.services.stream import StreamService
 
@@ -22,6 +23,7 @@ logger = structlog.get_logger()
 __all__ = [
     "_resolve_track_id",
     "get_current_client",
+    "get_enrichment_service",
     "get_format",
     "get_library",
     "get_provider_registry",
@@ -113,6 +115,12 @@ def get_provider_registry() -> ProviderRegistry:
     from subshim.api.main import get_provider_registry as _get_provider_registry
 
     return _get_provider_registry()
+
+
+def get_enrichment_service() -> EnrichmentService:
+    from subshim.api.main import get_enrichment_service as _get_enrichment_service
+
+    return _get_enrichment_service()
 
 
 # The above imports are inside functions to avoid circular imports
