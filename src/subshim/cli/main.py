@@ -33,8 +33,28 @@ app = typer.Typer(
     name="subshim",
     help="Subshim - thin Subsonic proxy to external music sources",
     add_completion=False,
+    invoke_without_command=True,
 )
 console = Console()
+
+
+def _version_callback(value: bool) -> None:
+    if value:
+        from subshim import __version__
+
+        console.print(f"Subshim {__version__}")
+        raise typer.Exit(code=0)
+
+
+@app.callback()
+def _subshim_main(
+    version: Annotated[
+        bool,
+        typer.Option("--version", help="Show the version."),
+    ] = False,
+) -> None:
+    _version_callback(version)
+
 
 plugins_app = typer.Typer(
     name="plugins",
