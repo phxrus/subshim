@@ -661,7 +661,7 @@ def plugins_list(
 
     # Enrichers (subshim.enrichers entry-point group)
     enricher_registry = EnricherCandidateRegistry()
-    asyncio.run(enricher_registry.load_discovered())
+    asyncio.run(enricher_registry.load_discovered(settings))
 
     # Package versions by entry point name for enrichers
     enricher_versions: dict[str, str | None] = {}
@@ -701,7 +701,7 @@ def plugins_list(
             ec.error or "—",
             caps,
             str(ec.priority) if ec.priority is not None else "—",
-            "true",  # E3 per-enricher enabled override - placeholder, always true
+            str(ec.enabled).lower(),
         )
 
     console.print(table)

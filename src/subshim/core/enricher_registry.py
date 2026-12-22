@@ -13,12 +13,11 @@ import importlib.metadata
 import logging
 from dataclasses import dataclass
 from enum import Enum
+from typing import Any
 
-from subshim.core.enricher import (
-    check_enricher_capabilities,
-)
+from subshim.core.enricher import check_enricher_capabilities
 from subshim.core.plugin_discovery import classify_entry_point
-from subshim.core.provider import ProviderFeature
+from subshim.core.provider import PLUGIN_API_VERSION, ProviderFeature
 
 logger = logging.getLogger(__name__)
 
@@ -28,55 +27,45 @@ _ENRICHER_GROUP = "subshim.enrichers"
 class EnricherCandidateStatus(str, Enum):  # noqa: UP042 - keeps Enum.__str__
     PENDING = "pending"
     LOADED = "loaded"
-    FAILED = "failed"
     SKIPPED = "skipped"
+    FAILED = "failed"
 
 
 @dataclass
 class EnricherCandidate:
-    """A candidate for registration in the enricher registry.
-
-    name      - the enricher's entry point name;
-    id        - enricher.id after successful validation (None before loading);
-    source    - origin: ``<distribution name>#<entry point name>``;
-    declared_plugin_api - the declared version from Provides-Extra (None for built-in);
-    declared_capabilities - the enricher's declared capabilities (None before loading);
-    priority  - class default priority (100) before any E3 config override;
-    status    - pending / loaded / failed / skipped;
-    reason    - the reason for skipping/failure (None on success);
-    error     - the exception text for status failed (None otherwise).
-    """
-
     name: str
     id: str | None = None
     source: str | None = None
     declared_plugin_api: str | None = None
     declared_capabilities: list[ProviderFeature] | None = None
     priority: int | None = None
+    enabled: bool = True
     status: EnricherCandidateStatus = EnricherCandidateStatus.PENDING
     reason: str | None = None
     error: str | None = None
 
 
 class EnricherCandidateRegistry:
-    """Registry of enricher candidates with load isolation."""
+    """Load-enriched candidates with per-candidate error isolation."""
 
     def __init__(self) -> None:
         self._candidates: dict[str, EnricherCandidate] = {}
 
+    def register_candidate(self, candidate: EnricherCandidate) -> None:
+        # Overwrite by entry-point name so re-registration replaces the old one.
+        self._candidates[candidate.name] = candidate
+
     def candidates(self) -> list[EnricherCandidate]:
-        """All candidates in registration order."""
         return list(self._candidates.values())
 
     def get(self, name: str) -> EnricherCandidate | None:
-        """The candidate for an entry point name."""
+        """The candidate registered for an entry point name."""
         return self._candidates.get(name)
 
-    def register_candidate(self, candidate: EnricherCandidate) -> None:
-        """Register a candidate (overwrites by name)."""
-        self._candidates[candidate.name] = candidate
-
-    async def load_discovered(self) -> None:
+    async def load_discovered(
+        self,
+        settings: Any = None,
+    ) -> None:
         """Load all discovered enricher candidates with error isolation.
 
         For every entry point of the ``subshim.enrichers`` group an
@@ -85,6 +74,17 @@ class EnricherCandidateRegistry:
         import, instantiation, or capability validation does not break
         startup - the candidate is given the status ``failed`` with the
         error text. Enricher failures never affect providers.
+
+        Config resolution (ADR-0025 Configuration): once an enricher is
+        loaded, the E3 ``enrichment.enrichers.<id>`` overrides are applied:
+
+        * an id in config that matches no loaded (installed) enricher is
+          logged as a warning and ignored;
+        * per-enricher ``enabled`` (default true) overrides the enabled
+          state;
+        * per-enricher ``priority`` overrides the class default priority;
+        * the global ``enrichment.enabled`` master switch is unchanged by
+          this registry (it is evaluated by the merge/scheduler stage).
         """
         seen_ids: set[str] = set()
 
@@ -110,7 +110,7 @@ class EnricherCandidateRegistry:
                     entry_point.name,
                     reason,
                     declared,
-                    "1",
+                    PLUGIN_API_VERSION,
                 )
                 continue
 
@@ -139,15 +139,16 @@ class EnricherCandidateRegistry:
                     continue
                 seen_ids.add(enricher_id)
 
-                # Class default priority; E3 config override is a hook left for
-                # the enrichment.enrichers config and is not implemented here.
+                # Class default priority; E3 config override applied below.
                 priority = getattr(enricher_class, "priority", 100)
+                enabled = True
 
                 candidate.id = enricher_id
                 candidate.declared_capabilities = list(
                     getattr(enricher_class, "capabilities", set()) or set()
                 )
                 candidate.priority = priority
+                candidate.enabled = enabled
                 candidate.status = EnricherCandidateStatus.LOADED
                 logger.info(
                     "enricher_loaded enricher=%s id=%s", entry_point.name, enricher_id
@@ -163,3 +164,50 @@ class EnricherCandidateRegistry:
                     entry_point.name,
                     exc,
                 )
+
+        # Config resolution: apply per-enricher enabled/priority overrides from
+        # enrichment.enrichers.<id> to loaded enrichers, and warn about config
+        # ids that match no installed enricher.
+        self._apply_config_overrides(settings)
+
+    def _apply_config_overrides(self, settings: Any = None) -> None:
+        """Apply E3 per-enricher config overrides to loaded enrichers.
+
+        Unknown config ids (no installed enricher with that id) are logged as
+        a warning and ignored. Per-enricher ``enabled`` defaults true; an
+        explicit ``priority`` overrides the class default.
+        """
+        enricher_configs: dict[str, Any] = {}
+        if settings is not None:
+            enrichment = getattr(settings, "enrichment", None)
+            if enrichment is not None:
+                raw = getattr(enrichment, "enrichers", {}) or {}
+                if isinstance(raw, dict):
+                    enricher_configs = raw
+
+        loaded_by_id: dict[str, EnricherCandidate] = {}
+        for candidate in self.candidates():
+            if (
+                candidate.id is not None
+                and candidate.status == EnricherCandidateStatus.LOADED
+            ):
+                loaded_by_id[candidate.id] = candidate
+
+        configured_ids = set(enricher_configs.keys())
+        for enricher_id in configured_ids - set(loaded_by_id.keys()):
+            logger.warning(
+                "enricher_config_unknown id=%s reason=not_installed",
+                enricher_id,
+            )
+
+        for enricher_id, enricher_cfg in enricher_configs.items():
+            loaded_candidate: EnricherCandidate | None = loaded_by_id.get(enricher_id)
+            if loaded_candidate is None:
+                # Not installed - warned above, ignored.
+                continue
+            enabled = getattr(enricher_cfg, "enabled", True)
+            if enabled is not None:
+                loaded_candidate.enabled = bool(enabled)
+            priority = getattr(enricher_cfg, "priority", None)
+            if priority is not None:
+                loaded_candidate.priority = priority
