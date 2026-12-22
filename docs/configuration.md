@@ -599,6 +599,8 @@ tagging:
 
 The `subshim.services.enrichment.MusicBrainzEnricher` component enriches track metadata from the MusicBrainz API. It is a standalone component: it is not a provider, and provider code is untouched. No model changes are made.
 
+Enrichment is also a first-class plugin type: external enrichers install as separate packages through the `subshim.enrichers` entry-point group and implement the `EnricherProvider` contract (`core/enricher.py`). See [docs/plugin-api/enricher.md](../plugin-api/enricher.md) for the authoring guide, capabilities, and where enriched data is stored (`Track.extra["enrichment"]`).
+
 The feature is off by default (`enrichment.enabled: false`). When disabled, the enricher is never constructed and no HTTP calls are made.
 
 When enabled, the following fields are filled from MusicBrainz:

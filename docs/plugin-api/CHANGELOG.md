@@ -41,6 +41,29 @@ Enricher additions (ADR-0025 Phase 1):
   new members are permitted under additive-only semver, while removals,
   renames and value changes still fail.
 
+Enricher contract surface (ADR-0025, core/enricher.py):
+
+- New module `subshim.core.enricher` with `AudioSource`, `EnricherProvider`
+  (ABC), `MetadataPatch`, `ENRICHER_CAPABILITY_MAP`, `ENRICHER_FEATURES`, and
+  `check_enricher_capabilities()`; `MusicProvider` gains no methods or
+  attributes and `PLUGIN_API_VERSION` stays `"1"`.
+- `EnricherProvider` declares `id`, `name`, `capabilities`
+  (`frozenset[ProviderFeature]` drawn from the four enricher features),
+  `priority = 100`, `rate_limited = False`,
+  `refresh_interval_seconds = 90 * 24 * 60 * 60`, `requires_audio = False`,
+  the abstract `enrich(track, *, audio=None) -> MetadataPatch`, and an
+  optional no-op `close()`.
+- `MetadataPatch` is the patch form of `TrackMetadata`: all `TrackMetadata`
+  fields optional plus `bpm`, `mood`, `acoustid_id`, `acoustid_fingerprint`
+  and `extra`; absent or `None` fields mean "no value" and never clear an
+  existing value.
+- `AudioSource` provides audio access (`track_id`, `local_path`,
+  `content_type`, `async open_stream()`) for fingerprinting and analysis
+  enrichers; metadata-only enrichers ignore it.
+- `check_enricher_capabilities()` validates an enricher class: rejects a
+  missing/non-`frozenset`/empty `capabilities`, unknown or provider-only
+  features, and declared features without an `enrich` implementation.
+
 ## plugin_api v1.0 (additive, unchanged major) — 2026-12-21 (subshim 1.0.1)
 
 Annotation support for the Subsonic upstream provider. The v1.0 contract stays
