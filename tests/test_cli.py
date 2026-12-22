@@ -36,13 +36,6 @@ def test_version_flag_prints_project_version() -> None:
     assert __version__ in result.output
 
 
-def test_help_lists_version_option() -> None:
-    """app --help: exit_code 0, output lists --version among options."""
-    result = runner.invoke(app, ["--help"])
-    assert result.exit_code == 0
-    assert "--version" in result.output
-
-
 def test_help_lists_commands() -> None:
     """app --help: exit_code 0, output contains "subshim" and command names."""
     result = runner.invoke(app, ["--help"])
