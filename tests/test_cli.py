@@ -28,6 +28,14 @@ def test_version_prints_project_version() -> None:
     assert "Subshim" in result.output
 
 
+def test_version_flag_prints_project_version() -> None:
+    """--version: exit_code 0 and output matches `subshim version`."""
+    result = runner.invoke(app, ["--version"])
+    assert result.exit_code == 0
+    assert f"Subshim {__version__}" == result.output.strip()
+    assert __version__ in result.output
+
+
 def test_help_lists_commands() -> None:
     """app --help: exit_code 0, output contains "subshim" and command names."""
     result = runner.invoke(app, ["--help"])
