@@ -71,6 +71,7 @@ def mapping_to_track(mapping: TrackMapping, provider_id: str) -> Track:
         content_hash=mapping.content_hash,
         file_size=mapping.file_size,
         downloaded_at=mapping.downloaded_at,
+        extra=mapping.extra or {},
     )
 
 
