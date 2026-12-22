@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime, timedelta
+from typing import cast
 
 import pytest
 
@@ -241,10 +242,32 @@ async def test_priority_merge_higher_wins() -> None:
     track = _make_track()
     low = _PriorityEnricher("low", 200, 90)
     high = _PriorityEnricher("high", 100, 120)
-    result = await runner.enrich(track, enrichers=[low, high])
-    assert result.ok
-    assert result.patch["fields"]["bpm"] == 120
-    assert result.patch["sources"]["bpm"]["enricher"] == "high"
+    # High-priority value wins regardless of input list order.
+    for order in ([low, high], [high, low]):
+        result = await runner.enrich(
+            track, enrichers=cast(list[EnricherProvider], order)
+        )
+        assert result.ok, order
+        assert result.patch["fields"]["bpm"] == 120
+        assert result.patch["sources"]["bpm"]["enricher"] == "high", order
+    await runner.close()
+
+
+@pytest.mark.asyncio
+async def test_priority_merge_equal_priority_lowest_id_wins() -> None:
+    get, set_, _ = _storage()
+    runner = EnrichmentRunner(get_enrichment=get, set_enrichment=set_)
+    track = _make_track()
+    aaa = _PriorityEnricher("aaa", 100, 110)
+    bbb = _PriorityEnricher("bbb", 100, 120)
+    # Equal priority -> lowest id wins, regardless of input order.
+    for order in ([aaa, bbb], [bbb, aaa]):
+        result = await runner.enrich(
+            track, enrichers=cast(list[EnricherProvider], order)
+        )
+        assert result.ok, order
+        assert result.patch["fields"]["bpm"] == 110
+        assert result.patch["sources"]["bpm"]["enricher"] == "aaa", order
     await runner.close()
 
 

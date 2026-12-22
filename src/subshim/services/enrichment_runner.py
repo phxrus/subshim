@@ -223,12 +223,18 @@ class EnrichmentRunner:
                 continue
             to_schedule.append(enricher)
 
+        # ADR-0025: schedule highest-priority enrichers first (lowest number,
+        # then lowest id) so their fresh values win during merge.
+        to_schedule.sort(key=lambda e: (getattr(e, "priority", 100), e.id))
+
         pending: dict[str, asyncio.Future[MetadataPatch]] = {}
+        enricher_by_id: dict[str, EnricherProvider] = {}
         for enricher in to_schedule:
             fut: asyncio.Future[MetadataPatch] = (
                 asyncio.get_running_loop().create_future()
             )
             pending[enricher.id] = fut
+            enricher_by_id[enricher.id] = enricher
             await self._schedule(enricher, track, audio, fut)
 
         # Await all results without letting one exception abort the others.
@@ -240,8 +246,11 @@ class EnrichmentRunner:
         sources: dict[str, dict[str, str]] = dict(
             existing.get("sources", {}) if isinstance(existing, dict) else {}
         )
+        # Keys already claimed by a higher-priority enricher in this pass.
+        claimed_fields: set[str] = set()
 
         for enricher_id, fut in pending.items():
+            enricher = enricher_by_id[enricher_id]
             if fut.cancelled() or fut.exception() is not None:
                 exc = (
                     fut.exception() if not fut.cancelled() else asyncio.CancelledError()
@@ -250,6 +259,11 @@ class EnrichmentRunner:
                 continue
             patch = fut.result()
             fields = validate_patch(patch, self._capabilities(enricher))
+            if not fields:
+                continue
+            # ADR-0025: a lower-priority enricher never overwrites a fresh
+            # higher-priority value; drop any key already claimed in this pass.
+            fields = {k: v for k, v in fields.items() if k not in claimed_fields}
             if not fields:
                 continue
             cap_feature = self._primary_feature(enricher, fields)
@@ -270,6 +284,7 @@ class EnrichmentRunner:
             )
             merged = enriched["fields"]
             sources = enriched["sources"]
+            claimed_fields.update(fields.keys())
 
         result.patch = {
             "version": ENRICHMENT_SCHEMA_VERSION,
