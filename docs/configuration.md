@@ -615,10 +615,38 @@ MusicBrainz rate-limits to 1 request per second; the enricher throttles to one r
 
 `label` and `release_type` are not enriched.
 
+Per-enricher overrides live under `enrichment.enrichers`, a mapping keyed by
+enricher `id`. Each entry supports two optional keys:
+
+|Field|Type|Default|What it does|
+|---|---|---|---|
+|`enrichment.enrichers.<id>.enabled`|bool|`true`|When `false`, this enricher never runs even when `enrichment.enabled` is true. Opt individual enrichers out.|
+|`enrichment.enrichers.<id>.priority`|int|unset (class default)|Overrides the enricher's declared class priority; lower number wins. When absent, the enricher's own default is used.|
+
+The config layer stores whatever enricher ids are given; it does not validate them against installed enrichers (that happens at enricher load, not config load). Invalid values (non-boolean `enabled`, non-integer `priority`) fail startup with a clear validation error.
+
+Environment overrides use the existing nested delimiter (`__`). Example:
+
+```shell
+SUBSHIM_ENRICHMENT__ENRICHERS__ACOUSTID__ENABLED=false
+SUBSHIM_ENRICHMENT__ENRICHERS__ACOUSTID__PRIORITY=50
+```
+
+Env keys are case-insensitive and the id portion is stored lower-cased; `SUBSHIM_ENRICHMENT__ENRICHERS__AcoustId__ENABLED` is equivalent to `...__acoustid__...`.
+
 ```yaml
 enrichment:
   enabled: false
+  enrichers:
+    acoustid:
+      enabled: true
+      priority: 50
+    ai_tagger:
+      enabled: false
+      priority: 100
 ```
+
+`enrichment.enabled` remains the master switch (default `false`): when disabled, no enricher runs regardless of per-enricher settings.
 
 ---
 ## Cover cache (`storage.cover_cache_*`)

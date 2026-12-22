@@ -53,3 +53,16 @@ lyrics:
   base_url: "https://lrclib.net/api"  # LRCLIB API base URL
   timeout_seconds: 3.0  # request timeout in seconds (must be > 0)
   user_agent: ""  # empty = Subshim/<version>
+
+# Per-enricher overrides (keyed by enricher id). enabled defaults to true for
+# each entry; priority overrides the enricher's class default (lower wins).
+# enrichment.enabled remains the master switch (default false).
+# enrichment:
+#   enabled: false
+#   enrichers:
+#     acoustid:
+#       enabled: true
+#       priority: 50
+#     ai_tagger:
+#       enabled: false
+#       priority: 100
