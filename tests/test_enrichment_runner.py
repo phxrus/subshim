@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -15,10 +16,10 @@ from subshim.services.enrichment_runner import EnrichmentError, EnrichmentRunner
 
 class _FakeAudio(AudioSource):
     track_id = "t1"
-    local_path = None
-    content_type = None
+    local_path: str | None = None
+    content_type: str | None = None
 
-    async def open_stream(self):
+    async def open_stream(self) -> AsyncIterator[bytes]:
         if False:  # pragma: no cover - abstract hook
             yield b""
         return
@@ -66,7 +67,9 @@ class _OkEnricher(EnricherProvider):
     rate_limited = False
     timeout_seconds = 5.0
 
-    async def enrich(self, track, *, audio=None) -> MetadataPatch:
+    async def enrich(
+        self, track: Track, *, audio: AudioSource | None = None
+    ) -> MetadataPatch:
         return MetadataPatch(bpm=120)
 
 
@@ -76,7 +79,9 @@ class _FailingEnricher(EnricherProvider):
     capabilities = frozenset({ProviderFeature.MOOD})
     rate_limited = False
 
-    async def enrich(self, track, *, audio=None) -> MetadataPatch:
+    async def enrich(
+        self, track: Track, *, audio: AudioSource | None = None
+    ) -> MetadataPatch:
         raise RuntimeError("boom")
 
 
@@ -87,7 +92,9 @@ class _SlowEnricher(EnricherProvider):
     rate_limited = False
     timeout_seconds = 0.05
 
-    async def enrich(self, track, *, audio=None) -> MetadataPatch:
+    async def enrich(
+        self, track: Track, *, audio: AudioSource | None = None
+    ) -> MetadataPatch:
         await asyncio.sleep(10)
         return MetadataPatch(genre="rock")
 
@@ -102,7 +109,9 @@ class _RateLimitedEnricher(EnricherProvider):
         self.in_flight = 0
         self.max_in_flight = 0
 
-    async def enrich(self, track, *, audio=None) -> MetadataPatch:
+    async def enrich(
+        self, track: Track, *, audio: AudioSource | None = None
+    ) -> MetadataPatch:
         self.in_flight += 1
         self.max_in_flight = max(self.max_in_flight, self.in_flight)
         try:
@@ -117,13 +126,17 @@ class _RateLimitedEnricher(EnricherProvider):
 # --------------------------------------------------------------------------- #
 
 
-def _storage():
-    store: dict[str, dict] = {}
+def _storage() -> tuple[
+    Callable[[str], dict[str, object] | None],
+    Callable[[str, dict[str, object]], None],
+    dict[str, dict[str, object]],
+]:
+    store: dict[str, dict[str, object]] = {}
 
-    def get(track_id: str):
+    def get(track_id: str) -> dict[str, object] | None:
         return store.get(track_id)
 
-    def set_(track_id: str, enrichment: dict) -> None:
+    def set_(track_id: str, enrichment: dict[str, object]) -> None:
         store[track_id] = enrichment
 
     return get, set_, store
@@ -152,7 +165,9 @@ async def test_enrich_and_apply_persists() -> None:
     track = _make_track()
     result = await runner.enrich_and_apply(track, enrichers=[_OkEnricher()])
     assert result.ok
-    assert store["t1"]["fields"]["bpm"] == 120
+    fields = store["t1"].get("fields")
+    assert isinstance(fields, dict)
+    assert fields.get("bpm") == 120
     await runner.close()
 
 
@@ -204,14 +219,16 @@ async def test_closed_runner_raises() -> None:
 
 class _PriorityEnricher(EnricherProvider):
     def __init__(self, enricher_id: str, priority: int, bpm: int | None) -> None:
-        self.id = enricher_id
-        self.name = enricher_id
-        self.capabilities = frozenset({ProviderFeature.BPM})
-        self.priority = priority
-        self.rate_limited = False
+        self.id = enricher_id  # type: ignore[misc]
+        self.name = enricher_id  # type: ignore[misc]
+        self.capabilities = frozenset({ProviderFeature.BPM})  # type: ignore[misc]
+        self.priority = priority  # type: ignore[misc]
+        self.rate_limited = False  # type: ignore[misc]
         self._bpm = bpm
 
-    async def enrich(self, track, *, audio=None) -> MetadataPatch:
+    async def enrich(
+        self, track: Track, *, audio: AudioSource | None = None
+    ) -> MetadataPatch:
         return (
             MetadataPatch(bpm=self._bpm) if self._bpm is not None else MetadataPatch()
         )
@@ -261,15 +278,17 @@ async def test_rate_limited_serialization() -> None:
 
 class _GateEnricher(EnricherProvider):
     def __init__(self, enricher_id: str, gate: asyncio.Event) -> None:
-        self.id = enricher_id
-        self.name = enricher_id
-        self.capabilities = frozenset({ProviderFeature.GENRE})
-        self.rate_limited = False
+        self.id = enricher_id  # type: ignore[misc]
+        self.name = enricher_id  # type: ignore[misc]
+        self.capabilities = frozenset({ProviderFeature.GENRE})  # type: ignore[misc]
+        self.rate_limited = False  # type: ignore[misc]
         self._gate = gate
         self.in_flight = 0
         self.max_in_flight = 0
 
-    async def enrich(self, track, *, audio=None) -> MetadataPatch:
+    async def enrich(
+        self, track: Track, *, audio: AudioSource | None = None
+    ) -> MetadataPatch:
         self.in_flight += 1
         self.max_in_flight = max(self.max_in_flight, self.in_flight)
         try:
@@ -313,7 +332,9 @@ class _RateLimitErrorEnricher(EnricherProvider):
     def __init__(self) -> None:
         self.call_count = 0
 
-    async def enrich(self, track, *, audio=None) -> MetadataPatch:
+    async def enrich(
+        self, track: Track, *, audio: AudioSource | None = None
+    ) -> MetadataPatch:
         self.call_count += 1
         raise RuntimeError("rate limit 429 too many requests")
 
@@ -377,7 +398,9 @@ async def test_swr_fresh_skips_enricher() -> None:
     calls = 0
 
     class _CountingOk(_OkEnricher):
-        async def enrich(self, track, *, audio=None) -> MetadataPatch:
+        async def enrich(
+            self, track: Track, *, audio: AudioSource | None = None
+        ) -> MetadataPatch:
             nonlocal calls
             calls += 1
             return await super().enrich(track, audio=audio)
@@ -407,7 +430,9 @@ async def test_close_cancels_pending() -> None:
         name = "Never"
         capabilities = frozenset({ProviderFeature.BPM})
 
-        async def enrich(self, track, *, audio=None) -> MetadataPatch:
+        async def enrich(
+            self, track: Track, *, audio: AudioSource | None = None
+        ) -> MetadataPatch:
             return await never()
 
     fut = asyncio.get_running_loop().create_task(
