@@ -107,3 +107,32 @@ def discover_entry_points() -> list[importlib.metadata.EntryPoint]:
             declared,
         )
     return discovered
+
+
+def discover_enricher_entry_points() -> list[importlib.metadata.EntryPoint]:
+    """Return the enricher entry points that passed the compatibility check.
+
+    Built-in enrichers pass without a version check. Community enrichers must
+    declare exactly one extra ``subshim-plugin-api-<PLUGIN_API_VERSION>``.
+    When the version does not match or the extra is missing, the enricher is
+    skipped with a warning.
+    """
+    discovered: list[importlib.metadata.EntryPoint] = []
+    for entry_point in importlib.metadata.entry_points(group="subshim.enrichers"):
+        _builtin, declared, reason = classify_entry_point(entry_point)
+        if reason is not None:
+            logger.warning(
+                "plugin_api_skipped enricher=%s reason=%s declared=%s expected=%s",
+                entry_point.name,
+                reason,
+                declared,
+                PLUGIN_API_VERSION,
+            )
+            continue
+        discovered.append(entry_point)
+        logger.info(
+            "enricher_discovered enricher=%s declared=%s",
+            entry_point.name,
+            declared,
+        )
+    return discovered
