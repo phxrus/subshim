@@ -63,6 +63,15 @@ class ProviderFeature(str, Enum):  # noqa: UP042 - StrEnum changes str() output
     LYRICS = "lyrics"
     SEARCH_OFFSETS = "search_offsets"
     ALBUM_LIST_BY_YEAR = "album_list_by_year"
+    # Enricher-only features (ADR-0025). These have no entry in
+    # CAPABILITY_METHOD_MAP, which is the MusicProvider map per ADR-0017, so a
+    # MusicProvider that declares one of them still fails its existing load
+    # check ("no mapped method"). Enricher providers declare them in
+    # ENRICHER_CAPABILITY_MAP instead (src/subshim/core/enricher.py).
+    ACOUSTID = "acoustid"
+    BPM = "bpm"
+    MOOD = "mood"
+    GENRE = "genre"
 
 
 # Feature -> method names on the provider instance.
