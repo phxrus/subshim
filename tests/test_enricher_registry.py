@@ -8,14 +8,14 @@ from unittest.mock import MagicMock
 from subshim.core.enricher import (
     ENRICHER_FEATURES,
     MetadataPatch,
-    ProviderFeature,
-    Track,
 )
 from subshim.core.enricher_registry import (
     EnricherCandidate,
     EnricherCandidateRegistry,
     EnricherCandidateStatus,
 )
+from subshim.core.models import Track
+from subshim.core.provider import ProviderFeature
 
 
 def _make_entry_point(
@@ -65,7 +65,7 @@ class _GoodEnricher:
     capabilities = frozenset({ProviderFeature.ACOUSTID})
     priority = 50
 
-    async def enrich(self, track: Track, *, audio=None) -> MetadataPatch:
+    async def enrich(self, track: Track, *, audio: object = None) -> MetadataPatch:
         return MetadataPatch()
 
 
@@ -92,7 +92,7 @@ class _DuplicateEnricher:
     name = "AcoustID Duplicate"
     capabilities = frozenset({ProviderFeature.BPM})
 
-    async def enrich(self, track: Track, *, audio=None) -> MetadataPatch:
+    async def enrich(self, track: Track, *, audio: object = None) -> MetadataPatch:
         return MetadataPatch()
 
 

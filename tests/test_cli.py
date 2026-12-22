@@ -16,6 +16,7 @@ from typer.testing import CliRunner
 
 from subshim import __version__
 from subshim.cli.main import app
+from subshim.core.models import Track
 from subshim.core.provider import ProviderFeature
 
 runner = CliRunner()
@@ -762,7 +763,7 @@ def _patch_entry_points(
     providers = entry_points or []
     enrichers = enricher_entry_points or []
 
-    def _entry_points(group=None) -> list[object]:
+    def _entry_points(group: str | None = None) -> list[object]:
         if group == "subshim.providers":
             return providers
         if group == "subshim.enrichers":
@@ -1060,7 +1061,7 @@ class _FakeGoodEnricher:
     capabilities = frozenset({ProviderFeature.ACOUSTID})
     priority = 50
 
-    async def enrich(self, track, *, audio=None) -> None:
+    async def enrich(self, track: Track, *, audio: object = None) -> None:
         return None
 
 
