@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from typing import Any
 
 
 @dataclass
@@ -39,6 +40,8 @@ class TrackMapping:
     rating: int = 0
     play_count: int = 0
     last_played: str | None = None
+    extra: dict[str, Any] | None = None
+    """JSON-compatible provider fields; persistence only (not part of content_hash)."""
 
     @property
     def composite_id(self) -> str:

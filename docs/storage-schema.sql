@@ -1,5 +1,5 @@
 -- Subshim Storage Schema
--- Version: 6
+-- Version: 7
 -- Applied at startup via the schema_version table
 
 -- Schema version table (for migrations)
@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS tracks (
 
     -- Cached track state
     state               TEXT NOT NULL DEFAULT 'tmp',-- 'tmp' | 'ready' | 'error' | ...
+    extra               TEXT,                       -- JSON-compatible provider fields (nullable)
 
     -- Uniqueness: one external ID per provider
     UNIQUE (provider, external_id)
