@@ -272,22 +272,50 @@ Exit criteria: tag v1.0.2, conformance release gate passed.
 
 ## Milestone 1.1.0 - ADR-0026 provider stages 3-6 + enricher - IN PROGRESS
 
-Goal: ship search offsets and year filtering end to end across all providers,
-and record the Enricher plugin type ADR.
+Tagged as `v1.1.0` on 2026-12-22.
 
-Work items (scope 27-33):
+Work items:
 
-- 27. ADR-0026 stage 3: `subsonic_upstream` search offsets and year filter — PR #345 (`feat/local: ADR-0026 stage 4 search offsets and year filter (#346)` covers stages 3-4 in subshim).
-- 28. ADR-0026 stage 4: `local` provider `search_page`/`get_album_list_by_year` declaring `SEARCH_OFFSETS`/`ALBUM_LIST_BY_YEAR` — PR #346.
-- 29. ADR-0026 stage 5: `subshim-provider-yandex` `SEARCH_OFFSETS` + `search_page` — PR #36 (min subshim `>=1.0.2`).
-- 30. ADR-0026 stage 6: `subshim-provider-kion` `SEARCH_OFFSETS` + `search_page`, package `0.1.0` — PR #2 (min subshim `>=1.0.2`).
-- 31. Yandex issues #8/#9/#10 (quality-aware streaming, favourites, lyrics) shipped in `0.4.0`/`0.4.1`; `manifest.json` packaged as package data (issue #56).
-- 32. WebDAV/SMB mount docs: `docs/providers.md` "Remote file sources (WebDAV/SMB/NFS)" with rclone/davfs2/cifs/NFS examples and conformance-on-mount harness.
-- 33. Enricher plugin type ADR-0025 (`docs/adr/0025-enricher-plugin-type.md`): separate `EnricherProvider` type, `subshim.enrichers` entry-point group, `ProviderFeature.ACOUSTID/BPM/MOOD/GENRE`, `Track.extra["enrichment"]` patch, additive only, `PLUGIN_API_VERSION` stays `"1"`.
+- ADR-0026 stage 3 search offsets and year filter (subsonic): PR #345.
+- ADR-0026 stage 4 search offsets and year filter (core/local): PR #346.
+- Yandex provider ADR-0026 work: subshim-provider-yandex PR #36.
+- Kion provider ADR-0026 work: subshim-provider-kion PR #2.
+- 1.1.0 scope items 27-33: all done.
 
-Reference (prior scope, not 1.1.0 work): MCP server extra shipped in 1.0.2 (PR #332); ADR-0027 Subsonic compatibility fixes shipped in 1.0.2 (PRs #337/#339/#342).
+Releases:
 
-Exit criteria: tag `v1.1.0`, conformance release gate passed.
+- subshim v1.1.0 @ `47a2183` (PyPI + GitHub Releases published 2026-12-22).
+- subshim-provider-yandex v0.5.0 @ `bd6ffbc` (PyPI + GitHub Releases published 2026-12-22).
+- subshim-provider-kion v0.2.0 @ `75fa9e2` (PyPI + GitHub Releases published 2026-12-22).
+
+Exit criteria: tag v1.1.0, conformance release gate passed.
+
+## Milestone 1.2.0 - Enricher plugin platform (ADR-0025 implementation) - IN PROGRESS
+
+Goal: ship the ADR-0025 Enricher plugin type in core (contract primitives,
+registry/discovery/load isolation, config, Track.extra persistence closing the
+ADR-0009 gap, merge/apply with provenance, async pipeline/scheduler off the
+request critical path, CLI), without touching MusicProvider ABC / plugin_api
+v1.0 / frozen models / /rest/* shapes.
+
+Work items (this milestone):
+
+- E1 contract: ProviderFeature ACOUSTID/BPM/MOOD/GENRE + core/enricher.py.
+- E2 enricher registry + subshim.enrichers entry points + subshim plugins list
+  extension.
+- E3 enrichment.enrichers config.
+- E4 Track.extra persistence.
+- E5 patch merge/apply.
+- E6 pipeline + CLI trigger (`subshim enrich <track-id>`).
+- docs: enricher plugin guide, configuration.md, CLI --version alias + docs
+  conformance invocation (item 57).
+
+Note: 1.2.0 is user-invisible platform work (no external enrichers yet); first
+enrichers and consumers are milestone 1.3.0. `pytest --conformance` stays
+trivially green — 1.2.0 adds no enricher conformance coverage beyond the
+existing testkit capability checks.
+
+Exit criteria: tag v1.2.0, conformance release gate passed.
 
 ## Non-goals (do not do without an ADR)
 
