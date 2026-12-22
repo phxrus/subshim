@@ -14,6 +14,30 @@ from subshim.providers.local.provider import LocalProvider
 COVER = b"\xff\xd8\xff\xe0" + b"cover-bytes"
 
 
+def _flac_with_tags(tags: dict[str, str], total_samples: int = 44100 * 3) -> bytes:
+    """Build a valid FLAC with arbitrary Vorbis comment tags."""
+    data = bytearray(flac_bytes())
+    vorbis_offset = 8 + int.from_bytes(data[5:8], "big")
+    vorbis_length = int.from_bytes(data[vorbis_offset + 1 : vorbis_offset + 4], "big")
+    comment_bytes = bytearray()
+    for key, value in tags.items():
+        entry = f"{key}={value}".encode()
+        comment_bytes += len(entry).to_bytes(4, "little") + entry
+    vendor = b"subshim-test"
+    new_comments = (
+        len(vendor).to_bytes(4, "little")
+        + vendor
+        + len(comment_bytes).to_bytes(4, "little")
+        + comment_bytes
+    )
+    block = bytes([0x80 | 4]) + len(new_comments).to_bytes(3, "big") + new_comments
+    return (
+        bytes(data[:vorbis_offset])
+        + block
+        + bytes(data[vorbis_offset + 4 + vorbis_length :])
+    )
+
+
 def _flac_with_cover(cover: bytes, total_samples: int = 44100 * 3) -> bytes:
     """Fixture FLAC plus a sample count and an embedded picture.
 
@@ -252,3 +276,155 @@ async def test_delete_track_removes_and_is_idempotent(
     assert track_id not in listed
 
     await provider.delete_track(track_id)
+
+
+@pytest.fixture
+def tagged_music_root(tmp_path: Path) -> Path:
+    """Albums with known/unknown years across artists.
+
+    - Artist1/Album2000: two tracks year 2000
+    - Artist1/Album2010: one track year 2010
+    - Artist2/Album2020: one track year 2020
+    - Artist3/AlbumUnknown: one track with no year tag
+    """
+    root = tmp_path / "music"
+    layouts = [
+        ("Artist1", "Album2000", "01 Song A.flac", {"DATE": "2000"}),
+        ("Artist1", "Album2000", "02 Song B.mp3", None),
+        ("Artist1", "Album2010", "03 Song C.flac", {"DATE": "2010"}),
+        ("Artist2", "Album2020", "04 Song D.flac", {"DATE": "2020"}),
+        ("Artist3", "AlbumUnknown", "05 Song E.mp3", None),
+    ]
+    for artist, album, name, extra_tags in layouts:
+        track = root / artist / album / name
+        track.parent.mkdir(parents=True, exist_ok=True)
+        tags = {"TITLE": name, "ARTIST": artist, "ALBUM": album}
+        if extra_tags:
+            tags.update(extra_tags)
+            track.write_bytes(_flac_with_tags(tags))
+        else:
+            track.write_bytes(b"\x00" * 1024)
+    return root
+
+
+@pytest.fixture
+def tagged_provider(tagged_music_root: Path) -> LocalProvider:
+    return LocalProvider({"url": str(tagged_music_root)})
+
+
+async def test_search_page_track_offset(tagged_provider: LocalProvider) -> None:
+    """song_count/song_offset page the matched tracks."""
+    all_result = await tagged_provider.search_page("Song", song_count=100)
+    all_ids = {t.id for t in all_result.tracks}
+    assert len(all_ids) == 5
+
+    first = await tagged_provider.search_page("Song", song_count=2, song_offset=0)
+    assert len(first.tracks) == 2
+    second = await tagged_provider.search_page("Song", song_count=2, song_offset=2)
+    assert len(second.tracks) == 2
+    # Pages are disjoint and together cover all 5 (third page has 1).
+    assert {t.id for t in first.tracks}.isdisjoint(t.id for t in second.tracks)
+    third = await tagged_provider.search_page("Song", song_count=2, song_offset=4)
+    assert len(third.tracks) == 1
+    ids = (
+        {t.id for t in first.tracks}
+        | {t.id for t in second.tracks}
+        | {t.id for t in third.tracks}
+    )
+    assert ids == all_ids
+
+    # Over-range offset returns an empty page.
+    result = await tagged_provider.search_page("Song", song_count=2, song_offset=10)
+    assert result.tracks == []
+
+
+async def test_search_page_count_zero(tagged_provider: LocalProvider) -> None:
+    """A count of 0 returns an empty list for that kind."""
+    result = await tagged_provider.search_page("Song", song_count=0)
+    assert result.tracks == []
+    # Other kinds are unaffected.
+    assert result.artists == []
+    assert result.albums == []
+
+
+async def test_search_page_artist_offset(tagged_provider: LocalProvider) -> None:
+    """artist_count/artist_offset page the matched artists."""
+    all_artists = await tagged_provider.search_page("Artist", artist_count=100)
+    assert len({a.id for a in all_artists.artists}) == 3
+
+    first = await tagged_provider.search_page("Artist", artist_count=1, artist_offset=0)
+    assert len(first.artists) == 1
+    second = await tagged_provider.search_page(
+        "Artist", artist_count=1, artist_offset=2
+    )
+    assert len(second.artists) == 1
+    assert first.artists[0].id != second.artists[0].id
+
+    # Over-range offset returns an empty page.
+    result = await tagged_provider.search_page(
+        "Artist", artist_count=1, artist_offset=10
+    )
+    assert result.artists == []
+
+
+async def test_search_page_album_offset(tagged_provider: LocalProvider) -> None:
+    """album_count/album_offset page the matched albums."""
+    result = await tagged_provider.search_page("Album", album_count=2, album_offset=0)
+    assert len(result.albums) == 2
+
+    result = await tagged_provider.search_page("Album", album_count=2, album_offset=2)
+    assert len(result.albums) == 2
+
+    result = await tagged_provider.search_page("Album", album_count=2, album_offset=10)
+    assert result.albums == []
+
+
+async def test_get_album_list_by_year_bounds(tagged_provider: LocalProvider) -> None:
+    """Inclusive from_year/to_year bounds; unknown-year albums excluded."""
+    result = await tagged_provider.get_album_list_by_year(from_year=2000, to_year=2010)
+    titles = {a.title for a in result}
+    assert titles == {"Album2000", "Album2010"}
+
+    result = await tagged_provider.get_album_list_by_year(from_year=2010, to_year=2020)
+    titles = {a.title for a in result}
+    assert titles == {"Album2010", "Album2020"}
+
+
+async def test_get_album_list_by_year_unbounded_sides(
+    tagged_provider: LocalProvider,
+) -> None:
+    """None on either side means no bound on that side."""
+    result = await tagged_provider.get_album_list_by_year(from_year=2015)
+    titles = {a.title for a in result}
+    assert titles == {"Album2020"}
+
+    result = await tagged_provider.get_album_list_by_year(to_year=2005)
+    titles = {a.title for a in result}
+    assert titles == {"Album2000"}
+
+
+async def test_get_album_list_by_year_unknown_year_excluded(
+    tagged_provider: LocalProvider,
+) -> None:
+    """An unknown-year album is excluded whenever a bound is set."""
+    result = await tagged_provider.get_album_list_by_year(to_year=2020)
+    titles = {a.title for a in result}
+    assert titles == {"Album2000", "Album2010", "Album2020"}
+    assert "AlbumUnknown" not in titles
+
+
+async def test_get_album_list_by_year_both_none(tagged_provider: LocalProvider) -> None:
+    """Both bounds None applies no year filter: equivalent to byYear list."""
+    result = await tagged_provider.get_album_list_by_year()
+    titles = {a.title for a in result}
+    assert titles == {"Album2000", "Album2010", "Album2020", "AlbumUnknown"}
+
+
+async def test_get_album_list_by_year_offset_and_size(
+    tagged_provider: LocalProvider,
+) -> None:
+    """offset/size apply after the year filter."""
+    result = await tagged_provider.get_album_list_by_year(
+        from_year=2000, to_year=2020, size=1, offset=1
+    )
+    assert len(result) == 1

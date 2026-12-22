@@ -69,6 +69,8 @@ class LocalProvider(MusicProvider):
             ProviderFeature.LIBRARY_TRACKS,
             ProviderFeature.WRITE,
             ProviderFeature.DELETE,
+            ProviderFeature.SEARCH_OFFSETS,
+            ProviderFeature.ALBUM_LIST_BY_YEAR,
         }
     )
 
@@ -129,6 +131,9 @@ class LocalProvider(MusicProvider):
             duration = sum((t.duration_seconds or 0) for t in dir_tracks)
             cover_url = f"local:{rel_dir}"
 
+            years = [t.year for t in dir_tracks if t.year is not None]
+            album_year = max(years) if years else None
+
             albums[rel_dir] = Album(
                 id=f"local:{rel_dir}",
                 provider=self.id,
@@ -137,6 +142,7 @@ class LocalProvider(MusicProvider):
                 cover_url=cover_url,
                 track_count=len(dir_tracks),
                 duration_seconds=duration,
+                year=album_year,
                 tracks=dir_tracks,
             )
 
@@ -311,6 +317,55 @@ class LocalProvider(MusicProvider):
 
         return SearchResult(tracks=tracks, artists=artists, albums=albums)
 
+    async def search_page(
+        self,
+        query: str,
+        *,
+        song_count: int = 20,
+        song_offset: int = 0,
+        artist_count: int = 10,
+        artist_offset: int = 0,
+        album_count: int = 10,
+        album_offset: int = 0,
+    ) -> Any:
+        """Page-aware full-text search applying per-type counts and offsets.
+
+        Returns up to song_count tracks starting at song_offset, up to
+        artist_count artists starting at artist_offset and up to album_count
+        albums starting at album_offset. All three lists are filtered by the
+        same query as search()/search_all(), then sliced independently. A
+        count of 0 returns an empty list for that kind.
+        """
+        from subshim.core.provider import SearchResult
+
+        await self._ensure_index()
+        q = query.lower()
+
+        tracks: list[Track] = []
+        for track in self._cache.tracks_by_id.values():
+            if (
+                q in track.title.lower()
+                or q in track.artist.lower()
+                or q in (track.album or "").lower()
+                or q in track.id.lower()
+            ):
+                tracks.append(track)
+        tracks = tracks[song_offset : song_offset + song_count]
+
+        artists: list[Artist] = []
+        for name, artist in self._cache.artists_by_name.items():
+            if q in name.lower():
+                artists.append(artist)
+        artists = artists[artist_offset : artist_offset + artist_count]
+
+        albums: list[Album] = []
+        for rel_dir, album in self._cache.albums_by_dir.items():
+            if q in album.title.lower() or q in rel_dir.lower():
+                albums.append(album)
+        albums = albums[album_offset : album_offset + album_count]
+
+        return SearchResult(tracks=tracks, artists=artists, albums=albums)
+
     async def get_track(self, track_id: str) -> Track | None:
         """Fetch a track by external_id (relative path)."""
         await self._ensure_index()
@@ -361,6 +416,31 @@ class LocalProvider(MusicProvider):
             random.shuffle(albums)
         else:
             return []
+
+        return albums[offset : offset + size]
+
+    async def get_album_list_by_year(
+        self,
+        *,
+        from_year: int | None = None,
+        to_year: int | None = None,
+        size: int = 10,
+        offset: int = 0,
+    ) -> list[Album]:
+        """Albums filtered by inclusive release-year bounds (Subsonic byYear).
+
+        from_year and to_year are inclusive; None means unbounded on that side.
+        Albums whose year is unknown (None) are excluded whenever a bound is
+        set; when both bounds are None the year filter is skipped. Applies
+        offset/size like get_album_list.
+        """
+        await self._ensure_index()
+        albums = list(self._cache.albums_by_dir.values())
+
+        if from_year is not None:
+            albums = [a for a in albums if a.year is not None and a.year >= from_year]
+        if to_year is not None:
+            albums = [a for a in albums if a.year is not None and a.year <= to_year]
 
         return albums[offset : offset + size]
 
