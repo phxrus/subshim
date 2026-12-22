@@ -5,6 +5,9 @@ from __future__ import annotations
 from typing import Any
 from unittest.mock import MagicMock
 
+import pytest
+
+from subshim.core.config import EnricherConfig, EnrichmentConfig
 from subshim.core.enricher import (
     ENRICHER_FEATURES,
     MetadataPatch,
@@ -337,3 +340,91 @@ class TestEnricherCandidateRegistry:
         assert c_bad is not None and c_good is not None
         assert c_bad.status == EnricherCandidateStatus.FAILED
         assert c_good.status == EnricherCandidateStatus.LOADED
+
+    async def test_load_discovered_ok_enabled_defaults_true(self, mocker: Any) -> None:
+        """A loaded enricher defaults to enabled=True before config overrides."""
+        ep = _make_entry_point(
+            "acoustid",
+            dist_name="subshim-enricher-acoustid",
+            provides_extra=["subshim-plugin-api-1"],
+            load_return=_GoodEnricher,
+        )
+        mocker.patch(
+            "subshim.core.enricher_registry.importlib.metadata.entry_points",
+            return_value=[ep],
+        )
+
+        registry = EnricherCandidateRegistry()
+        await registry.load_discovered()
+
+        c = registry.get("acoustid")
+        assert c is not None
+        assert c.status == EnricherCandidateStatus.LOADED
+        assert c.enabled is True
+
+    def test_apply_config_overrides_enabled_and_priority(self) -> None:
+        """_apply_config_overrides sets enabled and priority from settings."""
+        cfg = _make_cfg(
+            enrichers={
+                "acoustid": EnricherConfig(enabled=False, priority=77),
+                "other": EnricherConfig(enabled=True, priority=3),
+            }
+        )
+
+        c_acoustid = EnricherCandidate(
+            name="acoustid",
+            id="acoustid",
+            source="s#acoustid",
+            priority=50,
+            status=EnricherCandidateStatus.LOADED,
+        )
+        c_other = EnricherCandidate(
+            name="other",
+            id="other",
+            source="s#other",
+            priority=10,
+            status=EnricherCandidateStatus.LOADED,
+        )
+        registry = EnricherCandidateRegistry()
+        registry.register_candidate(c_acoustid)
+        registry.register_candidate(c_other)
+        registry._apply_config_overrides(cfg)
+
+        assert c_acoustid.enabled is False
+        assert c_acoustid.priority == 77
+        assert c_other.enabled is True
+        assert c_other.priority == 3
+
+    def test_apply_config_overrides_unknown_id_warns(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """An unknown config id logs a warning and is ignored."""
+        cfg = _make_cfg(
+            enrichers={"nonexistent": EnricherConfig(enabled=True, priority=3)}
+        )
+
+        registry = EnricherCandidateRegistry()
+        registry._apply_config_overrides(cfg)
+
+        assert "not_installed" in caplog.text
+        assert len(registry.candidates()) == 0
+
+    def test_apply_config_overrides_no_settings_noop(self) -> None:
+        """load_discovered with no settings leaves enabled=True."""
+        c = EnricherCandidate(name="acoustid", id="acoustid", source="s#acoustid")
+        registry = EnricherCandidateRegistry()
+        registry.register_candidate(c)
+        registry._apply_config_overrides(None)
+        assert c.enabled is True
+
+
+class _SettingsWrapper:
+    def __init__(self, enrichment: EnrichmentConfig) -> None:
+        self.enrichment = enrichment
+
+
+def _make_cfg(
+    *,
+    enrichers: dict[str, EnricherConfig] | None = None,
+) -> _SettingsWrapper:
+    return _SettingsWrapper(EnrichmentConfig(enabled=True, enrichers=enrichers or {}))

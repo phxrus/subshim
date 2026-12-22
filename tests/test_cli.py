@@ -1136,6 +1136,81 @@ def test_plugins_list_enrichers_invalid_capabilities(
     assert "failed" in result.output
 
 
+def test_plugins_list_enrichers_config_override_applied(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """plugins list: E3 enabled/priority override shown for a loaded enricher."""
+    from subshim.core.config import EnricherConfig, EnrichmentConfig
+
+    class _Settings:
+        upstreams: list[Any] = []
+        enrichment = EnrichmentConfig(
+            enabled=True,
+            enrichers={"acoustid": EnricherConfig(enabled=False, priority=77)},
+        )
+
+    def _get_settings() -> _Settings:
+        return _Settings()
+
+    import subshim.core.config as cfg_mod
+
+    monkeypatch.setattr(cfg_mod, "load_config", lambda config_path=None: None)
+    monkeypatch.setattr(cfg_mod, "get_settings", _get_settings)
+    _wide_console(monkeypatch)
+    _patch_enricher_entry_points(
+        monkeypatch,
+        [
+            _make_enricher_ep_mock(
+                "acoustid", provides_extra="1", load_return=_FakeGoodEnricher
+            )
+        ],
+    )
+
+    result = runner.invoke(app, ["plugins", "list"])
+    assert result.exit_code == 0
+    assert "acoustid" in result.output
+    assert "loaded" in result.output
+    assert "77" in result.output
+    assert "false" in result.output.lower()
+
+
+def test_plugins_list_enrichers_unknown_config_id_warns(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """plugins list: unknown config id warns and does not crash."""
+    from subshim.core.config import EnricherConfig, EnrichmentConfig
+
+    class _Settings:
+        upstreams: list[Any] = []
+        enrichment = EnrichmentConfig(
+            enabled=True,
+            enrichers={"nonexistent": EnricherConfig(enabled=True, priority=3)},
+        )
+
+    def _get_settings() -> _Settings:
+        return _Settings()
+
+    import subshim.core.config as cfg_mod
+
+    monkeypatch.setattr(cfg_mod, "load_config", lambda config_path=None: None)
+    monkeypatch.setattr(cfg_mod, "get_settings", _get_settings)
+    _wide_console(monkeypatch)
+    _patch_enricher_entry_points(
+        monkeypatch,
+        [
+            _make_enricher_ep_mock(
+                "acoustid", provides_extra="1", load_return=_FakeGoodEnricher
+            )
+        ],
+    )
+
+    with caplog.at_level("WARNING", logger="subshim.core.enricher_registry"):
+        result = runner.invoke(app, ["plugins", "list"])
+    assert result.exit_code == 0
+    assert "not_installed" in caplog.text
+
+
 def test_preview_path_renders_default_template() -> None:
     """preview-path: renders the path with the default template."""
     result = runner.invoke(
