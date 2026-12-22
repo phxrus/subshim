@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 - CLI: `--version` flag printing the same output as `subshim version` (`Subshim <version>`) and exiting 0; `subshim version` remains available unchanged.
+- Enricher plugin platform core (ADR-0025, epic 1.2.0 preview): `EnricherProvider` ABC (`id`, `name`, `capabilities`, `priority=100`, `rate_limited`, `refresh_interval_seconds`, `requires_audio`, `enrich(track, *, audio=None) -> MetadataPatch`, `close`), `AudioSource`, `MetadataPatch`, `ENRICHER_CAPABILITY_MAP`, `ENRICHER_FEATURES`, and the four enricher-only `ProviderFeature` members `ACOUSTID`/`BPM`/`MOOD`/`GENRE` (E1 contract).
+- Enricher discovery and load isolation: `subshim.enrichers` entry-point group, `subshim-plugin-api-1` compatibility handshake, candidate registry with `registered`/`loaded`/`failed`/`skipped` statuses and reasons; enricher failures never break startup or providers (E2 discovery).
+- Enrichment configuration: master switch `enrichment.enabled` (default `false`) plus per-enricher `enrichment.enrichers.<id>.enabled`/`.priority` overrides and `SUBSHIM_ENRICHMENT__ENRICHERS__<ID>__ENABLED`/`__PRIORITY` env overrides (E3 config).
+- Enriched metadata stored as the `enrichment` patch (`version: 1`, `fields`, `sources{enricher, enriched_at, refresh_after}`) in `Track.extra`, keyed per canonical patch field (E4 Track.extra).
+- Enrichment patch merge: per-feature priority merge, provenance tracking, stale-while-revalidate refresh semantics, and failure isolation in `src/subshim/services/enrichment.py` (E5 patch merge).
+
+1.2.0 is a core platform preview; no user-visible enrichers ship yet.
 
 ## [1.1.0] - 2026-12-22
 
