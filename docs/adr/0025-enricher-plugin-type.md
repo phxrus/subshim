@@ -1,6 +1,6 @@
 # 0025 Enricher Plugin Type
 
-Status: Proposed (pending owner approval)
+Status: Accepted
 
 Date: 2026-12-21
 
