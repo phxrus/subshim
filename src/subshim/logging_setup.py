@@ -4,11 +4,26 @@ Structlog events and stdlib ``subshim.*`` loggers share one processor chain and
 one stdout handler, so ``logging.level``, ``format``, ``extra_fields`` and
 ``suppress`` apply to both. Credentials are scrubbed from every record before
 rendering.
+
+Two renderers (R1):
+
+* ``json`` (default): one JSON object per line, existing field names unchanged
+  plus ``level`` and ``timestamp``.
+* ``console`` (R3): a single human line per event::
+
+      <timestamp> <LEVEL> <component> <message>  [key=value ...]
+
+  ``LEVEL`` is a 4-char padded name (``DBG ``/``INFO``/``WARN``/``ERR ``/``CRIT``),
+  ``component`` is the last logger segment, fields are sorted by name and
+  values containing spaces, ``=``, ``&`` or quotes are double-quoted. ANSI
+  codes are emitted only when stdout is a TTY and ``NO_COLOR`` is unset.
 """
 
 from __future__ import annotations
 
+import datetime as _dt
 import logging
+import os
 import re
 import sys
 from collections.abc import Iterable, Mapping
@@ -29,6 +44,24 @@ _LEVELS: dict[str, int] = {
     "error": logging.ERROR,
     "critical": logging.CRITICAL,
 }
+
+#: 4-char padded console level names (R2).
+_SHORT_LEVELS = {
+    "debug": "DBG ",
+    "info": "INFO",
+    "warning": "WARN",
+    "warn": "WARN",
+    "error": "ERR ",
+    "critical": "CRIT",
+}
+
+
+def short_level(level_name: str) -> str:
+    """Return the 4-char padded console name for a level name."""
+    return _SHORT_LEVELS.get(
+        level_name.strip().lower(), level_name.upper().ljust(4)[:4]
+    )
+
 
 _CREDENTIAL_KEYS = frozenset(
     {
@@ -93,7 +126,6 @@ _STANDARD_RECORD_ATTRS = frozenset(
         "funcName",
         "levelname",
         "levelno",
-        "lineno",
         "message",
         "module",
         "msecs",
@@ -112,6 +144,11 @@ _STANDARD_RECORD_ATTRS = frozenset(
         "_name",
     }
 )
+
+#: Console fields rendered in fixed positions, never emitted as key=value.
+#: ``service`` (from ``extra_fields``) is excluded here so it appears in JSON
+#: lines only, never in a console key=value tail (R3).
+_CONSOLE_FIXED_FIELDS = frozenset({"event", "timestamp", "level", "logger", "service"})
 
 
 def _is_secret_key(key: str) -> bool:
@@ -160,7 +197,7 @@ def redact_text(text: str) -> str:
 
 
 def sanitize_url(url: str) -> str:
-    """Return a log-safe URL with credential parameters removed."""
+    """Return a log-safe URL with credential parameters masked (never full query)."""
     return redact_text(url)
 
 
@@ -214,12 +251,21 @@ def _merge_record_extras(
     return event_dict
 
 
+def _local_timestamp_processor(
+    logger: WrappedLogger, method_name: str, event_dict: EventDict
+) -> EventDict:
+    """Local time ISO-8601 with ms; one tz per process (the process local tz)."""
+    now = _dt.datetime.now()
+    event_dict["timestamp"] = f"{now:%Y-%m-%d %H:%M:%S}.{now.microsecond // 1000:03d}"
+    return event_dict
+
+
 def _shared_processors(extra_fields: Mapping[str, str]) -> list[Processor]:
     return [
         structlog.contextvars.merge_contextvars,
         structlog.stdlib.add_log_level,
         structlog.stdlib.add_logger_name,
-        structlog.processors.TimeStamper(fmt="iso", utc=True),
+        _local_timestamp_processor,
         structlog.processors.StackInfoRenderer(),
         structlog.processors.format_exc_info,
         _merge_record_extras,
@@ -228,12 +274,126 @@ def _shared_processors(extra_fields: Mapping[str, str]) -> list[Processor]:
     ]
 
 
+class _ConsoleRenderer:
+    """Render one structlog event as an R3 console line (returns a string)."""
+
+    def __init__(self, *, colors: bool) -> None:
+        self._colors = colors and _stream_is_tty() and not _no_color()
+
+    def __call__(
+        self, logger: WrappedLogger, method_name: str, event_dict: EventDict
+    ) -> str:
+        timestamp = event_dict.pop("timestamp", "")
+        level_name = str(event_dict.pop("level", "")).lower()
+        level = short_level(level_name)
+        logger_name = str(event_dict.pop("logger", ""))
+        component = logger_name.rsplit(".", 1)[-1] if logger_name else ""
+        message = str(event_dict.pop("event", ""))
+
+        parts: list[str] = []
+        for key in sorted(event_dict):
+            if key in _CONSOLE_FIXED_FIELDS:
+                continue
+            value = event_dict[key]
+            out_key = key
+            if key == "duration_ms":
+                out_key = "dur"
+            parts.append(f"{out_key}={_format_console_value(key, value)}")
+
+        line = f"{timestamp} {level} {component} {message}"
+        if parts:
+            line += f"  {' '.join(parts)}"
+
+        exc = event_dict.get("exception")
+        if exc:
+            line += "\n" + exc
+
+        if self._colors:
+            line = _colorize(level, line)
+        return line
+
+
+def _format_console_value(key: str, value: Any) -> str:
+    """Format a single console ``key=value`` value (R3 quoting rules)."""
+    # Durations render as ``7.7ms`` (one decimal); the key renders as ``dur``.
+    if (
+        key == "duration_ms"
+        and isinstance(value, (int, float))
+        and not isinstance(value, bool)
+    ):
+        text = f"{float(value):.1f}ms"
+    elif (
+        key == "dur" and isinstance(value, (int, float)) and not isinstance(value, bool)
+    ):
+        text = f"{float(value):.1f}ms"
+    elif key == "url" and isinstance(value, str):
+        text = sanitize_url(value)
+    elif isinstance(value, bool):
+        text = "true" if value else "false"
+    elif isinstance(value, int):
+        text = str(value)
+    elif isinstance(value, float):
+        text = f"{value:.1f}"
+    elif value is None:
+        text = ""
+    elif isinstance(value, str):
+        text = value
+    else:
+        text = str(value)
+    return _quote_value(text)
+
+
+def _quote_value(text: str) -> str:
+    """Double-quote a value that contains spaces, =, & or quotes."""
+    if any(ch in text for ch in ' =&"'):
+        escaped = text.replace("\\", "\\\\").replace('"', '\\"')
+        return f'"{escaped}"'
+    return text
+
+
+def _stream_is_tty() -> bool:
+    return sys.stdout.isatty()
+
+
+def _no_color() -> bool:
+    return os.environ.get("NO_COLOR", "") != ""
+
+
+def _colorize(level: str, line: str) -> str:
+    """Wrap the level token in an ANSI color escape (TTY only)."""
+    codes = {
+        "debug": "\x1b[36m",
+        "info": "\x1b[32m",
+        "warn": "\x1b[33m",
+        "warning": "\x1b[33m",
+        "error": "\x1b[31m",
+        "critical": "\x1b[31m",
+    }
+    code = codes.get(level.strip().lower(), "\x1b[0m")
+    return f"{code}{line}\x1b[0m"
+
+
 class _SubshimStreamHandler(logging.StreamHandler):  # type: ignore[type-arg]
     """Marker subclass that always writes to the current ``sys.stdout``."""
 
     def emit(self, record: logging.LogRecord) -> None:
         self.stream = sys.stdout
         super().emit(record)
+
+
+class _LevelFilter(logging.Filter):
+    """Apply the general level plus per-component level overrides (R2)."""
+
+    def __init__(self, general_level: int, component_levels: Mapping[str, int]) -> None:
+        super().__init__()
+        self._general = general_level
+        self._components = dict(component_levels)
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        name = record.name or ""
+        component = name.rsplit(".", 1)[-1] if name else ""
+        level = self._components.get(component, self._general)
+        return record.levelno >= level
 
 
 class _SuppressFilter(logging.Filter):
@@ -255,11 +415,17 @@ def configure_logging(config: LoggingConfig, *, stream: IO[str] | None = None) -
     whose own protocol owns stdout, such as the MCP stdio server, pass
     ``stream=sys.stderr`` instead.
     """
-    level = _LEVELS.get(config.level.strip().lower(), logging.INFO)
+    general_level = _LEVELS.get(config.level.strip().lower(), logging.INFO)
     log_format = config.format.strip().lower()
+    component_levels = {
+        name: _LEVELS[level.strip().lower()]
+        for name, level in config.component_levels.items()
+    }
+    min_level = min([general_level, *component_levels.values()])
+
     renderer: Processor
     if log_format == "console":
-        renderer = structlog.dev.ConsoleRenderer(colors=False)
+        renderer = _ConsoleRenderer(colors=True)
     else:
         renderer = structlog.processors.JSONRenderer()
 
@@ -275,14 +441,15 @@ def configure_logging(config: LoggingConfig, *, stream: IO[str] | None = None) -
     )
     handler.setFormatter(formatter)
     handler.addFilter(_SuppressFilter(config.suppress))
+    handler.addFilter(_LevelFilter(general_level, component_levels))
 
     root = logging.getLogger()
     for existing in list(root.handlers):
         if isinstance(existing, _SubshimStreamHandler):
             root.removeHandler(existing)
     root.addHandler(handler)
-    root.setLevel(level)
-    logging.getLogger("subshim").setLevel(level)
+    root.setLevel(min_level)
+    logging.getLogger("subshim").setLevel(min_level)
 
     structlog.configure(
         processors=[*processors, ProcessorFormatter.wrap_for_formatter],

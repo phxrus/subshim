@@ -191,6 +191,7 @@ upstream client):
 |`logging.format`|str|`json`|`json`: one JSON object per line on stdout; `console`: plain human-readable `key=value` lines without colors|
 |`logging.extra_fields`|object|`{"service": "subshim"}`|fields added to every log line; event fields win on a name collision|
 |`logging.suppress`|list|`["httpx", "httpcore", "httpx2", "httpcore2"]`|logger names (and their children) dropped from output at every level; the `httpx2`/`httpcore2` names cover the HTTP stack used by the optional MCP SDK and Starlette test client|
+|`logging.component_levels`|object|`{}`|per-component minimum level overrides, e.g. `{"relay": "debug"}`; keys are component names (last logger segment), values are any valid `logging.level`; case-insensitive|
 
 All logs go to stdout, except the MCP stdio server (`subshim mcp serve`),
 which writes them to stderr so stdout stays reserved for JSON-RPC. JSON lines
@@ -226,9 +227,29 @@ Nested values are supplied as JSON, for example
 `SUBSHIM_LOGGING__EXTRA_FIELDS={"service":"subshim","env":"prod"}` or
 `SUBSHIM_LOGGING__SUPPRESS=["httpx","httpcore","httpx2","httpcore2"]`.
 
-Credentials (plaintext `p`, token `t`, salt `s`, username `u`, `password`,
-`token`, `Authorization`/Bearer headers and configured upstream/client
-credentials) are redacted before rendering at every level.
+### Console format (`logging.format: console`)
+
+With `format: console`, each event renders as one plain human line:
+
+```
+2026-12-23 09:37:46.312 WARN relay upstream request failed  dur=7.7ms error="Name or service not known" method=GET path=/rest/getPlayQueue.view provider=main
+```
+
+Layout is `<timestamp> <LEVEL> <component> <message>  <key=value ...>`:
+
+* `<timestamp>` is local time ISO-8601 with milliseconds (`YYYY-MM-DD HH:MM:SS.mmm`).
+* `<LEVEL>` is a 4-char padded name: `DBG`, `INFO`, `WARN`, `ERR`, `CRIT`.
+* `<component>` is the last logger segment (`relay`, `deps`, `library`).
+* `<message>` is a short human phrase.
+* `key=value` fields follow, sorted by name; values containing spaces, `=`,
+  `&` or quotes are double-quoted. Durations render as `dur=7.7ms`.
+* URLs are scheme://host/path with credential parameters masked; the full query
+  is never logged.
+* ANSI color codes are emitted only when stdout is a TTY and `NO_COLOR` is
+  unset.
+
+JSON lines contain at least `timestamp`, `level`, `event` and `logger`, plus
+`extra_fields` and the event's own fields.
 
 At `debug` level the server logs what it is doing: each incoming `/rest`
 request (HTTP method, Subsonic method, auth ok/fail, status, duration),

@@ -2,6 +2,11 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.md).
 
+## [Unreleased]
+
+### Changed
+- Logging R1-R3: two renderers (`json` default, `console`) chosen by `logging.format` / `SUBSHIM_LOGGING__FORMAT`; `logging.level` / `logging.component_levels` (and `SUBSHIM_LOGGING__*` equivalents) control the general and per-component minimum level; console lines render `<timestamp> <LEVEL>  <component>  <message>  key=value ...` with 4-char padded levels (`DBG`/`INFO`/`WARN`/`ERR`/`CRIT`), local ms timestamps, ANSI only on TTY with `NO_COLOR` unset; secrets masked at all levels; one failure one line (R4).
+
 ## [1.3.0] - 2026-12-23
 
 ### Added
