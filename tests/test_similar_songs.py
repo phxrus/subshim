@@ -141,7 +141,7 @@ def test_route_overriding_provider_returns_similar_songs() -> None:
     assert len(songs) == 2
     assert songs[0]["id"] == "yandex:100"
     assert songs[0]["title"] == "Similar 1"
-    routes.get_provider_registry = app._similar_songs_registry_restore  # type: ignore[attr-defined]
+    routes.get_provider_registry = app._similar_songs_registry_restore
 
 
 def test_route_default_provider_relays_to_upstream() -> None:
@@ -177,7 +177,7 @@ def test_route_default_provider_relays_to_upstream() -> None:
     assert captured["path"] == "getSimilarSongs"
     assert "id=42" in captured["query"]
     assert "yandex:42" not in captured["query"]
-    routes.get_provider_registry = app._similar_songs_registry_restore  # type: ignore[attr-defined]
+    routes.get_provider_registry = app._similar_songs_registry_restore
 
 
 def test_route_provider_not_found_relays_to_upstream() -> None:
@@ -209,7 +209,7 @@ def test_route_provider_not_found_relays_to_upstream() -> None:
         )
     assert response.status_code == 200
     assert "id=42" in captured["query"]
-    routes.get_provider_registry = app._similar_songs_registry_restore  # type: ignore[attr-defined]
+    routes.get_provider_registry = app._similar_songs_registry_restore
 
 
 def test_route_subsonic_upstream_prefix_stripped() -> None:
@@ -246,7 +246,7 @@ def test_route_subsonic_upstream_prefix_stripped() -> None:
     assert response.status_code == 200
     assert "id=0lw7QivjAw2AsnDp3obiJG" in captured["query"]
     assert "subsonic_upstream:" not in captured["query"]
-    routes.get_provider_registry = app._similar_songs_registry_restore  # type: ignore[attr-defined]
+    routes.get_provider_registry = app._similar_songs_registry_restore
 
 
 def test_route_get_similar_songs2_uses_songs2_field() -> None:
@@ -262,4 +262,4 @@ def test_route_get_similar_songs2_uses_songs2_field() -> None:
     assert body["status"] == "ok"
     assert "similarSongs2" in body
     assert "similarSongs" not in body
-    routes.get_provider_registry = app._similar_songs_registry_restore  # type: ignore[attr-defined]
+    routes.get_provider_registry = app._similar_songs_registry_restore
