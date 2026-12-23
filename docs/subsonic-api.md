@@ -96,6 +96,8 @@ Relayed responses (`getScanStatus`, `getArtistInfo2`, `getAlbumInfo2`, and any u
 |`GET /rest/getAlbumList2`|`type` (`newest`, `random`, `frequent`, `recent`, `alphabeticalByName`, `alphabeticalByArtist`, `highest`, `starred`, `byYear`), `size`, `offset`, `fromYear`, `toYear`|Album lists in ID3 format (`albumList2`, OpenSubsonic).|
 |`GET /rest/getRandomSongs`|`size`, `genre`, `fromYear`, `toYear`, `musicFolderId`|Random tracks.|
 |`GET /rest/getSongsByGenre`|`genre`, `count`, `offset`|Tracks by genre.|
+|`GET /rest/getSimilarSongs`|`id` (required), `count` (optional)|Tracks similar to a track, returned in `similarSongs` (or `similarSongs2`). Native when the provider declares `ProviderFeature.SIMILAR_SONGS` and defines `get_similar_songs`; otherwise relays to upstream. Returns empty envelope with HTTP 200 when no provider/upstream handles it.|
+|`GET /rest/getSimilarSongs2`|`id` (required), `count` (optional)|Same as `getSimilarSongs`, returned in `similarSongs2`.|
 
 Artist records returned in `getIndexes` (`indexes.index[].artist[]`),
 `getArtists` (`artists.index[].artist[]`), `search3` (`searchResult3.artist[]`),

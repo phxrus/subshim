@@ -341,6 +341,19 @@ class SongsByGenre(BaseModel):
     song: list[ChildEntry] = []
 
 
+# --- Similar Songs ---
+class SimilarSongs(BaseModel):
+    song: list[ChildEntry] = []
+
+
+class SimilarSongsResponse(SubsonicResponseBase):
+    similarSongs: SimilarSongs
+
+
+class SimilarSongs2Response(SubsonicResponseBase):
+    similarSongs2: SimilarSongs
+
+
 # --- Starred ---
 class Starred2Response(SubsonicResponseBase):
     starred2: Starred2

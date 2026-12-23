@@ -1,5 +1,22 @@
 # Plugin API changelog
 
+## plugin_api v1.0 (additive, unchanged major) — 2026-12-23 (subshim 1.0.3)
+
+Similar songs / radio support added as optional `MusicProvider` methods with
+defaults. `PLUGIN_API_VERSION` stays `"1"`: installed third-party providers keep
+loading unchanged.
+
+- `MusicProvider` adds optional `get_similar_songs(item_id, *, count=50)`;
+  its default returns `[]`.
+- `ProviderFeature` adds `SIMILAR_SONGS = "similar_songs"`; `CAPABILITY_METHOD_MAP[
+  ProviderFeature.SIMILAR_SONGS]` maps to `["get_similar_songs"]`.
+- New models `SimilarSongs`, `SimilarSongsResponse` (field `similarSongs`),
+  and `SimilarSongs2Response` (field `similarSongs2`) for the
+  `getSimilarSongs(.view)` and `getSimilarSongs2(.view)` routes.
+- Routes relay to upstream (stripping the provider prefix from `id`) when no
+  provider is found for the id prefix or when the provider does not override
+  `get_similar_songs`.
+
 ## plugin_api v1.0 (additive, unchanged major) — 2026-12-21 (subshim 1.0.2)
 
 Provider search offsets and year-filtered album lists (ADR-0026), plus enricher
