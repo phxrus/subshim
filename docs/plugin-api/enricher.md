@@ -241,6 +241,30 @@ Env keys are case-insensitive and the id portion is stored lower-cased, so
 `SUBSHIM_ENRICHMENT__ENRICHERS__AcoustId__ENABLED` is equivalent to
 `...__acoustid__...`.
 
+## Manual trigger (`subshim enrich`)
+
+Operators can run one explicit enrichment pass for a track already in the
+library index:
+
+```shell
+subshim enrich <track-id>
+```
+
+The track id is looked up in storage only (no provider or network lookup) and
+accepts the stored form `<provider>:<external_id>` as well as the canonical
+Subsonic forms `<provider>:track:<external_id>` and
+`<provider>:song:<external_id>`. The command honors `enrichment.enabled` and
+per-enricher `enabled`/`priority` overrides exactly like the server pipeline.
+Audio is passed as an `AudioSource` only when the stored track already has a
+`local_path`; no download or stream is started, and enrichers declaring
+`requires_audio = True` are skipped when no local audio is available.
+
+The trigger awaits the run and persistence of `Track.extra["enrichment"]`,
+prints per-enricher failures from the isolated result, and closes enrichers
+before exiting. It exits `0` when the trigger ran even if an enricher failed or
+returned no fields, and non-zero when `enrichment.enabled` is false, no
+enricher is enabled, or the track id is unknown.
+
 ## Author checklist
 
 1. Add an entry point in the `subshim.enrichers` group in your package's
