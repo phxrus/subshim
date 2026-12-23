@@ -2,16 +2,25 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.md).
 
-## [Unreleased]
+## [1.2.0] - 2026-12-23
 
 ### Added
 - CLI: `--version` flag printing the same output as `subshim version` (`Subshim <version>`) and exiting 0; `subshim version` remains available unchanged.
 - Enricher plugin platform core (ADR-0025, epic 1.2.0 preview): `EnricherProvider` ABC (`id`, `name`, `capabilities`, `priority=100`, `rate_limited`, `refresh_interval_seconds`, `requires_audio`, `enrich(track, *, audio=None) -> MetadataPatch`, `close`), `AudioSource`, `MetadataPatch`, `ENRICHER_CAPABILITY_MAP`, `ENRICHER_FEATURES`, and the four enricher-only `ProviderFeature` members `ACOUSTID`/`BPM`/`MOOD`/`GENRE` (E1 contract).
 - Enricher discovery and load isolation: `subshim.enrichers` entry-point group, `subshim-plugin-api-1` compatibility handshake, candidate registry with `registered`/`loaded`/`failed`/`skipped` statuses and reasons; enricher failures never break startup or providers (E2 discovery).
-- Enrichment configuration: master switch `enrichment.enabled` (default `false`) plus per-enricher `enrichment.enrichers.<id>.enabled`/`.priority` overrides and `SUBSHIM_ENRICHMENT__ENRICHERS__<ID>__ENABLED`/`__PRIORITY` env overrides (E3 config).
+- Enrichment configuration: master switch `enrichment.enabled` (default `false`) plus per-enricher `enrichment.enrichers.<id>.enabled`/`.priority` overrides and `SUBSHIM_ENRICHMENT__ENRICHERS__<ID>__ENABLED`/`__PRIORITY` env overrides (E3 config); overrides are applied to loaded enricher instances and shown by `subshim plugins list` (#358).
 - Enriched metadata stored as the `enrichment` patch (`version: 1`, `fields`, `sources{enricher, enriched_at, refresh_after}`) in `Track.extra`, keyed per canonical patch field (E4 Track.extra).
 - Enrichment patch merge: per-feature priority merge, provenance tracking, stale-while-revalidate refresh semantics, and failure isolation in `src/subshim/services/enrichment.py` (E5 patch merge).
+- Async enrichment runner: enricher timeouts, isolation of failing enrichers, retry backoff, enrichment cache, stale-while-revalidate refresh, and a rate-limit queue (E6a).
+- `EnrichmentService` lifecycle and request-path wiring: storage-backed service started and closed by the FastAPI lifespan; `/rest/stream` and `/rest/download` trigger background enrichment off the request path after the response starts, logging errors and never failing the request; with `enrichment.enabled=false` (default) no enrichment tasks are created and no enricher code runs; shutdown cancels and awaits pending tasks without orphans (E6b).
 - CLI: standalone `subshim enrich <track-id>` trigger for a stored track; it calls `EnrichmentService` without constructing enrichers or the runner in the CLI, honors `enrichment.enabled` and per-enricher `enabled`/`priority` overrides (effective priority now applied to loaded enricher instances), accepts `<provider>:<external_id>` and canonical `<provider>:track:<external_id>` / `<provider>:song:<external_id>`, passes audio only when the stored track already has a `local_path` (skips `requires_audio` enrichers otherwise, no download/stream path), awaits the run and persistence, closes enrichers cleanly, prints per-enricher failures from the isolated result, exits non-zero when disabled/no enricher is enabled/unknown track, and exits zero when the trigger ran even if an enricher failed or returned no fields (E6c).
+- Enricher plugin guide (`docs/plugin-api/enricher.md`), configuration reference updates, and plugin-api CHANGELOG entries (E8 docs).
+
+### Fixed
+- Search deduplication now runs only across multiple providers (not within one provider), caps `songCount` correctly, and uses hash-keyed dedupe instead of an O(n^2) comparison, restoring pagination correctness and performance: PR #361 (D-01).
+
+### Documentation
+- Documented `byYear` defaults (2000/current UTC year) and negative-year rejection in `docs/compatibility.md`: PR #362 (D-02/D-03).
 
 1.2.0 is a core platform preview; no user-visible enrichers ship yet.
 
