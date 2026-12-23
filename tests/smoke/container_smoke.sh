@@ -16,6 +16,10 @@ U="${U:-admin}"
 P="${P:-smokepass}"
 CONTAINER="${CONTAINER:-subshim-ci}"
 CONTAINER_MODE="${CONTAINER_MODE:-false}"
+# Host bind dirs mounted into the container at /cache/downloads and
+# /cache/persisted (option b). Assertion checks files on-host too.
+HOST_DOWNLOADS_DIR="${HOST_DOWNLOADS_DIR:-build/downloads}"
+HOST_PERSISTED_DIR="${HOST_PERSISTED_DIR:-build/persisted}"
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "${tmp}"' EXIT
@@ -89,6 +93,9 @@ if [ "${CONTAINER_MODE}" = true ]; then
   done
   [ "${downloaded}" = true ] || fail "download did not land in /cache/downloads/${FLAC_PATH}"
   echo "download landed: /cache/downloads/${FLAC_PATH}"
+  # Assert on-host via bind mount (option b).
+  [ -f "${HOST_DOWNLOADS_DIR}/${FLAC_PATH}" ] || fail "download not on host at ${HOST_DOWNLOADS_DIR}/${FLAC_PATH}"
+  echo "download on host: ${HOST_DOWNLOADS_DIR}/${FLAC_PATH}"
   # Give the background download task time to finish writing the storage
   # record (done after tagging, post file-write). Without this, setRating
   # → promote_if_needed runs before the record exists and promotion never fires.
@@ -118,6 +125,9 @@ if [ "${CONTAINER_MODE}" = true ]; then
   done
   [ "${promoted}" = true ] || fail "promotion did not land in /cache/persisted/${FLAC_PATH}"
   echo "promoted: /cache/persisted/${FLAC_PATH}"
+  # Assert on-host via bind mount (option b).
+  [ -f "${HOST_PERSISTED_DIR}/${FLAC_PATH}" ] || fail "promotion not on host at ${HOST_PERSISTED_DIR}/${FLAC_PATH}"
+  echo "promotion on host: ${HOST_PERSISTED_DIR}/${FLAC_PATH}"
 else
   echo "skipping (local-server mode)"
 fi

@@ -175,6 +175,11 @@ jobs:
           uv run python tests/smoke/make_fixture.py build/music
           ls -R build/music
 
+      - name: Prepare smoke cache dirs (host bind mounts)
+        run: |
+          mkdir -p build/downloads build/persisted
+          sudo chown 1000:1000 build/downloads build/persisted
+
       - name: Docker healthcheck + Subsonic API smoke
         env:
           BASE_URL: http://localhost:18080
@@ -187,6 +192,8 @@ jobs:
             -e SUBSHIM_UPSTREAM_TYPE=local -e SUBSHIM_UPSTREAM_URL=/music \
             -e SUBSHIM_DOWNLOAD__ENABLED=true -e SUBSHIM_PROMOTE_MIN_RATING=5 \
             -v "$GITHUB_WORKSPACE/build/music:/music:ro" \
+            -v "$GITHUB_WORKSPACE/build/downloads:/cache/downloads" \
+            -v "$GITHUB_WORKSPACE/build/persisted:/cache/persisted" \
             subshim:ci
           # wait for /health up to 60s
           healthy=false
