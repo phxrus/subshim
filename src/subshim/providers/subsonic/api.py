@@ -544,12 +544,61 @@ class SubsonicAPI:
         )
         content_type = raw_content_type or "audio/mpeg"
 
-        async def byte_iterator() -> AsyncIterator[bytes]:
-            total = 0
+        win_start = 0
+        win_end: int | None = None
+        if status_code == 206 and content_range:
             try:
-                async for chunk in response.aiter_bytes(8192):
-                    total += len(chunk)
-                    yield chunk
+                _span = content_range.split(" ", 1)[1]
+                _rng, _tot = _span.split("/", 1)
+                _a, _b = _rng.split("-", 1)
+                win_start = int(_a)
+                win_end = int(_b)
+                if _tot not in ("*", ""):
+                    win_end = min(win_end, int(_tot) - 1)
+            except Exception:
+                win_start, win_end = 0, None
+        elif content_length is not None:
+            win_end = content_length - 1
+
+        async def byte_iterator() -> AsyncIterator[bytes]:
+            nonlocal response
+            total = 0
+            attempts = 0
+            try:
+                while True:
+                    try:
+                        async for chunk in response.aiter_bytes(8192):
+                            total += len(chunk)
+                            yield chunk
+                        break
+                    except httpx.HTTPError:
+                        if win_end is None or attempts >= 8:
+                            raise
+                        attempts += 1
+                        await response.aclose()
+                        next_pos = win_start + total
+                        if next_pos > win_end:
+                            break
+                        logger.debug(
+                            "upstream_stream_resume",
+                            extra={
+                                "offset": next_pos,
+                                "attempt": attempts,
+                                "total": win_end + 1,
+                            },
+                        )
+                        resume_request = self._client.build_request(
+                            "GET",
+                            "/rest/stream",
+                            params=all_params,
+                            headers={
+                                "Range": f"bytes={next_pos}-{win_end}",
+                            },
+                        )
+                        response = await self._client.send(resume_request, stream=True)
+                        if response.status_code != 206:
+                            await response.aclose()
+                            raise
             finally:
                 await response.aclose()
                 log_upstream(total)
