@@ -21,7 +21,7 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "${tmp}"' EXIT
 
 common=(
-  --silent --show-error
+  --get --silent --show-error
   --data-urlencode "u=${U}" --data-urlencode "p=${P}"
   --data-urlencode "v=1.16.1" --data-urlencode "c=ci-smoke" --data-urlencode "f=json"
 )
