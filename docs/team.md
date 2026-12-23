@@ -122,6 +122,8 @@ distribution found" for published packages. Example:
 `curl -s https://pypi.org/pypi/subshim/json` (and
 `https://pypi.org/pypi/subshim-provider-yandex/json`); read `info.version`.
 
+Production-found fixes must land in the repository before they are shipped in an image. A fix that exists only as a handover patch or image overlay is not a fix: the next release or rebuild silently reverts it. Delivering fixes as "patches in the image" is prohibited — every production fix gets a PR into the repo first (for plugin providers: a PR plus a release).
+
 ## When to open this file
 Open `docs/team.md` only when:
 - you are dispatching to a role you have not interacted with in this  
