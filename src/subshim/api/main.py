@@ -19,7 +19,6 @@ from subshim.core.config import Settings, get_settings
 from subshim.core.provider import ProviderRegistry
 from subshim.core.storage import TrackIndex
 from subshim.logging_setup import configure_logging
-from subshim.services.enrichment_service import EnrichmentService
 from subshim.services.library import LibraryService
 from subshim.services.lyrics import LyricsService
 from subshim.services.playlist_sync import run_auto_update_pass
@@ -33,14 +32,6 @@ _provider_registry: ProviderRegistry | None = None
 _storage: TrackIndex | None = None
 _library_service: LibraryService | None = None
 _stream_service: StreamService | None = None
-_enrichment_service: EnrichmentService | None = None
-
-
-def get_enrichment_service() -> EnrichmentService:
-    global _enrichment_service
-    if _enrichment_service is None:
-        _enrichment_service = EnrichmentService(get_storage())
-    return _enrichment_service
 
 
 def get_provider_registry() -> ProviderRegistry:
@@ -157,7 +148,7 @@ async def _auto_update_loop(
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Startup / shutdown."""
-    global _provider_registry, _storage, _library_service, _stream_service, _enrichment_service  # noqa: PLW0602,E501
+    global _provider_registry, _storage, _library_service, _stream_service  # noqa: PLW0602 - module-global service wiring in lifespan
 
     # Startup
     logger.info("starting_subshim", version=__version__)
@@ -174,10 +165,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             _cache_sweep_loop(_storage, settings.cache_ttl),
             name="cache-sweeper",
         )
-
-    # Enrichment service: load enrichers and create the runner.
-    _enrichment_service = EnrichmentService(_storage)
-    await _enrichment_service.start(settings)
 
     # Load providers through entry_points
     await _load_providers()
@@ -216,8 +203,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             await cache_sweep_task
     if _stream_service is not None:
         await _stream_service.aclose()
-    if _enrichment_service is not None:
-        await _enrichment_service.close()
     if _provider_registry:
         await _provider_registry.close_all()
     if _storage:
