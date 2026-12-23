@@ -89,6 +89,10 @@ if [ "${CONTAINER_MODE}" = true ]; then
   done
   [ "${downloaded}" = true ] || fail "download did not land in /cache/downloads/${FLAC_PATH}"
   echo "download landed: /cache/downloads/${FLAC_PATH}"
+  # Give the background download task time to finish writing the storage
+  # record (done after tagging, post file-write). Without this, setRating
+  # → promote_if_needed runs before the record exists and promotion never fires.
+  sleep 3
 else
   echo "skipping (local-server mode)"
 fi
