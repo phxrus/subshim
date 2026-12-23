@@ -1,6 +1,6 @@
 # Plugin API changelog
 
-## plugin_api v1.0 (additive, unchanged major) — 2026-12-23 (subshim 1.0.3)
+## plugin_api v1.0 (additive, unchanged major) — 2026-12-23 (subshim 1.3.0)
 
 Similar songs / radio support added as optional `MusicProvider` methods with
 defaults. `PLUGIN_API_VERSION` stays `"1"`: installed third-party providers keep
@@ -17,14 +17,14 @@ loading unchanged.
   provider is found for the id prefix or when the provider does not override
   `get_similar_songs`.
 
-## plugin_api v1.0 (additive, unchanged major) — 2026-12-21 (subshim 1.0.2)
+## plugin_api v1.0 (additive, unchanged major) — 2026-12-21 (subshim 1.1.0)
 
-Provider search offsets and year-filtered album lists (ADR-0026), plus enricher
-plugin type additions (ADR-0025, Phase 1). The v1.0 contract stays backwards
-compatible and `PLUGIN_API_VERSION` stays `"1"`: the new `MusicProvider`
-methods are optional and have defaults, so installed third-party providers keep
-loading unchanged, and providers that do not declare the new capabilities keep
-their current `search_all` / `get_album_list` behaviour.
+Provider search offsets and year-filtered album lists (ADR-0026). The v1.0
+contract stays backwards compatible and `PLUGIN_API_VERSION` stays `"1"`: the
+new `MusicProvider` methods are optional and have defaults, so installed
+third-party providers keep loading unchanged, and providers that do not declare
+the new capabilities keep their current `search_all` / `get_album_list`
+behaviour.
 
 - `ProviderFeature` adds `SEARCH_OFFSETS = "search_offsets"` and
   `ALBUM_LIST_BY_YEAR = "album_list_by_year"`; existing members and values are
@@ -47,7 +47,14 @@ their current `search_all` / `get_album_list` behaviour.
   the inherited default. No provider implements either capability in this
   change, so no provider behaviour changes.
 
-Enricher additions (ADR-0025 Phase 1):
+## plugin_api v1.0 (additive, unchanged major) — 2026-12-22 (subshim 1.2.0)
+
+Enricher plugin type additions (ADR-0025, Phase 1). The v1.0 contract stays
+backwards compatible and `PLUGIN_API_VERSION` stays `"1"`: the new `MusicProvider`
+methods are optional and have defaults, so installed third-party providers keep
+loading unchanged.
+
+Enricher additions:
 
 - `ProviderFeature` adds `ACOUSTID = "acoustid"`, `BPM = "bpm"`, `MOOD = "mood"`,
   and `GENRE = "genre"`; existing members and values are unchanged.
