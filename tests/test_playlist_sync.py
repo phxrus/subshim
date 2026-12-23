@@ -9,6 +9,7 @@ import pytest
 from structlog.testing import capture_logs
 
 from subshim.adapters.m3u8 import parse_m3u8
+from subshim.core.config import PlaylistEntryConfig
 from subshim.core.models import Album, Artist, Playlist, Quality, StreamHandle, Track
 from subshim.core.provider import (
     MusicProvider,
@@ -25,6 +26,7 @@ from subshim.services.playlist_sync import (
     PlaylistDiff,
     PlaylistSyncError,
     PlaylistSyncJob,
+    build_playlist_sync_job,
     compute_playlist_sync,
     sync_playlist,
 )
@@ -294,6 +296,25 @@ def _job(
         provider="fake",
         playlist_id=playlist_id,
         output=output or (tmp_path / "playlists" / "mix.m3u8"),
+    )
+
+
+def test_build_playlist_sync_job_maps_config_entry(tmp_path: Path) -> None:
+    output = tmp_path / "playlists" / "mix.m3u8"
+    entry = PlaylistEntryConfig(
+        name="mix",
+        provider="fake",
+        playlist_id="pl-1",
+        output=str(output),
+    )
+
+    job = build_playlist_sync_job(entry)
+
+    assert job == PlaylistSyncJob(
+        name="mix",
+        provider="fake",
+        playlist_id="pl-1",
+        output=output,
     )
 
 
