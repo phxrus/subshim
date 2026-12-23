@@ -159,6 +159,60 @@ def test_data_dir_does_not_override_custom_paths(
     assert settings.download.persisted_dir == "/custom/yaml/persisted"
 
 
+def test_download_enabled_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """SUBSHIM_DOWNLOAD__ENABLED parses into download.enabled."""
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
+    monkeypatch.setenv("SUBSHIM_DOWNLOAD__ENABLED", "true")
+
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    assert settings.download.enabled is True
+
+
+def test_download_dirs_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """SUBSHIM_DOWNLOAD__DOWNLOADS_DIR / __PERSISTED_DIR parse into download dirs."""
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
+    monkeypatch.setenv("SUBSHIM_DOWNLOAD__DOWNLOADS_DIR", "/env/downloads")
+    monkeypatch.setenv("SUBSHIM_DOWNLOAD__PERSISTED_DIR", "/env/persisted")
+
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    assert settings.download.downloads_dir == "/env/downloads"
+    assert settings.download.persisted_dir == "/env/persisted"
+
+
+def test_explicit_download_env_beats_data_dir(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Explicit download dir env wins over SUBSHIM_DATA_DIR."""
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
+    monkeypatch.setenv("SUBSHIM_DATA_DIR", "/custom/data")
+    monkeypatch.setenv("SUBSHIM_DOWNLOAD__DOWNLOADS_DIR", "/env/downloads")
+    monkeypatch.setenv("SUBSHIM_DOWNLOAD__PERSISTED_DIR", "/env/persisted")
+
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    assert settings.download.downloads_dir == "/env/downloads"
+    assert settings.download.persisted_dir == "/env/persisted"
+    # sqlite_path still comes from SUBSHIM_DATA_DIR
+    assert settings.storage.sqlite_path == "/custom/data/library.db"
+
+
+def test_data_dir_fills_download_dirs_when_unset(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """DATA_DIR still fills downloads/persisted dirs when unset."""
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
+    monkeypatch.setenv("SUBSHIM_DATA_DIR", "/custom/data")
+
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    assert settings.download.downloads_dir == "/custom/data/downloads"
+    assert settings.download.persisted_dir == "/custom/data/downloads-persisted"
+
+
 def test_path_template(monkeypatch: pytest.MonkeyPatch) -> None:
     """path_template updates path_templates.default."""
     # Need minimal upstream/client to pass validators

@@ -269,6 +269,116 @@ def test_r128_written_when_supplied(audio_files: dict[str, Path], fmt: str) -> N
         assert _read(tags, "R128") == "-14.5"
 
 
+def _mp3_data_no_header() -> bytes:
+    """MPEG audio frame bytes with no ID3 header at all."""
+    return b"\xff\xf3\x90\x00" + b"\x00" * 300
+
+
+def test_apply_tags_mp3_without_id3_header(tmp_path: Path) -> None:
+    """B1: mp3 without an ID3 header gets tags written (no ID3NoHeaderError)."""
+    path = tmp_path / "track.mp3"
+    path.write_bytes(_mp3_data_no_header())
+    meta = TrackMetadata(title="No Header", artist="No Artist", album="No Album")
+    apply_tags(path, meta, cover_bytes=COVER)
+
+    tags = ID3(path)
+    assert _read(tags, "TIT2") == "No Header"
+    assert _read(tags, "TPE1") == "No Artist"
+    assert _read(tags, "TALB") == "No Album"
+    assert tags.get("APIC:Cover") is not None
+
+
+def test_replaygain_math_from_extra(tmp_path: Path) -> None:
+    """B2: ReplayGain frames from metadata.extra: i=-7.07, tp=1.48."""
+    path = tmp_path / "track.mp3"
+    path.write_bytes(_mp3_data())
+    meta = TrackMetadata(
+        title="RG", artist="A", extra={"r128": -7.07, "r128_peak": 1.48}
+    )
+    apply_tags(path, meta)
+
+    tags = ID3(path)
+    assert _read_id3_txxx(tags, "R128") == ["-7.07"]
+    assert _read_id3_txxx(tags, "REPLAYGAIN_TRACK_GAIN") == ["-10.93 dB"]
+    assert _read_id3_txxx(tags, "REPLAYGAIN_REFERENCE_LOUDNESS") == ["-18.0 LUFS"]
+    assert _read_id3_txxx(tags, "REPLAYGAIN_TRACK_PEAK") == ["1.185769"]
+
+
+def test_replaygain_peak_not_clamped(tmp_path: Path) -> None:
+    """B2: positive true peak stays linear (may exceed 1)."""
+    path = tmp_path / "track.mp3"
+    path.write_bytes(_mp3_data())
+    meta = TrackMetadata(
+        title="RG", artist="A", extra={"r128": -10.0, "r128_peak": 3.0}
+    )
+    apply_tags(path, meta)
+    tags = ID3(path)
+    assert _read_id3_txxx(tags, "REPLAYGAIN_TRACK_PEAK") == [f"{10 ** (3.0 / 20):.6f}"]
+
+
+def test_replaygain_missing_r128_writes_none(tmp_path: Path) -> None:
+    """B2: missing r128 -> no ReplayGain frames (R128 not written either)."""
+    path = tmp_path / "track.mp3"
+    path.write_bytes(_mp3_data())
+    meta = TrackMetadata(title="RG", artist="A")
+    apply_tags(path, meta)
+
+    tags = ID3(path)
+    assert _read_id3_txxx(tags, "R128") is None
+    assert _read_id3_txxx(tags, "REPLAYGAIN_TRACK_GAIN") is None
+    assert _read_id3_txxx(tags, "REPLAYGAIN_REFERENCE_LOUDNESS") is None
+    assert _read_id3_txxx(tags, "REPLAYGAIN_TRACK_PEAK") is None
+
+
+def test_replaygain_r128_without_peak(tmp_path: Path) -> None:
+    """B2: r128 without peak writes R128 but no standard ReplayGain frames."""
+    path = tmp_path / "track.mp3"
+    path.write_bytes(_mp3_data())
+    meta = TrackMetadata(title="RG", artist="A", extra={"r128": -14.5})
+    apply_tags(path, meta)
+
+    tags = ID3(path)
+    assert _read_id3_txxx(tags, "R128") == ["-14.5"]
+    assert _read_id3_txxx(tags, "REPLAYGAIN_TRACK_GAIN") is None
+    assert _read_id3_txxx(tags, "REPLAYGAIN_REFERENCE_LOUDNESS") is None
+    assert _read_id3_txxx(tags, "REPLAYGAIN_TRACK_PEAK") is None
+
+
+@pytest.mark.parametrize("fmt", ["ogg", "opus", "flac"])
+def test_replaygain_vorbis_formats(audio_files: dict[str, Path], fmt: str) -> None:
+    """B2: Vorbis comment formats get the same ReplayGain keys."""
+    path = audio_files[fmt]
+    meta = TrackMetadata(
+        title="RG", artist="A", extra={"r128": -7.07, "r128_peak": 1.48}
+    )
+    apply_tags(path, meta)
+
+    tags = _load(path)
+    assert tags["R128"] == ["-7.07"]
+    assert tags["REPLAYGAIN_TRACK_GAIN"] == ["-10.93 dB"]
+    assert tags["REPLAYGAIN_REFERENCE_LOUDNESS"] == ["-18.0 LUFS"]
+    assert tags["REPLAYGAIN_TRACK_PEAK"] == ["1.185769"]
+
+
+@pytest.mark.parametrize("fmt", ["m4a", "m4b", "mp4"])
+def test_replaygain_mp4_atoms(audio_files: dict[str, Path], fmt: str) -> None:
+    """B2: MP4 free-form atoms for ReplayGain."""
+    path = audio_files[fmt]
+    meta = TrackMetadata(
+        title="RG", artist="A", extra={"r128": -7.07, "r128_peak": 1.48}
+    )
+    apply_tags(path, meta)
+
+    tags = MP4(path)
+    assert _read_mp4_freeform(tags, "----:com.apple.iTunes:R128") == ["-7.07"]
+    assert _read_mp4_freeform(tags, "----:com.apple.iTunes:replaygain_track_gain") == [
+        "-10.93 dB"
+    ]
+    assert _read_mp4_freeform(tags, "----:com.apple.iTunes:replaygain_track_peak") == [
+        "1.185769"
+    ]
+
+
 @pytest.mark.parametrize("fmt", ["mp3", "ogg", "opus", "flac", "m4a"])
 def test_r128_not_written_when_none(audio_files: dict[str, Path], fmt: str) -> None:
     """r128=None -> no R128 tag written."""

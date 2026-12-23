@@ -362,6 +362,9 @@ variables work without a double underscore.
 |`SUBSHIM_CLIENT_PASS`|clients[0].password|player password|
 |`SUBSHIM_AUTH__GUEST_MODE`|auth.guest_mode|accept missing or arbitrary credentials as the synthetic `guest` user (default `false`); UNSAFE for public exposure|
 |`SUBSHIM_DATA_DIR`|data_dir|data directory: `library.db`, `covers/`, `downloads/`|
+|`SUBSHIM_DOWNLOAD__ENABLED`|download.enabled|background track download on stream miss (default `false`)|
+|`SUBSHIM_DOWNLOAD__DOWNLOADS_DIR`|download.downloads_dir|directory downloads are staged in (default `downloads`, relative to cwd unless `SUBSHIM_DATA_DIR` set)|
+|`SUBSHIM_DOWNLOAD__PERSISTED_DIR`|download.persisted_dir|directory promoted tracks move to (default `downloads-persisted`, relative to cwd unless `SUBSHIM_DATA_DIR` set)|
 |`SUBSHIM_PATH_TEMPLATE`|path_templates.default|path template for the downloaded file|
 |`SUBSHIM_STORAGE_MODE`|storage_mode|`cache` or `persist`|
 |`SUBSHIM_CACHE_TTL`|cache_ttl|cache retention in minutes in `cache` mode|

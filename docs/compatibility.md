@@ -55,7 +55,7 @@ extension are recorded in
 | getAlbumInfo2 | `GET /rest/getAlbumInfo2` | relayed | — | unknown | unknown | unknown | unknown |
 | getArtistInfo2 | `GET /rest/getArtistInfo2` | relayed | — | unknown | unknown | unknown | unknown |
 | getTopSongs | `GET /rest/getTopSongs` | relayed | — | unknown | unknown | unknown | unknown |
-| getSimilarSongs2 | `GET /rest/getSimilarSongs2` | relayed | — | unknown | unknown | unknown | unknown |
+| getSimilarSongs2 | `GET /rest/getSimilarSongs2` | native | — | unknown | unknown | unknown | unknown |
 | getTranscodeDecision | `GET /rest/getTranscodeDecision` | native | supported | unknown | unknown | unknown | unknown |
 | getOpenSubsonicExtensions | `GET /rest/getOpenSubsonicExtensions` | native | supported | unknown | unknown | unknown | unknown |
 | getScanStatus | `GET /rest/getScanStatus` | relayed | — | unknown | unknown | unknown | unknown |
@@ -106,6 +106,25 @@ the provider and propagate any `SubsonicError` it raises.
 | Client | Endpoint | subshim (server) | Navidrome | Note |
 |---|---|---|---|---|
 | Navidrome reference | `type=byYear&fromYear=-1&toYear=2022` | code=10 "Invalid parameter fromYear: year must be non-negative" | ok, 10 albums | Intentional compatibility deviation per CHANGELOG 1.0.2 |
+
+
+## Similar-songs radio
+
+`GET /rest/getSimilarSongs` and `GET /rest/getSimilarSongs2` (both with or
+without the `.view` suffix) return the envelope field `similarSongs` /
+`similarSongs2` respectively, each containing a `song` list of child entries.
+
+- **Capability gating (ADR-0028)** — a provider that declares
+  `ProviderFeature.SIMILAR_SONGS` and defines `get_similar_songs` on its own
+  class returns its own list and **never** falls back to relay — even when it
+  returns `[]` and an upstream is configured.
+- **Relay fallback** — only a provider without the capability relays. Relay is
+  byte-for-byte passthrough per ADR-0027. When relaying to `subsonic_upstream`,
+  the `subsonic_upstream:` provider prefix is stripped; other prefixes pass
+  through unchanged.
+- **No upstream, no capability** — empty envelope (`status: ok`, empty `song`
+  list) with HTTP 200, not an error.
+- **Formats** — JSON (`f=json`) and XML (`f=xml`) are both supported.
 
 ## Passthrough response normalization
 
