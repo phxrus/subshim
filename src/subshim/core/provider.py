@@ -256,6 +256,10 @@ class MusicProvider(ABC):
         """Tracks of a genre; not supported by default."""
         return []
 
+    async def get_similar_songs(self, item_id: str, *, count: int = 50) -> list[Track]:
+        """Better tracks for a track/album/artist; not supported by default."""
+        return []
+
     async def get_playlists(self) -> list[Playlist]:
         """Playlists; not supported by default."""
         return []

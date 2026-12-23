@@ -20,6 +20,9 @@ from subshim.api.models import (
     IndexEntry,
     Indexes,
     IndexesResponse,
+    SimilarSongs,
+    SimilarSongs2Response,
+    SimilarSongsResponse,
     SongResponse,
     SubsonicError,
     SubsonicErrorResponse,
@@ -27,7 +30,9 @@ from subshim.api.models import (
     artist_entry_from_artist,
     child_entry_from_track,
 )
+from subshim.api.routers.relay import relay
 from subshim.core.models import ArtistIndex, Track, canonical_entity_id
+from subshim.core.provider import MusicProvider
 from subshim.services.library import LibraryService
 
 router: APIRouter = APIRouter()
@@ -294,3 +299,66 @@ async def get_song(
         SongResponse(song=child_entry_from_track(track)),
         f,
     )
+
+
+# --- Similar Songs (radio) ---
+async def _similar_songs(
+    request: Request, f: str, item_id: str, count: int, field: str
+) -> Response:
+    provider_id, sep, external_id = item_id.partition(":")
+    provider = routes.get_provider_registry().get(provider_id) if sep else None
+    provider_method = getattr(type(provider), "get_similar_songs", None)
+    if (
+        provider is None
+        or provider_method is None
+        or provider_method is MusicProvider.get_similar_songs
+    ):
+        from urllib.parse import urlencode
+
+        from starlette.requests import Request as StarletteRequest
+
+        items = [(k, v) for k, v in request.query_params.multi_items() if k != "id"]
+        items.append(("id", external_id or item_id))
+        scope = dict(request.scope)
+        scope["query_string"] = urlencode(items).encode("utf-8")
+        return await relay(
+            StarletteRequest(scope, request.receive),
+            request.url.path.removeprefix("/rest/"),
+        )
+    tracks: list[Track] = []
+    try:
+        tracks = await provider.get_similar_songs(external_id, count=count)
+    except Exception:
+        tracks = []
+    songs = [child_entry_from_track(t) for t in tracks]
+    if field == "similarSongs2":
+        envelope: SimilarSongs2Response | SimilarSongsResponse = SimilarSongs2Response(
+            similarSongs2=SimilarSongs(song=songs)
+        )
+    else:
+        envelope = SimilarSongsResponse(similarSongs=SimilarSongs(song=songs))
+    return routes.render_response(envelope, f)
+
+
+@router.get("/getSimilarSongs")
+@router.get("/getSimilarSongs.view")
+async def get_similar_songs(
+    request: Request,
+    f: str = Depends(routes.get_format),
+    client: str = Depends(get_current_client),
+    id: str = Query(...),
+    count: int = Query(50),
+) -> Response:
+    return await _similar_songs(request, f, id, count, "similarSongs")
+
+
+@router.get("/getSimilarSongs2")
+@router.get("/getSimilarSongs2.view")
+async def get_similar_songs2(
+    request: Request,
+    f: str = Depends(routes.get_format),
+    client: str = Depends(get_current_client),
+    id: str = Query(...),
+    count: int = Query(50),
+) -> Response:
+    return await _similar_songs(request, f, id, count, "similarSongs2")
