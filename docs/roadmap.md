@@ -343,8 +343,8 @@ Work items (this milestone):
 
 Releases:
 
-- subshim v1.3.0 @ `731ae30` (PyPI + GitHub Releases published 2026-12-23).
-- subshim-provider-yandex v0.6.0 @ (PyPI + GitHub Releases published 2026-12-23).
+- subshim v1.3.0 @ `14b1939` (PyPI + GitHub Releases published 2026-12-23).
+- subshim-provider-yandex v0.6.0 @ `bdc834e` (PyPI + GitHub Releases published 2026-12-23).
 
 Exit criteria: tag v1.3.0, conformance release gate passed.
 
