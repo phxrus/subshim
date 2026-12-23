@@ -1,14 +1,14 @@
 ---
 
-modified: 2026-12-22T03:00:00+05:00
+modified: 2026-12-23T07:45:00+05:00
 
 ---
 
 # Roadmap
 
-Project version: 1.1.0
+Project version: 1.2.0
 
-Roadmap version: 2026-12-22
+Roadmap version: 2026-12-23
 
 Milestone order is strict. Do not start the next milestone until the
 
@@ -270,7 +270,7 @@ Work items:
 
 Exit criteria: tag v1.0.2, conformance release gate passed.
 
-## Milestone 1.1.0 - ADR-0026 provider stages 3-6 + enricher - IN PROGRESS
+## Milestone 1.1.0 - ADR-0026 provider stages 3-6 + enricher - DONE
 
 Tagged as `v1.1.0` on 2026-12-22.
 
@@ -290,7 +290,9 @@ Releases:
 
 Exit criteria: tag v1.1.0, conformance release gate passed.
 
-## Milestone 1.2.0 - Enricher plugin platform (ADR-0025 implementation) - IN PROGRESS
+## Milestone 1.2.0 - Enricher plugin platform (ADR-0025 implementation) - DONE
+
+Tagged as `v1.2.0` on 2026-12-23.
 
 Goal: ship the ADR-0025 Enricher plugin type in core (contract primitives,
 registry/discovery/load isolation, config, Track.extra persistence closing the
@@ -300,15 +302,25 @@ v1.0 / frozen models / /rest/* shapes.
 
 Work items (this milestone):
 
-- E1 contract: ProviderFeature ACOUSTID/BPM/MOOD/GENRE + core/enricher.py.
+- CLI `--version` alias and docs conformance invocation (item 57): PR #349.
+- E1 contract: ProviderFeature ACOUSTID/BPM/MOOD/GENRE + core/enricher.py: PR #350, #351.
 - E2 enricher registry + subshim.enrichers entry points + subshim plugins list
-  extension.
-- E3 enrichment.enrichers config.
-- E4 Track.extra persistence.
-- E5 patch merge/apply.
-- E6 pipeline + CLI trigger (`subshim enrich <track-id>`).
-- docs: enricher plugin guide, configuration.md, CLI --version alias + docs
-  conformance invocation (item 57).
+  extension: PR #357; E3 overrides wired into registry and CLI listing: PR #358.
+- E3 enrichment.enrichers config: PR #356.
+- E4 Track.extra persistence: schema migration v7: PR #352; service write-path
+  wiring: PR #354.
+- E5 patch merge/apply: PR #355.
+- E6a async enrichment runner (timeouts, isolation, backoff, cache,
+  stale-while-revalidate, rate-limit queue): PR #360.
+- E6b EnrichmentService + request-path wiring off the request path:
+  PR #363, #365.
+- E6c standalone CLI trigger (`subshim enrich <track-id>`): PR #367.
+- E8 docs: enricher plugin guide, configuration.md, plugin-api changelogs +
+  docs conformance invocation: PR #359.
+- D-01 search dedupe fix (multi-provider dedupe, songCount cap, hash-keyed
+  dedupe): PR #361.
+- D-02/D-03 docs: byYear defaults and negative-year rejection in
+  docs/compatibility.md: PR #362.
 
 Note: 1.2.0 is user-invisible platform work (no external enrichers yet); first
 enrichers and consumers are milestone 1.3.0. `pytest --conformance` stays
