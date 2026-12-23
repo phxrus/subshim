@@ -10,7 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Enricher discovery and load isolation: `subshim.enrichers` entry-point group, `subshim-plugin-api-1` compatibility handshake, candidate registry with `registered`/`loaded`/`failed`/`skipped` statuses and reasons; enricher failures never break startup or providers (E2 discovery).
 - Enrichment configuration: master switch `enrichment.enabled` (default `false`) plus per-enricher `enrichment.enrichers.<id>.enabled`/`.priority` overrides and `SUBSHIM_ENRICHMENT__ENRICHERS__<ID>__ENABLED`/`__PRIORITY` env overrides (E3 config).
 - Enriched metadata stored as the `enrichment` patch (`version: 1`, `fields`, `sources{enricher, enriched_at, refresh_after}`) in `Track.extra`, keyed per canonical patch field (E4 Track.extra).
-- Enrichment patch merge: per-feature priority merge, provenance tracking, stale-while-revalidate refresh semantics, and failure isolation in `src/subshim/services/enrichment.py` (E5 patch merge).
+- Enrichment patch merge: per-feature priority merge, provenance tracking, stale-while-revalidate refresh semantics, and failure isolation in `src/subshim/services/enrichment_service.py` (E6b EnrichmentService).
+- CLI trigger: `subshim enrich <provider>:<external_id>` (epic 1.2.0 E6c) — loads config, starts `EnrichmentService`, resolves the track via `LibraryService.get_track`, runs all enabled enrichers, and prints the merged enrichment patch as JSON; exits non-zero when enrichment is disabled/no enricher is loaded or the track id is unknown, exits 0 even if individual enrichers fail (failures printed).
 
 1.2.0 is a core platform preview; no user-visible enrichers ship yet.
 

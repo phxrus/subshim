@@ -2297,6 +2297,63 @@ async def _download(
         console.print(table)
 
 
+@app.command()
+def enrich(
+    track_id: Annotated[
+        str,
+        typer.Argument(help="Track id (<provider>:<external_id>)"),
+    ],
+) -> None:
+    """Run enrichment plugins on a track."""
+    asyncio.run(_enrich(track_id))
+
+
+async def _enrich(track_id: str) -> None:
+    from subshim.api.main import get_enrichment_service, get_library_service
+    from subshim.core.config import get_settings, load_config
+    from subshim.core.enricher import AudioSource
+    from subshim.services.enrichment_service import EnrichmentDisabledError
+
+    load_config()
+    get_settings()
+
+    service = get_enrichment_service()
+    await service.start()
+    if not service.is_enabled:
+        console.print(
+            "[red]Error: enrichment is disabled or no enricher is loaded[/red]"
+        )
+        sys.exit(1)
+
+    library = get_library_service()
+    track = await library.get_track(track_id)
+    if track is None:
+        console.print(f"[red]Error: unknown track {track_id}[/red]")
+        sys.exit(1)
+
+    audio = None
+    if track.local_path:
+        audio = AudioSource()
+        audio.track_id = track_id
+        audio.local_path = track.local_path
+        audio.content_type = None
+
+    service.enrich_track(track_id, track, audio=audio)
+    try:
+        await service.await_enrichment(track_id)
+    except EnrichmentDisabledError as exc:
+        console.print(f"[red]Error: {exc}[/red]")
+        sys.exit(1)
+
+    enrichment = track.extra.get("enrichment")
+    if enrichment:
+        console.print_json(data=enrichment)
+    else:
+        console.print(f"No enrichment fields for track {track_id}")
+
+    await service.close()
+
+
 def main() -> None:
     app()
 

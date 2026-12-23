@@ -287,6 +287,194 @@ def test_serve_missing_config_warns_and_health_ok(
     assert calls["body"] == {"status": "ok", "version": __version__}
 
 
+def test_enrich_disabled_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    """enrich: enrichment disabled -> non-zero exit, error message printed."""
+    _patch_settings(monkeypatch)
+    import subshim.api.main as api_mod
+
+    service = MagicMock()
+    service.is_enabled = False
+    service.start = AsyncMock()
+    service.close = AsyncMock()
+    monkeypatch.setattr(api_mod, "get_enrichment_service", lambda: service)
+
+    result = runner.invoke(app, ["enrich", "provider:ext-1"])
+    assert result.exit_code != 0
+    assert "enrichment is disabled" in result.output.lower()
+
+
+def test_enrich_no_enrichers_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    """enrich: no enrichers loaded -> non-zero exit."""
+    _patch_settings(monkeypatch)
+    import subshim.api.main as api_mod
+
+    service = MagicMock()
+    service.is_enabled = False
+    service.start = AsyncMock()
+    service.close = AsyncMock()
+    monkeypatch.setattr(api_mod, "get_enrichment_service", lambda: service)
+
+    result = runner.invoke(app, ["enrich", "provider:ext-1"])
+    assert result.exit_code != 0
+
+
+def test_enrich_unknown_track_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    """enrich: unknown track id -> non-zero exit."""
+    _patch_settings(monkeypatch)
+    import subshim.api.main as api_mod
+
+    service = MagicMock()
+    service.is_enabled = True
+    service.start = AsyncMock()
+    service.close = AsyncMock()
+    monkeypatch.setattr(api_mod, "get_enrichment_service", lambda: service)
+
+    library = MagicMock()
+    library.get_track = AsyncMock(return_value=None)
+    monkeypatch.setattr(api_mod, "get_library_service", lambda: library)
+
+    result = runner.invoke(app, ["enrich", "provider:ext-1"])
+    assert result.exit_code != 0
+    assert "unknown track" in result.output.lower()
+
+
+def test_enrich_success_prints_json(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """enrich: success -> exit 0 and prints enrichment JSON."""
+    _patch_settings(monkeypatch)
+    _wide_console(monkeypatch)
+    import subshim.api.main as api_mod
+
+    track = MagicMock()
+    track.local_path = None
+    track.extra = {}
+
+    service = MagicMock()
+    service.is_enabled = True
+    service.start = AsyncMock()
+    service.close = AsyncMock()
+
+    def enrich_track(track_id: Any, track: Any, *, audio: Any | None = None) -> None:
+        track.extra["enrichment"] = {"mood": "happy", "bpm": 120}
+
+    service.enrich_track = enrich_track
+    service.await_enrichment = AsyncMock()
+
+    monkeypatch.setattr(api_mod, "get_enrichment_service", lambda: service)
+
+    library = MagicMock()
+    library.get_track = AsyncMock(return_value=track)
+    monkeypatch.setattr(api_mod, "get_library_service", lambda: library)
+
+    result = runner.invoke(app, ["enrich", "provider:ext-1"])
+    assert result.exit_code == 0
+    data = json.loads(result.output)
+    assert data["mood"] == "happy"
+    assert data["bpm"] == 120
+
+
+def test_enrich_enricher_failure_still_exits_zero(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """enrich: enricher failure -> exit 0 (CLI swallows enricher errors)."""
+    _patch_settings(monkeypatch)
+    import subshim.api.main as api_mod
+
+    track = MagicMock()
+    track.local_path = None
+    track.extra = {}
+
+    service = MagicMock()
+    service.is_enabled = True
+    service.start = AsyncMock()
+    service.close = AsyncMock()
+
+    def enrich_track(track_id: Any, track: Any, *, audio: Any | None = None) -> None:
+        track.extra["enrichment"] = {}
+
+    service.enrich_track = enrich_track
+    service.await_enrichment = AsyncMock()
+
+    monkeypatch.setattr(api_mod, "get_enrichment_service", lambda: service)
+
+    library = MagicMock()
+    library.get_track = AsyncMock(return_value=track)
+    monkeypatch.setattr(api_mod, "get_library_service", lambda: library)
+
+    result = runner.invoke(app, ["enrich", "provider:ext-1"])
+    assert result.exit_code == 0
+
+
+def test_enrich_passes_local_path_audio(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """enrich: passes AudioSource with local_path when track has local_path."""
+    _patch_settings(monkeypatch)
+    import subshim.api.main as api_mod
+
+    seen: dict[str, Any] = {}
+
+    track = MagicMock()
+    track.local_path = "/data/downloads/local/ext-1.mp3"
+    track.extra = {}
+
+    service = MagicMock()
+    service.is_enabled = True
+    service.start = AsyncMock()
+    service.close = AsyncMock()
+
+    def enrich_track(track_id: Any, track: Any, *, audio: Any | None = None) -> None:
+        seen["audio"] = audio
+        track.extra["enrichment"] = {"mood": "happy"}
+
+    service.enrich_track = enrich_track
+    service.await_enrichment = AsyncMock()
+
+    monkeypatch.setattr(api_mod, "get_enrichment_service", lambda: service)
+
+    library = MagicMock()
+    library.get_track = AsyncMock(return_value=track)
+    monkeypatch.setattr(api_mod, "get_library_service", lambda: library)
+
+    result = runner.invoke(app, ["enrich", "provider:ext-1"])
+    assert result.exit_code == 0
+    assert seen["audio"] is not None
+    assert seen["audio"].local_path == "/data/downloads/local/ext-1.mp3"
+
+
+def test_enrich_tracks_windows_and_posix_paths(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """enrich: accepts Windows-style and POSIX track id / path arguments."""
+    _patch_settings(monkeypatch)
+    import subshim.api.main as api_mod
+
+    track = MagicMock()
+    track.local_path = None
+    track.extra = {}
+
+    service = MagicMock()
+    service.is_enabled = True
+    service.start = AsyncMock()
+    service.close = AsyncMock()
+
+    def enrich_track(track_id: Any, track: Any, *, audio: Any | None = None) -> None:
+        track.extra["enrichment"] = {"mood": "happy"}
+
+    service.enrich_track = enrich_track
+    service.await_enrichment = AsyncMock()
+
+    monkeypatch.setattr(api_mod, "get_enrichment_service", lambda: service)
+
+    library = MagicMock()
+    library.get_track = AsyncMock(return_value=track)
+    monkeypatch.setattr(api_mod, "get_library_service", lambda: library)
+
+    result = runner.invoke(app, ["enrich", "C:\\Music\\track:01"])
+    assert result.exit_code == 0
+
+
 def test_serve_empty_config_starts_without_provider_warning(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

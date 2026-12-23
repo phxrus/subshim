@@ -650,6 +650,21 @@ enrichment:
 
 `enrichment.enabled` remains the master switch (default `false`): when disabled, no enricher runs regardless of per-enricher settings.
 
+### CLI trigger
+
+Once enabled and at least one enricher is loaded, run enrichment on a track
+from the CLI:
+
+```shell
+subshim enrich <provider>:<external_id>
+```
+
+It loads config, starts the enrichment service, resolves the track via
+`LibraryService.get_track`, runs all enabled enrichers, and prints the merged
+enrichment patch as JSON. Exits 0 even if individual enrichers fail (failures
+are printed). Exits non-zero when enrichment is disabled/no enricher is loaded
+or the track id is unknown.
+
 ---
 ## Cover cache (`storage.cover_cache_*`)
 

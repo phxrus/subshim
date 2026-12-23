@@ -31,6 +31,10 @@ from subshim.services.enrichment_runner import EnrichmentRunner
 logger = structlog.get_logger(__name__)
 
 
+class EnrichmentDisabledError(RuntimeError):
+    """Raised when enrichment cannot run (disabled or no enricher enabled)."""
+
+
 class EnrichmentService:
     """Owns the enrichment runner and the lifecycle of enricher plugins."""
 
@@ -43,6 +47,7 @@ class EnrichmentService:
         self._runner: EnrichmentRunner | None = None
         self._enrichers: list[EnricherProvider] = []
         self._background_tasks: set[asyncio.Task[None]] = set()
+        self._tasks_by_track: dict[str, asyncio.Task[None]] = {}
         # In-memory track store keyed by track_id. The runner's sync
         # get_enrichment/set_enrichment callbacks read/write here so no async
         # storage calls are needed inside the runner.
@@ -155,7 +160,23 @@ class EnrichmentService:
                 logger.exception("enrichment_failed", track_id=track_id)
             finally:
                 self._track_store.pop(track_id, None)
+                self._tasks_by_track.pop(track_id, None)
 
         task = asyncio.create_task(_run(), name=f"enrich-{track_id}")
+        self._tasks_by_track[track_id] = task
         self._background_tasks.add(task)
         task.add_done_callback(self._background_tasks.discard)
+
+    async def await_enrichment(self, track_id: str) -> None:
+        """Wait for any in-flight enrichment for ``track_id`` to complete.
+
+        Raises:
+            EnrichmentDisabledError: if enrichment is disabled or no enricher is loaded.
+        """
+        if not self.is_enabled:
+            raise EnrichmentDisabledError(
+                "enrichment is disabled or no enricher loaded"
+            )
+        task = self._tasks_by_track.get(track_id)
+        if task is not None:
+            await task
