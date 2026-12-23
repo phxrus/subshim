@@ -2,6 +2,22 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.md).
 
+## [1.3.0] - 2026-12-23
+
+### Added
+- `getSimilarSongs(.view)` and `getSimilarSongs2(.view)` routes returning `similarSongs`/`similarSongs2` (native when the provider declares `ProviderFeature.SIMILAR_SONGS` and defines `get_similar_songs`, otherwise upstream relay fallback with the `subsonic_upstream:` prefix stripped; empty envelope with HTTP 200 when no provider/upstream handles it), `MusicProvider.get_similar_songs(item_id, *, count=50)` hook defaulting to `[]`, `SimilarSongs`/`SimilarSongsResponse`/`SimilarSongs2Response` models, and `ProviderFeature.SIMILAR_SONGS` with a `CAPABILITY_METHOD_MAP` entry (ADR-0028): PR #374.
+
+### Fixed
+- `ID3NoHeaderError` root cause for headerless mp3 tagging failures: `_write_id3` now falls back to an empty `ID3()` when mutagen raises `ID3NoHeaderError` and saves explicitly with the path so `ID3().save()` no longer raises `TypeError`: PR #378.
+- ReplayGain standard TXXX frames (`TRACK_GAIN`, `REFERENCE_LOUDNESS`, `TRACK_PEAK`) plus the legacy `TXXX:R128`, resolving `r128`/`r128_peak` from `TrackMetadata.extra` when not passed explicitly; applied symmetrically to Vorbis (ogg/opus/flac) and MP4 free-form atoms; positive peaks not clamped: PR #378.
+- `SubsonicError` code 70 logged at debug instead of warning (patch 5); `getAlbumList`/`getAlbumList2` with `type=byGenre` returns an empty album list without calling the provider (patch 9); stream resume via `Range` requests on `httpx.HTTPError` with a malformed `Content-Range` fallback test (patch 10): PR #371.
+
+### Documentation
+- README reworked from the owner-approved draft (item 79): PR #372.
+- Team: delivery rule for production-found fixes added: PR #375.
+- README: owner banner image added after the badges row: PR #376.
+- ADR-0028 similar-songs radio API (Accepted): PR #377.
+
 ## [1.2.0] - 2026-12-23
 
 ### Added
