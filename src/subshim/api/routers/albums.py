@@ -80,6 +80,9 @@ async def _album_list_entries(
     from_year: int | None = None,
     to_year: int | None = None,
 ) -> list[AlbumEntry]:
+    if list_type == "byGenre":
+        # OpenSubsonic byGenre is not supported: return empty list instead of 400.
+        return []
     if list_type not in ALBUM_LIST_TYPES:
         raise SubsonicError(code=10, message=f"Invalid album list type: {list_type}")
     resolved_from: int | None = None

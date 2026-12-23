@@ -4,6 +4,8 @@
 [![License](https://img.shields.io/github/license/phxrus/subshim)](LICENSE)
 [![OpenSubsonic](https://img.shields.io/badge/OpenSubsonic-compatible-blue)](https://opensubsonic.netlify.app/)
 
+![subshim](docs/assets/subshim-banner.jpeg)
+
 # Subshim
 
 A thin shim that speaks **Subsonic/OpenSubsonic** to your clients and each
