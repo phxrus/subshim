@@ -784,25 +784,25 @@ def test_console_renderer_covers_all_value_shapes() -> None:
 
     # duration_ms -> dur=7.7ms
     event = dict(base, duration_ms=7.7)
-    assert "dur=7.7ms" in renderer(None, None, event)
+    assert "dur=7.7ms" in renderer("logger", "debug", event)
 
     # dur key (fallback branch)
     event = dict(base, dur=3.14)
-    assert "dur=3.1ms" in renderer(None, None, event)
+    assert "dur=3.1ms" in renderer("logger", "debug", event)
 
     # url string sanitized
     event = dict(base, url="https://up.example/rest/ping?u=user&p=pass")
-    assert "u=***" in renderer(None, None, event)
-    assert "p=***" in renderer(None, None, event)
+    assert "u=***" in renderer("logger", "debug", event)
+    assert "p=***" in renderer("logger", "debug", event)
 
     # bool
     event = dict(base, ok=True, ready=False)
-    line = renderer(None, None, event)
+    line = renderer("logger", "debug", event)
     assert "ok=true" in line and "ready=false" in line
 
     # int / float / None / str
     event = dict(base, count=5, ratio=0.5, empty=None, msg="hello")
-    line = renderer(None, None, event)
+    line = renderer("logger", "debug", event)
     assert "count=5" in line
     assert "ratio=0.5" in line
     assert "empty=" in line
@@ -810,16 +810,16 @@ def test_console_renderer_covers_all_value_shapes() -> None:
 
     # nested object -> str(value)
     event = dict(base, obj={"a": 1})
-    assert "obj=" in renderer(None, None, event)
+    assert "obj=" in renderer("logger", "debug", event)
 
     # value with spaces gets double-quoted
     event = dict(base, note="two words")
-    line = renderer(None, None, event)
+    line = renderer("logger", "debug", event)
     assert 'note="two words"' in line
 
     # value with quote gets escaped
     event = dict(base, note='say "hi"')
-    line = renderer(None, None, event)
+    line = renderer("logger", "debug", event)
     assert 'note="say \\"hi\\""' in line
 
 
@@ -833,7 +833,7 @@ def test_console_renderer_drops_fixed_fields() -> None:
         "service": "subshim",
         "env": "test",
     }
-    line = renderer(None, None, event)
+    line = renderer("logger", "debug", event)
     assert line.startswith("2026-12-23 09:37:46.312 DBG   deps  the event")
     assert "service=subshim" in line
     assert "env=test" in line
@@ -848,7 +848,7 @@ def test_console_renderer_exception_and_colorize() -> None:
         "event": "boom",
         "exception": "Traceback...\nValueError: bad",
     }
-    line = renderer(None, None, event)
+    line = renderer("logger", "debug", event)
     assert "ValueError: bad" in line
     # colorize directly: error -> red
     colored = _colorize("error", "hi there")
