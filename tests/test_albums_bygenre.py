@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from fastapi.testclient import TestClient
 
+from subshim.api.errors import SubsonicError
 from subshim.api.main import get_app
+from subshim.core.models import Album, Artist, Quality, StreamHandle, Track
+from subshim.core.provider import MusicProvider, ProviderRegistry
 
 GOOD = {"u": "testuser", "p": "testpass"}
 
@@ -60,3 +63,72 @@ def test_invalid_list_type_still_code_10() -> None:
     body = response.json()["subsonic-response"]
     assert body["status"] == "failed"
     assert body["error"]["code"] == 10
+
+
+class _ErrorProvider(MusicProvider):
+    """Provider whose get_album_list raises a SubsonicError."""
+
+    id = "test"
+    name = "Test"
+
+    async def search(self, query: str, *, limit: int = 20) -> list[Track]:
+        return []
+
+    async def get_track(self, track_id: str) -> Track | None:
+        return None
+
+    async def get_album(self, album_id: str) -> Album | None:
+        return None
+
+    async def get_artist(self, artist_id: str) -> Artist | None:
+        return None
+
+    async def open_stream(
+        self, track_id: str, *, quality: Quality | None = None
+    ) -> StreamHandle:
+        raise NotImplementedError
+
+    async def get_album_list(
+        self, list_type: str, *, size: int = 10, offset: int = 0
+    ) -> list[Album]:
+        raise SubsonicError(50, "provider error")
+
+
+def test_bygenre_does_not_swallow_provider_errors() -> None:
+    """byGenre returns [] without calling the provider (no blanket catch).
+
+    byYear with the same provider calls get_album_list and propagates the
+    SubsonicError instead of swallowing it.
+    """
+    import subshim.api.main as main_module
+
+    registry = ProviderRegistry()
+    registry.register(_ErrorProvider(), default=True)
+    main_module._provider_registry = registry
+
+    app = get_app()
+    from subshim.api.auth import get_current_client
+
+    app.dependency_overrides[get_current_client] = lambda: "testuser"
+    client = TestClient(app)
+
+    # byGenre returns [] without calling the provider
+    response = client.get(
+        "/rest/getAlbumList",
+        params={"type": "byGenre", "f": "json", **GOOD},
+    )
+    assert response.status_code == 200
+    body = response.json()["subsonic-response"]
+    assert body["status"] == "ok"
+    assert body["albumList"]["album"] == []
+
+    # byYear calls the provider and propagates the error (no blanket catch)
+    response = client.get(
+        "/rest/getAlbumList",
+        params={"type": "byYear", "f": "json", **GOOD},
+    )
+    assert response.status_code == 200
+    body = response.json()["subsonic-response"]
+    assert body["status"] == "failed"
+    assert body["error"]["code"] == 50
+    assert body["error"]["message"] == "provider error"
