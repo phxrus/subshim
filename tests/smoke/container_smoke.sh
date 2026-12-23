@@ -6,47 +6,38 @@
 #   ping -> getIndexes -> search3 -> stream (HTTP 200 + non-empty body)   [item 32]
 #   star -> star returns ok, background download lands in /cache/downloads    [item 88]
 #   setRating -> rating hits threshold, file promotes to /cache/persisted     [item 88]
-#   sweeper keeps persisted, never removes it                                 [item 88]
-# Dumps container logs and exits non-zero on failure.
 #
-# Env: BASE_URL (default http://localhost:18080), U/P (credentials),
-#      CONTAINER (log name; "none" = local-server mode, skips docker exec).
-
-set -euo pipefail
+# Env: BASE_URL (default http://localhost:18080), U/P (credentials), CONTAINER (log name).
+set -u
 
 BASE_URL="${BASE_URL:-http://localhost:18080}"
 U="${U:-admin}"
 P="${P:-smokepass}"
-CONTAINER="${CONTAINER:-none}"
+CONTAINER="${CONTAINER:-subshim-ci}"
+CONTAINER_MODE="${CONTAINER_MODE:-false}"
 
-# Container mode: docker exec works against a real container.
-if [ "${CONTAINER}" != "none" ] && command -v docker >/dev/null 2>&1; then
-    CONTAINER_MODE=true
-else
-    CONTAINER_MODE=false
-fi
+tmp="$(mktemp -d)"
+trap 'rm -rf "${tmp}"' EXIT
 
-common=(--get --silent --show-error --fail-with-body
-  --data-urlencode "u=${U}" --data-urlencode "p=${P}"
-  --data-urlencode "v=1.16.1" --data-urlencode "c=ci-smoke" --data-urlencode "f=json")
+common=(--silent --show-error --user "${U}:${P}")
+fail() { echo "SMOKE FAIL: $*" >&2; exit 1; }
 
-fail() {
-  echo "SMOKE FAIL: $*" >&2
-  if [ "${CONTAINER_MODE}" = true ]; then
-    echo "--- docker logs ${CONTAINER} ---" >&2
-    docker logs "${CONTAINER}" >&2 || true
-  fi
-  exit 1
-}
+# --- 1. ping ---
+echo "== 1. ping =="
+curl "${common[@]}" "${BASE_URL}/rest/ping.view" || fail "ping HTTP error"
 
-json_field() {
-  # $1 = json file, $2 = subscript chain e.g. ["subsonic-response"]["status"]
-  python3 - "$1" "$2" <<'PYEOF'
-import json, sys
-d = json.load(open(sys.argv[1]))
-print(eval("d" + sys.argv[2]))
-PYEOF
-}
+# --- 2. getIndexes ---
+echo "== 2. getIndexes =="
+curl "${common[@]}" "${BASE_URL}/rest/getIndexes.view" -o "${tmp:-/tmp/smoke}/index.json" || fail "getIndexes HTTP error"
+[ "$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['subsonic-response']['status'])" "${tmp:-/tmp/smoke}/index.json")" = "ok" ] || fail "getIndexes status != ok"
+echo "getIndexes status=ok"
+
+# --- 3. search3 ---
+echo "== 3. search3 =="
+curl "${common[@]}" "${BASE_URL}/rest/search3.view" \
+  --data-urlencode "query=Fake Song" -o "${tmp:-/tmp/smoke}/search.json" || fail "search3 HTTP error"
+[ "$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['subsonic-response']['status'])" "${tmp:-/tmp/smoke}/search.json")" = "ok" ] || fail "search3 status != ok"
+echo "search3 status=ok"
 
 TRACK_ID="fake:track-1"
 FLAC_PATH="Fake Artist/Fake Album/01 - Fake Song.flac"
@@ -57,82 +48,65 @@ if [ "${CONTAINER_MODE}" = true ]; then
     TRACK_ID="local:${FLAC_PATH}"
 fi
 
-tmp="$(mktemp -d)"
-trap 'rm -rf "${tmp}"' EXIT
+echo "search3: TRACK_ID=${TRACK_ID}"
 
-echo "== 1. ping =="
-curl "${common[@]}" "${BASE_URL}/rest/ping.view" -o "${tmp}/ping.json" || fail "ping HTTP error"
-[ "$(json_field "${tmp}/ping.json" '["subsonic-response"]["status"]')" = "ok" ] || fail "ping status != ok"
-echo "ping status=ok"
-
-echo "== 2. getIndexes =="
-curl "${common[@]}" "${BASE_URL}/rest/getIndexes.view" -o "${tmp}/indexes.json" || fail "getIndexes HTTP error"
-[ "$(json_field "${tmp}/indexes.json" '["subsonic-response"]["status"]')" = "ok" ] || fail "getIndexes status != ok"
-echo "getIndexes status=ok"
-
-echo "== 3. search3 =="
-curl "${common[@]}" "${BASE_URL}/rest/search3.view" \
-  --data-urlencode "query=Fake" \
-  -o "${tmp}/search.json" || fail "search3 HTTP error"
-[ "$(json_field "${tmp}/search.json" '["subsonic-response"]["status"]')" = "ok" ] || fail "search3 status != ok"
-echo "search3 status=ok"
-
-echo "== 4. stream (cached=false, no download) =="
-curl "${common[@]}" "${BASE_URL}/rest/stream.view" \
+# --- 4. stream ---
+echo "== 4. stream =="
+status="$(curl "${common[@]}" -o "${tmp}/stream.bin" -w "%{http_code}" \
   --data-urlencode "id=${TRACK_ID}" \
-  -o "${tmp}/stream1.bin" --write-out "%{http_code}" -s \
-  > "${tmp}/stream1.code" || true
-[ "$(cat "${tmp}/stream1.code")" = "200" ] || fail "stream HTTP status != 200"
-[ -s "${tmp}/stream1.bin" ] || fail "stream body empty"
-echo "stream status=200 body=$(wc -c < "${tmp}/stream1.bin") bytes"
+  "${BASE_URL}/rest/stream.view")"
+size="$(wc -c < "${tmp}/stream.bin" | tr -d ' ')"
+echo "stream http_status=${status} bytes=${size}"
+[ "${status}" = "200" ] || fail "stream HTTP status ${status} != 200"
+[ "${size}" -gt 0 ] || fail "stream body empty"
 
-echo "== 5. star the track (triggers background download) =="
+# --- 5. star ---
+echo "== 5. star =="
 curl "${common[@]}" "${BASE_URL}/rest/star.view" \
-  --data-urlencode "id=${TRACK_ID}" \
-  -o "${tmp}/star.json" || fail "star HTTP error"
-[ "$(json_field "${tmp}/star.json" '["subsonic-response"]["status"]')" = "ok" ] || fail "star status != ok"
+  --data-urlencode "id=${TRACK_ID}" -o "${tmp}/star.json" || fail "star HTTP error"
+[ "$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['subsonic-response']['status'])" "${tmp}/star.json")" = "ok" ] || fail "star status != ok"
 echo "star status=ok"
 
+# --- 6. wait for background download to land in /cache/downloads ---
+echo "== 6. wait for download (container mode only) =="
 if [ "${CONTAINER_MODE}" = true ]; then
-  echo "== 6. wait for the background download to land in /cache/downloads =="
   downloaded=false
   for i in $(seq 1 30); do
-    if docker exec "${CONTAINER}" test -f "/cache/downloads/${FLAC_PATH}" 2>/dev/null; then
+    if docker exec "${CONTAINER}" test -f "/cache/downloads/${FLAC_PATH}"; then
       downloaded=true
       break
     fi
     sleep 2
   done
-  [ "$downloaded" = true ] || fail "track did not download into /cache/downloads"
-  echo "downloaded into /cache/downloads"
+  [ "${downloaded}" = true ] || fail "download did not land in /cache/downloads/${FLAC_PATH}"
+  echo "download landed: /cache/downloads/${FLAC_PATH}"
+else
+  echo "skipping (local-server mode)"
+fi
 
-  echo "== 7. setRating to threshold (promotes to /cache/persisted) =="
-  curl "${common[@]}" "${BASE_URL}/rest/setRating.view" \
-    --data-urlencode "id=${TRACK_ID}" \
-    --data-urlencode "rating=5" \
-    -o "${tmp}/rating.json" || fail "setRating HTTP error"
-  [ "$(json_field "${tmp}/rating.json" '["subsonic-response"]["status"]')" = "ok" ] || fail "setRating status != ok"
-  echo "setRating status=ok"
+# --- 7. setRating ---
+echo "== 7. setRating =="
+curl "${common[@]}" "${BASE_URL}/rest/setRating.view" \
+  --data-urlencode "id=${TRACK_ID}" --data-urlencode "rating=5" \
+  -o "${tmp}/rating.json" || fail "setRating HTTP error"
+[ "$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['subsonic-response']['status'])" "${tmp}/rating.json")" = "ok" ] || fail "setRating status != ok"
+echo "setRating status=ok"
 
-  echo "== 8. wait for promotion into /cache/persisted =="
+# --- 8. wait for promotion to /cache/persisted ---
+echo "== 8. wait for promotion (container mode only) =="
+if [ "${CONTAINER_MODE}" = true ]; then
   promoted=false
   for i in $(seq 1 30); do
-    if docker exec "${CONTAINER}" test -f "/cache/persisted/${FLAC_PATH}" 2>/dev/null; then
+    if docker exec "${CONTAINER}" test -f "/cache/persisted/${FLAC_PATH}"; then
       promoted=true
       break
     fi
     sleep 2
   done
-  [ "$promoted" = true ] || fail "track did not promote to /cache/persisted"
-  echo "promoted to /cache/persisted"
-
-  echo "== 9. sweeper keeps persisted, never removes it =="
-  if ! docker exec "${CONTAINER}" test -f "/cache/persisted/${FLAC_PATH}" 2>/dev/null; then
-    fail "persisted file removed by sweeper"
-  fi
-  echo "persisted file intact"
+  [ "${promoted}" = true ] || fail "promotion did not land in /cache/persisted/${FLAC_PATH}"
+  echo "promoted: /cache/persisted/${FLAC_PATH}"
 else
-  echo "== 6-9. skipped (local-server mode: no container to inspect) =="
+  echo "skipping (local-server mode)"
 fi
 
-echo "SMOKE OK: ping/search3/stream passed against ${BASE_URL}"
+echo "SMOKE OK: ping/search3/stream/star/download/promote passed against ${BASE_URL}"

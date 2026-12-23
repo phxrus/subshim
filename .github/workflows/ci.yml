@@ -180,15 +180,11 @@ jobs:
           BASE_URL: http://localhost:18080
           U: admin
           P: smokepass
-          CONTAINER: subshim-ci
+          CONTAINER_MODE: true
         run: |
-          # /cache/downloads and /cache/persisted are created inside the image
-          # owned by appuser (uid/gid 1000) by the Dockerfile; no host bind
-          # mounts or chown needed here (chown is not permitted on GH runners).
           docker run -d --name subshim-ci -p 18080:8080 \
             -e SUBSHIM_CLIENT_USER=admin -e SUBSHIM_CLIENT_PASS=smokepass \
             -e SUBSHIM_UPSTREAM_TYPE=local -e SUBSHIM_UPSTREAM_URL=/music \
-            -e SUBSHIM_STORAGE_MODE=cache -e SUBSHIM_CACHE_TTL=3600 \
             -e SUBSHIM_DOWNLOAD__ENABLED=true -e SUBSHIM_PROMOTE_MIN_RATING=5 \
             -v "$GITHUB_WORKSPACE/build/music:/music:ro" \
             subshim:ci
