@@ -20,7 +20,11 @@ CONTAINER_MODE="${CONTAINER_MODE:-false}"
 tmp="$(mktemp -d)"
 trap 'rm -rf "${tmp}"' EXIT
 
-common=(--silent --show-error --user "${U}:${P}")
+common=(
+  --silent --show-error
+  --data-urlencode "u=${U}" --data-urlencode "p=${P}"
+  --data-urlencode "v=1.16.1" --data-urlencode "c=ci-smoke" --data-urlencode "f=json"
+)
 fail() { echo "SMOKE FAIL: $*" >&2; exit 1; }
 
 # --- 1. ping ---
