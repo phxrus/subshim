@@ -54,6 +54,21 @@ lyrics:
   timeout_seconds: 3.0  # request timeout in seconds (must be > 0)
   user_agent: ""  # empty = Subshim/<version>
 
+# download - background track download during streaming
+download:
+  enabled: false                  # true - on stream miss, cache the track in background
+  concurrent_downloads: 3
+  chunk_size: 8192
+  downloads_dir: "downloads"      # relative to cwd unless SUBSHIM_DATA_DIR is set
+  persisted_dir: "downloads-persisted"
+
+# storage_mode - what happens to a downloaded file
+# cache   - temp folder; promoted on star/rating, removed after cache_ttl minutes
+# persist - moved straight to the permanent folder, never removed
+storage_mode: "cache"
+cache_ttl: 3600                  # minutes; 0 disables the sweeper
+promote_min_rating: 5            # 0-5: rating threshold for promotion
+
 # Per-enricher overrides (keyed by enricher id). enabled defaults to true for
 # each entry; priority overrides the enricher's class default (lower wins).
 # enrichment.enabled remains the master switch (default false).
