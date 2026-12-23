@@ -50,6 +50,12 @@ PYEOF
 
 TRACK_ID="fake:track-1"
 FLAC_PATH="Fake Artist/Fake Album/01 - Fake Song.flac"
+# Container mode uses the local provider, whose track ids are
+# local:<relative path>. Local-server (pytest) mode uses the fake provider,
+# whose track id is fake:track-1.
+if [ "${CONTAINER_MODE}" = true ]; then
+    TRACK_ID="local:${FLAC_PATH}"
+fi
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "${tmp}"' EXIT
