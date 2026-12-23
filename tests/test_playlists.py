@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import FastAPI
@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from subshim.api.main import get_app
 from subshim.core.models import Playlist, Track
-from subshim.core.provider import MusicProvider, ProviderRegistry
+from subshim.core.provider import MusicProvider, ProviderFeature, ProviderRegistry
 
 
 @pytest.fixture
@@ -68,6 +68,7 @@ def provider(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     """Mock default provider with one playlist of two tracks."""
     mock = MagicMock(spec=MusicProvider)
     mock.id = "mock"
+    mock.capabilities = frozenset({ProviderFeature.PLAYLISTS})
     mock.get_playlists = AsyncMock(return_value=[_playlist()])
     mock.get_playlist = AsyncMock(return_value=_playlist())
 
@@ -131,3 +132,151 @@ def test_get_playlists_empty_is_valid(client: TestClient, provider: MagicMock) -
     data = response.json()["subsonic-response"]
     assert data["status"] == "ok"
     assert data["playlists"]["playlist"] == []
+
+
+def _register_provider(
+    monkeypatch: pytest.MonkeyPatch,
+    mock: MagicMock,
+    *,
+    default: bool = True,
+) -> ProviderRegistry:
+    """Register a mock provider on the routes registry and return it."""
+    registry = ProviderRegistry()
+    registry.register(mock, default=default)
+    import subshim.api.routes as routes_module
+
+    monkeypatch.setattr(routes_module, "get_provider_registry", lambda: registry)
+    return registry
+
+
+def test_get_playlists_skips_provider_without_playlists_capability(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A provider that does not declare PLAYLISTS must not be used."""
+    mock = MagicMock(spec=MusicProvider)
+    mock.id = "mock"
+    # No capabilities attr set: defaults to empty set via _declares.
+    mock.get_playlists = AsyncMock(return_value=[])
+
+    _register_provider(monkeypatch, mock)
+
+    response = client.get("/rest/getPlaylists")
+
+    assert response.status_code == 200
+    data = response.json()["subsonic-response"]
+    assert data["status"] == "ok"
+    assert data["playlists"]["playlist"] == []
+    mock.get_playlists.assert_not_awaited()
+
+
+def test_get_playlists_falls_back_to_non_default_provider(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When default lacks PLAYLISTS but another provider declares it, use the other."""
+    default_mock = MagicMock(spec=MusicProvider)
+    default_mock.id = "default"
+    default_mock.capabilities = frozenset({ProviderFeature.SEARCH})
+    default_mock.get_playlists = AsyncMock(return_value=[])
+
+    fallback_mock = MagicMock(spec=MusicProvider)
+    fallback_mock.id = "fallback"
+    fallback_mock.capabilities = frozenset({ProviderFeature.PLAYLISTS})
+    fallback_mock.get_playlists = AsyncMock(return_value=[_playlist()])
+
+    registry = ProviderRegistry()
+    registry.register(default_mock, default=True)
+    registry.register(fallback_mock, default=False)
+
+    import subshim.api.routes as routes_module
+
+    monkeypatch.setattr(routes_module, "get_provider_registry", lambda: registry)
+
+    response = client.get("/rest/getPlaylists")
+
+    assert response.status_code == 200
+    data = response.json()["subsonic-response"]
+    assert data["status"] == "ok"
+    assert data["playlists"]["playlist"][0]["id"] == "mock:pl-1"
+    fallback_mock.get_playlists.assert_awaited_once()
+    default_mock.get_playlists.assert_not_awaited()
+
+
+def test_get_playlist_disabled_default_returns_error_not_500(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Default provider present but disabled/not declaring PLAYLISTS → no 500."""
+    mock = MagicMock(spec=MusicProvider)
+    mock.id = "mock"
+    mock.capabilities = frozenset()
+    mock.get_playlists = AsyncMock(return_value=[])
+    mock.get_playlist = AsyncMock(return_value=None)
+
+    _register_provider(monkeypatch, mock)
+
+    response = client.get("/rest/getPlaylist?id=pl-1")
+
+    assert response.status_code == 200
+    data = response.json()["subsonic-response"]
+    assert data["status"] == "failed"
+    assert data["error"]["code"] == 70
+    mock.get_playlist.assert_not_awaited()
+
+
+def test_playlists_provider_failed_is_logged(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A provider exception on get_playlists must log playlists_provider_failed."""
+    mock = MagicMock(spec=MusicProvider)
+    mock.id = "mock"
+    mock.capabilities = frozenset({ProviderFeature.PLAYLISTS})
+    mock.get_playlists = AsyncMock(side_effect=RuntimeError("boom"))
+
+    _register_provider(monkeypatch, mock)
+
+    logged: list[str] = []
+    with patch("subshim.api.routers.playlists.logger.warning") as mocked_warning:
+        response = client.get("/rest/getPlaylists")
+
+    assert response.status_code == 200
+    data = response.json()["subsonic-response"]
+    assert data["status"] == "ok"
+    assert data["playlists"]["playlist"] == []
+
+    logged.extend(str(call) for call in mocked_warning.mock_calls)
+
+    assert any("playlists_provider_failed" in call for call in logged), "\n".join(
+        logged
+    )
+
+
+def test_get_playlist_falls_back_to_non_default_provider(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When default lacks PLAYLISTS but another declares it, use the other."""
+    default_mock = MagicMock(spec=MusicProvider)
+    default_mock.id = "default"
+    default_mock.capabilities = frozenset({ProviderFeature.SEARCH})
+    default_mock.get_playlist = AsyncMock(return_value=None)
+
+    fallback_mock = MagicMock(spec=MusicProvider)
+    fallback_mock.id = "fallback"
+    fallback_mock.capabilities = frozenset({ProviderFeature.PLAYLISTS})
+    fallback_mock.get_playlist = AsyncMock(return_value=_playlist())
+
+    registry = ProviderRegistry()
+    registry.register(default_mock, default=True)
+    registry.register(fallback_mock, default=False)
+
+    import subshim.api.routes as routes_module
+
+    monkeypatch.setattr(routes_module, "get_provider_registry", lambda: registry)
+
+    response = client.get("/rest/getPlaylist?id=mock:pl-1")
+
+    assert response.status_code == 200
+    data = response.json()["subsonic-response"]
+    assert data["status"] == "ok"
+    assert data["playlist"]["id"] == "mock:pl-1"
+    fallback_mock.get_playlist.assert_awaited_once_with("pl-1")
+    default_mock.get_playlist.assert_not_awaited()

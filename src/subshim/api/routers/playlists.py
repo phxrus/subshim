@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+
+import structlog
 from fastapi import APIRouter, Depends, Query, Request, Response
 
 from subshim.api import routes
@@ -18,7 +21,10 @@ from subshim.api.models import (
     child_entry_from_track,
 )
 from subshim.core.models import Playlist
+from subshim.core.provider import MusicProvider, ProviderFeature, ProviderRegistry
 from subshim.providers.subsonic.api import SubsonicError as SubsonicAPIError
+
+logger = structlog.get_logger(__name__)
 
 router: APIRouter = APIRouter()
 
@@ -39,6 +45,48 @@ def _playlist_detail(playlist: Playlist) -> PlaylistDetail:
     )
 
 
+def _declares(provider: MusicProvider, feature: ProviderFeature, method: str) -> bool:
+    """Return whether *provider* declares *feature* and defines *method*.
+
+    Mirrors ``LibraryService._declares`` so playlist routing uses the same
+    capability check without importing the service into the router layer.
+    """
+    capabilities: object = getattr(provider, "capabilities", frozenset())
+    if not isinstance(capabilities, Iterable) or feature not in capabilities:
+        return False
+    base_method = getattr(MusicProvider, method, None)
+    provider_method = getattr(type(provider), method, None)
+    if provider_method is not None and provider_method is not base_method:
+        return True
+    return method in getattr(provider, "__dict__", {})
+
+
+def _get_playlist_provider(
+    registry: ProviderRegistry, feature: ProviderFeature, method: str
+) -> MusicProvider | None:
+    """Pick a provider that declares *feature* and defines *method*.
+
+    Prefers the default provider when it qualifies; otherwise falls back to any
+    registered provider that qualifies. Skips unsupported/disabled providers.
+    """
+    default = registry.get_default()
+    if default is not None and _declares(default, feature, method):
+        return default
+    default_id = default.id if default else None
+    for provider in registry.all():
+        if provider.id == default_id:
+            continue
+        if _declares(provider, feature, method):
+            return provider
+    return None
+
+
+def _render_playlists_error(message: str, f: str) -> Response:
+    return routes.render_response(
+        SubsonicErrorResponse(error=SubsonicError(code=70, message=message)), f
+    )
+
+
 # --- Playlists ---
 @router.get("/getPlaylists")
 @router.get("/getPlaylists.view")
@@ -50,8 +98,34 @@ async def get_playlists(
     offset: int = Query(0),
     size: int = Query(0),
 ) -> Response:
-    provider = routes.get_provider_registry().get_default()
-    playlists = await provider.get_playlists() if provider is not None else []
+    registry = routes.get_provider_registry()
+    provider = _get_playlist_provider(
+        registry, ProviderFeature.PLAYLISTS, "get_playlists"
+    )
+    if provider is None:
+        logger.warning(
+            "playlists_provider_failed",
+            provider="none",
+            error="no provider declares playlists capability",
+            error_type="NoProviderAvailable",
+        )
+        return routes.render_response(
+            PlaylistsResponse(playlists=Playlists(playlist=[])), f
+        )
+
+    try:
+        playlists = await provider.get_playlists()
+    except Exception as exc:  # noqa: BLE001 - playlist router keeps the endpoint alive
+        logger.warning(
+            "playlists_provider_failed",
+            provider=provider.id,
+            error=str(exc) or type(exc).__name__,
+            error_type=type(exc).__name__,
+        )
+        return routes.render_response(
+            PlaylistsResponse(playlists=Playlists(playlist=[])), f
+        )
+
     entries = [
         PlaylistEntry(
             id=playlist.id,
@@ -80,18 +154,33 @@ async def get_playlist(
     client: str = Depends(get_current_client),
     id: str = Query(...),
 ) -> Response:
-    provider = routes.get_provider_registry().get_default()
-    external_id = id.split(":", 1)[1] if ":" in id else id
-    playlist = (
-        await provider.get_playlist(external_id) if provider is not None else None
+    registry = routes.get_provider_registry()
+    provider = _get_playlist_provider(
+        registry, ProviderFeature.PLAYLISTS, "get_playlist"
     )
-    if playlist is None:
-        return routes.render_response(
-            SubsonicErrorResponse(
-                error=SubsonicError(code=70, message="Playlist not found")
-            ),
-            f,
+    if provider is None:
+        logger.warning(
+            "playlists_provider_failed",
+            provider="none",
+            error="no provider declares playlists capability",
+            error_type="NoProviderAvailable",
         )
+        return _render_playlists_error("Playlist not found", f)
+
+    external_id = id.split(":", 1)[1] if ":" in id else id
+    try:
+        playlist = await provider.get_playlist(external_id)
+    except Exception as exc:  # noqa: BLE001 - playlist router keeps the endpoint alive
+        logger.warning(
+            "playlists_provider_failed",
+            provider=provider.id,
+            error=str(exc) or type(exc).__name__,
+            error_type=type(exc).__name__,
+        )
+        return _render_playlists_error("Playlist not found", f)
+
+    if playlist is None:
+        return _render_playlists_error("Playlist not found", f)
 
     return routes.render_response(
         PlaylistResponse(playlist=_playlist_detail(playlist)), f
