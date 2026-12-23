@@ -305,6 +305,122 @@ def test_logging_config_rejects_invalid_values(
         LoggingConfig.model_validate(kwargs)
 
 
+def test_logging_config_rejects_invalid_component_level() -> None:
+    with pytest.raises(ValidationError, match="component_levels"):
+        LoggingConfig.model_validate({"component_levels": {"relay": "loud"}})
+
+
+def _console_line(output: str, needle: str) -> str:
+    return next(line for line in output.splitlines() if needle in line)
+
+
+def test_console_format_renders_r3_line(capsys: pytest.CaptureFixture[str]) -> None:
+    configure_logging(
+        LoggingConfig(
+            level="debug",
+            format="console",
+            extra_fields={"service": "subshim", "env": "test"},
+            suppress=[],
+        )
+    )
+    structlog.get_logger("subshim.relay").info(
+        "upstream request failed",
+        method="GET",
+        path="/rest/getPlayQueue.view",
+        duration_ms=7.7,
+        error="Name or service not known",
+        provider="main",
+    )
+
+    output = capsys.readouterr().out
+    line = _console_line(output, "upstream request failed")
+
+    assert not line.lstrip().startswith("{")
+    assert "  WARN  " not in line  # info is INFO
+    assert " INFO  relay  upstream request failed" in line
+    assert "service=subshim" in line
+    assert "env=test" in line
+    assert "dur=7.7ms" in line
+    assert "method=GET" in line
+    assert 'error="Name or service not known"' in line
+    assert "path=/rest/getPlayQueue.view" in line
+    assert "provider=main" in line
+    assert "service=subshim" in line
+    assert "env=test" in line
+    # fields are sorted by name
+    fields_tail = line[line.index("dur=") :]
+    assert (
+        fields_tail.index("dur=")
+        < fields_tail.index("env=")
+        < fields_tail.index("error=")
+    )
+    assert fields_tail.index("error=") < fields_tail.index("method=")
+    assert "\x1b[" not in output  # no ANSI without TTY
+
+
+def test_console_level_names_are_four_char_padded(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    configure_logging(LoggingConfig(level="debug", format="console", suppress=[]))
+    relay = logging.getLogger("subshim.relay")
+
+    relay.debug("d", extra={"c": "x"})
+    relay.info("i", extra={"c": "x"})
+    relay.warning("w", extra={"c": "x"})
+    relay.error("e", extra={"c": "x"})
+    relay.critical("c", extra={"c": "x"})
+
+    output = capsys.readouterr().out
+    levels = set()
+    for line in output.splitlines():
+        parts = line.split()
+        if len(parts) > 2 and parts[2] in (
+            "DBG",
+            "INFO",
+            "WARN",
+            "ERR",
+            "CRIT",
+        ):
+            levels.add(parts[2])
+    assert levels == {"DBG", "INFO", "WARN", "ERR", "CRIT"}
+    # each level token is exactly 4 chars before the component
+    for token in ("DBG", "INFO", "WARN", "ERR", "CRIT"):
+        assert any(line.split()[2] == token for line in output.splitlines())
+
+
+def test_component_level_override(capsys: pytest.CaptureFixture[str]) -> None:
+    configure_logging(
+        LoggingConfig(
+            level="info",
+            format="console",
+            component_levels={"relay": "debug"},
+            suppress=[],
+        )
+    )
+    relay = structlog.get_logger("subshim.relay")
+    deps = structlog.get_logger("subshim.deps")
+
+    relay.debug("relay_debug_visible")
+    deps.debug("deps_debug_hidden")
+    relay.info("relay_info_visible")
+
+    output = capsys.readouterr().out
+    assert "relay_debug_visible" in output
+    assert "deps_debug_hidden" not in output
+    assert "relay_info_visible" in output
+
+
+def test_console_uses_json_when_stdout_not_tty(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    configure_logging(LoggingConfig(level="debug", format="console", suppress=[]))
+    structlog.get_logger("subshim.tests").info("console_event", provider="p")
+    output = capsys.readouterr().out
+    line = _console_line(output, "console_event")
+    assert not line.lstrip().startswith("{")
+    assert "provider=p" in line
+
+
 def _test_settings(**overrides: Any) -> Settings:
     data: dict[str, Any] = {
         "upstreams": [
