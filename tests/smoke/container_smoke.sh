@@ -50,7 +50,8 @@ FLAC_PATH="Fake Artist/Fake Song.mp3"
 # local:<relative path of the fixture file> — i.e.
 # local:Fake Artist/Fake Album/01 - Fake Song.flac. download_track renders
 # {artist}/{title} + .mp3 → Fake Artist/Fake Song.mp3, which is what FLAC_PATH
-# checks. Local-server (pytest) mode uses the fake provider, whose track id is
+# checks. All API calls (star, setRating) must use the real track id.
+# Local-server (pytest) mode uses the fake provider, whose track id is
 # fake:track-1.
 if [ "${CONTAINER_MODE}" = true ]; then
     TRACK_ID="local:Fake Artist/Fake Album/01 - Fake Song.flac"
