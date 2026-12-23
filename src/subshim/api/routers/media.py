@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections.abc import AsyncIterator
 
@@ -120,6 +121,9 @@ async def stream(
     if handle.content_length is not None:
         headers["Content-Length"] = str(handle.content_length)
 
+    # Enrichment runs off the request path: fire and forget, never await.
+    asyncio.create_task(_enrich_after_stream(id))
+
     return StreamingResponse(
         _logged_stream(
             handle,
@@ -157,11 +161,28 @@ async def download(
     if handle.content_length:
         headers["Content-Length"] = str(handle.content_length)
 
+    # Enrichment runs off the request path: fire and forget, never await.
+    asyncio.create_task(_enrich_after_stream(id))
+
     return StreamingResponse(
         handle,
         headers=headers,
         media_type=handle.content_type,
     )
+
+
+async def _enrich_after_stream(track_id: str) -> None:
+    """Background enrichment triggered after a stream/download completes.
+
+    Runs off the request path via ``asyncio.create_task``. Enrichment errors
+    are logged and never raised — they must never surface on the request path.
+    Gated by ``enrichment.enabled`` inside the service (false by default).
+    """
+    # Lazy import avoids a circular import: media -> main -> routes -> media.
+    from subshim.api.main import get_enrichment_service
+
+    enrichment_service = get_enrichment_service()
+    await enrichment_service.enrich_track(track_id)
 
 
 # --- Get Cover Art ---

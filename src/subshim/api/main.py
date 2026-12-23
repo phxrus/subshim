@@ -19,6 +19,7 @@ from subshim.core.config import Settings, get_settings
 from subshim.core.provider import ProviderRegistry
 from subshim.core.storage import TrackIndex
 from subshim.logging_setup import configure_logging
+from subshim.services.enrichment_service import EnrichmentService
 from subshim.services.library import LibraryService
 from subshim.services.lyrics import LyricsService
 from subshim.services.playlist_sync import run_auto_update_pass
@@ -32,6 +33,7 @@ _provider_registry: ProviderRegistry | None = None
 _storage: TrackIndex | None = None
 _library_service: LibraryService | None = None
 _stream_service: StreamService | None = None
+_enrichment_service: EnrichmentService | None = None
 
 
 def get_provider_registry() -> ProviderRegistry:
@@ -71,6 +73,13 @@ def get_stream_service() -> StreamService:
             lyrics_service=LyricsService(LrclibClient.create_default()),
         )
     return _stream_service
+
+
+def get_enrichment_service() -> EnrichmentService:
+    global _enrichment_service
+    if _enrichment_service is None:
+        _enrichment_service = EnrichmentService(get_storage())
+    return _enrichment_service
 
 
 # Cache TTL sweep period: 5 minutes. A fixed interval gives a predictable
@@ -148,7 +157,9 @@ async def _auto_update_loop(
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Startup / shutdown."""
-    global _provider_registry, _storage, _library_service, _stream_service  # noqa: PLW0602 - module-global service wiring in lifespan
+    # noqa: PLW0602 - module-global service wiring in lifespan
+    global _provider_registry, _storage, _library_service, _stream_service
+    global _enrichment_service
 
     # Startup
     logger.info("starting_subshim", version=__version__)
@@ -157,8 +168,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     _storage = get_storage()
     await _storage.initialize()
 
-    # Cache TTL sweep: only for storage_mode=cache with a non-zero cache_ttl
     settings = get_settings()
+
+    # Enrichment service (gated by enrichment.enabled, false by default)
+    _enrichment_service = EnrichmentService(_storage)
+    await _enrichment_service.start(settings)
+
+    # Cache TTL sweep: only for storage_mode=cache with a non-zero cache_ttl
     cache_sweep_task: asyncio.Task[None] | None = None
     if settings.storage_mode == "cache" and settings.cache_ttl > 0:
         cache_sweep_task = asyncio.create_task(
@@ -203,6 +219,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             await cache_sweep_task
     if _stream_service is not None:
         await _stream_service.aclose()
+    if _enrichment_service is not None:
+        await _enrichment_service.close()
     if _provider_registry:
         await _provider_registry.close_all()
     if _storage:
