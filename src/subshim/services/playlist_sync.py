@@ -24,7 +24,7 @@ import structlog
 from structlog.contextvars import bound_contextvars, get_contextvars
 
 from subshim.adapters.m3u8 import parse_m3u8, path_line, render_m3u8, write_m3u8_atomic
-from subshim.core.config import PlaylistSyncConfig, Settings
+from subshim.core.config import PlaylistEntryConfig, PlaylistSyncConfig, Settings
 from subshim.core.models import Playlist
 from subshim.core.provider import ProviderFeature, ProviderRegistry
 from subshim.core.storage import TrackIndex, TrackMapping
@@ -49,6 +49,16 @@ class PlaylistSyncJob:
     provider: str
     playlist_id: str
     output: Path
+
+
+def build_playlist_sync_job(entry: PlaylistEntryConfig) -> PlaylistSyncJob:
+    """Build one sync job from a configured playlist entry."""
+    return PlaylistSyncJob(
+        name=entry.name,
+        provider=entry.provider,
+        playlist_id=entry.playlist_id,
+        output=Path(entry.output),
+    )
 
 
 @dataclass(frozen=True)
@@ -505,12 +515,7 @@ async def run_auto_update_pass(
     with bound_contextvars(trace_id=trace_id):
         for entry in playlist_sync.playlists:
             attempted += 1
-            job = PlaylistSyncJob(
-                name=entry.name,
-                provider=entry.provider,
-                playlist_id=entry.playlist_id,
-                output=Path(entry.output),
-            )
+            job = build_playlist_sync_job(entry)
             started = time.perf_counter()
             logger.info(
                 "playlist_sync_auto_update_started",

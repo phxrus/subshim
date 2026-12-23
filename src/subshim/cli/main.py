@@ -1819,7 +1819,7 @@ async def _playlists_sync(
 
     from subshim.core.config import get_settings, load_config
     from subshim.core.provider_registry import ProviderCandidateRegistry
-    from subshim.services.playlist_sync import PlaylistSyncJob, sync_playlist
+    from subshim.services.playlist_sync import build_playlist_sync_job, sync_playlist
     from subshim.storage.sqlite import SQLiteTrackIndex
 
     if settings is None:
@@ -1839,15 +1839,7 @@ async def _playlists_sync(
             console.print("no playlists configured")
         return 0
 
-    jobs = [
-        PlaylistSyncJob(
-            name=entry.name,
-            provider=entry.provider,
-            playlist_id=entry.playlist_id,
-            output=Path(entry.output),
-        )
-        for entry in configured
-    ]
+    jobs = [build_playlist_sync_job(entry) for entry in configured]
     if roots is None:
         roots = {
             "downloads": Path(settings.download.downloads_dir),
