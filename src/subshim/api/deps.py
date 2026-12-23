@@ -40,7 +40,8 @@ def get_format(request: Request, f: str | None = Query(None, alias="f")) -> str:
 def render_response(data: BaseModel, response_format: str) -> Response:
     """Render the response as JSON or XML."""
     if isinstance(data, SubsonicErrorResponse):
-        logger.warning(
+        log = logger.debug if data.error.code == 70 else logger.warning
+        log(
             "client_error",
             code=data.error.code,
             message=data.error.message,

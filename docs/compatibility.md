@@ -80,6 +80,21 @@ configured provider advertises the capability. `getAlbumList` and
 `getAlbumList2` accept `type=highest` and forward it to the provider's album
 list.
 
+### D-01: `byGenre` returns empty list (no blanket catch)
+
+`getAlbumList`/`getAlbumList2` with `type=byGenre` returns an empty album
+list (`status: ok`, `album: []`) without calling the configured provider.
+`byGenre` is not in the provider's album list types, so no provider is
+expected to implement it. The empty list is returned unconditionally — it is
+not a `try`/`except` that would swallow real provider errors from `local` or
+`subsonic_upstream`. Other list types (e.g. `byYear`, `newest`) still call
+the provider and propagate any `SubsonicError` it raises.
+
+| Client | Endpoint | subshim (server) | Note |
+|---|---|---|---|
+| Navidrome reference | `getAlbumList` `type=byGenre` | code=10 "Invalid album list type" | Navidrome rejects unknown types |
+| subshim | `getAlbumList` `type=byGenre` | ok, `album: []` | Intentional deviation: byGenre unsupported, empty list returned |
+
 ### D-02: `byYear` without `fromYear`/`toYear`
 
 | Client | Endpoint | subshim (server) | Navidrome | Note |

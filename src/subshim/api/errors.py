@@ -179,7 +179,8 @@ def register_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(SubsonicError)
     async def _subsonic_error(request: Request, exc: SubsonicError) -> Response:
-        logger.warning(
+        log = logger.debug if exc.code == 70 else logger.warning
+        log(
             "subsonic_error",
             path=request.url.path,
             code=exc.code,
