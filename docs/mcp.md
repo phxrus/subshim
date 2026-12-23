@@ -162,7 +162,7 @@ For `type="albums"` or `type="artists"` the matching list (`albums` or
   "failed": 0,
   "entries": [
     {
-      "path": "/data/downloads/Artist/Album/01 - Song.flac",
+      "path": "/cache/downloads/Artist/Album/01 - Song.flac",
       "root": "downloads",
       "local_path": "Artist/Album/01 - Song.flac",
       "status": "added",

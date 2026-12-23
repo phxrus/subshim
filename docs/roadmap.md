@@ -348,6 +348,30 @@ Releases:
 
 Exit criteria: tag v1.3.0, conformance release gate passed.
 
+## Milestone 1.4.0 - Cache volumes in container (in progress)
+
+Goal: ship the download/cache volume layout so Docker deployments keep cache and
+persisted downloads out of `/data`.
+
+Scope:
+- Epic 86 (cache volumes): audio cache in container volumes E1-E3 — baked ENV
+  paths `SUBSHIM_DOWNLOAD__DOWNLOADS_DIR=/cache/downloads` and
+  `SUBSHIM_DOWNLOAD__PERSISTED_DIR=/cache/persisted`, bind mounts
+  `./downloads:/cache/downloads` and `./persisted:/cache/persisted`,
+  compose/smoke assertions, docs + ADR-0006 update.
+- Structured logging R1-R7: console renderer + `component_levels` (L1/L2/L3).
+- #373 fix: `getPlaylists` checks `PLAYLISTS` capability before calling the provider.
+
+Merge SHAs:
+- E1 (#380): `731ae30`
+- E2 (#381): `878d00b`
+- #373 (#384): `8e040f3`
+- Logging L1 (#383): `8b394ae`
+
+In progress: logging L2/L3, E3 docs (this PR).
+
+Exit criteria: tag v1.4.0, conformance release gate passed.
+
 ## Non-goals (do not do without an ADR)
 
 - Pure proxy architecture: standalone remains the primary mode; gateway is a

@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 - Logging R1-R3: two renderers (`json` default, `console`) chosen by `logging.format` / `SUBSHIM_LOGGING__FORMAT`; `logging.level` / `logging.component_levels` (and `SUBSHIM_LOGGING__*` equivalents) control the general and per-component minimum level; console lines render `<timestamp> <LEVEL>  <component>  <message>  key=value ...` with 4-char padded levels (`DBG`/`INFO`/`WARN`/`ERR`/`CRIT`), local ms timestamps, ANSI only on TTY with `NO_COLOR` unset; secrets masked at all levels; one failure one line (R4).
 
+### Added
+- Cache volume layout (1.4.0 E1-E3): the Docker image bakes `SUBSHIM_DOWNLOAD__DOWNLOADS_DIR=/cache/downloads` and `SUBSHIM_DOWNLOAD__PERSISTED_DIR=/cache/persisted`; `docker-compose.yml` mounts `./downloads:/cache/downloads` and `./persisted:/cache/persisted`; `storage_mode=cache` keeps tmp downloads in the TTL-swept `/cache/downloads` (disposable, host-quota bound) and promoted tracks in `/cache/persisted` (never swept, grows unbounded — back it up); `cache_ttl=0` disables the sweeper; promotion happens on star/setRating for already-cached tracks only, with no demotion on unstar or rating drop.
+
+### Fixed
+- `getPlaylists` now checks the `PLAYLISTS` provider capability before calling the provider (#373, #384).
+
 ## [1.3.0] - 2026-12-23
 
 ### Added
