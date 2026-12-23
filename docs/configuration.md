@@ -650,6 +650,25 @@ enrichment:
 
 `enrichment.enabled` remains the master switch (default `false`): when disabled, no enricher runs regardless of per-enricher settings.
 
+To run one explicit enrichment pass for a track already in the library index,
+use the standalone CLI trigger:
+
+```shell
+subshim enrich <track-id>
+```
+
+It accepts the stored id form `<provider>:<external_id>` and the canonical
+Subsonic forms `<provider>:track:<external_id>` / `<provider>:song:<external_id>`,
+honors `enrichment.enabled` and the per-enricher `enabled`/`priority` overrides
+above, and awaits the run before closing enrichers. Only audio already
+available on the stored track's `local_path` is passed to enrichers (no
+download or stream path is added; `requires_audio` enrichers are skipped when
+there is no local path). The command exits non-zero when enrichment is
+disabled, no enricher is enabled, or the track id is unknown; enricher failures
+are printed from the isolated result and the command still exits zero. See
+[docs/plugin-api/enricher.md](../plugin-api/enricher.md#manual-trigger-subshim-enrich)
+for the plugin-facing details.
+
 ---
 ## Cover cache (`storage.cover_cache_*`)
 

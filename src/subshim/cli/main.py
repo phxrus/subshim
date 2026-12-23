@@ -2241,6 +2241,82 @@ async def _lyrics_fetch(
 
 
 @app.command()
+def enrich(
+    track_id: Annotated[
+        str,
+        typer.Argument(
+            help=(
+                "Track id to enrich "
+                "(<provider>:<external_id> or <provider>:track:<external_id>)"
+            )
+        ),
+    ],
+) -> None:
+    """Run enabled enrichment plugins for one track already in the library index.
+
+    Honors ``enrichment.enabled`` and per-enricher ``enabled``/``priority``,
+    passes audio only when the stored track already has a local path, awaits
+    the run, and closes enrichers afterwards. Exits non-zero when enrichment is
+    disabled, no enricher is enabled, or the track id is unknown; per-enricher
+    failures are printed from the isolated result and still exit zero.
+    """
+    code = asyncio.run(_enrich(track_id))
+    if code:
+        raise typer.Exit(code=code)
+
+
+async def _enrich(track_id: str) -> int:
+    from subshim.core.config import get_settings, load_config
+    from subshim.services.enrichment_service import (
+        EnrichmentDisabledError,
+        EnrichmentService,
+        UnknownTrackError,
+    )
+    from subshim.storage.sqlite import SQLiteTrackIndex
+
+    try:
+        load_config()
+        settings = get_settings()
+    except Exception as exc:  # noqa: BLE001 - surface config errors cleanly
+        console.print(f"[red]Error: {exc}[/red]")
+        return 1
+
+    storage = SQLiteTrackIndex(str(settings.storage.sqlite_path))
+    service = EnrichmentService(storage)
+    try:
+        try:
+            await storage.initialize()
+        except Exception as exc:  # noqa: BLE001 - surface index errors cleanly
+            console.print(f"[red]Error: {exc}[/red]")
+            return 1
+        await service.start(settings)
+        try:
+            result = await service.enrich_track_now(track_id)
+        except (EnrichmentDisabledError, UnknownTrackError) as exc:
+            console.print(f"[red]Error: {exc}[/red]")
+            return 1
+        _render_enrich_result(track_id, result)
+        return 0
+    finally:
+        try:
+            await service.close()
+        finally:
+            await storage.close()
+
+
+def _render_enrich_result(track_id: str, result: Any) -> None:
+    if result.errors:
+        console.print(f"[red]Enricher errors for track {track_id}:[/red]")
+        for enricher_id in sorted(result.errors):
+            console.print(f"  {enricher_id}: {result.errors[enricher_id]}")
+    fields = result.patch.get("fields") if result.patch else None
+    if fields:
+        console.print_json(data=result.patch)
+    else:
+        console.print(f"No enrichment fields for track {track_id}")
+
+
+@app.command()
 def download(
     track_id: Annotated[
         str,

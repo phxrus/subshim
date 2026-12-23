@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import importlib.metadata
 import mimetypes
-from typing import Any
+from typing import Any, cast
 
 import structlog
 
@@ -21,14 +21,33 @@ from subshim.core.enricher_registry import (
     EnricherCandidateStatus,
 )
 from subshim.core.models import Track
-from subshim.core.storage import TrackIndex
+from subshim.core.storage import TrackIndex, TrackMapping
 from subshim.services.enrichment import ENRICHMENT_KEY
-from subshim.services.enrichment_runner import EnrichmentRunner
+from subshim.services.enrichment_runner import EnrichmentResult, EnrichmentRunner
 from subshim.services.library import mapping_to_track
 
 logger = structlog.get_logger(__name__)
 
 _ENRICHER_GROUP = "subshim.enrichers"
+
+__all__ = [
+    "EnrichmentDisabledError",
+    "EnrichmentResult",
+    "EnrichmentService",
+    "UnknownTrackError",
+]
+
+
+class EnrichmentDisabledError(RuntimeError):
+    """Raised when an explicit trigger cannot run enrichment."""
+
+
+class UnknownTrackError(LookupError):
+    """Raised when an explicit trigger names a track absent from storage."""
+
+    def __init__(self, track_id: str) -> None:
+        self.track_id = track_id
+        super().__init__(f"unknown track id: {track_id}")
 
 
 class EnrichmentService:
@@ -57,6 +76,11 @@ class EnrichmentService:
     # ------------------------------------------------------------------ #
     # Lifecycle
     # ------------------------------------------------------------------ #
+
+    @property
+    def is_enabled(self) -> bool:
+        """Whether enrichment is enabled and has at least one enabled enricher."""
+        return self._enabled and self._runner is not None and bool(self._enrichers)
 
     async def start(self, settings: Settings | None = None) -> None:
         """Load enrichers through the registry and create the runner.
@@ -108,6 +132,10 @@ class EnrichmentService:
                 try:
                     cls = entry_point.load()
                     instance: EnricherProvider = cls()
+                    # E3 config overrides the class default priority; the
+                    # runner reads the effective value from the instance.
+                    if candidate.priority is not None:
+                        cast("Any", instance).priority = candidate.priority
                     return instance
                 except Exception as exc:  # noqa: BLE001 - load isolation
                     logger.warning(
@@ -119,7 +147,7 @@ class EnrichmentService:
         return None
 
     async def close(self) -> None:
-        """Graceful shutdown: cancel and await pending enrichment work."""
+        """Graceful shutdown: cancel work, close runner, then close enrichers."""
         tasks = list(self._background_tasks)
         for task in tasks:
             task.cancel()
@@ -128,6 +156,17 @@ class EnrichmentService:
         self._background_tasks.clear()
         if self._runner is not None:
             await self._runner.close()
+        enrichers = list(self._enrichers)
+        self._enrichers = []
+        for enricher in enrichers:
+            try:
+                await enricher.close()
+            except Exception as exc:  # noqa: BLE001 - shutdown isolation
+                logger.warning(
+                    "enricher_close_failed",
+                    enricher=getattr(enricher, "id", type(enricher).__name__),
+                    error=str(exc),
+                )
 
     # ------------------------------------------------------------------ #
     # Service API trigger
@@ -140,26 +179,65 @@ class EnrichmentService:
         local file is available, and schedules enrichment via the runner.
         Returns without blocking; the work runs in a background task.
 
-        Used by HTTP /rest handlers (off the request path) and by the CLI
-        (epic 1.2.0 E6c).
+        Used by HTTP /rest handlers off the request path; explicit callers
+        such as the CLI use :meth:`enrich_track_now`.
         """
-        if not self._enabled or self._runner is None or not self._enrichers:
+        if not self.is_enabled:
             return
 
         task = asyncio.create_task(self._run_enrichment(track_id))
         self._background_tasks.add(task)
         task.add_done_callback(self._background_tasks.discard)
 
+    async def enrich_track_now(self, track_id: str) -> EnrichmentResult:
+        """Explicit trigger: await enrichment and persistence, return the result.
+
+        Unlike :meth:`enrich_track`, this awaits the full run and the persisted
+        ``Track.extra["enrichment"]`` write, and returns the isolated
+        :class:`EnrichmentResult` so the caller can print per-enricher errors.
+        Audio is only passed when the stored track already has a ``local_path``
+        (no download or stream path); enrichers declaring ``requires_audio``
+        are skipped when no local audio is available.
+
+        Raises:
+            EnrichmentDisabledError: ``enrichment.enabled`` is false or no
+                enricher is enabled after per-enricher config overrides.
+            UnknownTrackError: the track id is not in the stored index.
+        """
+        if not self._enabled:
+            raise EnrichmentDisabledError(
+                "enrichment is disabled (enrichment.enabled=false)"
+            )
+        runner = self._runner
+        if runner is None or not self._enrichers:
+            raise EnrichmentDisabledError("no enrichers are enabled")
+
+        found = await self._lookup_mapping(track_id)
+        if found is None:
+            raise UnknownTrackError(track_id)
+        provider, mapping = found
+        track = mapping_to_track(mapping, provider)
+        audio = _audio_source(track)
+        result = await runner.enrich_and_apply(
+            track,
+            enrichers=self._select_for_audio(audio),
+            audio=audio,
+        )
+        await self._drain_background_tasks()
+        if result.errors:
+            logger.warning("enrichment_errors", track_id=track_id, errors=result.errors)
+        return result
+
     async def _run_enrichment(self, track_id: str) -> None:
         """Load track and audio, then run enrichment (background task)."""
         if self._runner is None:
             return
         try:
-            provider, _, external_id = track_id.partition(":")
-            mapping = await self._storage.get(provider, external_id)
-            if mapping is None:
+            found = await self._lookup_mapping(track_id)
+            if found is None:
                 logger.debug("enrichment_track_not_found", track_id=track_id)
                 return
+            provider, mapping = found
 
             track = mapping_to_track(mapping, provider)
             audio = _audio_source(track)
@@ -169,7 +247,7 @@ class EnrichmentService:
                 return
             result = await runner.enrich_and_apply(
                 track,
-                enrichers=self._enrichers,
+                enrichers=self._select_for_audio(audio),
                 audio=audio,
             )
             if result.errors:
@@ -182,6 +260,48 @@ class EnrichmentService:
                 track_id=track_id,
                 error=str(exc),
             )
+
+    async def _lookup_mapping(self, track_id: str) -> tuple[str, TrackMapping] | None:
+        """Resolve a track id to ``(provider, mapping)`` using storage only.
+
+        Accepts ``<provider>:<external_id>`` and the canonical Subsonic entity
+        forms ``<provider>:track:<external_id>`` and
+        ``<provider>:song:<external_id>``. The exact external id is tried
+        first; otherwise the entity prefix is stripped once.
+        """
+        provider, sep, external_id = track_id.partition(":")
+        if not sep:
+            return None
+        mapping = await self._storage.get(provider, external_id)
+        if mapping is not None:
+            return provider, mapping
+        for prefix in ("track:", "song:"):
+            if external_id.startswith(prefix):
+                raw = external_id[len(prefix) :]
+                if raw:
+                    mapping = await self._storage.get(provider, raw)
+                break
+        if mapping is None:
+            return None
+        return provider, mapping
+
+    def _select_for_audio(self, audio: AudioSource | None) -> list[EnricherProvider]:
+        """Enrichers applicable to the audio already available for a track."""
+        if audio is not None:
+            return list(self._enrichers)
+        return [
+            enricher
+            for enricher in self._enrichers
+            if not getattr(enricher, "requires_audio", False)
+        ]
+
+    async def _drain_background_tasks(self) -> None:
+        """Await persistence tasks scheduled by the runner callbacks."""
+        while self._background_tasks:
+            tasks = list(self._background_tasks)
+            await asyncio.gather(*tasks, return_exceptions=True)
+            for task in tasks:
+                self._background_tasks.discard(task)
 
     # ------------------------------------------------------------------ #
     # Runner callbacks (sync - called from within async contexts)
