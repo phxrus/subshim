@@ -45,7 +45,7 @@ curl "${common[@]}" "${BASE_URL}/rest/search3.view" \
 echo "search3 status=ok"
 
 TRACK_ID="fake:track-1"
-FLAC_PATH="Fake Artist/Fake Album/01 - Fake Song.flac"
+FLAC_PATH="Fake Artist/Fake Song.mp3"
 # Container mode uses the local provider, whose track ids are
 # local:<relative path>. Local-server (pytest) mode uses the fake provider,
 # whose track id is fake:track-1.
