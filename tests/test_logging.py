@@ -906,8 +906,8 @@ def test_level_filter_component_override() -> None:
     )
 
     f = _LevelFilter(general, overrides)
-    assert f.filter(relay_rec) is True   # component override -> debug
-    assert f.filter(deps_rec) is False   # general info hides debug
+    assert f.filter(relay_rec) is True  # component override -> debug
+    assert f.filter(deps_rec) is False  # general info hides debug
     assert f.filter(info_rec) is True
 
 
