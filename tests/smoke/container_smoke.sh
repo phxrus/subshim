@@ -7,7 +7,8 @@
 #   star -> star returns ok, background download lands in /cache/downloads    [item 88]
 #   setRating -> rating hits threshold, file promotes to /cache/persisted     [item 88]
 #
-# Env: BASE_URL (default http://localhost:18080), U/P (credentials), CONTAINER (log name).
+# Env: BASE_URL (default http://localhost:18080), U/P (credentials), CONTAINER (log name),
+# CONTAINER_MODE (true when running against a real container, false in local-server mode).
 set -u
 
 BASE_URL="${BASE_URL:-http://localhost:18080}"
@@ -28,15 +29,15 @@ curl "${common[@]}" "${BASE_URL}/rest/ping.view" || fail "ping HTTP error"
 
 # --- 2. getIndexes ---
 echo "== 2. getIndexes =="
-curl "${common[@]}" "${BASE_URL}/rest/getIndexes.view" -o "${tmp:-/tmp/smoke}/index.json" || fail "getIndexes HTTP error"
-[ "$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['subsonic-response']['status'])" "${tmp:-/tmp/smoke}/index.json")" = "ok" ] || fail "getIndexes status != ok"
+curl "${common[@]}" "${BASE_URL}/rest/getIndexes.view" -o "${tmp}/index.json" || fail "getIndexes HTTP error"
+[ "$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['subsonic-response']['status'])" "${tmp}/index.json")" = "ok" ] || fail "getIndexes status != ok"
 echo "getIndexes status=ok"
 
 # --- 3. search3 ---
 echo "== 3. search3 =="
 curl "${common[@]}" "${BASE_URL}/rest/search3.view" \
-  --data-urlencode "query=Fake Song" -o "${tmp:-/tmp/smoke}/search.json" || fail "search3 HTTP error"
-[ "$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['subsonic-response']['status'])" "${tmp:-/tmp/smoke}/search.json")" = "ok" ] || fail "search3 status != ok"
+  --data-urlencode "query=Fake Song" -o "${tmp}/search.json" || fail "search3 HTTP error"
+[ "$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['subsonic-response']['status'])" "${tmp}/search.json")" = "ok" ] || fail "search3 status != ok"
 echo "search3 status=ok"
 
 TRACK_ID="fake:track-1"
