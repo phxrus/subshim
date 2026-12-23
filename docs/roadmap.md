@@ -6,7 +6,7 @@ modified: 2026-12-23T07:45:00+05:00
 
 # Roadmap
 
-Project version: 1.2.0
+Project version: 1.3.0
 
 Roadmap version: 2026-12-23
 
@@ -328,6 +328,25 @@ trivially green — 1.2.0 adds no enricher conformance coverage beyond the
 existing testkit capability checks.
 
 Exit criteria: tag v1.2.0, conformance release gate passed.
+
+## Milestone 1.3.0 - similar songs radio + tagging fixes + yandex 0.6.0 - DONE
+
+Tagged as `v1.3.0` on 2026-12-23.
+
+Work items (this milestone):
+
+- #371 core patches: `SubsonicError` code 70 logged at debug instead of warning (patch 5), `getAlbumList`/`getAlbumList2` with `type=byGenre` returns an empty album list without calling the provider (patch 9), stream resume via `Range` requests on `httpx.HTTPError` (patch 10).
+- #374 `getSimilarSongs`/`getSimilarSongs2` radio API per ADR-0028 (MusicProvider.get_similar_songs default [], ProviderFeature.SIMILAR_SONGS + CAPABILITY_METHOD_MAP, relay fallback with prefix strip).
+- #378 tagging fixes: ID3NoHeaderError fallback + standard ReplayGain TXXX frames from metadata.extra; Vorbis/MP4 symmetric.
+- provider-yandex 0.6.0: metadata mapping, HMAC get_file_info, 429 hardening, auth headers, floor >=1.3.0.
+- Docs PRs #372 README banner, #375 team delivery rule, #376 README owner banner image after badges row, #377 ADR-0028.
+
+Releases:
+
+- subshim v1.3.0 @ `14b1939` (PyPI + GitHub Releases published 2026-12-23).
+- subshim-provider-yandex v0.6.0 @ `bdc834e` (PyPI + GitHub Releases published 2026-12-23).
+
+Exit criteria: tag v1.3.0, conformance release gate passed.
 
 ## Non-goals (do not do without an ADR)
 
