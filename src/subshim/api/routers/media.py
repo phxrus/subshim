@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections.abc import AsyncIterator
 
@@ -120,6 +121,9 @@ async def stream(
     if handle.content_length is not None:
         headers["Content-Length"] = str(handle.content_length)
 
+    # Enrichment runs off the request path: fire and forget, never await.
+    asyncio.create_task(_enrich_after_stream(id))
+
     return StreamingResponse(
         _logged_stream(
             handle,
@@ -156,6 +160,9 @@ async def download(
     }
     if handle.content_length:
         headers["Content-Length"] = str(handle.content_length)
+
+    # Enrichment runs off the request path: fire and forget, never await.
+    asyncio.create_task(_enrich_after_stream(id))
 
     return StreamingResponse(
         handle,
@@ -204,3 +211,20 @@ async def get_cover_art(
     }
 
     return Response(content=cover_bytes, headers=headers, media_type=content_type)
+
+
+async def _enrich_after_stream(track_id: str) -> None:
+    """Fire-and-forget enrichment after a track is streamed or downloaded.
+
+    Runs off the request path: errors are logged, never raised.
+    """
+    try:
+        from subshim.api.main import get_enrichment_service
+
+        await get_enrichment_service().enrich_track(track_id)
+    except Exception as exc:  # noqa: BLE001 - must not affect the request
+        logger.warning(
+            "enrichment_after_stream_failed",
+            track_id=track_id,
+            error=str(exc),
+        )
