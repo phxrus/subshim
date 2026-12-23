@@ -8,8 +8,8 @@ from unittest.mock import MagicMock
 
 from fastapi.testclient import TestClient
 
-from subshim.api.main import get_app
 from subshim.api import routes
+from subshim.api.main import get_app
 from subshim.api.models import (
     ChildEntry,
     SimilarSongs,
