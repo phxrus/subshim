@@ -8,6 +8,8 @@ loading unchanged.
 
 - `MusicProvider` adds optional `get_similar_songs(item_id, *, count=50)`;
   its default returns `[]`.
+- `ProviderFeature` adds `SIMILAR_SONGS = "similar_songs"`; `CAPABILITY_METHOD_MAP[
+  ProviderFeature.SIMILAR_SONGS]` maps to `["get_similar_songs"]`.
 - New models `SimilarSongs`, `SimilarSongsResponse` (field `similarSongs`),
   and `SimilarSongs2Response` (field `similarSongs2`) for the
   `getSimilarSongs(.view)` and `getSimilarSongs2(.view)` routes.

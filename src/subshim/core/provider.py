@@ -63,6 +63,7 @@ class ProviderFeature(str, Enum):  # noqa: UP042 - StrEnum changes str() output
     LYRICS = "lyrics"
     SEARCH_OFFSETS = "search_offsets"
     ALBUM_LIST_BY_YEAR = "album_list_by_year"
+    SIMILAR_SONGS = "similar_songs"
     # Enricher-only features (ADR-0025). These have no entry in
     # CAPABILITY_METHOD_MAP, which is the MusicProvider map per ADR-0017, so a
     # MusicProvider that declares one of them still fails its existing load
@@ -92,6 +93,7 @@ CAPABILITY_METHOD_MAP: dict[ProviderFeature, list[str]] = {
     ProviderFeature.LYRICS: ["get_lyrics"],
     ProviderFeature.SEARCH_OFFSETS: ["search_page"],
     ProviderFeature.ALBUM_LIST_BY_YEAR: ["get_album_list_by_year"],
+    ProviderFeature.SIMILAR_SONGS: ["get_similar_songs"],
 }
 
 

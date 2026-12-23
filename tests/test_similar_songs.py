@@ -6,6 +6,7 @@ import asyncio
 from typing import Any
 from unittest.mock import MagicMock
 
+import pytest
 from fastapi.testclient import TestClient
 
 from subshim.api import routes
@@ -17,7 +18,10 @@ from subshim.api.models import (
     SimilarSongsResponse,
 )
 from subshim.core.models import Track
-from subshim.core.provider import MusicProvider
+from subshim.core.provider import (
+    MusicProvider,
+    ProviderFeature,
+)
 
 GOOD = {"u": "testuser", "p": "testpass"}
 
@@ -111,6 +115,9 @@ class OverridingProvider:
 
     id = "yandex"
     name = "Yandex"
+    capabilities: frozenset[ProviderFeature] = frozenset(
+        {ProviderFeature.SIMILAR_SONGS}
+    )
 
     async def get_similar_songs(self, item_id: str, *, count: int = 50) -> list[Track]:
         return [
@@ -167,7 +174,13 @@ def test_route_default_provider_relays_to_upstream() -> None:
 
     from unittest.mock import patch
 
-    with patch("subshim.api.routers.browse.relay", fake_relay):
+    with (
+        patch("subshim.api.routers.browse.relay", fake_relay),
+        patch(
+            "subshim.api.routers.relay._select_upstream",
+            return_value=MagicMock(url="http://upstream"),
+        ),
+    ):
         response = client.get(
             "/rest/getSimilarSongs",
             params={"id": "yandex:42", "count": 10, "f": "json", **GOOD},
@@ -188,6 +201,7 @@ def test_route_provider_not_found_relays_to_upstream() -> None:
     captured: dict[str, str] = {}
 
     async def fake_relay(request: Any, path: str) -> Any:
+        captured["path"] = path
         captured["query"] = str(request.url.query)
         from fastapi.responses import JSONResponse
 
@@ -202,12 +216,19 @@ def test_route_provider_not_found_relays_to_upstream() -> None:
 
     from unittest.mock import patch
 
-    with patch("subshim.api.routers.browse.relay", fake_relay):
+    with (
+        patch("subshim.api.routers.browse.relay", fake_relay),
+        patch(
+            "subshim.api.routers.relay._select_upstream",
+            return_value=MagicMock(url="http://upstream"),
+        ),
+    ):
         response = client.get(
             "/rest/getSimilarSongs",
             params={"id": "unknown:42", "count": 10, "f": "json", **GOOD},
         )
     assert response.status_code == 200
+    assert captured["path"] == "getSimilarSongs"
     assert "id=42" in captured["query"]
     routes.get_provider_registry = app._similar_songs_registry_restore
 
@@ -220,6 +241,7 @@ def test_route_subsonic_upstream_prefix_stripped() -> None:
     captured: dict[str, str] = {}
 
     async def fake_relay(request: Any, path: str) -> Any:
+        captured["path"] = path
         captured["query"] = str(request.url.query)
         from fastapi.responses import JSONResponse
 
@@ -234,7 +256,13 @@ def test_route_subsonic_upstream_prefix_stripped() -> None:
 
     from unittest.mock import patch
 
-    with patch("subshim.api.routers.browse.relay", fake_relay):
+    with (
+        patch("subshim.api.routers.browse.relay", fake_relay),
+        patch(
+            "subshim.api.routers.relay._select_upstream",
+            return_value=MagicMock(url="http://upstream"),
+        ),
+    ):
         response = client.get(
             "/rest/getSimilarSongs",
             params={
@@ -244,6 +272,7 @@ def test_route_subsonic_upstream_prefix_stripped() -> None:
             },
         )
     assert response.status_code == 200
+    assert captured["path"] == "getSimilarSongs"
     assert "id=0lw7QivjAw2AsnDp3obiJG" in captured["query"]
     assert "subsonic_upstream:" not in captured["query"]
     routes.get_provider_registry = app._similar_songs_registry_restore
@@ -262,4 +291,230 @@ def test_route_get_similar_songs2_uses_songs2_field() -> None:
     assert body["status"] == "ok"
     assert "similarSongs2" in body
     assert "similarSongs" not in body
+    routes.get_provider_registry = app._similar_songs_registry_restore
+
+
+def _make_app_with_relay(provider: Any | None) -> Any:
+    import subshim.api.main as main_module
+
+    main_module._provider_registry = None
+    main_module._storage = None
+    main_module._library_service = None
+    main_module._stream_service = None
+
+    from subshim.api import routes
+
+    registry = MagicMock()
+    registry.get.return_value = provider
+
+    original = routes.get_provider_registry
+    routes.get_provider_registry = lambda: registry
+
+    app = get_app()
+    from subshim.api.auth import get_current_client
+
+    app.dependency_overrides[get_current_client] = lambda: "testuser"
+
+    app._similar_songs_registry_restore = original  # type: ignore[attr-defined]
+    app._similar_songs_registry = routes  # type: ignore[attr-defined]
+    return app
+
+
+# --- Guard: overriding provider never relays ---
+
+
+def test_overriding_provider_never_relays_even_with_upstream() -> None:
+    """An overriding provider returns its own list and never falls back to relay."""
+    app = _make_app_with_relay(OverridingProvider())
+    client = TestClient(app)
+
+    captured: dict[str, str] = {}
+
+    async def fake_relay(request: Any, path: str) -> Any:
+        captured["path"] = path
+        captured["query"] = str(request.url.query)
+        from fastapi.responses import JSONResponse
+
+        return JSONResponse(
+            content={
+                "subsonic-response": {
+                    "status": "ok",
+                    "similarSongs": {"song": []},
+                }
+            }
+        )
+
+    from unittest.mock import patch
+
+    with patch("subshim.api.routers.browse.relay", fake_relay):
+        response = client.get(
+            "/rest/getSimilarSongs",
+            params={"id": "yandex:42", "count": 10, "f": "json", **GOOD},
+        )
+    assert response.status_code == 200
+    body = response.json()["subsonic-response"]
+    assert body["status"] == "ok"
+    assert len(body["similarSongs"]["song"]) == 2
+    assert captured == {}, f"relay was unexpectedly called: {captured}"
+    routes.get_provider_registry = app._similar_songs_registry_restore
+
+
+def test_overriding_provider_returns_empty_never_relays() -> None:
+    """An overriding provider returning [] still never relays."""
+
+    class EmptyOverridingProvider:
+        id = "yandex"
+        name = "Yandex"
+        capabilities: frozenset[ProviderFeature] = frozenset(
+            {ProviderFeature.SIMILAR_SONGS}
+        )
+
+        async def get_similar_songs(
+            self, item_id: str, *, count: int = 50
+        ) -> list[Track]:
+            return []
+
+    app = _make_app_with_relay(EmptyOverridingProvider())
+    client = TestClient(app)
+
+    captured: dict[str, str] = {}
+
+    async def fake_relay(request: Any, path: str) -> Any:
+        captured["path"] = path
+        captured["query"] = str(request.url.query)
+        from fastapi.responses import JSONResponse
+
+        return JSONResponse(
+            content={
+                "subsonic-response": {
+                    "status": "ok",
+                    "similarSongs": {"song": []},
+                }
+            }
+        )
+
+    from unittest.mock import patch
+
+    with patch("subshim.api.routers.browse.relay", fake_relay):
+        response = client.get(
+            "/rest/getSimilarSongs",
+            params={"id": "yandex:42", "count": 10, "f": "json", **GOOD},
+        )
+    assert response.status_code == 200
+    body = response.json()["subsonic-response"]
+    assert body["status"] == "ok"
+    assert body["similarSongs"]["song"] == []
+    assert captured == {}, f"relay was unexpectedly called: {captured}"
+    routes.get_provider_registry = app._similar_songs_registry_restore
+
+
+# --- Relay fallthrough ---
+
+
+class OtherPrefixProvider:
+    """A provider for a different prefix; unknown-id prefixes still relay."""
+
+    id = "mock"
+    name = "Mock"
+
+
+def test_other_provider_prefix_relays_untouched() -> None:
+    """A provider for another prefix (mock) relays its own ids, prefix stripped."""
+    app = _make_app_with_relay(OtherPrefixProvider())
+    client = TestClient(app)
+
+    captured: dict[str, str] = {}
+
+    async def fake_relay(request: Any, path: str) -> Any:
+        captured["path"] = path
+        captured["query"] = str(request.url.query)
+        from fastapi.responses import JSONResponse
+
+        return JSONResponse(
+            content={
+                "subsonic-response": {
+                    "status": "ok",
+                    "similarSongs": {"song": []},
+                }
+            }
+        )
+
+    from unittest.mock import patch
+
+    with (
+        patch("subshim.api.routers.browse.relay", fake_relay),
+        patch(
+            "subshim.api.routers.relay._select_upstream",
+            return_value=MagicMock(url="http://upstream"),
+        ),
+    ):
+        response = client.get(
+            "/rest/getSimilarSongs",
+            params={"id": "mock:42", "count": 10, "f": "json", **GOOD},
+        )
+    assert response.status_code == 200
+    # mock declares no SIMILAR_SONGS capability -> relay, id passed through untouched
+    assert captured["path"] == "getSimilarSongs"
+    assert "id=42" in captured["query"]
+    routes.get_provider_registry = app._similar_songs_registry_restore
+
+
+# --- No upstream -> empty envelope ---
+
+
+def test_no_provider_no_upstream_returns_empty_envelope() -> None:
+    """No provider for the id prefix and no upstream: empty envelope, HTTP 200."""
+    app = _make_app_with_relay(None)
+    client = TestClient(app)
+
+    relay_called = False
+
+    async def fake_relay(request: Any, path: str) -> Any:
+        nonlocal relay_called
+        relay_called = True
+        raise AssertionError("relay must not be called when no upstream")
+
+    from unittest.mock import patch
+
+    with patch("subshim.api.routers.browse.relay", fake_relay):
+        response = client.get(
+            "/rest/getSimilarSongs",
+            params={"id": "unknown:42", "count": 10, "f": "json", **GOOD},
+        )
+    assert response.status_code == 200
+    assert not relay_called
+    body = response.json()["subsonic-response"]
+    assert body["status"] == "ok"
+    assert body["similarSongs"]["song"] == []
+    routes.get_provider_registry = app._similar_songs_registry_restore
+
+
+# --- XML + .view ---
+
+
+@pytest.mark.parametrize("path", ["getSimilarSongs", "getSimilarSongs.view"])
+@pytest.mark.parametrize("response_format", ["json", "xml"])
+def test_route_xml_and_view_formats(path: str, response_format: str) -> None:
+    """getSimilarSongs(.view) supports json and xml, with and without .view suffix."""
+    app = _make_app_with_relay(OverridingProvider())
+    client = TestClient(app)
+    response = client.get(
+        f"/rest/{path}",
+        params={"id": "yandex:42", "count": 2, "f": response_format, **GOOD},
+    )
+    assert response.status_code == 200
+    if response_format == "xml":
+        import xml.etree.ElementTree as ET
+
+        root = ET.fromstring(response.content)  # noqa: S314 - server-generated XML
+        assert root.findtext("status") == "ok"
+        songs = root.findall("similarSongs/song")
+        assert len(songs) == 2
+        assert songs[0].findtext("id") == "yandex:100"
+    else:
+        body = response.json()["subsonic-response"]
+        assert body["status"] == "ok"
+        songs = body["similarSongs"]["song"]
+        assert len(songs) == 2
+        assert songs[0]["id"] == "yandex:100"
     routes.get_provider_registry = app._similar_songs_registry_restore

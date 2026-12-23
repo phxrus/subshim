@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterable
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
@@ -32,12 +33,36 @@ from subshim.api.models import (
 )
 from subshim.api.routers.relay import relay
 from subshim.core.models import ArtistIndex, Track, canonical_entity_id
-from subshim.core.provider import MusicProvider
+from subshim.core.provider import (
+    CAPABILITY_METHOD_MAP,
+    MusicProvider,
+    ProviderFeature,
+)
 from subshim.services.library import LibraryService
 
 router: APIRouter = APIRouter()
 
 _FALLBACK_LAST_MODIFIED = "2026-01-01T00:00:00Z"
+
+
+def _implements_capability(
+    provider: MusicProvider | None, feature: ProviderFeature
+) -> bool:
+    """Return whether *provider* declares *feature* with its own mapped method."""
+    if provider is None:
+        return False
+    capabilities: object = getattr(provider, "capabilities", frozenset())
+    if not isinstance(capabilities, Iterable) or feature not in capabilities:
+        return False
+    methods = CAPABILITY_METHOD_MAP[feature]
+    for method in methods:
+        base_method = getattr(MusicProvider, method, None)
+        provider_method = getattr(type(provider), method, None)
+        if provider_method is not None and provider_method is not base_method:
+            return True
+        if method in getattr(provider, "__dict__", {}):
+            return True
+    return False
 
 
 async def _starred_map(tracks: list[Track]) -> dict[str, str | None]:
@@ -307,12 +332,15 @@ async def _similar_songs(
 ) -> Response:
     provider_id, sep, external_id = item_id.partition(":")
     provider = routes.get_provider_registry().get(provider_id) if sep else None
-    provider_method = getattr(type(provider), "get_similar_songs", None)
-    if (
-        provider is None
-        or provider_method is None
-        or provider_method is MusicProvider.get_similar_songs
-    ):
+    if not _implements_capability(provider, ProviderFeature.SIMILAR_SONGS):
+        from subshim.api.routers.relay import _select_upstream
+
+        upstream = _select_upstream()
+        if upstream is None:
+            return routes.render_response(
+                SimilarSongsResponse(similarSongs=SimilarSongs(song=[])),
+                f,
+            )
         from urllib.parse import urlencode
 
         from starlette.requests import Request as StarletteRequest
@@ -326,6 +354,11 @@ async def _similar_songs(
             request.url.path.removeprefix("/rest/"),
         )
     tracks: list[Track] = []
+    if provider is None:
+        return routes.render_response(
+            SimilarSongsResponse(similarSongs=SimilarSongs(song=[])),
+            f,
+        )
     try:
         tracks = await provider.get_similar_songs(external_id, count=count)
     except Exception:
