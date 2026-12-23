@@ -111,6 +111,7 @@ class LoggingConfig(BaseSettings):
     format: str = "json"
     extra_fields: dict[str, str] = Field(default_factory=lambda: {"service": "subshim"})
     suppress: list[str] = ["httpx", "httpcore", "httpx2", "httpcore2"]
+    component_levels: dict[str, str] = Field(default_factory=dict)
 
     @field_validator("level", mode="after")
     @classmethod
@@ -128,6 +129,20 @@ class LoggingConfig(BaseSettings):
         if normalized not in _LOG_FORMATS:
             raise ValueError(f"logging.format must be json or console, got {v!r}")
         return normalized
+
+    @field_validator("component_levels", mode="after")
+    @classmethod
+    def validate_component_levels(cls, v: dict[str, str]) -> dict[str, str]:
+        for component, level in v.items():
+            normalized = level.strip().lower()
+            if normalized not in _LOG_LEVELS:
+                allowed = ", ".join(sorted(_LOG_LEVELS))
+                raise ValueError(
+                    f"logging.component_levels[{component!r}] must be one of "
+                    f"({allowed}), got {level!r}"
+                )
+            v[component] = normalized
+        return v
 
 
 class ObservabilityConfig(BaseSettings):
