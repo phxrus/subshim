@@ -42,6 +42,7 @@ from mutagen.id3 import (
     TSRC,
     TXXX,
     USLT,
+    ID3NoHeaderError,
 )
 from mutagen.mp4 import MP4, MP4Cover
 from mutagen.oggopus import OggOpus
@@ -100,6 +101,97 @@ def _text(value: str | None) -> str | None:
     return value.strip() if value and value.strip() else None
 
 
+def _replaygain_values(
+    r128: float | None, metadata: TrackMetadata
+) -> tuple[float | None, float | None]:
+    """Resolve integrated loudness and true peak.
+
+    The explicit ``r128`` argument wins; otherwise fall back to
+    ``metadata.extra["r128"]``. The peak always comes from
+    ``metadata.extra["r128_peak"]``.
+    """
+    extra = metadata.extra if isinstance(metadata.extra, dict) else {}
+    if r128 is None:
+        r128 = extra.get("r128")
+    tp = extra.get("r128_peak")
+    return r128, tp
+
+
+def _write_replaygain_id3(tags: Any, r128: float | None, tp: float | None) -> None:
+    """Write ReplayGain TXXX frames into ID3 tags.
+
+    Only written when ``r128`` is available. The peak may be positive
+    (linear value may exceed 1) and is not clamped.
+    """
+    if r128 is None:
+        return
+    tags.delall("TXXX:R128")
+    tags.add(TXXX(encoding=3, desc="R128", text=[str(r128)]))
+    if tp is None:
+        return
+    tags.delall("TXXX:REPLAYGAIN_TRACK_GAIN")
+    tags.add(
+        TXXX(
+            encoding=3,
+            desc="REPLAYGAIN_TRACK_GAIN",
+            text=[f"{-18.0 - r128:.2f} dB"],
+        )
+    )
+    tags.delall("TXXX:REPLAYGAIN_REFERENCE_LOUDNESS")
+    tags.add(
+        TXXX(
+            encoding=3,
+            desc="REPLAYGAIN_REFERENCE_LOUDNESS",
+            text=["-18.0 LUFS"],
+        )
+    )
+    if tp is not None:
+        tags.delall("TXXX:REPLAYGAIN_TRACK_PEAK")
+        tags.add(
+            TXXX(
+                encoding=3,
+                desc="REPLAYGAIN_TRACK_PEAK",
+                text=[f"{10 ** (tp / 20):.6f}"],
+            )
+        )
+
+
+def _write_replaygain_vorbis(tags: Any, r128: float | None, tp: float | None) -> None:
+    """Write ReplayGain Vorbis comment fields.
+
+    Only written when ``r128`` is available. Key names mirror the ID3
+    TXXX descriptions (``REPLAYGAIN_TRACK_GAIN`` etc.); ``R128`` is the
+    existing loudness key.
+    """
+    if r128 is None:
+        return
+    tags["R128"] = [str(r128)]
+    if tp is None:
+        return
+    tags["REPLAYGAIN_TRACK_GAIN"] = [f"{-18.0 - r128:.2f} dB"]
+    tags["REPLAYGAIN_REFERENCE_LOUDNESS"] = ["-18.0 LUFS"]
+    tags["REPLAYGAIN_TRACK_PEAK"] = [f"{10 ** (tp / 20):.6f}"]
+
+
+def _write_replaygain_mp4(tags: Any, r128: float | None, tp: float | None) -> None:
+    """Write ReplayGain MP4 free-form atoms.
+
+    Only written when ``r128`` is available. Writes the legacy ``R128`` atom
+    plus ``replaygain_track_gain`` and ``replaygain_track_peak`` per the
+    iTunes free-form atom convention.
+    """
+    if r128 is None:
+        return
+    tags["----:com.apple.iTunes:R128"] = [str(r128).encode()]
+    tags["----:com.apple.iTunes:replaygain_track_gain"] = [
+        f"{-18.0 - r128:.2f} dB".encode()
+    ]
+    if tp is not None:
+        tags["----:com.apple.iTunes:replaygain_track_peak"] = [
+            f"{10 ** (tp / 20):.6f}".encode()
+        ]
+
+
 def _write_id3(
     path: Path,
     metadata: TrackMetadata,
@@ -110,7 +202,10 @@ def _write_id3(
     lyrics: str | None = None,
 ) -> None:
     """ID3v2.4 tags for .mp3."""
-    tags = ID3(path)
+    try:
+        tags = ID3(path)
+    except ID3NoHeaderError:
+        tags = ID3()
 
     title = _text(metadata.title)
     if title:
@@ -171,9 +266,7 @@ def _write_id3(
                 text=[str(g) for g in metadata.artist_genres],
             )
         )
-    if r128 is not None:
-        tags.delall("TXXX:R128")
-        tags.add(TXXX(encoding=3, desc="R128", text=[str(r128)]))
+    _write_replaygain_id3(tags, *_replaygain_values(r128, metadata))
     if lyrics:
         tags.delall("USLT")
         tags.add(USLT(encoding=3, lang="eng", desc="", text=lyrics))
@@ -183,7 +276,7 @@ def _write_id3(
         tags.delall("APIC")
         tags.add(APIC(encoding=3, mime="image/jpeg", type=3, desc="Cover", data=data))
 
-    tags.save(v2_version=4)
+    tags.save(path, v2_version=4)
 
 
 def _write_vorbis(
@@ -275,8 +368,7 @@ def _vorbis_fields(
         tags["EXPLICIT"] = ["1" if metadata.explicit else "0"]
     if metadata.artist_genres:
         tags["ARTIST_GENRES"] = [str(g) for g in metadata.artist_genres]
-    if r128 is not None:
-        tags["R128"] = [str(r128)]
+    _write_replaygain_vorbis(tags, *_replaygain_values(r128, metadata))
     if lyrics:
         tags["LYRICS"] = [lyrics]
 
@@ -324,8 +416,7 @@ def _write_mp4(
         tags["----:com.apple.iTunes:ARTIST_GENRES"] = [
             str(g).encode("utf-8") for g in metadata.artist_genres
         ]
-    if r128 is not None:
-        tags["----:com.apple.iTunes:R128"] = [str(r128).encode("utf-8")]
+    _write_replaygain_mp4(tags, *_replaygain_values(r128, metadata))
     if lyrics:
         tags[f"{_MP4_COPYRIGHT}lyr"] = [lyrics]
 
