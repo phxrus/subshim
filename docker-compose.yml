@@ -10,8 +10,14 @@ services:
     ports:
       - "8080:8080"
     volumes:
+      # Host prep (run once): mkdir -p /opt/subshim/{config,data,downloads,persisted}
+      # && chown -R 1000:1000 /opt/subshim  (Docker creates missing bind dirs
+      # root:root; the container runs as appuser uid/gid 1000 and cannot write
+      # to root-owned dirs).
       - ./config:/config:ro
       - ./data:/data
+      - ./downloads:/cache/downloads
+      - ./persisted:/cache/persisted
     environment:
       # Upstream and client come from .env; the keys on the left are what the
       # container settings expect, the values are this deployment's.
@@ -20,9 +26,14 @@ services:
       SUBSHIM_UPSTREAM_PASS: ${SUBSHIM_UPSTREAM_PASS}
       SUBSHIM_CLIENT_USER: ${SUBSHIM_CLIENT_USER}
       SUBSHIM_CLIENT_PASS: ${SUBSHIM_CLIENT_PASS}
+      # Image ENV already pins SUBSHIM_DOWNLOAD__DOWNLOADS_DIR=/cache/downloads
+      # and SUBSHIM_DOWNLOAD__PERSISTED_DIR=/cache/persisted; explicit env here
+      # would override them. Keep SUBSHIM_DATA_DIR for the DB/covers path.
       SUBSHIM_DATA_DIR: /data
       SUBSHIM_STORAGE_MODE: ${SUBSHIM_STORAGE_MODE:-cache}
       SUBSHIM_CACHE_TTL: ${SUBSHIM_CACHE_TTL:-3600}
+      SUBSHIM_DOWNLOAD__ENABLED: "true"
+      SUBSHIM_PROMOTE_MIN_RATING: "5"
       SUBSHIM_PATH_TEMPLATE: ${SUBSHIM_PATH_TEMPLATE:-{artist}/{album}/{track:02d} - {title}}
     healthcheck:
       # The runtime image is python:3.12-slim and has no curl.

@@ -39,10 +39,12 @@ RUN uv pip install --no-deps -e .
 # ---- Runtime Stage ----
 FROM python:3.12-slim AS runtime
 
-# Non-root user. uid/gid 1000 matches the usual first host user, so
-# bind-mounted /config, /data and /downloads stay writable without a
-# host-side chown. Existing volumes created by 1.0.0 (uid 10000) need a
-# one-time `chown -R 1000:1000 /data` (see docs/getting-started.md).
+# Non-root user. uid/gid 1000 matches the usual first host user.
+# Bind-mounted dirs that Docker creates (e.g. /cache/downloads, /cache/persisted,
+# /config, /data) are owned root:root on the host, so the host must chown them
+# to 1000:1000 (see the docker-compose.yml host prep comment). Existing volumes
+# created by 1.0.0 (uid 10000) need a one-time `chown -R 1000:1000 /data`
+# (see docs/getting-started.md).
 RUN groupadd --gid 1000 appuser \
     && useradd --no-create-home --uid 1000 --gid 1000 appuser
 
@@ -66,8 +68,13 @@ ENV PATH="/app/.venv/bin:$PATH"
 # Copy source (for entry points, config)
 COPY --from=builder /app/src ./src
 
-# Data directories
-RUN mkdir -p /data /downloads /config /music && chown -R appuser:appuser /data /downloads /config
+# Data directories. /cache/downloads is the tmp download cache (swept by TTL),
+# /cache/persisted holds starred / rating>=promote_min_rating tracks (never swept).
+# /data holds library.db and covers. /config holds the optional config.yaml.
+ENV SUBSHIM_DOWNLOAD__DOWNLOADS_DIR=/cache/downloads \
+    SUBSHIM_DOWNLOAD__PERSISTED_DIR=/cache/persisted
+RUN mkdir -p /data /config /music /cache/downloads /cache/persisted \
+    && chown -R appuser:appuser /data /config /cache/downloads /cache/persisted
 
 # Default config so the container starts without a mounted config file.
 # Replace it at run time (mount your own /config/config.yaml or use the

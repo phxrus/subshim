@@ -28,6 +28,21 @@ storage:
   sqlite_path: "/data/library.db"
   wal_mode: true
 
+# download - background track download during streaming
+download:
+  enabled: false                  # true - on stream miss, cache the track in background
+  concurrent_downloads: 3
+  chunk_size: 8192
+  downloads_dir: "/cache/downloads"   # tmp cache, swept by TTL
+  persisted_dir: "/cache/persisted"   # starred / rating>=promote_min_rating, never swept
+
+# storage_mode - what happens to a downloaded file
+# cache   - temp folder; promoted on star/rating, removed after cache_ttl minutes
+# persist - moved straight to the permanent folder, never removed
+storage_mode: "cache"
+cache_ttl: 3600                  # minutes; 0 disables the sweeper
+promote_min_rating: 5            # 0-5: rating threshold for promotion
+
 logging:
   level: "info"
   format: "json"
