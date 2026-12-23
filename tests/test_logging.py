@@ -28,7 +28,15 @@ from subshim.core.config import (
 from subshim.core.models import StreamHandle
 from subshim.core.provider import MusicProvider, ProviderRegistry
 from subshim.core.storage import TrackMapping
-from subshim.logging_setup import configure_logging, redact_text, sanitize_url
+from subshim.logging_setup import (
+    _colorize,
+    _ConsoleRenderer,
+    _LevelFilter,
+    configure_logging,
+    redact_text,
+    sanitize_url,
+    short_level,
+)
 from subshim.providers.subsonic.api import SubsonicAPI
 from subshim.services.library import LibraryService
 from subshim.services.stream import StreamService
@@ -763,3 +771,151 @@ def test_render_response_error_logs_code_without_traceback(
     assert errors
     assert errors[-1]["code"] == 70
     assert "exception" not in errors[-1]
+
+
+def test_console_renderer_covers_all_value_shapes() -> None:
+    renderer = _ConsoleRenderer(colors=True)
+    base = {
+        "timestamp": "2026-12-23 09:37:46.312",
+        "level": "info",
+        "logger": "subshim.relay",
+        "event": "upstream request failed",
+    }
+
+    # duration_ms -> dur=7.7ms
+    event = dict(base, duration_ms=7.7)
+    assert "dur=7.7ms" in renderer(None, None, event)
+
+    # dur key (fallback branch)
+    event = dict(base, dur=3.14)
+    assert "dur=3.1ms" in renderer(None, None, event)
+
+    # url string sanitized
+    event = dict(base, url="https://up.example/rest/ping?u=user&p=pass")
+    assert "u=***" in renderer(None, None, event)
+    assert "p=***" in renderer(None, None, event)
+
+    # bool
+    event = dict(base, ok=True, ready=False)
+    line = renderer(None, None, event)
+    assert "ok=true" in line and "ready=false" in line
+
+    # int / float / None / str
+    event = dict(base, count=5, ratio=0.5, empty=None, msg="hello")
+    line = renderer(None, None, event)
+    assert "count=5" in line
+    assert "ratio=0.5" in line
+    assert "empty=" in line
+    assert "msg=hello" in line
+
+    # nested object -> str(value)
+    event = dict(base, obj={"a": 1})
+    assert "obj=" in renderer(None, None, event)
+
+    # value with spaces gets double-quoted
+    event = dict(base, note="two words")
+    line = renderer(None, None, event)
+    assert 'note="two words"' in line
+
+    # value with quote gets escaped
+    event = dict(base, note='say "hi"')
+    line = renderer(None, None, event)
+    assert 'note="say \\"hi\\""' in line
+
+
+def test_console_renderer_drops_fixed_fields() -> None:
+    renderer = _ConsoleRenderer(colors=True)
+    event = {
+        "timestamp": "2026-12-23 09:37:46.312",
+        "level": "debug",
+        "logger": "subshim.deps",
+        "event": "the event",
+        "service": "subshim",
+        "env": "test",
+    }
+    line = renderer(None, None, event)
+    assert line.startswith("2026-12-23 09:37:46.312 DBG   deps  the event")
+    assert "service=subshim" in line
+    assert "env=test" in line
+
+
+def test_console_renderer_exception_and_colorize() -> None:
+    renderer = _ConsoleRenderer(colors=True)
+    event = {
+        "timestamp": "2026-12-23 09:37:46.312",
+        "level": "error",
+        "logger": "subshim.x",
+        "event": "boom",
+        "exception": "Traceback...\nValueError: bad",
+    }
+    line = renderer(None, None, event)
+    assert "ValueError: bad" in line
+    # colorize directly: error -> red
+    colored = _colorize("error", "hi there")
+    assert colored.startswith("\x1b[31m") and colored.endswith("\x1b[0m")
+    assert "hi there" in colored
+
+
+def test_no_color_disables_color() -> None:
+    import os
+
+    old = os.environ.get("NO_COLOR")
+    os.environ["NO_COLOR"] = "1"
+    try:
+        renderer = _ConsoleRenderer(colors=True)
+        assert renderer._colors is False
+    finally:
+        if old is None:
+            os.environ.pop("NO_COLOR", None)
+        else:
+            os.environ["NO_COLOR"] = old
+
+
+def test_level_filter_component_override() -> None:
+    import logging
+
+    general = logging.INFO
+    overrides = {"relay": logging.DEBUG}
+
+    relay_rec = logging.LogRecord(
+        name="subshim.relay",
+        level=logging.DEBUG,
+        pathname=__file__,
+        lineno=1,
+        msg="d",
+        args=(),
+        exc_info=None,
+    )
+    deps_rec = logging.LogRecord(
+        name="subshim.deps",
+        level=logging.DEBUG,
+        pathname=__file__,
+        lineno=1,
+        msg="d",
+        args=(),
+        exc_info=None,
+    )
+    info_rec = logging.LogRecord(
+        name="subshim.deps",
+        level=logging.INFO,
+        pathname=__file__,
+        lineno=1,
+        msg="i",
+        args=(),
+        exc_info=None,
+    )
+
+    f = _LevelFilter(general, overrides)
+    assert f.filter(relay_rec) is True   # component override -> debug
+    assert f.filter(deps_rec) is False   # general info hides debug
+    assert f.filter(info_rec) is True
+
+
+def test_short_level_names() -> None:
+    assert short_level("debug") == "DBG "
+    assert short_level("info") == "INFO"
+    assert short_level("warning") == "WARN"
+    assert short_level("warn") == "WARN"
+    assert short_level("error") == "ERR "
+    assert short_level("critical") == "CRIT"
+    assert short_level("bogus") == "BOGU"
