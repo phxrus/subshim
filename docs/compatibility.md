@@ -80,6 +80,18 @@ configured provider advertises the capability. `getAlbumList` and
 `getAlbumList2` accept `type=highest` and forward it to the provider's album
 list.
 
+### D-02: `byYear` without `fromYear`/`toYear`
+
+| Client | Endpoint | subshim (server) | Navidrome | Note |
+|---|---|---|---|---|
+| Navidrome reference | `getAlbumList2` `type=byYear` without `fromYear`/`toYear` | ok, 500 albums using defaults 2000..current year (CHANGELOG 1.0.2) | code=10 "missing parameter: fromYear" | Intentional compatibility deviation per CHANGELOG 1.0.2 |
+
+### D-03: negative years
+
+| Client | Endpoint | subshim (server) | Navidrome | Note |
+|---|---|---|---|---|
+| Navidrome reference | `type=byYear&fromYear=-1&toYear=2022` | code=10 "Invalid parameter fromYear: year must be non-negative" | ok, 10 albums | Intentional compatibility deviation per CHANGELOG 1.0.2 |
+
 ## Passthrough response normalization
 
 Relayed `/rest/*` responses are passed through from the upstream except for
