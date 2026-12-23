@@ -232,10 +232,10 @@ Nested values are supplied as JSON, for example
 With `format: console`, each event renders as one plain human line:
 
 ```
-2026-12-23 09:37:46.312 WARN  relay  upstream request failed  dur=7.7ms error="Name or service not known" method=GET path=/rest/getPlayQueue.view provider=main
+2026-12-23 09:37:46.312 WARN relay upstream request failed  dur=7.7ms error="Name or service not known" method=GET path=/rest/getPlayQueue.view provider=main
 ```
 
-Layout is `<timestamp> <LEVEL>  <component>  <message>  <key=value ...>`:
+Layout is `<timestamp> <LEVEL> <component> <message>  <key=value ...>`:
 
 * `<timestamp>` is local time ISO-8601 with milliseconds (`YYYY-MM-DD HH:MM:SS.mmm`).
 * `<LEVEL>` is a 4-char padded name: `DBG`, `INFO`, `WARN`, `ERR`, `CRIT`.

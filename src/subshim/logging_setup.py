@@ -11,7 +11,7 @@ Two renderers (R1):
   plus ``level`` and ``timestamp``.
 * ``console`` (R3): a single human line per event::
 
-      <timestamp> <LEVEL>  <component>  <message>  [key=value ...]
+      <timestamp> <LEVEL> <component> <message>  [key=value ...]
 
   ``LEVEL`` is a 4-char padded name (``DBG ``/``INFO``/``WARN``/``ERR ``/``CRIT``),
   ``component`` is the last logger segment, fields are sorted by name and
@@ -146,7 +146,9 @@ _STANDARD_RECORD_ATTRS = frozenset(
 )
 
 #: Console fields rendered in fixed positions, never emitted as key=value.
-_CONSOLE_FIXED_FIELDS = frozenset({"event", "timestamp", "level", "logger"})
+#: ``service`` (from ``extra_fields``) is excluded here so it appears in JSON
+#: lines only, never in a console key=value tail (R3).
+_CONSOLE_FIXED_FIELDS = frozenset({"event", "timestamp", "level", "logger", "service"})
 
 
 def _is_secret_key(key: str) -> bool:
@@ -298,7 +300,7 @@ class _ConsoleRenderer:
                 out_key = "dur"
             parts.append(f"{out_key}={_format_console_value(key, value)}")
 
-        line = f"{timestamp} {level}  {component}  {message}"
+        line = f"{timestamp} {level} {component} {message}"
         if parts:
             line += f"  {' '.join(parts)}"
 

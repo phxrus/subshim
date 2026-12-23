@@ -165,7 +165,7 @@ def test_console_format_is_plain_text(capsys: pytest.CaptureFixture[str]) -> Non
     output = capsys.readouterr().out
     line = next(line for line in output.splitlines() if "console_event" in line)
     assert not line.lstrip().startswith("{")
-    assert "service=subshim" in line
+    assert "service=subshim" not in line  # console has no service=subshim (JSON only)
     assert "\x1b[" not in output
 
 
@@ -344,17 +344,14 @@ def test_console_format_renders_r3_line(capsys: pytest.CaptureFixture[str]) -> N
     line = _console_line(output, "upstream request failed")
 
     assert not line.lstrip().startswith("{")
-    assert "  WARN  " not in line  # info is INFO
-    assert " INFO  relay  upstream request failed" in line
-    assert "service=subshim" in line
+    assert " INFO relay upstream request failed" in line
+    assert "service=subshim" not in line  # console has no service=subshim (JSON only)
     assert "env=test" in line
     assert "dur=7.7ms" in line
     assert "method=GET" in line
     assert 'error="Name or service not known"' in line
     assert "path=/rest/getPlayQueue.view" in line
     assert "provider=main" in line
-    assert "service=subshim" in line
-    assert "env=test" in line
     # fields are sorted by name
     fields_tail = line[line.index("dur=") :]
     assert (
@@ -834,8 +831,8 @@ def test_console_renderer_drops_fixed_fields() -> None:
         "env": "test",
     }
     line = renderer("logger", "debug", event)
-    assert line.startswith("2026-12-23 09:37:46.312 DBG   deps  the event")
-    assert "service=subshim" in line
+    assert line.startswith("2026-12-23 09:37:46.312 DBG  deps the event")
+    assert "service=subshim" not in line  # console has no service=subshim (JSON only)
     assert "env=test" in line
 
 
