@@ -32,8 +32,8 @@ services:
       SUBSHIM_DATA_DIR: /data
       SUBSHIM_STORAGE_MODE: ${SUBSHIM_STORAGE_MODE:-cache}
       SUBSHIM_CACHE_TTL: ${SUBSHIM_CACHE_TTL:-3600}
-      SUBSHIM_DOWNLOAD__ENABLED: "true"
-      SUBSHIM_PROMOTE_MIN_RATING: "5"
+      SUBSHIM_DOWNLOAD__ENABLED: ${SUBSHIM_DOWNLOAD__ENABLED:-true}
+      SUBSHIM_PROMOTE_MIN_RATING: ${SUBSHIM_PROMOTE_MIN_RATING:-5}
       SUBSHIM_PATH_TEMPLATE: ${SUBSHIM_PATH_TEMPLATE:-{artist}/{album}/{track:02d} - {title}}
     healthcheck:
       # The runtime image is python:3.12-slim and has no curl.

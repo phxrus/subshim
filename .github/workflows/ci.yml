@@ -180,11 +180,20 @@ jobs:
           BASE_URL: http://localhost:18080
           U: admin
           P: smokepass
+          CONTAINER: subshim-ci
         run: |
+          # Host bind dirs chowned 1000:1000 so the appuser (uid/gid 1000)
+          # can write downloads / persisted (compose mounts bind these).
+          mkdir -p "$GITHUB_WORKSPACE/build/downloads" "$GITHUB_WORKSPACE/build/persisted"
+          chown -R 1000:1000 "$GITHUB_WORKSPACE/build/downloads" "$GITHUB_WORKSPACE/build/persisted"
           docker run -d --name subshim-ci -p 18080:8080 \
             -e SUBSHIM_CLIENT_USER=admin -e SUBSHIM_CLIENT_PASS=smokepass \
             -e SUBSHIM_UPSTREAM_TYPE=local -e SUBSHIM_UPSTREAM_URL=/music \
+            -e SUBSHIM_STORAGE_MODE=cache -e SUBSHIM_CACHE_TTL=3600 \
+            -e SUBSHIM_DOWNLOAD__ENABLED=true -e SUBSHIM_PROMOTE_MIN_RATING=5 \
             -v "$GITHUB_WORKSPACE/build/music:/music:ro" \
+            -v "$GITHUB_WORKSPACE/build/downloads:/cache/downloads" \
+            -v "$GITHUB_WORKSPACE/build/persisted:/cache/persisted" \
             subshim:ci
           # wait for /health up to 60s
           healthy=false
