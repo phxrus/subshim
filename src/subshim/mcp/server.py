@@ -11,9 +11,13 @@ from __future__ import annotations
 
 import importlib
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
+from subshim import __version__
+from subshim.core.config import get_settings
+from subshim.logging_setup import log_startup_banner
 from subshim.mcp import tools as tool_handlers
 from subshim.mcp.runtime import LiveServices
 from subshim.mcp.tools import SubshimServices
@@ -134,5 +138,19 @@ def create_server(services: SubshimServices | None = None) -> Any:
 def serve_stdio(config_path: Path | None = None) -> None:
     """Run the MCP server over stdio with the given Subshim config."""
     _configure_stdio_logging(config_path)
+    settings = get_settings()
+    started = time.perf_counter()
+    config_path_str = str(config_path or "(none)")
+    listen = f"{settings.server.host}:{settings.server.port}"
+    log_startup_banner(
+        version=__version__,
+        config_path=config_path_str,
+        level=settings.logging.level,
+        log_format=settings.logging.format,
+        listen=listen,
+        providers=[],
+        enrichers=[],
+        ready_seconds=time.perf_counter() - started,
+    )
     server = create_server(LiveServices(config_path=config_path))
     server.run(transport="stdio")

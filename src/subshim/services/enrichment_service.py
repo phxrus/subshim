@@ -82,6 +82,11 @@ class EnrichmentService:
         """Whether enrichment is enabled and has at least one enabled enricher."""
         return self._enabled and self._runner is not None and bool(self._enrichers)
 
+    @property
+    def enrichers(self) -> list[EnricherProvider]:
+        """Return the loaded enricher providers (for startup banner introspection)."""
+        return list(self._enrichers)
+
     async def start(self, settings: Settings | None = None) -> None:
         """Load enrichers through the registry and create the runner.
 

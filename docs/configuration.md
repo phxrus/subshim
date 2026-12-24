@@ -223,6 +223,7 @@ upstream client):
 |`logging.suppress`|list|`["httpx", "httpcore", "httpx2", "httpcore2"]`|logger names (and their children) dropped from output at every level; the `httpx2`/`httpcore2` names cover the HTTP stack used by the optional MCP SDK and Starlette test client|
 |`logging.component_levels`|object|`{}`|per-component minimum level overrides, e.g. `{"relay": "debug"}`; keys are component names (last logger segment), values are any valid `logging.level`; case-insensitive|
 |`logging.upstream_interval`|int|`60`|seconds between `upstream_still_down` log repeats while an upstream stays down; `0` disables still-down periodic logging (R5). `upstream_unreachable`/`upstream_recovered` are unaffected and always logged once|
+|`logging.access`|bool|`true`|when `true`, emits one INFO access line per HTTP request (`method`, `path` with masked query params, `status`, `dur` ms); when `false`, no per-request access lines are emitted (errors still logged via error handlers)|
 
 All logs go to stdout, except the MCP stdio server (`subshim mcp serve`),
 which writes them to stderr so stdout stays reserved for JSON-RPC. JSON lines
@@ -441,6 +442,7 @@ variables work without a double underscore.
 |`SUBSHIM_LOGGING__EXTRA_FIELDS`|logging.extra_fields|JSON object of fields added to every log line|
 |`SUBSHIM_LOGGING__SUPPRESS`|logging.suppress|JSON array of logger names to drop (default `["httpx","httpcore","httpx2","httpcore2"]`)|
 |`SUBSHIM_LOGGING__UPSTREAM_INTERVAL`|logging.upstream_interval|seconds between `upstream_still_down` log repeats while an upstream stays down; `0` disables still-down periodic logging (R5)|
+|`SUBSHIM_LOGGING__ACCESS`|logging.access|`true` enables INFO access lines per HTTP request; `false` disables them|
 |`SUBSHIM_OBSERVABILITY__METRICS_ENABLED`|observability.metrics_enabled|enable `/metrics`|
 |`SUBSHIM_OBSERVABILITY__METRICS_PATH`|observability.metrics_path|metrics endpoint path|
 |`SUBSHIM_PLAYLIST_SYNC__AUTO_UPDATE`|playlist_sync.auto_update|enable automatic playlist updates (default `false`)|

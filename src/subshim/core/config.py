@@ -113,6 +113,7 @@ class LoggingConfig(BaseSettings):
     suppress: list[str] = ["httpx", "httpcore", "httpx2", "httpcore2"]
     component_levels: dict[str, str] = Field(default_factory=dict)
     upstream_interval: int = 60
+    access: bool = True
 
     @field_validator("level", mode="after")
     @classmethod

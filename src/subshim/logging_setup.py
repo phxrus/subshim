@@ -64,6 +64,84 @@ def short_level(level_name: str) -> str:
     )
 
 
+def log_startup_banner(
+    *,
+    version: str,
+    config_path: str,
+    level: str,
+    log_format: str,
+    listen: str,
+    providers: list[tuple[str, str]],
+    enrichers: list[tuple[str, str]],
+    ready_seconds: float | None = None,
+    problems: list[str] | None = None,
+) -> None:
+    """Emit one startup INFO banner as one key=value line per param.
+
+    Each param is a separate ``log.info(key=value)`` so every line carries a
+    timestamp+level and is rendered by the active renderer. Problems appear
+    as WARN lines inside the block. No secrets; URLs already masked by callers.
+    """
+    log = structlog.get_logger("subshim.startup")
+    problems = problems or []
+
+    entries: list[tuple[str, str]] = [
+        ("version", version),
+        ("config", config_path),
+        ("level", level),
+        ("format", log_format),
+        ("listen", listen),
+    ]
+    entries.extend(("provider", f"{name} {status}") for name, status in providers)
+    entries.extend(("enricher", f"{name} {status}") for name, status in enrichers)
+    if ready_seconds is not None:
+        entries.append(("ready", f"{ready_seconds:.1f}s"))
+
+    for key, value in entries:
+        log.info(key, value=value)
+
+    for problem in problems:
+        log.warning("startup_problem", problem=problem)
+
+
+def route_third_party_loggers(
+    *,
+    general_level: int,
+    component_levels: Mapping[str, int],
+    suppress_names: Iterable[str],
+    renderer: Any,
+) -> None:
+    """Route uvicorn/uvicorn.access/httpx/aiohttp/sqlalchemy through structlog.
+
+    Adds a ProcessorFormatter handler (same chain as subshim) to each named
+    stdlib logger, suppresses uvicorn's default ``INFO: 127.0.0.1`` access
+    lines, and sets levels so only the configured minimum and above pass.
+    """
+    formatter = ProcessorFormatter(
+        foreign_pre_chain=_shared_processors({}),
+        processors=[ProcessorFormatter.remove_processors_meta, renderer],
+    )
+    handler: logging.Handler = _SubshimStreamHandler(sys.stdout)
+    handler.setFormatter(formatter)
+    handler.addFilter(_SuppressFilter(suppress_names))
+    handler.addFilter(_LevelFilter(general_level, component_levels))
+
+    for name in (
+        "uvicorn",
+        "uvicorn.access",
+        "httpx",
+        "httpx2",
+        "aiohttp",
+        "sqlalchemy",
+    ):
+        logger = logging.getLogger(name)
+        for existing in list(logger.handlers):
+            logger.removeHandler(existing)
+        logger.addHandler(handler)
+        logger.setLevel(general_level)
+        logger.propagate = False
+
+
 _CREDENTIAL_KEYS = frozenset(
     {
         "u",
@@ -469,6 +547,15 @@ def configure_logging(config: LoggingConfig, *, stream: IO[str] | None = None) -
     root.addHandler(handler)
     root.setLevel(min_level)
     logging.getLogger("subshim").setLevel(min_level)
+
+    # Route third-party stdlib loggers (uvicorn, httpx, aiohttp, sqlalchemy)
+    # through the same renderer + level filters so they share one output.
+    route_third_party_loggers(
+        general_level=general_level,
+        component_levels=component_levels,
+        suppress_names=config.suppress,
+        renderer=renderer,
+    )
 
     structlog.configure(
         processors=[*processors, ProcessorFormatter.wrap_for_formatter],
