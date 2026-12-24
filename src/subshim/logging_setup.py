@@ -22,6 +22,7 @@ Two renderers (R1):
 from __future__ import annotations
 
 import datetime as _dt
+import json
 import logging
 import os
 import re
@@ -289,6 +290,7 @@ class _ConsoleRenderer:
         logger_name = str(event_dict.pop("logger", ""))
         component = logger_name.rsplit(".", 1)[-1] if logger_name else ""
         message = str(event_dict.pop("event", ""))
+        exc = event_dict.pop("exception", None)
 
         parts: list[str] = []
         for key in sorted(event_dict):
@@ -304,12 +306,29 @@ class _ConsoleRenderer:
         if parts:
             line += f"  {' '.join(parts)}"
 
-        exc = event_dict.get("exception")
         if exc:
             line += "\n" + exc
 
         if self._colors:
             line = _colorize(level, line)
+        return line
+
+
+class _TracebackRenderer:
+    """Render a JSON event as one line followed by raw traceback lines (R4).
+
+    Pops ``exception`` before serialising so the first line is a single JSON
+    object (message + fields, level ERROR on the first line for tracebacks),
+    then appends the raw traceback lines verbatim afterwards.
+    """
+
+    def __call__(
+        self, logger: WrappedLogger, method_name: str, event_dict: EventDict
+    ) -> str:
+        exc = event_dict.pop("exception", None)
+        line = json.dumps(event_dict, ensure_ascii=False)
+        if exc:
+            line += "\n" + exc
         return line
 
 
@@ -427,7 +446,7 @@ def configure_logging(config: LoggingConfig, *, stream: IO[str] | None = None) -
     if log_format == "console":
         renderer = _ConsoleRenderer(colors=True)
     else:
-        renderer = structlog.processors.JSONRenderer()
+        renderer = _TracebackRenderer()
 
     processors = _shared_processors(config.extra_fields)
     formatter = ProcessorFormatter(

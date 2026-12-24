@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import time
 from collections.abc import AsyncIterator, Iterable
-from urllib.parse import parse_qsl, unquote_plus, urlencode
+from urllib.parse import parse_qsl, unquote_plus, urlencode, urlsplit
 
 import httpx
 import structlog
@@ -24,9 +24,12 @@ from subshim.api.relay_info import (
     translate_info_query,
 )
 from subshim.core.config import UpstreamConfig, get_settings
+from subshim.core.upstream_state import UpstreamState
 from subshim.logging_setup import sanitize_url
 
 logger = structlog.get_logger()
+
+_upstream_state = UpstreamState()
 
 _TYPES = {"subsonic", "subsonic_upstream"}
 _HOP_BY_HOP = {
@@ -179,6 +182,17 @@ def _headers(
     return headers
 
 
+def _upstream_host(url: str | None) -> str | None:
+    if not url:
+        return None
+    parts = urlsplit(url)
+    host = parts.hostname
+    port = parts.port
+    if host is None:
+        return None
+    return f"{host}:{port}" if port else host
+
+
 def _upstream_url(base: str, path: str, query: str) -> str:
     base = base.rstrip("/")
     suffix = path.removeprefix("/rest") if base.endswith("/rest") else path
@@ -292,20 +306,57 @@ async def relay(request: Request, path: str) -> Response:
     sent_at = time.perf_counter()
     try:
         upstream_response = await client.send(outbound, stream=True)
+        result = _upstream_state.record(
+            upstream.name,
+            _upstream_host(upstream.url),
+            True,
+            interval=float(
+                getattr(
+                    getattr(get_settings(), "logging", None),
+                    "upstream_interval",
+                    60,
+                )
+            ),
+        )
+        if result is not None:
+            event, suppressed = result
+            logger.info(
+                "upstream_recovered",
+                provider=upstream.name,
+                method=request.method,
+                url=safe_url,
+                state_event=event,
+                suppressed_repeats=suppressed,
+                duration_ms=round((time.perf_counter() - started) * 1000, 1),
+            )
     except _BodyTooLarge:
         await client.aclose()
         return JSONResponse(status_code=413, content=too_large)
     except httpx.HTTPError as exc:
         await client.aclose()
-        logger.warning(
-            "relay_failed",
-            provider=upstream.name,
-            method=request.method,
-            url=safe_url,
-            path=_redact(request.url.path),
-            error=_redact(str(exc)),
-            duration_ms=round((time.perf_counter() - started) * 1000, 1),
+        result = _upstream_state.record(
+            upstream.name,
+            _upstream_host(upstream.url),
+            False,
+            interval=float(
+                getattr(
+                    getattr(get_settings(), "logging", None), "upstream_interval", 60
+                )
+            ),
         )
+        if result is not None:
+            event, suppressed = result
+            logger.warning(
+                "relay_failed",
+                provider=upstream.name,
+                method=request.method,
+                url=safe_url,
+                path=_redact(request.url.path),
+                error=_redact(str(exc)),
+                state_event=event,
+                suppressed_repeats=suppressed,
+                duration_ms=round((time.perf_counter() - started) * 1000, 1),
+            )
         response_format = get_format(request, request.query_params.get("f"))
         return render_response(
             SubsonicErrorResponse(

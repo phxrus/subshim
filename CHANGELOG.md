@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 - Logging R1-R3: two renderers (`json` default, `console`) chosen by `logging.format` / `SUBSHIM_LOGGING__FORMAT`; `logging.level` / `logging.component_levels` (and `SUBSHIM_LOGGING__*` equivalents) control the general and per-component minimum level; console lines render `<timestamp> <LEVEL>  <component>  <message>  key=value ...` with 4-char padded levels (`DBG`/`INFO`/`WARN`/`ERR`/`CRIT`), local ms timestamps, ANSI only on TTY with `NO_COLOR` unset; secrets masked at all levels; one failure one line (R4).
+- Logging R4/R5: `logging.upstream_interval` (default `60`, env `SUBSHIM_LOGGING__UPSTREAM_INTERVAL`, `0` disables still-down periodic logging). `upstream_unreachable` logged once per failure then suppressed; `upstream_still_down` logged every `upstream_interval` seconds while down with the suppressed-repeat count; `upstream_recovered` logged once on recovery with the suppressed-repeat count. `relay_failed` WARN logged only once per failure window (relay handler).
 
 ## [1.3.0] - 2026-12-23
 

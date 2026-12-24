@@ -112,6 +112,7 @@ class LoggingConfig(BaseSettings):
     extra_fields: dict[str, str] = Field(default_factory=lambda: {"service": "subshim"})
     suppress: list[str] = ["httpx", "httpcore", "httpx2", "httpcore2"]
     component_levels: dict[str, str] = Field(default_factory=dict)
+    upstream_interval: int = 60
 
     @field_validator("level", mode="after")
     @classmethod
@@ -142,6 +143,13 @@ class LoggingConfig(BaseSettings):
                     f"({allowed}), got {level!r}"
                 )
             v[component] = normalized
+        return v
+
+    @field_validator("upstream_interval", mode="after")
+    @classmethod
+    def validate_upstream_interval(cls, v: int) -> int:
+        if v < 0:
+            raise ValueError(f"logging.upstream_interval must be >= 0, got {v!r}")
         return v
 
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Generator
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -15,6 +15,7 @@ from starlette.requests import Request
 import subshim.api.routes  # noqa: F401 - wraps routes before importing relay
 from subshim.api.routers import relay as relay_module
 from subshim.core.config import UpstreamConfig, get_settings
+from subshim.core.upstream_state import UpstreamState
 
 UP = UpstreamConfig(name="up", type="subsonic", url="http://upstream.example:4533")
 
@@ -770,3 +771,192 @@ async def test_error_and_limit_paths(monkeypatch: pytest.MonkeyPatch) -> None:
         body=[b"id=1", b"&x=2"],
     )
     assert (await relay_module.relay(oversized_form, "getSong")).status_code == 413
+
+
+@pytest.fixture(autouse=True)
+def _restore_upstream_state() -> Generator[None, None, None]:
+    original = relay_module._upstream_state
+    yield
+    relay_module._upstream_state = original
+
+
+async def test_relay_logs_upstream_unreachable_once_then_suppresses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = SimpleNamespace(
+        upstreams=[UP],
+        clients=[],
+        server=SimpleNamespace(
+            mode="standalone", max_request_size=1024, request_timeout=5
+        ),
+    )
+    monkeypatch.setattr(relay_module, "get_settings", lambda: settings)
+    monkeypatch.setattr(relay_module, "_select_upstream", lambda: UP)
+
+    class _Logs:
+        def __init__(self) -> None:
+            self.events: list[tuple[str, dict[str, Any]]] = []
+
+        def warning(self, event: str, **kwargs: Any) -> None:
+            self.events.append((event, kwargs))
+
+    logs = _Logs()
+    monkeypatch.setattr(relay_module, "logger", logs)
+
+    call_count = 0
+
+    async def boom(request: httpx.Request) -> httpx.Response:
+        nonlocal call_count
+        call_count += 1
+        raise httpx.ConnectError("down")
+
+    monkeypatch.setattr(
+        relay_module,
+        "create_relay_client",
+        lambda timeout: httpx.AsyncClient(
+            transport=httpx.MockTransport(boom), timeout=httpx.Timeout(timeout)
+        ),
+    )
+
+    relay_module._upstream_state = UpstreamState(now=lambda: 0.0)  # reset state
+
+    await relay_module.relay(_request(), "getSong")
+    await relay_module.relay(_request(), "getSong")
+    await relay_module.relay(_request(), "getSong")
+
+    unreachable = [
+        (event, kwargs)
+        for event, kwargs in logs.events
+        if kwargs.get("state_event") == "upstream_unreachable"
+    ]
+    assert len(unreachable) == 1
+    assert unreachable[0][0] == "relay_failed"
+    assert unreachable[0][1]["suppressed_repeats"] == 0
+
+
+async def test_relay_logs_still_down_after_interval(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = SimpleNamespace(
+        upstreams=[UP],
+        clients=[],
+        server=SimpleNamespace(
+            mode="standalone", max_request_size=1024, request_timeout=5
+        ),
+    )
+    monkeypatch.setattr(relay_module, "get_settings", lambda: settings)
+    monkeypatch.setattr(relay_module, "_select_upstream", lambda: UP)
+
+    class _Logs:
+        def __init__(self) -> None:
+            self.events: list[tuple[str, dict[str, Any]]] = []
+
+        def warning(self, event: str, **kwargs: Any) -> None:
+            self.events.append((event, kwargs))
+
+        def info(self, event: str, **kwargs: Any) -> None:
+            self.events.append((event, kwargs))
+
+    logs = _Logs()
+    monkeypatch.setattr(relay_module, "logger", logs)
+
+    times = iter([0.0, 0.0, 120.0])
+
+    async def boom(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("down")
+
+    monkeypatch.setattr(
+        relay_module,
+        "create_relay_client",
+        lambda timeout: httpx.AsyncClient(
+            transport=httpx.MockTransport(boom), timeout=httpx.Timeout(timeout)
+        ),
+    )
+
+    relay_module._upstream_state = UpstreamState(now=lambda: next(times))
+
+    await relay_module.relay(_request(), "getSong")  # t=0 unreachable
+    await relay_module.relay(_request(), "getSong")  # t=0 suppressed (same instant)
+    await relay_module.relay(_request(), "getSong")  # t=120 still_down
+
+    unreachable = [
+        (event, kwargs)
+        for event, kwargs in logs.events
+        if kwargs.get("state_event") == "upstream_unreachable"
+    ]
+    still_down = [
+        (event, kwargs)
+        for event, kwargs in logs.events
+        if kwargs.get("state_event") == "upstream_still_down"
+    ]
+    assert len(unreachable) == 1
+    assert unreachable[0][1]["suppressed_repeats"] == 0
+    assert len(still_down) == 1
+    assert still_down[0][1]["suppressed_repeats"] == 1
+
+
+async def test_relay_logs_upstream_recovered_after_failures(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = SimpleNamespace(
+        upstreams=[UP],
+        clients=[],
+        server=SimpleNamespace(
+            mode="standalone", max_request_size=1024, request_timeout=5
+        ),
+    )
+    monkeypatch.setattr(relay_module, "get_settings", lambda: settings)
+    monkeypatch.setattr(relay_module, "_select_upstream", lambda: UP)
+
+    class _Logs:
+        def __init__(self) -> None:
+            self.events: list[tuple[str, dict[str, Any]]] = []
+
+        def warning(self, event: str, **kwargs: Any) -> None:
+            self.events.append((event, kwargs))
+
+        def info(self, event: str, **kwargs: Any) -> None:
+            self.events.append((event, kwargs))
+
+    logs = _Logs()
+    monkeypatch.setattr(relay_module, "logger", logs)
+
+    times = iter([0.0, 0.0, 120.0])
+
+    async def boom(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("down")
+
+    async def ok(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, stream=_Stream(_parts(b"ok")))
+
+    transport_mode = iter(["boom", "boom", "ok"])
+
+    def make_client(timeout: float) -> httpx.AsyncClient:
+        mode = next(transport_mode)
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            if mode == "boom":
+                raise httpx.ConnectError("down")
+            return httpx.Response(200, stream=_Stream(_parts(b"ok")))
+
+        return httpx.AsyncClient(
+            transport=httpx.MockTransport(handler), timeout=httpx.Timeout(timeout)
+        )
+
+    monkeypatch.setattr(relay_module, "create_relay_client", make_client)
+
+    relay_module._upstream_state = UpstreamState(now=lambda: next(times))
+
+    await relay_module.relay(_request(), "getSong")  # t=0 unreachable
+    await relay_module.relay(_request(), "getSong")  # t=0 suppressed
+    response = await relay_module.relay(_request(), "getSong")  # t=120 recovered
+
+    assert response.status_code == 200
+    recovered = [
+        (event, kwargs)
+        for event, kwargs in logs.events
+        if kwargs.get("state_event") == "upstream_recovered"
+    ]
+    assert len(recovered) == 1
+    assert recovered[0][0] == "upstream_recovered"
+    assert recovered[0][1]["suppressed_repeats"] == 1
