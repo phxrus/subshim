@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+- LRCLIB: disable keep-alive connection reuse (`httpx.Limits(max_keepalive_connections=0)`) so every request to lrclib.net opens a fresh socket and no longer hangs on the second request with `ReadTimeout`; the adapter uses `/api/get` only and never calls `/api/search`: fix/1.4.1-lrclib-keepalive.
+
 ## [1.4.0] - 2026-12-24
 
 ### Added
