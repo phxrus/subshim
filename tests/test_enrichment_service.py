@@ -291,6 +291,73 @@ async def test_config_disabled_enricher_not_loaded(
 
 
 @pytest.mark.asyncio
+async def test_enricher_banner_entries_none_before_start(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """enricher_banner_entries returns [] before start() captures the registry."""
+    _patch_enricher_entry_points(monkeypatch, [])
+    storage = await _make_storage(tmp_path)
+    try:
+        service = EnrichmentService(storage)
+        assert service.enricher_banner_entries == []
+    finally:
+        await storage.close()
+
+
+@pytest.mark.asyncio
+async def test_enricher_banner_entries_disabled_mark(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """disabled enrichers show \"disabled\" status in banner entries."""
+    _patch_enricher_entry_points(
+        monkeypatch,
+        [_make_enricher_entry_point("disabled", _DisabledEnricher)],
+    )
+    settings = _make_settings(enabled=True)
+    settings.enrichment.enrichers["disabled"] = EnricherConfig(enabled=False)
+
+    storage = await _make_storage(tmp_path)
+    try:
+        service = EnrichmentService(storage)
+        await service.start(settings)
+
+        entries = service.enricher_banner_entries
+        assert entries == [("disabled", None, "disabled")]
+    finally:
+        await storage.close()
+
+
+@pytest.mark.asyncio
+async def test_enricher_banner_entries_loaded_mark(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """enabled LOADED enrichers show \"loaded\" status with best-effort version."""
+    _patch_enricher_entry_points(
+        monkeypatch,
+        [_make_enricher_entry_point("fast", _FastEnricher)],
+    )
+
+    storage = await _make_storage(tmp_path)
+    try:
+        service = EnrichmentService(storage)
+        await service.start(_make_settings(enabled=True))
+
+        entries = service.enricher_banner_entries
+        assert entries == [("fast", None, "loaded")]
+    finally:
+        await storage.close()
+
+
+def test_dist_version_unknown_package_returns_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """_dist_version returns None for a missing distribution."""
+    from subshim.services.enrichment_service import _dist_version
+
+    assert _dist_version("does-not-exist-xyz") is None
+
+
+@pytest.mark.asyncio
 async def test_enrich_track_returns_immediately(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

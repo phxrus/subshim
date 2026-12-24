@@ -1082,6 +1082,33 @@ def test_startup_banner_contains_version_and_disabled(
     assert 'enricher  value="disabled_enricher disabled (disabled)"' in lines
 
 
+def test_startup_banner_emits_problems(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from subshim.logging_setup import log_startup_banner
+
+    configure_logging(LoggingConfig(level="debug", format="json", suppress=[]))
+    log_startup_banner(
+        version="1.3.1.dev7",
+        config_path="/etc/subshim/config.yaml",
+        level="debug",
+        log_format="json",
+        listen="0.0.0.0:8080",
+        providers=[],
+        enrichers=[],
+        ready_seconds=1.0,
+        problems=["boom"],
+    )
+    events = _json_events(capsys.readouterr().out)
+    problem_events = [
+        e
+        for e in events
+        if e.get("logger") == "subshim.startup" and e["event"] == "startup_problem"
+    ]
+    assert problem_events
+    assert problem_events[0]["problem"] == "boom"
+
+
 def test_access_log_line_all_fields(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
