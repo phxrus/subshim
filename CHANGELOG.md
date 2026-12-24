@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 - `getPlaylists` now checks the `PLAYLISTS` provider capability before calling the provider (#373, #384).
+- Structured logging acceptance fixes (JSON exception records, startup banner fields incl. config path, provider versions, disabled marks, missing-config and unknown-plugin warnings, third-party ANSI scrubbing in console output, access-log query masking, upstream recovery line with failed count and downtime): PR #390.
 
 ### Documentation
 - Doc hygiene: PR #382.
