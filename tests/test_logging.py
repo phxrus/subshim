@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import importlib.metadata
 import json
 import logging
+import sys
 from collections.abc import AsyncIterator, Generator
 from pathlib import Path
 from typing import Any
@@ -16,6 +18,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 import subshim.api.main as main_module
+from subshim.api.main import _provider_version
 from subshim.api.routers import relay as relay_module
 from subshim.core import config as config_module
 from subshim.core.config import (
@@ -25,9 +28,17 @@ from subshim.core.config import (
     UpstreamConfig,
     load_config,
 )
+from subshim.core.enricher_registry import (
+    EnricherCandidate,
+    EnricherCandidateStatus,
+)
 from subshim.core.models import StreamHandle
 from subshim.core.provider import MusicProvider, ProviderRegistry
-from subshim.core.storage import TrackMapping
+from subshim.core.provider_registry import (
+    ProviderCandidate,
+    ProviderCandidateStatus,
+)
+from subshim.core.storage import TrackIndex, TrackMapping
 from subshim.logging_setup import (
     _colorize,
     _ConsoleRenderer,
@@ -38,6 +49,7 @@ from subshim.logging_setup import (
     short_level,
 )
 from subshim.providers.subsonic.api import SubsonicAPI
+from subshim.services.enrichment_service import _dist_version
 from subshim.services.library import LibraryService
 from subshim.services.stream import StreamService
 
@@ -1211,3 +1223,198 @@ def test_ansi_escapes_scrubbed_from_json_output(
     payload = json.loads(lines[0])
     assert "\x1b" not in payload["msg"]
     assert payload["msg"] == "red"
+
+
+def test_provider_version_resolves_owning_distribution(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """G1: the version comes from the entry point's owning distribution
+    (subshim-provider-kion 0.2.0), not its entry point name (kion), which
+    would raise PackageNotFoundError. Built-ins report the core subshim
+    version; anything unresolvable falls back to None."""
+    versions = {"subshim-provider-kion": "0.2.0", "subshim": "1.4.0"}
+
+    def fake_version(distribution: str) -> str:
+        if distribution not in versions:
+            raise importlib.metadata.PackageNotFoundError(distribution)
+        return versions[distribution]
+
+    monkeypatch.setattr(importlib.metadata, "version", fake_version)
+
+    loaded_kion = ProviderCandidate(
+        name="kion",
+        id="kion",
+        source="subshim-provider-kion#kion",
+        status=ProviderCandidateStatus.LOADED,
+    )
+    assert _provider_version(loaded_kion) == "0.2.0"
+
+    missing = ProviderCandidate(
+        name="ghost",
+        id="ghost",
+        source="no-such-distribution#ghost",
+        status=ProviderCandidateStatus.LOADED,
+    )
+    assert _provider_version(missing) is None
+
+    builtin_no_dist = ProviderCandidate(
+        name="subsonic_upstream",
+        id="subsonic_upstream",
+        source="unknown#subsonic_upstream",
+        status=ProviderCandidateStatus.LOADED,
+    )
+    assert _provider_version(builtin_no_dist) == "1.4.0"  # core subshim version
+
+    builtin_core_dist = ProviderCandidate(
+        name="local",
+        id="local",
+        source="subshim#local",
+        status=ProviderCandidateStatus.LOADED,
+    )
+    assert _provider_version(builtin_core_dist) == "1.4.0"  # core subshim version
+
+    not_loaded = ProviderCandidate(
+        name="kion",
+        id=None,
+        source="subshim-provider-kion#kion",
+        status=ProviderCandidateStatus.FAILED,
+    )
+    assert _provider_version(not_loaded) is None
+
+
+def test_enricher_dist_version_resolves_owning_distribution(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """G1: enricher versions resolve from the owning distribution too, with
+    the core subshim version as the built-in fallback."""
+    versions = {"subshim-enricher-cover_art": "2.0.0", "subshim": "1.4.0"}
+
+    def fake_version(distribution: str) -> str:
+        if distribution not in versions:
+            raise importlib.metadata.PackageNotFoundError(distribution)
+        return versions[distribution]
+
+    monkeypatch.setattr(importlib.metadata, "version", fake_version)
+
+    loaded = EnricherCandidate(
+        name="cover_art",
+        id="cover_art",
+        source="subshim-enricher-cover_art#cover_art",
+        status=EnricherCandidateStatus.LOADED,
+    )
+    assert _dist_version(loaded) == "2.0.0"
+
+    missing = EnricherCandidate(
+        name="ghost", id="ghost", source="no-such-distribution#ghost"
+    )
+    assert _dist_version(missing) is None
+
+    builtin = EnricherCandidate(
+        name="local_cover",
+        id="local_cover",
+        source="unknown#local_cover",
+    )
+    assert _dist_version(builtin) == "1.4.0"  # core subshim version
+
+    no_source = EnricherCandidate(name="no_source", id="no_source", source=None)
+    assert _dist_version(no_source) == "1.4.0"  # core subshim version
+
+
+def test_provider_version_core_unresolvable_returns_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """source without dist#ep hits the core fallback; core unresolvable -> None."""
+
+    def fake_version(distribution: str) -> str:
+        if distribution == "subshim":
+            raise importlib.metadata.PackageNotFoundError("subshim")
+        return "9.9.9"
+
+    monkeypatch.setattr(importlib.metadata, "version", fake_version)
+
+    no_hash = ProviderCandidate(
+        name="x", id="x", source="nohash", status=ProviderCandidateStatus.LOADED
+    )
+    assert _provider_version(no_hash) is None
+
+
+def test_enricher_dist_version_core_unresolvable_returns_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Enricher built-in fallback to core subshim; core unresolvable -> None."""
+
+    def fake_version(distribution: str) -> str:
+        if distribution == "subshim":
+            raise importlib.metadata.PackageNotFoundError("subshim")
+        return "9.9.9"
+
+    monkeypatch.setattr(importlib.metadata, "version", fake_version)
+
+    builtin = EnricherCandidate(name="x", id="x", source="unknown#x")
+    assert _dist_version(builtin) is None
+
+
+def test_serve_missing_config_emits_no_plain_text_stderr_line(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """G2: serve() with a missing config writes no plain-text warning to
+    stderr; only the structured startup_problem is emitted (in the banner),
+    in both json and console modes."""
+    import subshim.cli.main as cli_module
+
+    missing = tmp_path / "missing.yaml"
+
+    class _FakeUvicorn:
+        def run(self, app: Any, **kwargs: Any) -> None:
+            return None
+
+    monkeypatch.setitem(sys.modules, "uvicorn", _FakeUvicorn())
+    monkeypatch.setattr(config_module, "settings", _test_settings())
+
+    cli_module.serve(config=missing, host=None, port=None)
+
+    captured = capsys.readouterr()
+    assert "WARNING: config file" not in captured.err
+    assert str(missing) not in captured.err
+
+
+def test_startup_banner_warns_for_upstream_with_unknown_provider_type(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    api_storage: TrackIndex,
+) -> None:
+    """G3: a configured upstream whose type has no installed provider entry
+    point logs a WARN startup_problem inside the banner block, naming the
+    provider name, type, and the one-phrase reason."""
+    from fastapi.testclient import TestClient
+
+    settings = _test_settings(
+        upstreams=[
+            {
+                "name": "ghost",
+                "type": "not_an_installed_provider",
+                "url": "https://ghost.example",
+            },
+        ],
+    )
+    monkeypatch.setattr(config_module, "settings", settings)
+    monkeypatch.setattr(main_module, "_app", None)
+    monkeypatch.setattr(main_module, "_provider_registry", None)
+
+    with TestClient(main_module.create_app()) as client:
+        assert client.get("/health").status_code == 200
+
+    events = _json_events(capsys.readouterr().out)
+    problems = [
+        e
+        for e in events
+        if e.get("logger") == "subshim.startup" and e.get("event") == "startup_problem"
+    ]
+    assert any(
+        "ghost" in p["problem"]
+        and "not_an_installed_provider" in p["problem"]
+        and "unknown_provider_type" in p["problem"]
+        for p in problems
+    ), problems

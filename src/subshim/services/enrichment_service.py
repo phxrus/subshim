@@ -17,6 +17,7 @@ import structlog
 from subshim.core.config import Settings, get_settings
 from subshim.core.enricher import AudioSource, EnricherProvider
 from subshim.core.enricher_registry import (
+    EnricherCandidate,
     EnricherCandidateRegistry,
     EnricherCandidateStatus,
 )
@@ -92,9 +93,10 @@ class EnrichmentService:
     def enricher_banner_entries(self) -> list[tuple[str, str | None, str]]:
         """Return (name, version, status) tuples for startup banner introspection.
 
-        Version comes from the entry point's distribution metadata via
-        :func:`importlib.metadata.version`. Status is ``loaded`` for enabled
-        enrichers, ``disabled`` otherwise.
+        Version comes from the entry point's owning distribution metadata
+        (``candidate.source``); built-ins fall back to the core ``subshim``
+        version. Status is ``loaded`` for enabled enrichers, ``disabled``
+        otherwise.
         """
         if self._candidate_registry is None:
             return []
@@ -107,7 +109,7 @@ class EnrichmentService:
                 and candidate.enabled
                 else "disabled"
             )
-            entries.append((name, _dist_version(name), status))
+            entries.append((name, _dist_version(candidate), status))
         return entries
 
     async def start(self, settings: Settings | None = None) -> None:
@@ -367,10 +369,22 @@ class EnrichmentService:
             )
 
 
-def _dist_version(name: str) -> str | None:
-    """Best-effort distribution version for an entry point name."""
+def _dist_version(candidate: EnricherCandidate) -> str | None:
+    """Best-effort version from the entry point's owning distribution.
+
+    ``candidate.source`` is ``<distribution name>#<entry point name>``; the
+    version is read from that distribution. Built-ins with no owning
+    distribution report the core ``subshim`` version. Anything
+    unresolvable returns None - it never raises.
+    """
+    dist_name = candidate.source.split("#", 1)[0] if candidate.source else None
+    if not dist_name or dist_name == "unknown":
+        try:
+            return importlib.metadata.version("subshim")
+        except importlib.metadata.PackageNotFoundError:
+            return None
     try:
-        return importlib.metadata.version(name)
+        return importlib.metadata.version(dist_name)
     except importlib.metadata.PackageNotFoundError:
         return None
 

@@ -18,6 +18,7 @@ import pytest
 
 from subshim.core.config import EnricherConfig, load_config
 from subshim.core.enricher import AudioSource, EnricherProvider, MetadataPatch
+from subshim.core.enricher_registry import EnricherCandidate
 from subshim.core.models import Track
 from subshim.core.provider import ProviderFeature
 from subshim.core.storage import TrackIndex, TrackMapping
@@ -354,7 +355,12 @@ def test_dist_version_unknown_package_returns_none(
     """_dist_version returns None for a missing distribution."""
     from subshim.services.enrichment_service import _dist_version
 
-    assert _dist_version("does-not-exist-xyz") is None
+    candidate = EnricherCandidate(
+        name="does-not-exist-xyz",
+        id="does-not-exist-xyz",
+        source="does-not-exist-xyz#does-not-exist-xyz",
+    )
+    assert _dist_version(candidate) is None
 
 
 @pytest.mark.asyncio
