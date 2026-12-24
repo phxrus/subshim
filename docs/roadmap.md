@@ -373,6 +373,12 @@ Merge SHAs:
 - L2 (#386): `a284c01`
 - DI follow-up (#387): `cb8a057`
 - L3 (#388): `76ccd03`
+- Logging acceptance fixes (#390): `44eeeff`
+- Banner residual fixes (#391): `2510e01`
+
+Releases:
+
+- subshim v1.4.0 @ `f397c71` (PyPI + GitHub Releases published 2026-12-24).
 
 Exit criteria: tag v1.4.0, conformance release gate passed.
 
