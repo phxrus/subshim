@@ -318,6 +318,46 @@ def test_logging_config_rejects_invalid_component_level() -> None:
         LoggingConfig.model_validate({"component_levels": {"relay": "loud"}})
 
 
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        ({"upstream_interval": -1}, "upstream_interval"),
+        ({"upstream_interval": -100}, "upstream_interval"),
+    ],
+)
+def test_logging_config_rejects_negative_upstream_interval(
+    kwargs: dict[str, int], match: str
+) -> None:
+    with pytest.raises(ValidationError, match=match):
+        LoggingConfig.model_validate(kwargs)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"upstream_interval": 0},
+        {"upstream_interval": 60},
+        {"upstream_interval": 3600},
+    ],
+)
+def test_logging_config_accepts_valid_upstream_interval(kwargs: dict[str, int]) -> None:
+    cfg = LoggingConfig.model_validate(kwargs)
+    assert cfg.upstream_interval == kwargs["upstream_interval"]
+
+
+def test_upstream_interval_default_is_60() -> None:
+    assert LoggingConfig().upstream_interval == 60
+
+
+def test_upstream_interval_env_override(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("SUBSHIM_LOGGING__UPSTREAM_INTERVAL", "120")
+    path = _write_config(tmp_path, "logging:\n  level: info\n  format: json\n")
+    settings = load_config(path)
+    assert settings.logging.upstream_interval == 120
+
+
 def _console_line(output: str, needle: str) -> str:
     return next(line for line in output.splitlines() if needle in line)
 
@@ -916,3 +956,71 @@ def test_short_level_names() -> None:
     assert short_level("error") == "ERR "
     assert short_level("critical") == "CRIT"
     assert short_level("bogus") == "BOGU"
+
+
+def test_json_renderer_error_is_one_event_line_then_raw_traceback_lines(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    configure_logging(LoggingConfig(level="debug", format="json", suppress=[]))
+    try:
+        raise ValueError("boom value")
+    except ValueError:
+        structlog.get_logger("subshim.x").exception("boom", provider="p")
+
+    output = capsys.readouterr().out
+    lines = output.splitlines()
+    first = json.loads(lines[0])
+    assert first["level"] == "error"
+    assert first["event"] == "boom"
+    assert first["logger"] == "subshim.x"
+    assert first["provider"] == "p"
+    assert "exception" not in first
+    assert any("ValueError: boom value" in line for line in lines[1:])
+    # No dup ERROR line per traceback frame: only the first line is the JSON event.
+    error_lines = [
+        line
+        for line in lines
+        if line.startswith("{") and json.loads(line).get("level") == "error"
+    ]
+    assert len(error_lines) == 1
+
+
+def test_console_renderer_error_line_then_raw_traceback_lines(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    configure_logging(LoggingConfig(level="debug", format="console", suppress=[]))
+    try:
+        raise ValueError("boom value")
+    except ValueError:
+        structlog.get_logger("subshim.x").exception("boom", provider="p")
+
+    output = capsys.readouterr().out
+    lines = output.splitlines()
+    assert "boom" in lines[0] and "provider=p" in lines[0]
+    assert any("ValueError: boom value" in line for line in lines[1:])
+    # Traceback lines (after line 0) must not look like JSON events.
+    assert all(not line.startswith("{") for line in lines[1:])
+
+
+def test_traceback_renderer_json_pops_exception(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from subshim.logging_setup import _TracebackRenderer
+
+    renderer = _TracebackRenderer()
+    event = {
+        "timestamp": "2026-12-23 09:37:46.312",
+        "level": "error",
+        "logger": "subshim.x",
+        "event": "boom",
+        "exception": "Traceback...\nValueError: bad",
+        "provider": "p",
+    }
+    line = renderer("logger", "error", event)
+    first_newline = line.index("\n")
+    payload = json.loads(line[:first_newline])
+    assert payload["level"] == "error"
+    assert payload["event"] == "boom"
+    assert payload["provider"] == "p"
+    assert "exception" not in payload
+    assert line[first_newline + 1 :] == "Traceback...\nValueError: bad"
