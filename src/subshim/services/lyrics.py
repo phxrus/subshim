@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from subshim.core.models import Track
+from subshim.services.negative_cache import NegativeTTLCache
 
 _STAMP = re.compile(r"^\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]")
 _METADATA = re.compile(
@@ -119,14 +120,29 @@ def parse_lrc(text: str) -> list[ParsedLine]:
 class LyricsService:
     """Turn a track into parsed lyrics via an injected LRCLIB port."""
 
-    def __init__(self, fetcher: LyricsFetcher) -> None:
+    def __init__(
+        self,
+        fetcher: LyricsFetcher,
+        *,
+        miss_cache: NegativeTTLCache | None = None,
+    ) -> None:
         self._fetcher = fetcher
+        self._miss_cache = miss_cache
 
     async def aclose(self) -> None:
         await self._fetcher.aclose()
 
     async def fetch(self, track: Track) -> LyricsResult | None:
+        if self._miss_cache is not None and self._miss_cache.is_negative(track.id):
+            return None
         payload = await self._fetcher.fetch(track)
+        result = self._parse(payload)
+        if result is None and self._miss_cache is not None:
+            self._miss_cache.record_miss(track.id)
+        return result
+
+    @staticmethod
+    def _parse(payload: dict[str, Any] | None) -> LyricsResult | None:
         if payload is None:
             return None
 

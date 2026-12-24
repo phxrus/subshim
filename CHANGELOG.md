@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 - LRCLIB: disable keep-alive connection reuse (`httpx.Limits(max_keepalive_connections=0)`) so every request to lrclib.net opens a fresh socket and no longer hangs on the second request with `ReadTimeout`; the adapter uses `/api/get` only and never calls `/api/search`: fix/1.4.1-lrclib-keepalive.
+- Lyrics: bounded TTL negative cache for LRCLIB misses keyed by track id (`lyrics.miss_cache_ttl_seconds`, default `300.0`, `0` disables; `lyrics.miss_cache_max_entries`, default `1024`), so repeated `getLyricsBySongId` requests for a track without lyrics return an empty `lyricsList` without hitting LRCLIB; positive results are never cached.
 
 ## [1.4.0] - 2026-12-24
 

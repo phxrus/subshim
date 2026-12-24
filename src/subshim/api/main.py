@@ -88,10 +88,15 @@ def get_library_service() -> LibraryService:
 def get_stream_service() -> StreamService:
     global _stream_service
     if _stream_service is None:
+        from subshim.api.routes import get_lyrics_miss_cache
+
         _stream_service = StreamService(
             provider_registry=get_provider_registry(),
             storage=get_storage(),
-            lyrics_service=LyricsService(LrclibClient.create_default()),
+            lyrics_service=LyricsService(
+                LrclibClient.create_default(),
+                miss_cache=get_lyrics_miss_cache(),
+            ),
         )
     return _stream_service
 
