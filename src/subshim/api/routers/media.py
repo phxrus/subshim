@@ -54,7 +54,13 @@ def _media_error(prefix: str, exc: Exception) -> SubsonicError:
     expected = upstream_error(exc)
     if expected is not None:
         return SubsonicError(*expected)
-    return SubsonicError(code=0, message=f"{prefix}: {exc}")
+    if isinstance(exc, FileNotFoundError):
+        # Orphaned track: local_path recorded but the file is missing on disk.
+        # Answer 404 with a Subsonic failed envelope, never 200 + JSON. No
+        # path is leaked to the client.
+        return SubsonicError(code=70, message="Local file not found", status_code=404)
+    error = str(exc)
+    return SubsonicError(code=0, message=f"{prefix}: {error or type(exc).__name__}")
 
 
 def _cover_error(code: int, message: str) -> SubsonicError:

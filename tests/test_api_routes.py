@@ -415,6 +415,53 @@ def test_stream_endpoint_requires_auth(client: TestClient) -> None:
     # Should not crash
 
 
+def test_stream_missing_local_file_404(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Orphaned track (local_path recorded, file missing) -> HTTP 404."""
+    import subshim.api.routes as routes_module
+
+    mock_stream = MagicMock()
+    mock_stream.open_stream = AsyncMock(side_effect=FileNotFoundError("missing"))
+    monkeypatch.setattr(routes_module, "get_stream", lambda: mock_stream)
+
+    response = client.get("/rest/stream?id=mock:123")
+    assert response.status_code == 404
+    data = response.json()["subsonic-response"]
+    assert data["status"] == "failed"
+    assert data["error"]["code"] == 70
+
+
+def test_download_missing_local_file_404(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Orphaned track on /download -> HTTP 404."""
+    import subshim.api.routes as routes_module
+
+    mock_stream = MagicMock()
+    mock_stream.open_stream = AsyncMock(side_effect=FileNotFoundError("missing"))
+    monkeypatch.setattr(routes_module, "get_stream", lambda: mock_stream)
+
+    response = client.get("/rest/download?id=mock:123")
+    assert response.status_code == 404
+    data = response.json()["subsonic-response"]
+    assert data["status"] == "failed"
+    assert data["error"]["code"] == 70
+
+
+def test_stream_error_message_non_empty(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Exception with empty str() yields a non-empty error message (P1#11)."""
+    from subshim.api.routers.media import _media_error
+
+    exc = RuntimeError()  # str(exc) == ""
+    error = _media_error("Stream failed", exc)
+    assert error.message == "Stream failed: RuntimeError"
+    assert error.code == 0
+    assert error.status_code == 200
+
+
 # --- OpenSubsonic extensions ---
 
 
