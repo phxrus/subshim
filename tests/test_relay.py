@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Generator
+from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -51,6 +51,7 @@ def _request(
     query: str = "",
     headers: list[tuple[bytes, bytes]] | None = None,
     body: list[bytes] | None = None,
+    upstream_state: UpstreamState | None = None,
 ) -> Request:
     pending = list(body or [b""])
 
@@ -58,6 +59,9 @@ def _request(
         chunk = pending.pop(0) if pending else b""
         return {"type": "http.request", "body": chunk, "more_body": bool(pending)}
 
+    app = SimpleNamespace(
+        state=SimpleNamespace(upstream_state=upstream_state or UpstreamState())
+    )
     scope: dict[str, Any] = {
         "type": "http",
         "method": method,
@@ -67,7 +71,7 @@ def _request(
         "scheme": "http",
         "server": ("testserver", 80),
         "root_path": "",
-        "app": None,
+        "app": app,
     }
     return Request(scope, receive)
 
@@ -773,13 +777,6 @@ async def test_error_and_limit_paths(monkeypatch: pytest.MonkeyPatch) -> None:
     assert (await relay_module.relay(oversized_form, "getSong")).status_code == 413
 
 
-@pytest.fixture(autouse=True)
-def _restore_upstream_state() -> Generator[None, None, None]:
-    original = relay_module._upstream_state
-    yield
-    relay_module._upstream_state = original
-
-
 async def test_relay_logs_upstream_unreachable_once_then_suppresses(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -818,11 +815,11 @@ async def test_relay_logs_upstream_unreachable_once_then_suppresses(
         ),
     )
 
-    relay_module._upstream_state = UpstreamState(now=lambda: 0.0)  # reset state
+    state = UpstreamState(now=lambda: 0.0)  # fresh state per test
 
-    await relay_module.relay(_request(), "getSong")
-    await relay_module.relay(_request(), "getSong")
-    await relay_module.relay(_request(), "getSong")
+    await relay_module.relay(_request(upstream_state=state), "getSong")
+    await relay_module.relay(_request(upstream_state=state), "getSong")
+    await relay_module.relay(_request(upstream_state=state), "getSong")
 
     unreachable = [
         (event, kwargs)
@@ -873,11 +870,17 @@ async def test_relay_logs_still_down_after_interval(
         ),
     )
 
-    relay_module._upstream_state = UpstreamState(now=lambda: next(times))
+    state = UpstreamState(now=lambda: next(times))
 
-    await relay_module.relay(_request(), "getSong")  # t=0 unreachable
-    await relay_module.relay(_request(), "getSong")  # t=0 suppressed (same instant)
-    await relay_module.relay(_request(), "getSong")  # t=120 still_down
+    await relay_module.relay(
+        _request(upstream_state=state), "getSong"
+    )  # t=0 unreachable
+    await relay_module.relay(
+        _request(upstream_state=state), "getSong"
+    )  # t=0 suppressed (same instant)
+    await relay_module.relay(
+        _request(upstream_state=state), "getSong"
+    )  # t=120 still_down
 
     unreachable = [
         (event, kwargs)
@@ -945,11 +948,17 @@ async def test_relay_logs_upstream_recovered_after_failures(
 
     monkeypatch.setattr(relay_module, "create_relay_client", make_client)
 
-    relay_module._upstream_state = UpstreamState(now=lambda: next(times))
+    state = UpstreamState(now=lambda: next(times))
 
-    await relay_module.relay(_request(), "getSong")  # t=0 unreachable
-    await relay_module.relay(_request(), "getSong")  # t=0 suppressed
-    response = await relay_module.relay(_request(), "getSong")  # t=120 recovered
+    await relay_module.relay(
+        _request(upstream_state=state), "getSong"
+    )  # t=0 unreachable
+    await relay_module.relay(
+        _request(upstream_state=state), "getSong"
+    )  # t=0 suppressed
+    response = await relay_module.relay(
+        _request(upstream_state=state), "getSong"
+    )  # t=120 recovered
 
     assert response.status_code == 200
     recovered = [
