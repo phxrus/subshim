@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel
 
@@ -37,10 +39,15 @@ from subshim.api.models import (
     SubsonicResponseBase,
 )
 from subshim.core.config import get_settings
+from subshim.core.models import Track
 from subshim.core.provider import ProviderRegistry
 from subshim.core.storage import TrackIndex
 from subshim.services.library import LibraryService
-from subshim.services.lyrics import LyricsService
+from subshim.services.lyrics import (
+    LyricsResult,
+    LyricsService,
+    lyrics_from_text,
+)
 from subshim.services.negative_cache import NegativeTTLCache
 from subshim.services.stream import StreamService
 
@@ -172,6 +179,76 @@ router.include_router(ratings.router)
 router.include_router(playlists.router)
 
 
+# --- Sidecar lyrics helper ---
+def _lyrics_from_sidecar(track: Track) -> LyricsResult | None:
+    """Read a ``.lrc`` sidecar next to the track's local file.
+
+    Checks ``persisted_dir`` first (promoted tracks), then ``downloads_dir``
+    (tmp tracks). Parses synced stamped lines via ``parse_lrc``; falls back to
+    plain per-line text when parsing yields nothing. Returns ``None`` when no
+    sidecar exists or it has no usable lines.
+    """
+    local_path = getattr(track, "local_path", None)
+    if not local_path:
+        return None
+    settings = get_settings()
+    for base in (settings.download.persisted_dir, settings.download.downloads_dir):
+        sidecar = Path(base) / Path(local_path).with_suffix(".lrc")
+        if not sidecar.is_file():
+            continue
+        try:
+            text = sidecar.read_text(encoding="utf-8")
+        except OSError:
+            return None
+        return lyrics_from_text(text)
+    return None
+
+
+def _structured_from_result(
+    result: LyricsResult | None, track: Track
+) -> list[StructuredLyrics] | None:
+    """Build ``structuredLyrics`` from a lyrics result (sidecar or service)."""
+    if result is None:
+        return None
+    return [
+        StructuredLyrics(
+            displayArtist=(
+                result.artist
+                if result.artist_provided
+                else (result.artist or track.artist)
+            ),
+            displayTitle=track.title,
+            lang="",
+            synced=result.synced,
+            line=[
+                LyricLine(value=line.value, start=line.start) for line in result.lines
+            ],
+        )
+    ]
+
+
+async def _track_in_library(
+    library: LibraryService, artist: str, title: str
+) -> Track | None:
+    """Look up a library track by artist/title that has a ``.lrc`` sidecar.
+
+    Storage-only lookup (never calls a provider, never ``/api/search``).
+    Returns the first matching track whose sidecar file exists on disk.
+    """
+    track = await library.find_track_by_artist_title(artist, title)
+    if track is None:
+        return None
+    local_path = getattr(track, "local_path", None)
+    if not local_path:
+        return None
+    settings = get_settings()
+    for base in (settings.download.persisted_dir, settings.download.downloads_dir):
+        sidecar = Path(base) / Path(local_path).with_suffix(".lrc")
+        if sidecar.is_file():
+            return track
+    return None
+
+
 # --- Lyrics (LRCLIB) ---
 @router.get("/getLyricsBySongId")
 @router.get("/getLyricsBySongId.view")
@@ -181,7 +258,12 @@ async def get_lyrics_by_song_id(
     f: str = Depends(get_format),
     client: str = Depends(_auth_get_current_client),
 ) -> Response:
-    """Return OpenSubsonic ``lyricsList.structuredLyrics`` from LRCLIB."""
+    """Return OpenSubsonic ``lyricsList.structuredLyrics``.
+
+    When the track has a local file path, serve the ``.lrc`` sidecar next to
+    it (parsed synced lines; plain per-line fallback) with no network call.
+    Otherwise fall back to the LRCLIB lyrics service fetch.
+    """
     track = await get_library().get_track(id)
     if track is None:
         return render_response(
@@ -191,32 +273,21 @@ async def get_lyrics_by_song_id(
             f,
         )
 
-    service = get_lyrics_service()
-    try:
-        result = await service.fetch(track)
-    finally:
-        await service.aclose()
+    result = _lyrics_from_sidecar(track)
+    if result is None:
+        service = get_lyrics_service()
+        try:
+            result = await service.fetch(track)
+        finally:
+            await service.aclose()
 
-    structured = None
-    if result is not None:
-        structured = [
-            StructuredLyrics(
-                displayArtist=(
-                    result.artist
-                    if result.artist_provided
-                    else (result.artist or track.artist)
-                ),
-                displayTitle=track.title,
-                lang="",
-                synced=result.synced,
-                line=[
-                    LyricLine(value=line.value, start=line.start)
-                    for line in result.lines
-                ],
-            )
-        ]
     return render_response(
-        LyricsBySongIdResponse(lyricsList=LyricsList(structuredLyrics=structured)), f
+        LyricsBySongIdResponse(
+            lyricsList=LyricsList(
+                structuredLyrics=_structured_from_result(result, track)
+            )
+        ),
+        f,
     )
 
 
@@ -229,5 +300,50 @@ async def get_lyrics(
     f: str = Depends(get_format),
     client: str = Depends(_auth_get_current_client),
 ) -> Response:
-    """Legacy stub: always HTTP 200 with an empty ``lyrics`` element."""
-    return render_response(LyricsResponse(lyrics=Lyrics()), f)
+    """Legacy ``getLyrics`` by artist/title.
+
+    First look up a matching library track (by artist/title) that has a
+    ``.lrc`` sidecar and return its lyrics (synced/plain rules). Otherwise
+    query LRCLIB ``/get`` via the existing lyrics service with the same rules.
+    Never calls ``/api/search``. Returns an empty ``lyrics`` element when no
+    match is found (never the ``{}`` stub).
+    """
+    sidecar_track = await _track_in_library(get_library(), artist or "", title or "")
+    if sidecar_track is not None:
+        result = _lyrics_from_sidecar(sidecar_track)
+        if result is not None:
+            return render_response(
+                LyricsResponse(
+                    lyrics=Lyrics(
+                        artist=result.artist or artist,
+                        title=result.lines[0].value if result.lines else (title or ""),
+                    )
+                ),
+                f,
+            )
+
+    service = get_lyrics_service()
+    try:
+        result = await service.fetch(
+            Track(
+                id="",
+                provider="",
+                artist=artist or "",
+                title=title or "",
+            )
+        )
+    finally:
+        await service.aclose()
+
+    if result is None:
+        return render_response(LyricsResponse(lyrics=Lyrics()), f)
+
+    return render_response(
+        LyricsResponse(
+            lyrics=Lyrics(
+                artist=result.artist or artist,
+                title=title or "",
+            )
+        ),
+        f,
+    )

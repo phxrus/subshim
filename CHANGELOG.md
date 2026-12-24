@@ -4,6 +4,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- OpenSubsonic flag: `openSubsonic: true` on every `subsonic-response` envelope (`SubsonicResponseBase`, additive): fix/1.4.1-opensubsonic-lyrics.
+- `getLyricsBySongId` now serves `.lrc` sidecar lyrics next to a track's `downloads_dir` or `persisted_dir` file before any LRCLIB network call, via `lyrics_from_text()` parsing synced (`[mm:ss.xx]`) and plain per-line sidecars; `services.library.find_track_by_artist_title()` for storage-only lookup: fix/1.4.1-opensubsonic-lyrics.
+
+### Fixed
+- Legacy `getLyrics` rewritten: library sidecar lookup first, then LRCLib `/get` with artist/title, then empty `lyrics={}` element; no `/api/search` used: fix/1.4.1-opensubsonic-lyrics.
+
 ### Fixed
 - LRCLIB: disable keep-alive connection reuse (`httpx.Limits(max_keepalive_connections=0)`) so every request to lrclib.net opens a fresh socket and no longer hangs on the second request with `ReadTimeout`; the adapter uses `/api/get` only and never calls `/api/search`: fix/1.4.1-lrclib-keepalive.
 - Lyrics: bounded TTL negative cache for LRCLIB misses keyed by track id (`lyrics.miss_cache_ttl_seconds`, default `300.0`, `0` disables; `lyrics.miss_cache_max_entries`, default `1024`), so repeated `getLyricsBySongId` requests for a track without lyrics return an empty `lyricsList` without hitting LRCLIB; positive results are never cached.

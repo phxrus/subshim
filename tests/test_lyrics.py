@@ -461,3 +461,234 @@ def test_adapter_source_uses_get_only() -> None:
     text = source.read_text(encoding="utf-8")
     assert "/get" in text
     assert "/search" not in text
+
+
+# --- Sidecar lyrics (getLyricsBySongId) ---
+
+
+def test_lyrics_from_sidecar_in_downloads_dir(
+    client: TestClient,
+    sample_track: Track,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Sidecar next to a downloads-dir track is parsed as synced lines; no network."""
+    import subshim.core.config as config_module
+
+    downloads_dir = tmp_path / "downloads"
+    track_dir = downloads_dir / "Artist" / "Album"
+    track_dir.mkdir(parents=True)
+    sidecar = track_dir / (Path(sample_track.local_path).name.replace(".flac", ".lrc"))  # type: ignore[arg-type]
+    sidecar.write_text("[00:12.50]Chorus\n[00:20.00]Triple\n", encoding="utf-8")
+
+    track = sample_track.model_copy(
+        update={
+            "local_path": str(
+                Path("Artist/Album") / Path(sample_track.local_path).name  # type: ignore[arg-type]
+            )
+        }
+    )
+    settings = config_module.Settings(
+        upstreams=[{"name": "test", "type": "local", "default": True}],  # type: ignore[list-item]
+        clients=[{"username": "u", "password": "p"}],  # type: ignore[list-item]
+        storage={"sqlite_path": str(tmp_path / "library.db")},  # type: ignore[arg-type]
+        download={"downloads_dir": str(downloads_dir), "enabled": False},  # type: ignore[arg-type]
+    )
+    monkeypatch.setattr(config_module, "settings", settings)
+    _install(monkeypatch, _handler(SYNCED), track)
+    response = client.get("/rest/getLyricsBySongId?id=mock:123")
+
+    assert response.status_code == 200
+    lyrics = response.json()["subsonic-response"]["lyricsList"]["structuredLyrics"][0]
+    assert lyrics["synced"] is True
+    assert lyrics["line"] == [
+        {"value": "Chorus", "start": 12500},
+        {"value": "Triple", "start": 20000},
+    ]
+
+
+def _write_sidecar(base_dir: str, local_path: str, text: str) -> None:
+    p = Path(base_dir) / Path(local_path).with_suffix(".lrc")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text, encoding="utf-8")
+
+
+def test_lyrics_sidecar_persisted_dir(
+    client: TestClient,
+    sample_track: Track,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Sidecar next to a persisted-dir track is served (persisted checked first)."""
+    import subshim.core.config as config_module
+
+    persisted_dir = tmp_path / "persisted"
+    _write_sidecar(str(persisted_dir), sample_track.local_path, "[00:05.00]Persisted\n")  # type: ignore[arg-type]
+
+    settings = config_module.Settings(
+        upstreams=[{"name": "test", "type": "local", "default": True}],  # type: ignore[list-item]
+        clients=[{"username": "u", "password": "p"}],  # type: ignore[list-item]
+        storage={"sqlite_path": str(tmp_path / "library.db")},  # type: ignore[arg-type]
+        download={"persisted_dir": str(persisted_dir), "enabled": False},  # type: ignore[arg-type]
+    )
+    monkeypatch.setattr(config_module, "settings", settings)
+    _install(monkeypatch, _handler(SYNCED), sample_track)
+    response = client.get("/rest/getLyricsBySongId?id=mock:123")
+
+    assert response.status_code == 200
+    lyrics = response.json()["subsonic-response"]["lyricsList"]["structuredLyrics"][0]
+    assert lyrics["synced"] is True
+    assert lyrics["line"] == [{"value": "Persisted", "start": 5000}]
+
+
+def test_lyrics_sidecar_plain_fallback(
+    client: TestClient,
+    sample_track: Track,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Sidecar with no stamped lines falls back to plain per-line text."""
+    import subshim.core.config as config_module
+
+    downloads_dir = tmp_path / "downloads"
+    _write_sidecar(
+        str(downloads_dir),
+        sample_track.local_path,  # type: ignore[arg-type]
+        "Just a plain line\nAnother plain line\n",
+    )
+
+    settings = config_module.Settings(
+        upstreams=[{"name": "test", "type": "local", "default": True}],  # type: ignore[list-item]
+        clients=[{"username": "u", "password": "p"}],  # type: ignore[list-item]
+        storage={"sqlite_path": str(tmp_path / "library.db")},  # type: ignore[arg-type]
+        download={"downloads_dir": str(downloads_dir), "enabled": False},  # type: ignore[arg-type]
+    )
+    monkeypatch.setattr(config_module, "settings", settings)
+    _install(monkeypatch, _handler(SYNCED), sample_track)
+    response = client.get("/rest/getLyricsBySongId?id=mock:123")
+
+    assert response.status_code == 200
+    lyrics = response.json()["subsonic-response"]["lyricsList"]["structuredLyrics"][0]
+    assert lyrics["synced"] is False
+    assert lyrics["line"] == [
+        {"value": "Just a plain line"},
+        {"value": "Another plain line"},
+    ]
+
+
+def test_lyrics_no_sidecar_falls_back_to_service(
+    client: TestClient, sample_track: Track, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No sidecar → LRCLIB service fetch (existing behavior)."""
+    _install(monkeypatch, _handler(SYNCED), sample_track)
+    response = client.get("/rest/getLyricsBySongId?id=mock:123")
+
+    assert response.status_code == 200
+    lyrics = response.json()["subsonic-response"]["lyricsList"]["structuredLyrics"][0]
+    assert lyrics["synced"] is True
+
+
+def test_legacy_get_lyrics_sidecar_in_library(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Legacy getLyrics: library track with .lrc sidecar returns its lyrics."""
+    import asyncio
+
+    import subshim.api.routes as routes_module
+    import subshim.core.config as config_module
+    from subshim.core.provider import ProviderRegistry
+    from subshim.core.storage import TrackMapping
+    from subshim.services.library import LibraryService
+
+    downloads_dir = tmp_path / "downloads"
+    _write_sidecar(
+        str(downloads_dir),
+        "Artist/Album/01 - Track.flac",
+        "[00:10.00]Legacy line\n",
+    )
+
+    settings = config_module.Settings(
+        upstreams=[{"name": "test", "type": "local", "default": True}],  # type: ignore[list-item]
+        clients=[{"username": "u", "password": "p"}],  # type: ignore[list-item]
+        storage={"sqlite_path": str(tmp_path / "library.db")},  # type: ignore[arg-type]
+        download={"downloads_dir": str(downloads_dir), "enabled": False},  # type: ignore[arg-type]
+    )
+    monkeypatch.setattr(config_module, "settings", settings)
+
+    from subshim.storage.sqlite import SQLiteTrackIndex
+
+    index = SQLiteTrackIndex(str(tmp_path / "library.db"))
+    asyncio.run(index.initialize())
+    try:
+        asyncio.run(
+            index.upsert(
+                TrackMapping(
+                    provider="mock",
+                    external_id="1",
+                    local_path="Artist/Album/01 - Track.flac",
+                    title="Track",
+                    artist="Artist",
+                    downloaded_at="2026-01-01T00:00:00Z",
+                )
+            )
+        )
+
+        library = LibraryService(ProviderRegistry(), index)
+        monkeypatch.setattr(routes_module, "get_library", lambda: library)
+
+        response = client.get("/rest/getLyrics?artist=Artist&title=Track")
+
+        assert response.status_code == 200
+        data = response.json()["subsonic-response"]
+        assert data["lyrics"]["artist"] == "Artist"
+        assert data["lyrics"]["title"] == "Legacy line"
+    finally:
+        asyncio.run(index.close())
+
+
+def test_legacy_get_lyrics_not_in_library_calls_lrclib(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Legacy getLyrics: not in library → lrclib /get called with artist/title."""
+    import subshim.api.routes as routes_module
+    from subshim.services.lyrics import LyricsService
+
+    seen: list[dict[str, str]] = []
+
+    class _Fetcher:
+        async def fetch(self, track: Track) -> None:
+            seen.append({"artist": track.artist, "title": track.title})
+
+        async def aclose(self) -> None:
+            return None
+
+    monkeypatch.setattr(
+        routes_module,
+        "get_lyrics_service",
+        lambda: LyricsService(_Fetcher()),
+    )
+    library = MagicMock()
+    library.find_track_by_artist_title = AsyncMock(return_value=None)
+    monkeypatch.setattr(routes_module, "get_library", lambda: library)
+
+    response = client.get("/rest/getLyrics?artist=Unknown+Artist&title=Unknown+Track")
+
+    assert response.status_code == 200
+    data = response.json()["subsonic-response"]
+    assert data["lyrics"] == {}
+    assert seen == [{"artist": "Unknown Artist", "title": "Unknown Track"}]
+
+
+# --- Serialization: openSubsonic flag ---
+
+
+def test_response_base_includes_open_subsonic_true(client: TestClient) -> None:
+    """Every /rest response carries openSubsonic: true."""
+    response = client.get("/rest/ping")
+    assert response.status_code == 200
+    env = response.json()["subsonic-response"]
+    assert env["openSubsonic"] is True
+
+    response = client.get("/rest/getOpenSubsonicExtensions")
+    env = response.json()["subsonic-response"]
+    assert env["openSubsonic"] is True
