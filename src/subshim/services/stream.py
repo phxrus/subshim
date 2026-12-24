@@ -6,6 +6,7 @@ import inspect
 import os
 import time
 from collections.abc import AsyncIterator
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -587,10 +588,17 @@ class StreamService:
             return None
         try:
             sidecar_path = final_path.with_suffix(".lrc")
-            async with aiofiles.open(
-                sidecar_path, "w", encoding="utf-8", newline="\n"
-            ) as sidecar:
-                await sidecar.write(render_lrc(result))
+            tmp_path = sidecar_path.with_name(sidecar_path.name + ".tmp")
+            try:
+                async with aiofiles.open(
+                    tmp_path, "w", encoding="utf-8", newline="\n"
+                ) as sidecar:
+                    await sidecar.write(render_lrc(result))
+                os.replace(tmp_path, sidecar_path)
+            except BaseException:
+                with suppress(OSError):
+                    tmp_path.unlink(missing_ok=True)
+                raise
         except Exception as exc:  # noqa: BLE001 — lyrics must never fail a download
             logger.warning(
                 "lyrics_sidecar_write_failed",
