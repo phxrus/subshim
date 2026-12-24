@@ -168,14 +168,44 @@ remain). On service shutdown, unfinished background downloads are cancelled.
 `download.enabled: false` (the default), `/rest/stream` proxies directly from
 the provider and neither `download.downloads_dir` nor `download.persisted_dir`
 is read or created, so `cache` mode works without any download directory.
-Actual caching/promotion requires `download.enabled: true` and both
-directories: downloads are staged in `download.downloads_dir` and promoted
-tracks move to `download.persisted_dir`. Both directories are created on
-demand (download and promotion); their defaults are relative to the process
-working directory unless `SUBSHIM_DATA_DIR` is set, which fills both
-`downloads_dir` and `persisted_dir` when they are not set explicitly. If a
-background download cannot create its directory, the failure is logged as
+Actual caching/promotion requires `download.enabled: true` and both directories:
+downloads are staged in `download.downloads_dir` and promoted tracks move to
+`download.persisted_dir`. Both directories are created on demand (download and
+promotion). Their defaults are relative to the process working directory unless
+`SUBSHIM_DATA_DIR` is set, which fills both `downloads_dir` and `persisted_dir`
+when they are not set explicitly — **explicit `download.downloads_dir` /
+`download.persisted_dir` values (YAML or `SUBSHIM_DOWNLOAD__DOWNLOADS_DIR` /
+`SUBSHIM_DOWNLOAD__PERSISTED_DIR`) take precedence over `SUBSHIM_DATA_DIR`**. In
+the Docker image these are baked as `SUBSHIM_DOWNLOAD__DOWNLOADS_DIR=/cache/downloads`
+and `SUBSHIM_DOWNLOAD__PERSISTED_DIR=/cache/persisted`. If a background
+download cannot create its directory, the failure is logged as
 `background_download_failed` and streaming still serves the provider bytes.
+
+**Limits and semantics (Docker volume layout):**
+- The sweeper deletes `state=tmp` files only (tracks still cached, not promoted);
+  persisted files are **never touched** and grow unbounded — back up
+  `./persisted`; `./downloads` is disposable and is bounded only by host quota.
+- `cache_ttl` is in minutes; `0` disables the sweeper entirely.
+- Promotion happens on `star`/`setRating` when rating `>= promote_min_rating`,
+  and only for already-cached tracks — starring an uncached track does **not**
+  download it. There is no demotion on unstar or on a rating drop to `0`.
+- `storage_mode=cache`: staged in `downloads_dir`, promoted to `persisted_dir`,
+  tmp files swept after `cache_ttl`. `storage_mode=persist`: a fully downloaded
+  file is moved straight to the persistent folder and never deleted.
+
+### Migration note — downloads moved from `/data/downloads` to `/cache/*`
+
+Existing installs (1.0.0 and earlier) stored downloads under `/data/downloads`
+and `/data/downloads-persisted`. After switching to `/cache/downloads` and
+`/cache/persisted`, the SQLite `tracks.local_path` rows still point at the old
+`/data/downloads/...` paths, so those tracks become cache misses — moving the
+files alone does **not** rewrite the index.
+
+To keep using old paths, set `SUBSHIM_DOWNLOAD__DOWNLOADS_DIR` /
+`SUBSHIM_DOWNLOAD__PERSISTED_DIR` to the old locations (or move the folders and
+re-scan). Before removing the old `data` directory, copy any persisted files you
+want to keep into the host `./persisted` directory — persisted files should be
+backed up since they are never swept and grow unbounded.
 
 ---
 
@@ -385,8 +415,8 @@ variables work without a double underscore.
 |`SUBSHIM_AUTH__GUEST_MODE`|auth.guest_mode|accept missing or arbitrary credentials as the synthetic `guest` user (default `false`); UNSAFE for public exposure|
 |`SUBSHIM_DATA_DIR`|data_dir|data directory: `library.db`, `covers/`, `downloads/`|
 |`SUBSHIM_DOWNLOAD__ENABLED`|download.enabled|background track download on stream miss (default `false`)|
-|`SUBSHIM_DOWNLOAD__DOWNLOADS_DIR`|download.downloads_dir|directory downloads are staged in (default `downloads`, relative to cwd unless `SUBSHIM_DATA_DIR` set)|
-|`SUBSHIM_DOWNLOAD__PERSISTED_DIR`|download.persisted_dir|directory promoted tracks move to (default `downloads-persisted`, relative to cwd unless `SUBSHIM_DATA_DIR` set)|
+|`SUBSHIM_DOWNLOAD__DOWNLOADS_DIR`|download.downloads_dir|directory downloads are staged in (default `downloads`, relative to cwd unless `SUBSHIM_DATA_DIR` set; the Docker image bakes `/cache/downloads`)|
+|`SUBSHIM_DOWNLOAD__PERSISTED_DIR`|download.persisted_dir|directory promoted tracks move to (default `downloads-persisted`, relative to cwd unless `SUBSHIM_DATA_DIR` set; the Docker image bakes `/cache/persisted`)|
 |`SUBSHIM_PATH_TEMPLATE`|path_templates.default|path template for the downloaded file|
 |`SUBSHIM_STORAGE_MODE`|storage_mode|`cache` or `persist`|
 |`SUBSHIM_CACHE_TTL`|cache_ttl|cache retention in minutes in `cache` mode|
@@ -852,4 +882,10 @@ clients:
 
 ### Docker
 `docker-compose.yml` passes variables from `.env` into the container and  
-mounts `./config` to `/config` and `./data` to `/data`.
+mounts `./config` to `/config:ro`, `./data` to `/data`, `./downloads` to
+`/cache/downloads`, and `./persisted` to `/cache/persisted`. The image bakes in
+`SUBSHIM_DOWNLOAD__DOWNLOADS_DIR=/cache/downloads` and
+`SUBSHIM_DOWNLOAD__PERSISTED_DIR=/cache/persisted`, so explicit values for
+those paths beat `SUBSHIM_DATA_DIR` defaults; override them only by setting the
+`SUBSHIM_DOWNLOAD__*` variables yourself.
+

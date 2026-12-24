@@ -164,12 +164,15 @@ docker run -d --name subshim \
   -p 8080:8080 \
   -v "$PWD/config:/config:ro" \
   -v "$PWD/data:/data" \
+  -v "$PWD/downloads:/cache/downloads" \
+  -v "$PWD/persisted:/cache/persisted" \
   -e SUBSHIM_UPSTREAM_URL="http://navidrome:4533" \
   -e SUBSHIM_UPSTREAM_USER="me" \
   -e SUBSHIM_UPSTREAM_PASS="secret" \
   -e SUBSHIM_CLIENT_USER="player" \
   -e SUBSHIM_CLIENT_PASS="secret" \
   -e SUBSHIM_DATA_DIR="/data" \
+  -e SUBSHIM_DOWNLOAD__ENABLED="true" \
   ghcr.io/phxrus/subshim:1.0.0
 ```
 
@@ -181,12 +184,27 @@ docker run -d --name subshim \
   -p 8080:8080 \
   -v "$PWD/config:/config:ro" \
   -v "$PWD/data:/data" \
+  -v "$PWD/downloads:/cache/downloads" \
+  -v "$PWD/persisted:/cache/persisted" \
   subshim:local
 ```
 
 `docker-compose.yml` passes variables from `.env` into the container and mounts
-`./config` to `/config` and `./data` to `/data`. See the Compose file for the
-full variable list (`SUBSHIM_STORAGE_MODE`, `SUBSHIM_CACHE_TTL`, …).
+`./config` to `/config`, `./data` to `/data`, `./downloads` to
+`/cache/downloads`, and `./persisted` to `/cache/persisted`. See the Compose file
+for the full variable list (`SUBSHIM_STORAGE_MODE`, `SUBSHIM_CACHE_TTL`, …).
+
+Host prep (run once): create the bind dirs and chown them to uid/gid 1000 so the
+container's `appuser` can write to them — Docker creates missing bind dirs as
+`root:root`, which `appuser` cannot write to:
+
+```bash
+mkdir -p config data downloads persisted
+chown -R 1000:1000 config data downloads persisted
+```
+
+Inside the container these are `/config`, `/data`, `/cache/downloads` and
+`/cache/persisted`; `appuser` is uid/gid 1000.
 
 The image's entry point is `subshim serve --config /config/config.yaml`; mount
 your own `config.yaml` to `/config/config.yaml` or supply `SUBSHIM_*` env vars
@@ -196,16 +214,28 @@ directory is bind-mounted over `/config`), the server logs a warning naming
 environment variables instead of crash-looping.
 
 **Upgrading from 1.0.0 or earlier:** the image now runs as uid/gid `1000`
-(previously uid `10000`) so bind-mounted `/config`, `/data` and `/downloads`
-match the usual first host user. Volumes created by the old image are still
-owned by `10000`; fix ownership once from the host, for example:
+(previously uid `10000`) so bind-mounted volumes match the usual first host user.
+Volumes created by the old image are still owned by `10000`; fix ownership once
+from the host:
 
 ```bash
-sudo chown -R 1000:1000 ./data ./config ./downloads
+sudo chown -R 1000:1000 ./data ./config ./downloads ./persisted
 ```
 
-Inside the container the equivalent paths are `/data`, `/config` and
-`/downloads` (`chown -R 1000:1000 /data`).
+Inside the container the equivalent paths are `/data`, `/config`,
+`/cache/downloads` and `/cache/persisted` (`chown -R 1000:1000 /data`).
+
+**Upgrade note — downloads moved from `/data/downloads` to `/cache/*`:** existing
+installs stored downloads under `/data/downloads` and `/data/downloads-persisted`.
+After switching to `/cache/downloads` and `/cache/persisted`, the SQLite
+`tracks.local_path` rows still point at the old `/data/downloads/...` paths, so
+those tracks become cache misses — moving the files alone does not rewrite the
+index. To keep using old paths, set
+`SUBSHIM_DOWNLOAD__DOWNLOADS_DIR` / `SUBSHIM_DOWNLOAD__PERSISTED_DIR` to the old
+locations (or move the folders and re-scan). Before removing the old `data`
+directory, copy any persisted files you want to keep into the host `./persisted`
+directory — persisted files are never swept and grow unbounded, while
+`./downloads` is disposable and bound by host quota only.
 
 ## 4. Connect a Subsonic client
 

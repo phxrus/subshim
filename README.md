@@ -126,13 +126,27 @@ docker pull ghcr.io/phxrus/subshim:<version>
 
 docker run -d --name subshim \
   -p 8080:8080 \
-  -v "$PWD/config:/config" \
+  -v "$PWD/config:/config:ro" \
   -v "$PWD/data:/data" \
+  -v "$PWD/downloads:/cache/downloads" \
+  -v "$PWD/persisted:/cache/persisted" \
   -e SUBSHIM_UPSTREAM_URL="https://music.example.com" \
   -e SUBSHIM_UPSTREAM_USER="user" \
   -e SUBSHIM_UPSTREAM_PASS="secret" \
+  -e SUBSHIM_CLIENT_USER="player" \
+  -e SUBSHIM_CLIENT_PASS="secret" \
+  -e SUBSHIM_DOWNLOAD__ENABLED="true" \
   ghcr.io/phxrus/subshim:<version>
 ```
+
+Host prep (run once): create the bind dirs and chown them to uid/gid 1000 so the container's `appuser` can write to them — Docker creates missing bind dirs as `root:root`, which `appuser` cannot write to:
+
+```bash
+mkdir -p config data downloads persisted
+chown -R 1000:1000 config data downloads persisted
+```
+
+`SUBSHIM_DOWNLOAD__ENABLED=true` is required for downloads to actually run; without it the image's baked-in `SUBSHIM_DOWNLOAD__DOWNLOADS_DIR=/cache/downloads` and `SUBSHIM_DOWNLOAD__PERSISTED_DIR=/cache/persisted` paths still apply but nothing is staged there. `/cache/downloads` is the TTL-swept temp cache (disposable); `/cache/persisted` holds starred / rated≥`promote_min_rating` tracks and is never swept — back it up.
 
 Place `config.yaml` in `config/` (see `config.yaml.example`).
 

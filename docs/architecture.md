@@ -578,7 +578,8 @@ services:
     volumes:
       - ./config:/config:ro
       - ./data:/data
-      - ./downloads:/downloads
+      - ./downloads:/cache/downloads
+      - ./persisted:/cache/persisted
     environment:
       - SUBSHIM_UPSTREAM_USER=...
       - SUBSHIM_UPSTREAM_PASS=...

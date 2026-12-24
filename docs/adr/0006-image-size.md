@@ -83,7 +83,7 @@ ENV PATH="/app/.venv/bin:$PATH"
 COPY --from=builder /app/src ./src
 
 # Data directories
-RUN mkdir -p /data /downloads /config /music && chown -R appuser:appuser /data /downloads /config
+RUN mkdir -p /data /cache/downloads /cache/persisted /config /music && chown -R appuser:appuser /data /cache/downloads /cache/persisted /config /music
 
 # Default config so the container starts without a mounted config file
 # (a missing /config/config.yaml falls back to defaults + env with a warning)
@@ -141,9 +141,7 @@ is not below `209715200` bytes (200 MiB).
 - **Risk**: If a dependency adds a heavy system dep, size may grow. Monitor in CI.
 
 The image user changed from uid `10000` to uid/gid `1000` in 1.0.1 so
-bind-mounted volumes match the usual first host user. Existing volumes owned
-by `10000` need a one-time `chown -R 1000:1000 /data` (and the same for
-`/config` and `/downloads`).
+bind-mounted volumes match the usual first host user. Existing volumes owned by `10000` need a one-time `chown -R 1000:1000 /data` (and the same for `/config`, `/cache/downloads` and `/cache/persisted`).
 
 ## Verification
 
