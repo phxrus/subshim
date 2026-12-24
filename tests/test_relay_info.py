@@ -19,6 +19,7 @@ import subshim.api.routes  # noqa: F401 - wraps routes before importing relay
 from subshim.api import relay_info
 from subshim.api.routers import relay as relay_module
 from subshim.core.config import UpstreamConfig
+from subshim.core.upstream_state import UpstreamState
 
 UP = UpstreamConfig(name="up", type="subsonic", url="http://upstream.example:4533")
 
@@ -63,6 +64,7 @@ def _request(path: str, query: str = "") -> Request:
     async def receive() -> dict[str, Any]:
         return {"type": "http.request", "body": b"", "more_body": False}
 
+    app = SimpleNamespace(state=SimpleNamespace(upstream_state=UpstreamState()))
     scope: dict[str, Any] = {
         "type": "http",
         "method": "GET",
@@ -72,7 +74,7 @@ def _request(path: str, query: str = "") -> Request:
         "scheme": "http",
         "server": ("testserver", 80),
         "root_path": "",
-        "app": None,
+        "app": app,
     }
     return Request(scope, receive)
 
