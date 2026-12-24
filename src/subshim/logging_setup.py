@@ -392,7 +392,7 @@ class _ConsoleRenderer:
         level = short_level(level_name)
         logger_name = str(event_dict.pop("logger", ""))
         component = logger_name.rsplit(".", 1)[-1] if logger_name else ""
-        message = str(event_dict.pop("event", ""))
+        message = str(event_dict.pop("event", "")).rstrip("\n")
         exc = event_dict.pop("exception", None)
 
         parts: list[str] = []

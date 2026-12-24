@@ -276,11 +276,22 @@ def test_serve_missing_config_warns_and_health_ok(
         and "provider" in record.getMessage()
     ]
     assert provider_warnings == []
-    assert "WARNING" in result.stderr
-    assert str(missing) in result.stderr
-    assert "not found; starting with defaults and environment variables" in (
-        result.stderr
-    )
+    # G2: the missing-config warning is now only the structured startup_problem
+    # inside the startup banner, never a plain-text stderr line.
+    startup_problems = [
+        record
+        for record in caplog.records
+        if record.name == "subshim.startup"
+        and record.levelno == logging.WARNING
+        and "startup_problem" in record.getMessage()
+        and "not found" in record.getMessage()
+    ]
+    assert startup_problems, [
+        record.getMessage()
+        for record in caplog.records
+        if record.name.startswith("subshim")
+    ]
+    assert str(missing) in startup_problems[0].getMessage()
     assert calls["host"] == "0.0.0.0"
     assert calls["port"] == 8080
     assert calls["status"] == 200

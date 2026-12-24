@@ -213,20 +213,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             "environment variables"
         )
 
-    def _provider_version(entry: ProviderCandidate) -> str | None:
-        if entry.id is None:
-            return None
-        try:
-            return importlib.metadata.version(entry.name)
-        except importlib.metadata.PackageNotFoundError:
-            return None
-
     provider_lines: list[tuple[str, str | None, str]] = []
-    for entry in (
+    candidate_entries = (
         _provider_candidate_registry.candidates()
         if _provider_candidate_registry
         else []
-    ):
+    )
+    for entry in candidate_entries:
         status = (
             "loaded" if entry.status == ProviderCandidateStatus.LOADED else "disabled"
         )
@@ -237,6 +230,19 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             problems.append(
                 f"provider {entry.name} type={entry.source or '?'} "
                 f"reason={entry.reason or entry.error or 'failed'}"
+            )
+
+    # A configured upstream whose type matches no installed provider entry
+    # point is invisible to the candidate registry: report it as a WARN
+    # startup_problem inside the banner instead of starting silently with no
+    # source for it (G3). A FAILED installed candidate is already reported
+    # above and is not reported here again.
+    candidate_names = {entry.name or entry.id or "?" for entry in candidate_entries}
+    for upstream in settings.upstreams:
+        if canonical_provider_type(upstream.type) not in candidate_names:
+            problems.append(
+                f"provider {upstream.name} type={upstream.type} "
+                f"reason=unknown_provider_type"
             )
 
     enricher_lines: list[tuple[str, str | None, str]] = (
@@ -292,6 +298,37 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await _provider_registry.close_all()
     if _storage:
         await _storage.close()
+
+
+def _distribution_name(entry: ProviderCandidate) -> str | None:
+    """Distribution name owning the entry point, parsed from ``source``."""
+    if not entry.source or "#" not in entry.source:
+        return None
+    return entry.source.split("#", 1)[0]
+
+
+def _provider_version(entry: ProviderCandidate) -> str | None:
+    """Resolve a provider version from its owning distribution.
+
+    ``entry.name`` is the entry point name (e.g. ``kion``) which differs from
+    the distribution name (e.g. ``subshim-provider-kion``), so
+    ``importlib.metadata.version(entry.name)`` raises PackageNotFoundError.
+    The version is read from the distribution recorded in ``entry.source``.
+    Built-in providers with no owning distribution report the core
+    ``subshim`` version. Anything unresolvable returns None - it never raises.
+    """
+    if entry.id is None:
+        return None
+    dist_name = _distribution_name(entry)
+    if not dist_name or dist_name == "unknown":
+        try:
+            return importlib.metadata.version("subshim")
+        except importlib.metadata.PackageNotFoundError:
+            return None
+    try:
+        return importlib.metadata.version(dist_name)
+    except importlib.metadata.PackageNotFoundError:
+        return None
 
 
 def canonical_provider_type(value: str) -> str:

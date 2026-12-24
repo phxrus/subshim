@@ -124,12 +124,9 @@ def serve(
     if port:
         os.environ["SUBSHIM_SERVER__PORT"] = str(port)
 
-    if not config.exists():
-        typer.echo(
-            f"WARNING: config file {config} not found; starting with defaults "
-            "and environment variables",
-            err=True,
-        )
+    # A missing config is not logged as plain text: the startup banner emits a
+    # structured startup_problem (see subshim/api/main.py lifespan) instead of
+    # a stray stderr line, in both json and console modes.
 
     # Load config through the environment
     os.environ["SUBSHIM_CONFIG_FILE"] = str(config)
