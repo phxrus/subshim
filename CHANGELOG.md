@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+- Local-first streaming: the first stream of an undownloaded track now waits for the shared download task (bounded to 8 s) and serves the local file; download failure/timeout falls back to proxying. Download-time tagging moved to a `.tagging` temp file that is atomically promoted into place only after tagging completes, fixing the tagging race where partial bytes were visible mid-stream. Lyrics `.lrc` sidecars are now written off the critical path by a tracked background task — a lyrics failure never blocks upsert or streaming.
+
 ## [1.4.0] - 2026-12-24
 
 ### Added

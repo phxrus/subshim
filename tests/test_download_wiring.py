@@ -232,8 +232,12 @@ async def test_aclose_cancels_pending_downloads(
 
     monkeypatch.setattr(service, "download_track", hanging)
 
-    handle = await service.open_stream("mock:1")
-    assert handle is not None
+    # Schedule the download directly: open_stream now awaits the shared
+    # download task with an 8 s bound, so a hang would stall this test.
+    task = service._schedule_download("mock", "1", None)
+    assert task is not None
+    assert service._download_tasks == {"mock:1": task}
+    assert service._downloads_in_flight == {"mock:1"}
     await started.wait()
     assert len(service._background_tasks) == 1
 
@@ -243,3 +247,4 @@ async def test_aclose_cancels_pending_downloads(
     assert cancelled == [True]
     assert service._background_tasks == set()
     assert service._downloads_in_flight == set()
+    assert service._download_tasks == {}

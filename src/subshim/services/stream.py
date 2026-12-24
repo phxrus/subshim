@@ -9,6 +9,7 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import aiofiles
 import structlog
@@ -23,7 +24,6 @@ from subshim.core.tagging import apply_tags
 from subshim.services.lyrics import (
     LyricsResult,
     LyricsService,
-    lyrics_plain_text,
     render_lrc,
 )
 
@@ -155,8 +155,9 @@ class StreamService:
         self._registry = provider_registry
         self._storage = storage
         self._lyrics_service = lyrics_service
-        self._background_tasks: set[asyncio.Task[TrackMapping | None]] = set()
+        self._background_tasks: set[asyncio.Task[Any]] = set()
         self._downloads_in_flight: set[str] = set()
+        self._download_tasks: dict[str, asyncio.Task[TrackMapping | None]] = {}
 
     def _resolve_provider(self, track_id: str) -> tuple[MusicProvider, str]:
         if ":" not in track_id:
@@ -195,11 +196,15 @@ class StreamService:
         Behavior:
         1. Check whether the file exists locally (in storage)
         2. If it does — serve it from the file (Range requests are supported)
-        3. If not — proxy from the provider and, with ``cache=True``,
-           schedule the track download in the background (without waiting)
+        3. If not — with ``cache=True`` and downloads enabled, wait for the
+           shared download task (bounded to 8 s) and serve the local file once
+           it exists; otherwise fall back to proxying the provider and
+           scheduling the download in the background.
 
-        When ``range_header`` is set it is forwarded to providers that accept
-        it; if the upstream ignores it, the stream is sliced locally so the
+        A single response is either entirely a proxy or entirely the local
+        file - never a proxy that turns into a local file mid-stream. When
+        ``range_header`` is set it is forwarded to providers that accept it;
+        if the upstream ignores it, the stream is sliced locally so the
         response still carries the correct status and Content-Length.
         """
         byte_range = parse_range_header(range_header) if range_header else None
@@ -228,6 +233,39 @@ class StreamService:
             external_id=external_id,
             cache="stream",
         )
+        # Local-first: when caching/download is enabled, wait for the shared
+        # download task (bounded to 8 s) and serve the local file once it
+        # exists. A single response is either entirely a proxy or entirely the
+        # local file - never a proxy that turns into a local file mid-stream.
+        # If the download is still in flight after the timeout, or it fails,
+        # fall back to the existing proxy path without blocking the stream.
+        download_scheduled = False
+        if cache and get_settings().download.enabled:
+            wait_task = self._schedule_download(provider.id, external_id, quality)
+            download_scheduled = wait_task is not None
+            if wait_task is not None:
+                try:
+                    await asyncio.wait_for(asyncio.shield(wait_task), timeout=8.0)
+                except Exception as exc:  # noqa: BLE001 - fall back to proxying
+                    logger.debug(
+                        "download_wait_fallback_to_proxy",
+                        provider=provider.id,
+                        external_id=external_id,
+                        error=str(exc) or type(exc).__name__,
+                    )
+                mapping = await self._storage.get(provider.id, external_id)
+                if mapping and mapping.local_path:
+                    ready_handle: StreamHandle | None = None
+                    try:
+                        ready_handle = await self._open_local_file(mapping.local_path)
+                    except FileNotFoundError:
+                        ready_handle = None
+                    if ready_handle is not None:
+                        if byte_range is not None:
+                            return await _slice_handle(
+                                ready_handle, byte_range, ready_handle.content_length
+                            )
+                        return ready_handle
         # No file — proxy from the provider
         if byte_range is not None and _accepts_range_header(provider):
             handle = await provider.open_stream(  # type: ignore[call-arg]
@@ -244,34 +282,43 @@ class StreamService:
         if byte_range is not None and status_code == 200:
             handle = await _slice_handle(handle, byte_range, handle.content_length)
 
-        if cache:
+        if cache and not download_scheduled:
             self._schedule_download(provider.id, external_id, quality)
         return handle
 
     def _schedule_download(
         self, provider_id: str, external_id: str, quality: Quality | None
-    ) -> None:
-        """Schedule a background track download if enabled and not already running."""
+    ) -> asyncio.Task[TrackMapping | None] | None:
+        """Schedule a background track download if enabled and not already running.
+
+        Returns the shared task for ``{provider_id}:{external_id}`` (creating it
+        on the first call and reusing it afterwards), or ``None`` when
+        downloads are disabled.
+        """
         if not get_settings().download.enabled:
-            return
+            return None
 
         key = f"{provider_id}:{external_id}"
-        if key in self._downloads_in_flight:
-            return
+        existing = self._download_tasks.get(key)
+        if existing is not None:
+            return existing
         self._downloads_in_flight.add(key)
 
         task: asyncio.Task[TrackMapping | None] = asyncio.create_task(
             self._run_background_download(key, quality=quality),
             name=f"download-{key}",
         )
+        self._download_tasks[key] = task
         # Keep a reference so the task is not garbage-collected before it finishes.
         self._background_tasks.add(task)
 
         def _cleanup(done: asyncio.Task[TrackMapping | None]) -> None:
             self._background_tasks.discard(done)
             self._downloads_in_flight.discard(key)
+            self._download_tasks.pop(key, None)
 
         task.add_done_callback(_cleanup)
+        return task
 
     async def _run_background_download(
         self, track_id: str, *, quality: Quality | None
@@ -295,6 +342,7 @@ class StreamService:
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
         self._background_tasks.clear()
+        self._download_tasks.clear()
         self._downloads_in_flight.clear()
         if self._lyrics_service is not None:
             await self._lyrics_service.aclose()
@@ -475,15 +523,15 @@ class StreamService:
         external_id: str,
         final_path: Path,
         track: Track,
-        *,
-        lyrics: str | None = None,
     ) -> None:
-        """Write tags into the downloaded file; errors do not fail the download."""
+        """Write tags into the downloaded file; errors do not fail the download.
+
+        ``lyrics`` embedding was removed from the download path
+        (P2#17): the ``.lrc`` sidecar is written in the background instead.
+        """
         tagging: TaggingConfig = get_settings().tagging
         if not tagging.enabled:
             return
-        if not tagging.embed_lyrics:
-            lyrics = None
 
         cover_bytes: bytes | None = None
         cover_ref = track.cover_url or external_id
@@ -507,7 +555,6 @@ class StreamService:
                 embed_cover=tagging.embed_cover,
                 cover_bytes=cover_bytes,
                 cover_max_size=tagging.cover_max_size,
-                lyrics=lyrics,
             )
         except Exception as exc:  # noqa: BLE001 - tags must not fail the download
             logger.warning(
@@ -648,17 +695,23 @@ class StreamService:
         finally:
             await stream_handle.close()
 
-        os.replace(part_path, final_path)
-
-        lyrics = await self._resolve_lyrics(final_path, track)
-        lyrics_text = lyrics_plain_text(lyrics) if lyrics is not None else None
+        # Tagging rewrites the file in place (mutagen), so it must happen
+        # before the file becomes visible at final_path: otherwise a stream
+        # opened at the same time gets a stale Content-Length and shifted
+        # bytes, and Range seeks stall in the player. The .tagging temp file
+        # is never served - it is atomically moved into place only after
+        # tagging completes.
+        tag_path = final_path.with_name(
+            final_path.stem + ".tagging" + final_path.suffix
+        )
+        os.replace(part_path, tag_path)
         await self._tag_downloaded_file(
             provider,
             external_id,
-            final_path,
+            tag_path,
             track,
-            lyrics=lyrics_text,
         )
+        os.replace(tag_path, final_path)
 
         # Save to the index
         state = "persisted" if settings.storage_mode == "persist" else "tmp"
@@ -693,4 +746,14 @@ class StreamService:
             extra=track.extra,
         )
         await self._storage.upsert(mapping)
+
+        # Lyrics must not sit on the playback path: the .lrc sidecar is
+        # written in the background, after the file is published and indexed.
+        # A failure there never blocks upsert or streaming.
+        lyrics_task = asyncio.create_task(
+            self._resolve_lyrics(final_path, track),
+            name=f"lyrics-{provider.id}:{external_id}",
+        )
+        self._background_tasks.add(lyrics_task)
+        lyrics_task.add_done_callback(self._background_tasks.discard)
         return mapping
