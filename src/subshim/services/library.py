@@ -332,6 +332,27 @@ class LibraryService:
         track = await provider.get_track(external_id)
         return track
 
+    async def find_track_by_artist_title(self, artist: str, title: str) -> Track | None:
+        """Find a stored library track matching artist/title with a local path.
+
+        Exact case-insensitive match on artist and title; returns the first
+        match that has a ``local_path`` (so a ``.lrc`` sidecar can exist next
+        to it). Never calls a provider — storage only.
+        """
+        if not artist or not title:
+            return None
+        mappings = await self._storage.search(artist=artist, query=title, limit=50)
+        artist_fold = artist.casefold()
+        title_fold = title.casefold()
+        for mapping in mappings:
+            if (
+                mapping.artist.casefold() == artist_fold
+                and mapping.title.casefold() == title_fold
+                and mapping.local_path
+            ):
+                return self._mapping_to_track(mapping, mapping.provider)
+        return None
+
     async def get_album(self, album_id: str) -> Album | None:
         """Get an album by composite ID."""
         provider, external_id = self._resolve_provider(album_id)

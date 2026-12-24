@@ -117,6 +117,26 @@ def parse_lrc(text: str) -> list[ParsedLine]:
     return lines
 
 
+def lyrics_from_text(text: str) -> LyricsResult | None:
+    """Parse a sidecar ``.lrc`` file's text into structured lyrics.
+
+    Synced stamped lines win; when parsing yields nothing, fall back to plain
+    per-line text (blank lines and metadata-only lines skipped). Returns
+    ``None`` when the text has no usable lines at all.
+    """
+    synced = parse_lrc(text)
+    if synced:
+        return LyricsResult(synced=True, lines=synced)
+    plain = [
+        ParsedLine(value=line.strip())
+        for line in text.splitlines()
+        if line.strip() and not line.strip().startswith("[")
+    ]
+    if plain:
+        return LyricsResult(synced=False, lines=plain)
+    return None
+
+
 class LyricsService:
     """Turn a track into parsed lyrics via an injected LRCLIB port."""
 

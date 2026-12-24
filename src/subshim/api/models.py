@@ -22,6 +22,7 @@ class SubsonicError(BaseModel):
 
 
 class SubsonicResponseBase(BaseModel):
+    openSubsonic: bool = True
     status: SubsonicStatus = SubsonicStatus.OK
     version: str = "1.16.1"
     type: str = "subshim"
