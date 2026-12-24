@@ -5,6 +5,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import cast
 
+import pytest
+
 from subshim.core.upstream_state import (
     UPSTREAM_RECOVERED,
     UPSTREAM_STILL_DOWN,
@@ -149,3 +151,26 @@ def test_thread_safety() -> None:
     for t in threads:
         t.join()
     assert not errors
+
+
+def test_recovery_reports_failure_count_and_downtime() -> None:
+    s, now = _state([0.0, 10.0, 70.0, 80.0])
+    assert s.record("p", "h:4533", False, interval=60.0) == (
+        UPSTREAM_UNREACHABLE,
+        0,
+    )
+    assert s.record("p", "h:4533", False, interval=60.0) is None  # t=10 suppressed
+    assert s.record("p", "h:4533", False, interval=60.0) == (  # t=70 still_down
+        UPSTREAM_STILL_DOWN,
+        1,
+    )
+    assert s.record("p", "h:4533", True, interval=60.0) == (  # t=80 recovered
+        UPSTREAM_RECOVERED,
+        0,
+    )
+    snap = s.snapshot()
+    state = snap[("p", "h:4533")]
+    assert state["last_failure_count"] == 3
+    assert state["down_time"] == pytest.approx(80.0)
+    assert state["failure_count"] == 0
+    assert state["down_since"] is None

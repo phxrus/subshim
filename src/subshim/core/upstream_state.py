@@ -22,6 +22,9 @@ class _UpstreamStateData(TypedDict):
     logged_at: float | None
     suppressed: int
     down_since: float | None
+    failure_count: int
+    down_time: float | None
+    last_failure_count: int | None
 
 
 #: Events returned by :meth:`UpstreamState.record`.
@@ -62,7 +65,18 @@ class UpstreamState:
         """Record a reachability observation for ``(provider, host)``.
 
         Returns ``(event_name, suppressed_count)`` when a log is warranted,
-        or ``None`` when the observation should be suppressed.
+        or ``None`` when the observation should be suppressed:
+
+        * ``upstream_unreachable`` — first time the upstream is observed down
+        * ``upstream_recovered`` — the upstream is back up after being down
+        * ``upstream_still_down`` — still down and ``interval`` seconds have
+          elapsed since the last log for this upstream (disabled when
+          ``interval <= 0``)
+
+        On recovery the returned suppressed count is the number of failure
+        observations that were suppressed while the upstream was down, and the
+        failure count / downtime are available via :meth:`snapshot` under the
+        keys ``failure_count`` and ``down_time`` (cleared after recovery).
         """
         now = self._now()
         key = (provider, host or "")
@@ -74,6 +88,9 @@ class UpstreamState:
                     logged_at=None,
                     suppressed=0,
                     down_since=None,
+                    failure_count=0,
+                    down_time=None,
+                    last_failure_count=None,
                 )
                 self._states[key] = state
 
@@ -81,14 +98,21 @@ class UpstreamState:
             state["reachable"] = reachable
 
             if reachable and not was_reachable:
-                # Recovered.
+                # Recovered: report downtime and failure count before resetting.
+                down_since = state["down_since"]
+                failure_count = state["failure_count"]
+                down_time = (now - down_since) if down_since is not None else None
                 state["logged_at"] = now
                 suppressed = state["suppressed"]
                 state["suppressed"] = 0
                 state["down_since"] = None
+                state["failure_count"] = 0
+                state["down_time"] = down_time
+                state["last_failure_count"] = failure_count
                 return (UPSTREAM_RECOVERED, suppressed)
 
             if not reachable:
+                state["failure_count"] = state["failure_count"] + 1
                 logged_at = state["logged_at"]
                 if logged_at is None or was_reachable:
                     # First failure ever, or a failure after recovery.

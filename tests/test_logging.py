@@ -975,15 +975,11 @@ def test_json_renderer_error_is_one_event_line_then_raw_traceback_lines(
     assert first["event"] == "boom"
     assert first["logger"] == "subshim.x"
     assert first["provider"] == "p"
-    assert "exception" not in first
-    assert any("ValueError: boom value" in line for line in lines[1:])
-    # No dup ERROR line per traceback frame: only the first line is the JSON event.
-    error_lines = [
-        line
-        for line in lines
-        if line.startswith("{") and json.loads(line).get("level") == "error"
-    ]
-    assert len(error_lines) == 1
+    # Exception is embedded inside the JSON record (one JSON object per line).
+    assert "ValueError: boom value" in first["exception"]
+    # Exactly one line, valid JSON.
+    assert len(lines) == 1
+    assert json.loads(lines[0])["level"] == "error"
 
 
 def test_console_renderer_error_line_then_raw_traceback_lines(
@@ -998,9 +994,9 @@ def test_console_renderer_error_line_then_raw_traceback_lines(
     output = capsys.readouterr().out
     lines = output.splitlines()
     assert "boom" in lines[0] and "provider=p" in lines[0]
-    assert any("ValueError: boom value" in line for line in lines[1:])
-    # Traceback lines (after line 0) must not look like JSON events.
-    assert all(not line.startswith("{") for line in lines[1:])
+    # Console renderer emits ONE line: exception appended inline, no split line.
+    assert len(lines) == 1
+    assert "ValueError: boom value" in lines[0]
 
 
 def test_traceback_renderer_json_pops_exception(
@@ -1018,13 +1014,13 @@ def test_traceback_renderer_json_pops_exception(
         "provider": "p",
     }
     line = renderer("logger", "error", event)
-    first_newline = line.index("\n")
-    payload = json.loads(line[:first_newline])
+    # One line only: valid JSON object with exception embedded inside.
+    assert "\n" not in line
+    payload = json.loads(line)
     assert payload["level"] == "error"
     assert payload["event"] == "boom"
     assert payload["provider"] == "p"
-    assert "exception" not in payload
-    assert line[first_newline + 1 :] == "Traceback...\nValueError: bad"
+    assert payload["exception"] == "Traceback... ValueError: bad"
 
 
 def test_startup_banner_emits_all_fields(
@@ -1077,9 +1073,9 @@ def test_startup_banner_contains_version_and_disabled(
     )
     lines = capsys.readouterr().out
     assert 'provider  value="subsonic_upstream 1.2.3 loaded"' in lines
-    assert 'provider  value="disabled_provider disabled (disabled)"' in lines
+    assert 'provider  value="disabled_provider disabled"' in lines
     assert 'enricher  value="cover_art 4.5.6 loaded"' in lines
-    assert 'enricher  value="disabled_enricher disabled (disabled)"' in lines
+    assert 'enricher  value="disabled_enricher disabled"' in lines
 
 
 def test_startup_banner_emits_problems(
@@ -1141,3 +1137,77 @@ def test_access_log_disabled(
     output = capsys.readouterr().out
     events = [e for e in _json_events(output) if e["event"] == "access"]
     assert events == []
+
+
+def test_access_log_path_decodes_query_string_bytes(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(config_module, "settings", _test_settings())
+    monkeypatch.setattr(main_module, "_provider_registry", None)
+    client = TestClient(main_module.create_app())
+    client.get("/rest/search3", params={"query": "ab c", "u": "user"})
+    output = capsys.readouterr().out
+    events = [e for e in _json_events(output) if e["event"] == "access"]
+    assert events
+    assert "b'" not in events[0]["path"]
+    assert "query=ab+c" in events[0]["path"] or "query=ab%20c" in events[0]["path"]
+
+
+def test_startup_banner_config_missing_emits_warn_no_plain_text(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from subshim.logging_setup import log_startup_banner
+
+    configure_logging(LoggingConfig(level="debug", format="json", suppress=[]))
+    log_startup_banner(
+        version="1.3.1.dev7",
+        config_path="/nonexistent/config.yaml",
+        level="debug",
+        log_format="json",
+        listen="0.0.0.0:8080",
+        providers=[],
+        enrichers=[],
+        ready_seconds=1.0,
+        problems=["config /nonexistent/config.yaml not found"],
+    )
+    output = capsys.readouterr().out
+    events = _json_events(output)
+    problem_events = [e for e in events if e.get("event") == "startup_problem"]
+    assert problem_events
+    assert "/nonexistent/config.yaml" in problem_events[0]["problem"]
+    # No plain-text stdout line: every line is a JSON object.
+    assert all(line.lstrip().startswith("{") for line in output.splitlines())
+
+
+def test_startup_banner_enricher_none_when_empty(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from subshim.logging_setup import log_startup_banner
+
+    configure_logging(LoggingConfig(level="debug", format="json", suppress=[]))
+    log_startup_banner(
+        version="1.3.1.dev7",
+        config_path="/etc/subshim/config.yaml",
+        level="debug",
+        log_format="json",
+        listen="0.0.0.0:8080",
+        providers=[],
+        enrichers=[],
+        ready_seconds=1.0,
+    )
+    events = _json_events(capsys.readouterr().out)
+    enricher_events = [e for e in events if e.get("event") == "enricher"]
+    assert any(e["value"] == "none" for e in enricher_events)
+
+
+def test_ansi_escapes_scrubbed_from_json_output(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    configure_logging(LoggingConfig(level="debug", format="json", suppress=[]))
+    structlog.get_logger("subshim.x").info("event", msg="\x1b[31mred\x1b[0m")
+    lines = capsys.readouterr().out.splitlines()
+    assert lines
+    payload = json.loads(lines[0])
+    assert "\x1b" not in payload["msg"]
+    assert payload["msg"] == "red"

@@ -16,7 +16,7 @@ from subshim import __version__
 from subshim.adapters.lrclib import LrclibClient
 from subshim.api.errors import SubsonicErrorMiddleware, register_error_handlers
 from subshim.api.routes import router as api_router
-from subshim.core.config import Settings, find_config_file, get_settings
+from subshim.core.config import Settings, get_settings
 from subshim.core.provider import ProviderRegistry
 from subshim.core.provider_registry import (
     ProviderCandidate,
@@ -46,6 +46,8 @@ _storage: TrackIndex | None = None
 _library_service: LibraryService | None = None
 _stream_service: StreamService | None = None
 _enrichment_service: EnrichmentService | None = None
+_config_path: Path | None = None
+_config_missing: bool = False
 
 
 def get_enrichment_service() -> EnrichmentService:
@@ -201,8 +203,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     # Startup banner: one INFO block, one param per key=value line.
     ready_seconds = time.perf_counter() - started
-    config_path = str(find_config_file() or "(none)")
+    config_path = str(_config_path or "(none)")
     listen = f"{settings.server.host}:{settings.server.port}"
+
+    problems: list[str] = []
+    if _config_missing:
+        problems.append(
+            f"config {config_path} not found; starting with defaults and "
+            "environment variables"
+        )
 
     def _provider_version(entry: ProviderCandidate) -> str | None:
         if entry.id is None:
@@ -224,6 +233,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         provider_lines.append(
             (entry.name or entry.id or "?", _provider_version(entry), status)
         )
+        if entry.status == ProviderCandidateStatus.FAILED:
+            problems.append(
+                f"provider {entry.name} type={entry.source or '?'} "
+                f"reason={entry.reason or entry.error or 'failed'}"
+            )
 
     enricher_lines: list[tuple[str, str | None, str]] = (
         _enrichment_service.enricher_banner_entries if _enrichment_service else []
@@ -238,6 +252,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         providers=provider_lines,
         enrichers=enricher_lines,
         ready_seconds=ready_seconds,
+        problems=problems,
     )
 
     # Playlist auto-update loop: runs only when enabled with playlists
@@ -341,7 +356,10 @@ class _RequestLoggingMiddleware:
             return
 
         path = str(scope.get("path", ""))
-        query = str(scope.get("query_string", ""))
+        query = scope.get("query_string", b"")
+        if isinstance(query, bytes):
+            query = query.decode("utf-8", errors="replace")
+        query = str(query)
         masked_path = sanitize_url(f"{path}?{query}" if query else path)
         started = time.perf_counter()
         response_status: int | None = None
@@ -378,7 +396,10 @@ class _RequestLoggingMiddleware:
                 emit(response_status or 500)
 
 
-def create_app() -> FastAPI:
+def create_app(config_path: Path | None = None) -> FastAPI:
+    global _config_path, _config_missing
+    _config_path = config_path
+    _config_missing = config_path is not None and not config_path.exists()
     settings = get_settings()
     configure_logging(settings.logging)
 
@@ -433,10 +454,10 @@ def create_app() -> FastAPI:
     return app
 
 
-def get_app() -> FastAPI:
+def get_app(config_path: Path | None = None) -> FastAPI:
     global _app
     if _app is None:
-        _app = create_app()
+        _app = create_app(config_path=config_path)
     return _app
 
 

@@ -99,12 +99,12 @@ def log_startup_banner(
     ]
     for name, ver, status in providers:
         ver_part = f"{ver} " if ver is not None else ""
-        disabled = " (disabled)" if status == "disabled" else ""
-        entries.append(("provider", f"{name} {ver_part}{status}{disabled}"))
+        entries.append(("provider", f"{name} {ver_part}{status}"))
     for name, ver, status in enrichers:
         ver_part = f"{ver} " if ver is not None else ""
-        disabled = " (disabled)" if status == "disabled" else ""
-        entries.append(("enricher", f"{name} {ver_part}{status}{disabled}"))
+        entries.append(("enricher", f"{name} {ver_part}{status}"))
+    if not enrichers:
+        entries.append(("enricher", "none"))
     if ready_seconds is not None:
         entries.append(("ready", f"{ready_seconds:.1f}s"))
 
@@ -350,6 +350,19 @@ def _local_timestamp_processor(
     return event_dict
 
 
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[a-zA-Z]")
+
+
+def _ansi_scrub_processor(
+    logger: WrappedLogger, method_name: str, event_dict: EventDict
+) -> EventDict:
+    """Strip ANSI escape sequences from string event values (F3)."""
+    for key, value in list(event_dict.items()):
+        if isinstance(value, str):
+            event_dict[key] = _ANSI_RE.sub("", value)
+    return event_dict
+
+
 def _shared_processors(extra_fields: Mapping[str, str]) -> list[Processor]:
     return [
         structlog.contextvars.merge_contextvars,
@@ -360,6 +373,7 @@ def _shared_processors(extra_fields: Mapping[str, str]) -> list[Processor]:
         structlog.processors.format_exc_info,
         _merge_record_extras,
         _add_extra_fields(extra_fields),
+        _ansi_scrub_processor,
         _redact_processor,
     ]
 
@@ -396,7 +410,8 @@ class _ConsoleRenderer:
             line += f"  {' '.join(parts)}"
 
         if exc:
-            line += "\n" + exc
+            exc = exc.rstrip("\n")
+            line += " " + exc.replace("\n", " ")
 
         if self._colors:
             line = _colorize(level, line)
@@ -404,11 +419,11 @@ class _ConsoleRenderer:
 
 
 class _TracebackRenderer:
-    """Render a JSON event as one line followed by raw traceback lines (R4).
+    """Render a JSON event as one line with the exception embedded inside (F1).
 
-    Pops ``exception`` before serialising so the first line is a single JSON
-    object (message + fields, level ERROR on the first line for tracebacks),
-    then appends the raw traceback lines verbatim afterwards.
+    The ``exception`` field is popped before serialising so the first line is
+    a single JSON object, and the exception text is embedded inside the record
+    as ``exception`` so every stdout line is valid JSON.
     """
 
     def __call__(
@@ -417,7 +432,9 @@ class _TracebackRenderer:
         exc = event_dict.pop("exception", None)
         line = json.dumps(event_dict, ensure_ascii=False)
         if exc:
-            line += "\n" + exc
+            exc = exc.rstrip("\n")
+            event_dict["exception"] = exc.replace("\n", " ")
+            line = json.dumps(event_dict, ensure_ascii=False)
         return line
 
 
