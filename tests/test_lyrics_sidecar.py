@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
@@ -101,9 +102,19 @@ async def _download(env: tuple[Any, ...], service: StreamService) -> Path:
     return Path(env[0].download.downloads_dir) / (result.local_path or "")
 
 
+async def _await_sidecar(service: StreamService) -> None:
+    """Wait for the tracked background lyrics task to finish."""
+    for _ in range(400):
+        if not service._background_tasks:
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("background lyrics task did not finish")
+
+
 async def test_synced_lyrics_written_next_to_audio(env: tuple[Any, ...]) -> None:
     service = env[2]({"syncedLyrics": "[00:01.50] Hello\n[00:03.00] World"}, None)
     audio = await _download(env, service)
+    await _await_sidecar(service)
     sidecar = audio.with_suffix(".lrc")
     assert sidecar.parent == audio.parent and sidecar.stem == audio.stem
     assert sidecar.read_text(encoding="utf-8") == (
@@ -113,7 +124,9 @@ async def test_synced_lyrics_written_next_to_audio(env: tuple[Any, ...]) -> None
 
 async def test_plain_lyrics_written_without_stamps(env: tuple[Any, ...]) -> None:
     service = env[2]({"plainLyrics": "First line\nSecond line"}, None)
-    text = (await _download(env, service)).with_suffix(".lrc").read_text("utf-8")
+    audio = await _download(env, service)
+    await _await_sidecar(service)
+    text = audio.with_suffix(".lrc").read_text("utf-8")
     assert text == "First line\nSecond line\n"
     assert "[" not in text
 
@@ -125,7 +138,9 @@ async def test_plain_lyrics_written_without_stamps(env: tuple[Any, ...]) -> None
 async def test_no_lyrics_creates_no_sidecar(
     env: tuple[Any, ...], payload: dict[str, Any] | None, error: Exception | None
 ) -> None:
-    audio = await _download(env, env[2](payload, error))
+    service = env[2](payload, error)
+    audio = await _download(env, service)
+    await _await_sidecar(service)
     assert audio.is_file()
     assert not audio.with_suffix(".lrc").exists()
 
@@ -134,7 +149,9 @@ async def test_existing_sidecar_is_replaced(env: tuple[Any, ...]) -> None:
     sidecar = Path(env[0].download.downloads_dir) / "Artist" / "Title.lrc"
     sidecar.parent.mkdir(parents=True)
     sidecar.write_text("OLD", encoding="utf-8")
-    await _download(env, env[2]({"plainLyrics": "New"}, None))
+    service = env[2]({"plainLyrics": "New"}, None)
+    await _download(env, service)
+    await _await_sidecar(service)
     assert sidecar.read_text(encoding="utf-8") == "New\n"
 
 
@@ -142,17 +159,23 @@ async def test_stale_sidecar_is_kept_when_no_lyrics(env: tuple[Any, ...]) -> Non
     sidecar = Path(env[0].download.downloads_dir) / "Artist" / "Title.lrc"
     sidecar.parent.mkdir(parents=True)
     sidecar.write_text("OLD", encoding="utf-8")
-    await _download(env, env[2](None, None))
+    service = env[2](None, None)
+    await _download(env, service)
+    await _await_sidecar(service)
     assert sidecar.read_text(encoding="utf-8") == "OLD"
 
 
 async def test_failed_sidecar_write_does_not_fail_download(
     env: tuple[Any, ...],
 ) -> None:
+    service = env[2]({"plainLyrics": "New"}, None)
     (Path(env[0].download.downloads_dir) / "Artist" / "Title.lrc").mkdir(parents=True)
+    audio = await _download(env, service)
+    assert service._background_tasks
     with capture_logs() as events:
-        audio = await _download(env, env[2]({"plainLyrics": "New"}, None))
+        await _await_sidecar(service)
     assert audio.is_file()
+    assert service._background_tasks == set()
     assert any(event["event"] == "lyrics_sidecar_write_failed" for event in events)
 
 
@@ -166,7 +189,9 @@ async def test_sidecar_bytes_match_render_lrc_for_crlf_and_escaped_artist(
         },
         None,
     )
-    sidecar = (await _download(env, service)).with_suffix(".lrc")
+    audio = await _download(env, service)
+    await _await_sidecar(service)
+    sidecar = audio.with_suffix(".lrc")
     expected = LyricsResult(
         synced=True,
         lines=[ParsedLine("Chorus", 12500), ParsedLine("End", 65670)],

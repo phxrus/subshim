@@ -135,8 +135,13 @@ async def test_tagging_enabled_passes_path_metadata_and_cover(
     spy.assert_called_once()
     path, metadata = spy.call_args.args
     final_path = Path(settings.download.downloads_dir) / "Artist" / "Title.mp3"
-    assert path == final_path
+    tag_path = final_path.with_name(final_path.stem + ".tagging" + final_path.suffix)
+    # Tagging happens at the .tagging temp path; the file only becomes visible
+    # at final_path once tagging is complete.
+    assert path == tag_path
+    assert not tag_path.exists()
     assert final_path.exists()
+    assert final_path.stat().st_size > 0
     assert metadata.title == "Title"
     assert metadata.artist == "Artist"
     assert metadata.album == "Album"
