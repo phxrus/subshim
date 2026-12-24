@@ -24,12 +24,9 @@ from subshim.api.relay_info import (
     translate_info_query,
 )
 from subshim.core.config import UpstreamConfig, get_settings
-from subshim.core.upstream_state import UpstreamState
 from subshim.logging_setup import sanitize_url
 
 logger = structlog.get_logger()
-
-_upstream_state = UpstreamState()
 
 _TYPES = {"subsonic", "subsonic_upstream"}
 _HOP_BY_HOP = {
@@ -306,7 +303,7 @@ async def relay(request: Request, path: str) -> Response:
     sent_at = time.perf_counter()
     try:
         upstream_response = await client.send(outbound, stream=True)
-        result = _upstream_state.record(
+        result = request.app.state.upstream_state.record(
             upstream.name,
             _upstream_host(upstream.url),
             True,
@@ -334,7 +331,7 @@ async def relay(request: Request, path: str) -> Response:
         return JSONResponse(status_code=413, content=too_large)
     except httpx.HTTPError as exc:
         await client.aclose()
-        result = _upstream_state.record(
+        result = request.app.state.upstream_state.record(
             upstream.name,
             _upstream_host(upstream.url),
             False,

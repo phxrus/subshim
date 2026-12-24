@@ -18,6 +18,7 @@ from subshim.api.routes import router as api_router
 from subshim.core.config import Settings, get_settings
 from subshim.core.provider import ProviderRegistry
 from subshim.core.storage import TrackIndex
+from subshim.core.upstream_state import UpstreamState
 from subshim.logging_setup import configure_logging
 from subshim.services.enrichment_service import EnrichmentService
 from subshim.services.library import LibraryService
@@ -331,6 +332,9 @@ def create_app() -> FastAPI:
         docs_url="/docs" if settings.server.debug else None,
         redoc_url=None,
     )
+    # Per-upstream reachability state (R5) lives on app state, injected into
+    # the relay routes via request.app.state — no module-level singleton.
+    app.state.upstream_state = UpstreamState()
     app.add_middleware(SubsonicErrorMiddleware)
     # Outermost so it records the status after error-layer envelope mapping.
     app.add_middleware(_RequestLoggingMiddleware)
