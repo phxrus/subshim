@@ -202,3 +202,45 @@ async def test_sidecar_bytes_match_render_lrc_for_crlf_and_escaped_artist(
     data = sidecar.read_bytes()
     assert data == render_lrc(expected).encode("utf-8")
     assert b"\r" not in data
+
+
+async def test_sidecar_replace_leaves_no_tmp_file(env: tuple[Any, ...]) -> None:
+    service = env[2]({"plainLyrics": "New"}, None)
+    audio = await _download(env, service)
+    await _await_sidecar(service)
+    sidecar = audio.with_suffix(".lrc")
+    tmp = sidecar.with_name(sidecar.name + ".tmp")
+    assert sidecar.read_text(encoding="utf-8") == "New\n"
+    assert not tmp.exists()
+
+
+async def test_failed_sidecar_write_leaves_no_tmp_file(
+    env: tuple[Any, ...],
+) -> None:
+    service = env[2]({"plainLyrics": "New"}, None)
+    sidecar_dir = Path(env[0].download.downloads_dir) / "Artist" / "Title.lrc"
+    sidecar_dir.mkdir(parents=True)
+    await _download(env, service)
+    await _await_sidecar(service)
+    assert not (sidecar_dir.parent / "Title.lrc.tmp").exists()
+
+
+async def test_failed_sidecar_render_keeps_existing_sidecar_and_no_tmp(
+    env: tuple[Any, ...],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import subshim.services.stream as stream_module
+
+    sidecar = Path(env[0].download.downloads_dir) / "Artist" / "Title.lrc"
+    sidecar.parent.mkdir(parents=True)
+    sidecar.write_text("OLD", encoding="utf-8")
+    service = env[2]({"plainLyrics": "New"}, None)
+
+    def boom(result: LyricsResult) -> str:
+        raise RuntimeError("render failed")
+
+    monkeypatch.setattr(stream_module, "render_lrc", boom)
+    await _download(env, service)
+    await _await_sidecar(service)
+    assert sidecar.read_text(encoding="utf-8") == "OLD"
+    assert not sidecar.with_name(sidecar.name + ".tmp").exists()
