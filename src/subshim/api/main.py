@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.metadata
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
@@ -17,6 +18,11 @@ from subshim.api.errors import SubsonicErrorMiddleware, register_error_handlers
 from subshim.api.routes import router as api_router
 from subshim.core.config import Settings, find_config_file, get_settings
 from subshim.core.provider import ProviderRegistry
+from subshim.core.provider_registry import (
+    ProviderCandidate,
+    ProviderCandidateRegistry,
+    ProviderCandidateStatus,
+)
 from subshim.core.storage import TrackIndex
 from subshim.core.upstream_state import UpstreamState
 from subshim.logging_setup import (
@@ -35,6 +41,7 @@ logger = structlog.get_logger()
 
 # Global instances (DI)
 _provider_registry: ProviderRegistry | None = None
+_provider_candidate_registry: ProviderCandidateRegistry | None = None
 _storage: TrackIndex | None = None
 _library_service: LibraryService | None = None
 _stream_service: StreamService | None = None
@@ -196,8 +203,32 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     ready_seconds = time.perf_counter() - started
     config_path = str(find_config_file() or "(none)")
     listen = f"{settings.server.host}:{settings.server.port}"
-    provider_lines = [(p.id or "?", "loaded") for p in get_provider_registry().all()]
-    enricher_lines = [(e.id, "loaded") for e in _enrichment_service.enrichers]
+
+    def _provider_version(entry: ProviderCandidate) -> str | None:
+        if entry.id is None:
+            return None
+        try:
+            return importlib.metadata.version(entry.name)
+        except importlib.metadata.PackageNotFoundError:
+            return None
+
+    provider_lines: list[tuple[str, str | None, str]] = []
+    for entry in (
+        _provider_candidate_registry.candidates()
+        if _provider_candidate_registry
+        else []
+    ):
+        status = (
+            "loaded" if entry.status == ProviderCandidateStatus.LOADED else "disabled"
+        )
+        provider_lines.append(
+            (entry.name or entry.id or "?", _provider_version(entry), status)
+        )
+
+    enricher_lines: list[tuple[str, str | None, str]] = (
+        _enrichment_service.enricher_banner_entries if _enrichment_service else []
+    )
+
     log_startup_banner(
         version=__version__,
         config_path=config_path,
@@ -261,13 +292,13 @@ def canonical_provider_type(value: str) -> str:
 
 async def _load_providers() -> None:
     """Load providers through the candidate registry with load isolation."""
-    from subshim.core.provider_registry import ProviderCandidateRegistry
-
     registry = get_provider_registry()
     settings = get_settings()
 
     candidate_registry = ProviderCandidateRegistry()
     await candidate_registry.load_discovered(registry, settings)
+    global _provider_candidate_registry
+    _provider_candidate_registry = candidate_registry
 
 
 async def _check_upstreams() -> None:

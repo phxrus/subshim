@@ -72,6 +72,7 @@ class EnrichmentService:
         self._enabled = False
         self._enrichment_cache: dict[str, dict[str, Any]] = {}
         self._background_tasks: set[asyncio.Task[None]] = set()
+        self._candidate_registry: EnricherCandidateRegistry | None = None
 
     # ------------------------------------------------------------------ #
     # Lifecycle
@@ -87,6 +88,28 @@ class EnrichmentService:
         """Return the loaded enricher providers (for startup banner introspection)."""
         return list(self._enrichers)
 
+    @property
+    def enricher_banner_entries(self) -> list[tuple[str, str | None, str]]:
+        """Return (name, version, status) tuples for startup banner introspection.
+
+        Version comes from the entry point's distribution metadata via
+        :func:`importlib.metadata.version`. Status is ``loaded`` for enabled
+        enrichers, ``disabled`` otherwise.
+        """
+        if self._candidate_registry is None:
+            return []
+        entries: list[tuple[str, str | None, str]] = []
+        for candidate in self._candidate_registry.candidates():
+            name = candidate.name
+            status = (
+                "loaded"
+                if candidate.status == EnricherCandidateStatus.LOADED
+                and candidate.enabled
+                else "disabled"
+            )
+            entries.append((name, _dist_version(name), status))
+        return entries
+
     async def start(self, settings: Settings | None = None) -> None:
         """Load enrichers through the registry and create the runner.
 
@@ -96,12 +119,13 @@ class EnrichmentService:
         settings = settings or get_settings()
         self._enabled = bool(settings.enrichment.enabled)
 
+        registry = EnricherCandidateRegistry()
+        await registry.load_discovered(settings)
+        self._candidate_registry = registry
+
         if not self._enabled:
             logger.info("enrichment_disabled_master_switch")
             return
-
-        registry = EnricherCandidateRegistry()
-        await registry.load_discovered(settings)
 
         enabled: list[EnricherProvider] = []
         for candidate in registry.candidates():
@@ -341,6 +365,14 @@ class EnrichmentService:
             logger.warning(
                 "enrichment_persist_failed", track_id=track_id, error=str(exc)
             )
+
+
+def _dist_version(name: str) -> str | None:
+    """Best-effort distribution version for an entry point name."""
+    try:
+        return importlib.metadata.version(name)
+    except importlib.metadata.PackageNotFoundError:
+        return None
 
 
 def _audio_source(track: Track) -> AudioSource | None:

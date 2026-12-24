@@ -71,8 +71,8 @@ def log_startup_banner(
     level: str,
     log_format: str,
     listen: str,
-    providers: list[tuple[str, str]],
-    enrichers: list[tuple[str, str]],
+    providers: list[tuple[str, str | None, str]],
+    enrichers: list[tuple[str, str | None, str]],
     ready_seconds: float | None = None,
     problems: list[str] | None = None,
 ) -> None:
@@ -81,6 +81,11 @@ def log_startup_banner(
     Each param is a separate ``log.info(key=value)`` so every line carries a
     timestamp+level and is rendered by the active renderer. Problems appear
     as WARN lines inside the block. No secrets; URLs already masked by callers.
+
+    Each provider/enricher entry is ``(name, version, status)`` where ``version``
+    may be ``None`` for built-ins / disabled entries. The banner prints
+    ``provider=<name> <version> <status>`` and ``enricher=<name> <version> <status>``
+    with a literal ``(disabled)`` appended when status is ``disabled``.
     """
     log = structlog.get_logger("subshim.startup")
     problems = problems or []
@@ -92,8 +97,14 @@ def log_startup_banner(
         ("format", log_format),
         ("listen", listen),
     ]
-    entries.extend(("provider", f"{name} {status}") for name, status in providers)
-    entries.extend(("enricher", f"{name} {status}") for name, status in enrichers)
+    for name, ver, status in providers:
+        ver_part = f"{ver} " if ver is not None else ""
+        disabled = " (disabled)" if status == "disabled" else ""
+        entries.append(("provider", f"{name} {ver_part}{status}{disabled}"))
+    for name, ver, status in enrichers:
+        ver_part = f"{ver} " if ver is not None else ""
+        disabled = " (disabled)" if status == "disabled" else ""
+        entries.append(("enricher", f"{name} {ver_part}{status}{disabled}"))
     if ready_seconds is not None:
         entries.append(("ready", f"{ready_seconds:.1f}s"))
 

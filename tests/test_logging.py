@@ -1039,8 +1039,8 @@ def test_startup_banner_emits_all_fields(
         level="debug",
         log_format="json",
         listen="0.0.0.0:8080",
-        providers=[("subsonic_upstream", "loaded"), ("local", "loaded")],
-        enrichers=[("cover_art", "loaded")],
+        providers=[("subsonic_upstream", None, "loaded"), ("local", None, "loaded")],
+        enrichers=[("cover_art", None, "loaded")],
         ready_seconds=1.23,
     )
     events = _json_events(capsys.readouterr().out)
@@ -1051,6 +1051,35 @@ def test_startup_banner_emits_all_fields(
     assert fields["format"]["value"] == "json"
     assert fields["listen"]["value"] == "0.0.0.0:8080"
     assert fields["ready"]["value"] == "1.2s"
+
+
+def test_startup_banner_contains_version_and_disabled(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from subshim.logging_setup import log_startup_banner
+
+    configure_logging(LoggingConfig(level="debug", format="console", suppress=[]))
+    log_startup_banner(
+        version="1.3.1.dev7",
+        config_path="/etc/subshim/config.yaml",
+        level="debug",
+        log_format="console",
+        listen="0.0.0.0:8080",
+        providers=[
+            ("subsonic_upstream", "1.2.3", "loaded"),
+            ("disabled_provider", None, "disabled"),
+        ],
+        enrichers=[
+            ("cover_art", "4.5.6", "loaded"),
+            ("disabled_enricher", None, "disabled"),
+        ],
+        ready_seconds=1.23,
+    )
+    lines = capsys.readouterr().out
+    assert 'provider  value="subsonic_upstream 1.2.3 loaded"' in lines
+    assert 'provider  value="disabled_provider disabled (disabled)"' in lines
+    assert 'enricher  value="cover_art 4.5.6 loaded"' in lines
+    assert 'enricher  value="disabled_enricher disabled (disabled)"' in lines
 
 
 def test_access_log_line_all_fields(
