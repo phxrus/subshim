@@ -317,6 +317,10 @@ async def relay(request: Request, path: str) -> Response:
         )
         if result is not None:
             event, suppressed = result
+            state = request.app.state.upstream_state.snapshot().get(
+                (upstream.name, _upstream_host(upstream.url) or ""),
+                {},
+            )
             logger.info(
                 "upstream_recovered",
                 provider=upstream.name,
@@ -324,6 +328,8 @@ async def relay(request: Request, path: str) -> Response:
                 url=safe_url,
                 state_event=event,
                 suppressed_repeats=suppressed,
+                failed=state.get("last_failure_count", 0),
+                down_s=round(float(state.get("down_time") or 0.0), 1),
                 duration_ms=round((time.perf_counter() - started) * 1000, 1),
             )
     except _BodyTooLarge:

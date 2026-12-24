@@ -158,7 +158,7 @@ def serve(
         )
 
     uvicorn.run(
-        get_app(),
+        get_app(config_path=config),
         host=settings.server.host,
         port=settings.server.port,
         log_config=None,  # logging via structlog
