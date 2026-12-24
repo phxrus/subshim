@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 - Legacy `getLyrics` rewritten: library sidecar lookup first, then LRCLib `/get` with artist/title, then empty `lyrics={}` element; no `/api/search` used: fix/1.4.1-opensubsonic-lyrics.
+- Relay graceful degradation: `getArtistInfo2` and `getTopSongs` return a valid empty success envelope (`artistInfo2: {}` / `topSongs: {song: []}`) when the relay is disabled, the upstream connection fails, or the upstream answers HTTP 5xx, instead of `200 failed / Upstream service unavailable`; other endpoints keep the error envelope. Search fan-out retries a provider once on transient connection/DNS errors (timeouts are not retried) and skips it while other providers answer: fix/1.4.1-graceful-degradation.
 
 ### Fixed
 - LRCLIB: disable keep-alive connection reuse (`httpx.Limits(max_keepalive_connections=0)`) so every request to lrclib.net opens a fresh socket and no longer hangs on the second request with `ReadTimeout`; the adapter uses `/api/get` only and never calls `/api/search`: fix/1.4.1-lrclib-keepalive.

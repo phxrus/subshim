@@ -11,12 +11,18 @@ import httpx
 import structlog
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+from pydantic import BaseModel, Field
 
 from subshim.api.auth import upstream_credentials
 from subshim.api.deps import get_format, render_response
 from subshim.api.errors import parse_error_envelope, subsonic_code_for_status
-from subshim.api.models import SubsonicError, SubsonicErrorResponse
+from subshim.api.models import (
+    SubsonicError,
+    SubsonicErrorResponse,
+    SubsonicResponseBase,
+)
 from subshim.api.relay_info import (
+    endpoint_name,
     is_artist_info_endpoint,
     normalize_envelope,
     response_kind,
@@ -240,6 +246,50 @@ def create_relay_client_for(
     )
 
 
+_DEGRADED_EMPTY_ENDPOINTS = frozenset({"getArtistInfo2", "getTopSongs"})
+
+
+class _EmptyArtistInfo2(BaseModel):
+    """Empty ``artistInfo2`` payload for a degraded relay response."""
+
+
+class _EmptyTopSongs(BaseModel):
+    """Empty ``topSongs`` payload for a degraded relay response."""
+
+    song: list[dict[str, object]] = Field(default_factory=list)
+
+
+class _EmptyArtistInfo2Response(SubsonicResponseBase):
+    artistInfo2: _EmptyArtistInfo2 = Field(default_factory=_EmptyArtistInfo2)
+
+
+class _EmptyTopSongsResponse(SubsonicResponseBase):
+    topSongs: _EmptyTopSongs = Field(default_factory=_EmptyTopSongs)
+
+
+def _degraded_empty_response(path: str, request: Request) -> Response | None:
+    """Return a valid empty success envelope for optional relay info endpoints.
+
+    ``getArtistInfo2`` and ``getTopSongs`` are enrichments; when the relay is
+    unconfigured or the upstream is unreachable, clients get an empty
+    successful payload instead of a failed response (P0#4).
+    """
+    endpoint = endpoint_name(path)
+    if endpoint not in _DEGRADED_EMPTY_ENDPOINTS:
+        return None
+    if endpoint == "getArtistInfo2":
+        envelope: SubsonicResponseBase = _EmptyArtistInfo2Response()
+    else:
+        envelope = _EmptyTopSongsResponse()
+    logger.info(
+        "relay_degraded_empty",
+        endpoint=endpoint,
+        path=_redact(request.url.path),
+    )
+    response_format = get_format(request, request.query_params.get("f"))
+    return render_response(envelope, response_format)
+
+
 router: APIRouter = APIRouter(tags=["relay"])
 
 
@@ -248,6 +298,9 @@ async def relay(request: Request, path: str) -> Response:
     """Relay an unknown `/rest/*` request to the configured Subsonic upstream."""
     upstream = _select_upstream()
     if upstream is None or not upstream.url:
+        degraded = _degraded_empty_response(path, request)
+        if degraded is not None:
+            return degraded
         envelope = SubsonicErrorResponse(
             error=SubsonicError(
                 code=0,
@@ -361,6 +414,9 @@ async def relay(request: Request, path: str) -> Response:
                 duration_ms=round((time.perf_counter() - started) * 1000, 1),
             )
         response_format = get_format(request, request.query_params.get("f"))
+        degraded = _degraded_empty_response(path, request)
+        if degraded is not None:
+            return degraded
         return render_response(
             SubsonicErrorResponse(
                 error=SubsonicError(
@@ -391,6 +447,10 @@ async def relay(request: Request, path: str) -> Response:
             duration_ms=round((time.perf_counter() - started) * 1000, 1),
         )
         response_format = get_format(request, request.query_params.get("f"))
+        if upstream_response.status_code >= 500:
+            degraded = _degraded_empty_response(path, request)
+            if degraded is not None:
+                return degraded
         return render_response(
             SubsonicErrorResponse(error=SubsonicError(code=code, message=message)),
             response_format,

@@ -3,8 +3,9 @@ from __future__ import annotations
 import asyncio
 import shutil
 import time
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from pathlib import Path
+from typing import TypeVar
 
 import structlog
 
@@ -73,6 +74,23 @@ def mapping_to_track(mapping: TrackMapping, provider_id: str) -> Track:
         downloaded_at=mapping.downloaded_at,
         extra=mapping.extra or {},
     )
+
+
+_T = TypeVar("_T")
+_SEARCH_RETRY_ATTEMPTS = 2
+_SEARCH_RETRY_DELAY_SECONDS = 0.1
+
+
+def _is_retryable_search_error(exc: BaseException) -> bool:
+    """Return whether a search failure is a transient connection/DNS error."""
+    if isinstance(exc, TimeoutError):
+        return False
+    # The service layer must not import httpx (architecture check), so detect
+    # httpx transport errors structurally via the exception MRO.
+    mro_names = {cls.__name__ for cls in type(exc).__mro__}
+    if "TimeoutException" in mro_names:
+        return False
+    return isinstance(exc, OSError) or "TransportError" in mro_names
 
 
 class ProviderUnavailableError(RuntimeError):
@@ -224,14 +242,9 @@ class LibraryService:
     ) -> list[Track]:
         """Search one provider with a timeout; error → warning and re-raise."""
         started = time.perf_counter()
-        try:
-            return await asyncio.wait_for(
-                provider.search(query, limit=limit),
-                timeout=self._registry.timeout_for(provider.id),
-            )
-        except Exception as exc:
-            self._log_search_failure(provider.id, exc, started)
-            raise
+        return await self._run_search_with_retry(
+            provider, started, lambda: provider.search(query, limit=limit)
+        )
 
     async def _search_all_target(
         self,
@@ -247,32 +260,59 @@ class LibraryService:
     ) -> SearchResult:
         """search_all for one provider with a timeout; error → warning and re-raise."""
         started = time.perf_counter()
-        try:
-            if self._declares(provider, ProviderFeature.SEARCH_OFFSETS, "search_page"):
-                return await asyncio.wait_for(
-                    provider.search_page(
-                        query,
-                        song_count=limit,
-                        song_offset=song_offset,
-                        artist_count=artist_count,
-                        artist_offset=artist_offset,
-                        album_count=album_count,
-                        album_offset=album_offset,
-                    ),
-                    timeout=self._registry.timeout_for(provider.id),
-                )
-            return await asyncio.wait_for(
-                provider.search_all(
+        if self._declares(provider, ProviderFeature.SEARCH_OFFSETS, "search_page"):
+            return await self._run_search_with_retry(
+                provider,
+                started,
+                lambda: provider.search_page(
                     query,
-                    limit=limit,
+                    song_count=limit,
+                    song_offset=song_offset,
                     artist_count=artist_count,
+                    artist_offset=artist_offset,
                     album_count=album_count,
+                    album_offset=album_offset,
                 ),
-                timeout=self._registry.timeout_for(provider.id),
             )
-        except Exception as exc:
-            self._log_search_failure(provider.id, exc, started)
-            raise
+        return await self._run_search_with_retry(
+            provider,
+            started,
+            lambda: provider.search_all(
+                query,
+                limit=limit,
+                artist_count=artist_count,
+                album_count=album_count,
+            ),
+        )
+
+    async def _run_search_with_retry(
+        self,
+        provider: MusicProvider,
+        started: float,
+        attempt_fn: Callable[[], Awaitable[_T]],
+    ) -> _T:
+        """Run one provider search attempt, retrying once on transient errors."""
+        for attempt in range(1, _SEARCH_RETRY_ATTEMPTS + 1):
+            try:
+                return await asyncio.wait_for(
+                    attempt_fn(), timeout=self._registry.timeout_for(provider.id)
+                )
+            except Exception as exc:
+                if attempt < _SEARCH_RETRY_ATTEMPTS and (
+                    _is_retryable_search_error(exc)
+                ):
+                    logger.debug(
+                        "search_provider_retry",
+                        provider=provider.id,
+                        error=str(exc) or type(exc).__name__,
+                        error_type=type(exc).__name__,
+                        attempt=attempt,
+                    )
+                    await asyncio.sleep(_SEARCH_RETRY_DELAY_SECONDS)
+                    continue
+                self._log_search_failure(provider.id, exc, started)
+                raise
+        raise AssertionError("unreachable")  # pragma: no cover
 
     @staticmethod
     def _declares(
