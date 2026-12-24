@@ -123,6 +123,8 @@ lyrics:
   base_url: "https://lrclib.net/api"  # LRCLIB API base URL
   timeout_seconds: 3.0            # request timeout in seconds (must be > 0)
   user_agent: ""                  # empty = Subshim/<version>
+  miss_cache_ttl_seconds: 300.0   # negative cache TTL for lyrics misses; 0 disables
+  miss_cache_max_entries: 1024    # max cached lyrics misses (must be >= 1)
 
 # download - background track download during streaming
 download:
@@ -345,16 +347,28 @@ The LRCLIB client is configured under `lyrics`:
 |`lyrics.base_url`|str|`https://lrclib.net/api`|base URL of the LRCLIB API|
 |`lyrics.timeout_seconds`|float|`3.0`|request timeout in seconds; must be greater than `0`|
 |`lyrics.user_agent`|str|`""`|`User-Agent` header; an empty value resolves to `Subshim/<installed package version>`|
+|`lyrics.miss_cache_ttl_seconds`|float|`300.0`|how long a track that returned no lyrics is remembered as a miss; `0` disables the negative cache|
+|`lyrics.miss_cache_max_entries`|int|`1024`|maximum number of cached lyrics misses; must be at least `1`|
 
 ```yaml
 lyrics:
   base_url: "https://lrclib.net/api"
   timeout_seconds: 3.0
   user_agent: ""
+  miss_cache_ttl_seconds: 300.0
+  miss_cache_max_entries: 1024
 ```
 
 A `lyrics.timeout_seconds` value less than or equal to zero fails startup with a
 `ValidationError` that names `lyrics.timeout_seconds`.
+A negative `lyrics.miss_cache_ttl_seconds` or a `lyrics.miss_cache_max_entries`
+below one likewise fails startup with a `ValidationError` naming the field.
+
+Lyrics misses (a track for which LRCLIB returned no usable lyrics, including a
+404/error/timeout response) are cached in memory per track id for
+`lyrics.miss_cache_ttl_seconds`, so repeated requests for the same track return
+an empty `lyricsList` without another upstream call. Positive results are not
+cached.
 
 ### `.lrc` sidecar
 
@@ -890,4 +904,3 @@ mounts `./config` to `/config:ro`, `./data` to `/data`, `./downloads` to
 `SUBSHIM_DOWNLOAD__PERSISTED_DIR=/cache/persisted`, so explicit values for
 those paths beat `SUBSHIM_DATA_DIR` defaults; override them only by setting the
 `SUBSHIM_DOWNLOAD__*` variables yourself.
-

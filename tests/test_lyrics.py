@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from importlib.metadata import version
+from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 from xml.etree import ElementTree as ET
 
@@ -399,3 +401,63 @@ async def test_lrclib_client_errors_return_none_and_log(
         assert names == []
     else:
         assert expected_event in names
+
+
+# --- LrclibClient keep-alive and path constraints ---
+
+
+def _client_from_settings(
+    monkeypatch: pytest.MonkeyPatch, lyrics: LyricsConfig
+) -> LrclibClient:
+    import subshim.core.config as config_module
+
+    monkeypatch.setattr(config_module, "settings", SimpleNamespace(lyrics=lyrics))
+    return LrclibClient.create_default()
+
+
+async def test_create_default_disables_keep_alive_and_keeps_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lyrics = LyricsConfig(base_url="https://lrclib.net/api", timeout_seconds=2.5)
+    client = _client_from_settings(monkeypatch, lyrics)
+    try:
+        http = client._client
+        transport: Any = http._transport
+        pool = transport._pool
+        assert pool._max_keepalive_connections == 0
+        assert http.timeout.as_dict()["read"] == 2.5
+    finally:
+        await client.aclose()
+
+
+async def test_adapter_only_issues_api_get(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The adapter must never call /api/search — only /api/get."""
+
+    seen_paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_paths.append(request.url.path)
+        return httpx.Response(200, json={"plainLyrics": "Hello"})
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url="https://lyr.example/api"
+    ) as http:
+        client = LrclibClient(http)
+        payload = await client.fetch(_track())
+
+    assert payload == {"plainLyrics": "Hello"}
+    assert seen_paths == ["/api/get"]
+
+
+def test_adapter_source_uses_get_only() -> None:
+    """Static audit: the adapter code references only /api/get, never /api/search."""
+    source = (
+        Path(__file__).resolve().parent.parent
+        / "src"
+        / "subshim"
+        / "adapters"
+        / "lrclib.py"
+    )
+    text = source.read_text(encoding="utf-8")
+    assert "/get" in text
+    assert "/search" not in text

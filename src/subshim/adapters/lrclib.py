@@ -38,6 +38,10 @@ class LrclibClient:
                 base_url=lyrics.base_url,
                 timeout=lyrics.timeout_seconds,
                 headers={"User-Agent": user_agent},
+                # lrclib/Cloudflare stops answering on a reused keep-alive
+                # connection (ReadTimeout); disable reuse so every request
+                # opens a fresh socket and answers in ~0.2s.
+                limits=httpx.Limits(max_keepalive_connections=0),
             )
         )
 

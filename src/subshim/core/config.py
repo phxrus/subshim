@@ -178,12 +178,28 @@ class LyricsConfig(BaseSettings):
     base_url: str = "https://lrclib.net/api"
     timeout_seconds: float = 3.0
     user_agent: str = ""
+    miss_cache_ttl_seconds: float = 300.0
+    miss_cache_max_entries: int = 1024
 
     @field_validator("timeout_seconds", mode="after")
     @classmethod
     def validate_timeout_seconds(cls, v: float) -> float:
         if v <= 0:
             raise ValueError("lyrics.timeout_seconds must be greater than 0")
+        return v
+
+    @field_validator("miss_cache_ttl_seconds", mode="after")
+    @classmethod
+    def validate_miss_cache_ttl_seconds(cls, v: float) -> float:
+        if v < 0:
+            raise ValueError("lyrics.miss_cache_ttl_seconds must be at least 0")
+        return v
+
+    @field_validator("miss_cache_max_entries", mode="after")
+    @classmethod
+    def validate_miss_cache_max_entries(cls, v: int) -> int:
+        if v < 1:
+            raise ValueError("lyrics.miss_cache_max_entries must be at least 1")
         return v
 
 
