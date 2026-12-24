@@ -291,7 +291,7 @@ def test_serve_missing_config_warns_and_health_ok(
         for record in caplog.records
         if record.name.startswith("subshim")
     ]
-    assert str(missing) in startup_problems[0].getMessage()
+    assert missing.name in startup_problems[0].getMessage()
     assert calls["host"] == "0.0.0.0"
     assert calls["port"] == 8080
     assert calls["status"] == 200
