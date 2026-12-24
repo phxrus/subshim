@@ -36,10 +36,12 @@ from subshim.api.models import (
     SubsonicErrorResponse,
     SubsonicResponseBase,
 )
+from subshim.core.config import get_settings
 from subshim.core.provider import ProviderRegistry
 from subshim.core.storage import TrackIndex
 from subshim.services.library import LibraryService
 from subshim.services.lyrics import LyricsService
+from subshim.services.negative_cache import NegativeTTLCache
 from subshim.services.stream import StreamService
 
 
@@ -92,8 +94,25 @@ def get_stream() -> StreamService:
     return _deps_get_stream()
 
 
+_lyrics_miss_cache: NegativeTTLCache | None = None
+
+
+def get_lyrics_miss_cache() -> NegativeTTLCache:
+    """Shared negative cache for lyrics misses (bounded TTL, configured)."""
+    global _lyrics_miss_cache
+    if _lyrics_miss_cache is None:
+        lyrics = get_settings().lyrics
+        _lyrics_miss_cache = NegativeTTLCache(
+            ttl_seconds=lyrics.miss_cache_ttl_seconds,
+            max_entries=lyrics.miss_cache_max_entries,
+        )
+    return _lyrics_miss_cache
+
+
 def get_lyrics_service() -> LyricsService:
-    return LyricsService(LrclibClient.create_default())
+    return LyricsService(
+        LrclibClient.create_default(), miss_cache=get_lyrics_miss_cache()
+    )
 
 
 def get_storage() -> TrackIndex:
@@ -118,6 +137,7 @@ __all__ = [
     "get_current_client",
     "get_format",
     "get_library",
+    "get_lyrics_miss_cache",
     "get_lyrics_service",
     "get_provider_registry",
     "get_storage",
