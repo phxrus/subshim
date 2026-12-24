@@ -1,6 +1,6 @@
 ---
 
-modified: 2026-12-23T07:45:00+05:00
+modified: 2026-12-24T19:45:00+05:00
 
 ---
 
@@ -8,7 +8,7 @@ modified: 2026-12-23T07:45:00+05:00
 
 Project version: 1.4.0
 
-Roadmap version: 2026-12-23
+Roadmap version: 2026-12-24
 
 Milestone order is strict. Do not start the next milestone until the
 
@@ -381,6 +381,62 @@ Releases:
 - subshim v1.4.0 @ `f397c71` (PyPI + GitHub Releases published 2026-12-24).
 
 Exit criteria: tag v1.4.0, conformance release gate passed.
+
+## Stage A - core 1.4.1 + yandex 0.6.2 (production fixes) - IN PROGRESS
+
+Source: HANDOFF-1.3.0-to-1.4.4 (defects P0x4, P1x7, P2x6) and the owner-approved
+1.5.0 plan (2026-12-24). Goal: land production hotfixes upstream so the custom
+container image and downstream patches can be dropped.
+
+Core 1.4.1 PRs (subshim):
+- A1 stream local-first + tagging race + background lyrics (patch13/16, P2#17)
+- A2 lrclib keep-alive off + `/api/get` only (patch17, P2#14)
+- A3 lyrics fast miss: negative cache for misses + `lyrics.timeout_seconds` default 3 s (P0#1)
+- A4 OpenSubsonic flag + sidecar lyrics in `getLyricsBySongId` + legacy `/rest/getLyrics` (patch15, P1#6, P2#12)
+- A5 metadata accuracy: `tracks.file_size` after tagging + backfill, real bitrate/codec from file (P1#5, P1#10)
+- A6 stream integrity: missing file returns 404/empty, non-empty stream error (P1#8, P1#11)
+- A7 atomic `.lrc` write (`.lrc.tmp` + os.replace) (P1#7)
+- A8 graceful degradation: relay failure/disabled `getArtistInfo2`/`getTopSongs` returns valid empty response; search isolates a DNS-failing provider; docs navidrome network alias (P0#4, P2#15)
+- A9 release 1.4.1: tag v1.4.1, PyPI + GitHub Release, clean-venv conformance, roadmap/PROGRESS
+
+Yandex provider 0.6.2 (phxrus/subshim-provider-yandex):
+- Y1 report fixes: always request lossless codecs (full track on free token), unwrap nested `downloadInfo` + codec/bitrate/transport, bounded 403 retry on `/download-info`
+- Y2 `open_stream` Range support (206/Content-Range, seek does not re-download from byte 0)
+- Y3 actual bitrate/codec in provider response
+- Y4 release 0.6.2 (or 0.7.0 if Range semantics warrant): PyPI + GitHub Release, conformance with core 1.4.1
+
+## Milestone 1.5.0 - Reliability, ops, plugins install from /plugins - PLANNED
+
+Starts after Stage A. Scope from the owner-approved 1.5.0 plan (2026-12-24):
+
+- B1 startup preflight + `min_free_bytes` (default 0 = off) (#75, #182)
+- B2 download validation + orphan `.part`/`.tagging` cleanup (#9, #17)
+- B6 plugins install from `/plugins`: `SUBSHIM_PLUGINS_DIR`, `subshim plugins sync` CLI (offline no-op, exact PEP 508 pins, core constraints, staging/rollback)
+- B4 singleflight for concurrent identical metadata calls (#23)
+- B5 per-provider/host circuit breaker (#109, ADR-0029)
+- B7 plugins image/compose/docs/ADR-0008 + remove baked `SUBSHIM_DOWNLOAD__*=/cache/*` ENV (D13)
+- B3 general negative-TTL cache (#13, #141, ADR-0010 addendum)
+- B8 `*_FILE` secrets (#240)
+- B9 Prometheus app metrics (#161, #133, ADR-0030)
+- B10 `subshim config validate` / `subshim config dump` (#167, #168)
+- B11 graceful shutdown (#239)
+- B12 config JSON Schema (#217)
+- B13 leftover P2 fixes (cover resize > `cover_max_size`, Feishin lyrics client note)
+- B14 release 1.5.0
+
+Constraints: no new runtime dependencies (`prometheus-client` already core;
+`jsonschema` dev/test only); plugin_api v1.0 and `/rest/*` shapes unchanged
+(additive fields only); defaults keep current behavior unless documented;
+per PR: Reviewer APPROVE on the exact head, 7/7 checks, diff-cover >=90%,
+CHANGELOG bullet under `[Unreleased]`.
+
+Exit criteria: all scope merged; 7/7 CI green; ADRs/docs/roadmap/CHANGELOG done;
+container starts without `/plugins` and with `./plugins` (yandex, read-only);
+sync idempotent offline, pin change installs, dep conflict clean error; config
+validate/dump; `/metrics` app metrics + disabled 404; graceful docker stop;
+preflight read-only refusal; no broken/`.part` downloads; clean-venv conformance
+with subshim 1.5.0 + yandex 0.6.2 + kion 0.2.0; image <200 MiB, Trivy clean;
+tag v1.5.0, PyPI, GitHub Release, postmortem + PROGRESS.
 
 ## Non-goals (do not do without an ADR)
 
