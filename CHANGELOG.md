@@ -9,6 +9,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Logging R4/R5: `logging.upstream_interval` (default `60`, env `SUBSHIM_LOGGING__UPSTREAM_INTERVAL`, `0` disables still-down periodic logging). `upstream_unreachable` logged once per failure then suppressed; `upstream_still_down` logged every `upstream_interval` seconds while down with the suppressed-repeat count; `upstream_recovered` logged once on recovery with the suppressed-repeat count. `relay_failed` WARN logged only once per failure window (relay handler).
 
 ### Added
+- Logging R6/R7: startup banner on `subshim.startup` logger (one `key=value` line per field: version, config, level, format, listen, provider, enricher, ready); third-party loggers (uvicorn, uvicorn.access, httpx, httpx2, aiohttp, sqlalchemy) routed through a ProcessorFormatter handler with suppress + level filters; INFO access log per HTTP request gated by `logging.access` (default `true`), fields `method`, `path` (query masked), `status`, `dur` ms — exactly one emit per request including errors/503.
+- `logging.access` (default `true`, env `SUBSHIM_LOGGING__ACCESS`) — INFO access line per HTTP request with `method`, `path` (query masked), `status`, `dur` ms; startup banner with version, config path, level, format, listen addr, providers, enrichers, ready seconds.
+
+### Added
 - Cache volume layout (1.4.0 E1-E3): the Docker image bakes `SUBSHIM_DOWNLOAD__DOWNLOADS_DIR=/cache/downloads` and `SUBSHIM_DOWNLOAD__PERSISTED_DIR=/cache/persisted`; `docker-compose.yml` mounts `./downloads:/cache/downloads` and `./persisted:/cache/persisted`; `storage_mode=cache` keeps tmp downloads in the TTL-swept `/cache/downloads` (disposable, host-quota bound) and promoted tracks in `/cache/persisted` (never swept, grows unbounded — back it up); `cache_ttl=0` disables the sweeper; promotion happens on star/setRating for already-cached tracks only, with no demotion on unstar or rating drop.
 
 ### Fixed

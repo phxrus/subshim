@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.metadata
 import time
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
@@ -15,11 +16,20 @@ from subshim import __version__
 from subshim.adapters.lrclib import LrclibClient
 from subshim.api.errors import SubsonicErrorMiddleware, register_error_handlers
 from subshim.api.routes import router as api_router
-from subshim.core.config import Settings, get_settings
+from subshim.core.config import Settings, find_config_file, get_settings
 from subshim.core.provider import ProviderRegistry
+from subshim.core.provider_registry import (
+    ProviderCandidate,
+    ProviderCandidateRegistry,
+    ProviderCandidateStatus,
+)
 from subshim.core.storage import TrackIndex
 from subshim.core.upstream_state import UpstreamState
-from subshim.logging_setup import configure_logging
+from subshim.logging_setup import (
+    configure_logging,
+    log_startup_banner,
+    sanitize_url,
+)
 from subshim.services.enrichment_service import EnrichmentService
 from subshim.services.library import LibraryService
 from subshim.services.lyrics import LyricsService
@@ -31,6 +41,7 @@ logger = structlog.get_logger()
 
 # Global instances (DI)
 _provider_registry: ProviderRegistry | None = None
+_provider_candidate_registry: ProviderCandidateRegistry | None = None
 _storage: TrackIndex | None = None
 _library_service: LibraryService | None = None
 _stream_service: StreamService | None = None
@@ -160,6 +171,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Startup / shutdown."""
     global _provider_registry, _storage, _library_service, _stream_service, _enrichment_service  # noqa: PLW0602,E501
 
+    settings = get_settings()
+    started = time.perf_counter()
+
     # Startup
     logger.info("starting_subshim", version=__version__)
 
@@ -168,7 +182,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await _storage.initialize()
 
     # Cache TTL sweep: only for storage_mode=cache with a non-zero cache_ttl
-    settings = get_settings()
     cache_sweep_task: asyncio.Task[None] | None = None
     if settings.storage_mode == "cache" and settings.cache_ttl > 0:
         cache_sweep_task = asyncio.create_task(
@@ -185,6 +198,47 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     # Health check the upstreams
     await _check_upstreams()
+
+    # Startup banner: one INFO block, one param per key=value line.
+    ready_seconds = time.perf_counter() - started
+    config_path = str(find_config_file() or "(none)")
+    listen = f"{settings.server.host}:{settings.server.port}"
+
+    def _provider_version(entry: ProviderCandidate) -> str | None:
+        if entry.id is None:
+            return None
+        try:
+            return importlib.metadata.version(entry.name)
+        except importlib.metadata.PackageNotFoundError:
+            return None
+
+    provider_lines: list[tuple[str, str | None, str]] = []
+    for entry in (
+        _provider_candidate_registry.candidates()
+        if _provider_candidate_registry
+        else []
+    ):
+        status = (
+            "loaded" if entry.status == ProviderCandidateStatus.LOADED else "disabled"
+        )
+        provider_lines.append(
+            (entry.name or entry.id or "?", _provider_version(entry), status)
+        )
+
+    enricher_lines: list[tuple[str, str | None, str]] = (
+        _enrichment_service.enricher_banner_entries if _enrichment_service else []
+    )
+
+    log_startup_banner(
+        version=__version__,
+        config_path=config_path,
+        level=settings.logging.level,
+        log_format=settings.logging.format,
+        listen=listen,
+        providers=provider_lines,
+        enrichers=enricher_lines,
+        ready_seconds=ready_seconds,
+    )
 
     # Playlist auto-update loop: runs only when enabled with playlists
     auto_update_task: asyncio.Task[None] | None = None
@@ -238,13 +292,13 @@ def canonical_provider_type(value: str) -> str:
 
 async def _load_providers() -> None:
     """Load providers through the candidate registry with load isolation."""
-    from subshim.core.provider_registry import ProviderCandidateRegistry
-
     registry = get_provider_registry()
     settings = get_settings()
 
     candidate_registry = ProviderCandidateRegistry()
     await candidate_registry.load_discovered(registry, settings)
+    global _provider_candidate_registry
+    _provider_candidate_registry = candidate_registry
 
 
 async def _check_upstreams() -> None:
@@ -264,7 +318,14 @@ _app: FastAPI | None = None
 
 
 class _RequestLoggingMiddleware:
-    """Log each incoming ``/rest`` request at debug level."""
+    """INFO access log for every HTTP request (gated by logging.access).
+
+    Emits one line per request with R3 access fields: ``method``, ``path``
+    (query masked per R3, secrets scrubbed), ``status`` and ``dur`` (ms,
+    one decimal). Applies to all routes including errors and 503s; suppressed
+    when ``logging.access`` is false. No duplicate line: exactly one emit per
+    request, even on exceptions.
+    """
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -273,10 +334,15 @@ class _RequestLoggingMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        path = str(scope.get("path", ""))
-        if path != "/rest" and not path.startswith("/rest/"):
+
+        settings = get_settings()
+        if not settings.logging.access:
             await self.app(scope, receive, send)
             return
+
+        path = str(scope.get("path", ""))
+        query = str(scope.get("query_string", ""))
+        masked_path = sanitize_url(f"{path}?{query}" if query else path)
         started = time.perf_counter()
         response_status: int | None = None
         logged = False
@@ -286,20 +352,12 @@ class _RequestLoggingMiddleware:
             if logged:
                 return
             logged = True
-            state = scope.get("state")
-            auth = state.get("auth") if isinstance(state, Mapping) else None
-            if auth not in ("ok", "failed"):
-                auth = "failed" if status == 401 else "ok"
-            endpoint = path.removeprefix("/rest").lstrip("/") or "rest"
-            if endpoint.endswith(".view"):
-                endpoint = endpoint.removesuffix(".view")
-            logger.debug(
-                "rest_request",
-                http_method=scope.get("method", ""),
-                method=endpoint,
-                auth=auth,
+            logger.info(
+                "access",
+                method=str(scope.get("method", "")),
+                path=masked_path,
                 status=status,
-                duration_ms=round((time.perf_counter() - started) * 1000, 1),
+                dur=round((time.perf_counter() - started) * 1000, 1),
             )
 
         async def send_wrapper(message: Message) -> None:

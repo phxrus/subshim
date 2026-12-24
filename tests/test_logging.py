@@ -545,18 +545,19 @@ def test_authenticated_request_debug_log_has_no_secrets(
         "s4lt-unique",
         "wrong-pass-value",
         "Authorization",
-        "p=",
-        "t=",
     ):
         assert secret not in output
-    requests = [
-        event for event in _json_events(output) if event["event"] == "rest_request"
-    ]
-    assert [event["auth"] for event in requests] == ["ok", "ok", "failed"]
+    # Query params are masked: keys appear with *** values, never raw secrets.
+    assert "u=***" in output
+    assert "p=***" in output
+    assert "t=***" in output
+    requests = [event for event in _json_events(output) if event["event"] == "access"]
     assert [event["status"] for event in requests] == [200, 200, 200]
-    assert {event["method"] for event in requests} == {"getMusicFolders"}
-    assert all(event["http_method"] == "GET" for event in requests)
-    assert "duration_ms" in requests[0]
+    assert all(event["method"] == "GET" for event in requests)
+    assert all("rest/getMusicFolders" in event["path"] for event in requests)
+    assert all("dur" in event for event in requests)
+    # Secrets are masked: query keys kept with *** values, raw secrets absent.
+    assert all("***" in event["path"] for event in requests)
 
 
 async def test_subsonic_api_upstream_http_debug_logs_and_redacts(
@@ -1024,3 +1025,119 @@ def test_traceback_renderer_json_pops_exception(
     assert payload["provider"] == "p"
     assert "exception" not in payload
     assert line[first_newline + 1 :] == "Traceback...\nValueError: bad"
+
+
+def test_startup_banner_emits_all_fields(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from subshim.logging_setup import log_startup_banner
+
+    configure_logging(LoggingConfig(level="debug", format="json", suppress=[]))
+    log_startup_banner(
+        version="1.3.1.dev7",
+        config_path="/etc/subshim/config.yaml",
+        level="debug",
+        log_format="json",
+        listen="0.0.0.0:8080",
+        providers=[("subsonic_upstream", None, "loaded"), ("local", None, "loaded")],
+        enrichers=[("cover_art", None, "loaded")],
+        ready_seconds=1.23,
+    )
+    events = _json_events(capsys.readouterr().out)
+    fields = {e["event"]: e for e in events if e.get("logger") == "subshim.startup"}
+    assert fields["version"]["value"] == "1.3.1.dev7"
+    assert fields["config"]["value"] == "/etc/subshim/config.yaml"
+    assert fields["level"]["value"] == "debug"
+    assert fields["format"]["value"] == "json"
+    assert fields["listen"]["value"] == "0.0.0.0:8080"
+    assert fields["ready"]["value"] == "1.2s"
+
+
+def test_startup_banner_contains_version_and_disabled(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from subshim.logging_setup import log_startup_banner
+
+    configure_logging(LoggingConfig(level="debug", format="console", suppress=[]))
+    log_startup_banner(
+        version="1.3.1.dev7",
+        config_path="/etc/subshim/config.yaml",
+        level="debug",
+        log_format="console",
+        listen="0.0.0.0:8080",
+        providers=[
+            ("subsonic_upstream", "1.2.3", "loaded"),
+            ("disabled_provider", None, "disabled"),
+        ],
+        enrichers=[
+            ("cover_art", "4.5.6", "loaded"),
+            ("disabled_enricher", None, "disabled"),
+        ],
+        ready_seconds=1.23,
+    )
+    lines = capsys.readouterr().out
+    assert 'provider  value="subsonic_upstream 1.2.3 loaded"' in lines
+    assert 'provider  value="disabled_provider disabled (disabled)"' in lines
+    assert 'enricher  value="cover_art 4.5.6 loaded"' in lines
+    assert 'enricher  value="disabled_enricher disabled (disabled)"' in lines
+
+
+def test_startup_banner_emits_problems(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from subshim.logging_setup import log_startup_banner
+
+    configure_logging(LoggingConfig(level="debug", format="json", suppress=[]))
+    log_startup_banner(
+        version="1.3.1.dev7",
+        config_path="/etc/subshim/config.yaml",
+        level="debug",
+        log_format="json",
+        listen="0.0.0.0:8080",
+        providers=[],
+        enrichers=[],
+        ready_seconds=1.0,
+        problems=["boom"],
+    )
+    events = _json_events(capsys.readouterr().out)
+    problem_events = [
+        e
+        for e in events
+        if e.get("logger") == "subshim.startup" and e["event"] == "startup_problem"
+    ]
+    assert problem_events
+    assert problem_events[0]["problem"] == "boom"
+
+
+def test_access_log_line_all_fields(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(config_module, "settings", _test_settings())
+    monkeypatch.setattr(main_module, "_provider_registry", None)
+    client = TestClient(main_module.create_app())
+    client.get("/rest/getMusicFolders", params={"u": "testuser", "p": "testpass"})
+    output = capsys.readouterr().out
+    events = [e for e in _json_events(output) if e["event"] == "access"]
+    assert len(events) >= 1
+    ev = events[0]
+    assert ev["method"] == "GET"
+    assert "rest/getMusicFolders" in ev["path"]
+    assert ev["status"] == 200
+    assert "dur" in ev
+    assert "u=***" in ev["path"]
+    assert "p=***" in ev["path"]
+
+
+def test_access_log_disabled(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    settings = _test_settings(logging={"access": False})
+    monkeypatch.setattr(config_module, "settings", settings)
+    monkeypatch.setattr(main_module, "_provider_registry", None)
+    client = TestClient(main_module.create_app())
+    client.get("/rest/getMusicFolders", params={"u": "testuser", "p": "testpass"})
+    output = capsys.readouterr().out
+    events = [e for e in _json_events(output) if e["event"] == "access"]
+    assert events == []
