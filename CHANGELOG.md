@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+- Documentation now matches promotion behavior: a cached track is promoted from `downloads_dir` to `persisted_dir` only by `setRating` with rating >= `promote_min_rating`; starring only favorites the track and does not promote (README.md, docs/configuration.md): docs/1.4.1-promotion-semantics.
+
 ### Added
 - OpenSubsonic flag: `openSubsonic: true` on every `subsonic-response` envelope (`SubsonicResponseBase`, additive): fix/1.4.1-opensubsonic-lyrics.
 - `getLyricsBySongId` now serves `.lrc` sidecar lyrics next to a track's `downloads_dir` or `persisted_dir` file before any LRCLIB network call, via `lyrics_from_text()` parsing synced (`[mm:ss.xx]`) and plain per-line sidecars; `services.library.find_track_by_artist_title()` for storage-only lookup: fix/1.4.1-opensubsonic-lyrics.

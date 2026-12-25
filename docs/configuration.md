@@ -142,7 +142,7 @@ download:
 
 |Mode|Behavior|
 |---|---|
-|`cache` (default)|file is downloaded to a temp folder; when starred or rated, it is moved to the persistent folder; otherwise it is deleted after `cache_ttl` minutes|
+|`cache` (default)|file is downloaded to a temp folder; when rated `>= promote_min_rating` (`setRating`), it is moved to the persistent folder; starring does not promote; otherwise it is deleted after `cache_ttl` minutes|
 |`persist`|a fully downloaded file is immediately moved to the persistent folder and never deleted|
 ```yaml
 storage_mode: "cache"
@@ -157,9 +157,10 @@ service also downloads the track in parallel into `download.downloads_dir` and
 records it in the SQLite index (`state="tmp"`). The first request therefore does  
 not wait for the full download; the next request for the same track is served  
 from the file. Duplicate downloads of the same track are not started.  
-`star`/`unstar`/`setRating` trigger promotion: a track that is starred or has a  
-rating `>= promote_min_rating` is moved from `download.downloads_dir` to  
-`download.persisted_dir`. In `persist` mode, the record is marked `persisted`  
+`setRating` triggers promotion: a cached track with rating `>= promote_min_rating`
+is moved from `download.downloads_dir` to `download.persisted_dir`. `star`/`unstar`
+do not promote or demote: starring marks the track as favourite and leaves a
+cached file in `download.downloads_dir`. In `persist` mode, the record is marked `persisted`
 immediately. In `cache` mode, a background cleanup runs every 5 minutes:  
 tmp-tracks older than `cache_ttl` minutes are removed from disk and from the  
 SQLite index; records with state `persisted` are left untouched. With  
@@ -188,9 +189,10 @@ download cannot create its directory, the failure is logged as
   persisted files are **never touched** and grow unbounded — back up
   `./persisted`; `./downloads` is disposable and is bounded only by host quota.
 - `cache_ttl` is in minutes; `0` disables the sweeper entirely.
-- Promotion happens on `star`/`setRating` when rating `>= promote_min_rating`,
-  and only for already-cached tracks — starring an uncached track does **not**
-  download it. There is no demotion on unstar or on a rating drop to `0`.
+- Promotion happens only on `setRating` when rating `>= promote_min_rating`,
+  and only for already-cached tracks — starring does **not** promote, and
+  starring an uncached track does **not** download it. There is no demotion on
+  unstar or on a rating drop to `0`.
 - `storage_mode=cache`: staged in `downloads_dir`, promoted to `persisted_dir`,
   tmp files swept after `cache_ttl`. `storage_mode=persist`: a fully downloaded
   file is moved straight to the persistent folder and never deleted.
