@@ -382,7 +382,7 @@ Releases:
 
 Exit criteria: tag v1.4.0, conformance release gate passed.
 
-## Stage A - core 1.4.1 + yandex 0.6.2 (production fixes) - IN PROGRESS
+## Stage A - core 1.4.1 + yandex 0.6.2 (production fixes) - DONE
 
 Source: HANDOFF-1.3.0-to-1.4.4 (defects P0x4, P1x7, P2x6) and the owner-approved
 1.5.0 plan (2026-12-24). Goal: land production hotfixes upstream so the custom
@@ -403,6 +403,7 @@ Core 1.4.1 PRs (subshim):
 Releases:
 
 - subshim v1.4.1 @ `eaca993` (PyPI + GitHub Releases published 2026-12-25).
+- subshim-provider-yandex v0.6.2 @ `5268676` (PyPI + GitHub Releases published 2026-12-25).
 
 Release facts:
 - Annotated tag `v1.4.1` on `eaca9933a26866182c0d5a9b0d418c189c3b40b3`; PyPI subshim 1.4.1 published via Release workflow run 51703782409; GitHub Release v1.4.1 with the CHANGELOG [1.4.1] section as body: https://github.com/phxrus/subshim/releases/tag/v1.4.1.
@@ -411,9 +412,9 @@ Release facts:
 
 Yandex provider 0.6.2 (phxrus/subshim-provider-yandex):
 - Y1 report fixes: always request lossless codecs (full track on free token), unwrap nested `downloadInfo` + codec/bitrate/transport, bounded 403 retry on `/download-info`
-- Y2 `open_stream` Range support (206/Content-Range, seek does not re-download from byte 0)
-- Y3 actual bitrate/codec in provider response
-- Y4 release 0.6.2 (or 0.7.0 if Range semantics warrant): PyPI + GitHub Release, conformance with core 1.4.1
+- Y2 `open_stream` Range support (206/Content-Range, seek does not re-download from byte 0): PR #49, `7d90266e64e75e5a0072eb12fedeb06657089b6a`
+- Y3 actual bitrate/codec in provider response: PR #50, `2f6b2e0afbcc1135eeb897913109135a1aacadc1`
+- Y4 release 0.6.2: PR #51 (CHANGELOG), `52686767cf122c3ad51283865df4a4db715398a2`; annotated tag `v0.6.2` on `52686767cf122c3ad51283865df4a4db715398a2`; Release workflow run 51706369206 success; PyPI `subshim-provider-yandex` 0.6.2 published (wheel + sdist); GitHub Release v0.6.2 with CHANGELOG [0.6.2] body: https://github.com/phxrus/subshim-provider-yandex/releases/tag/v0.6.2; yandex main CI run 51706312616 success; clean-venv Python 3.12 conformance gate with `subshim[testkit]==1.4.1` + `subshim-provider-yandex==0.6.2` from PyPI (empty temp dir) -> 19 passed, 11 skipped, exit 0
 
 ## Milestone 1.5.0 - Reliability, ops, plugins install from /plugins - PLANNED
 

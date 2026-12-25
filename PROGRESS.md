@@ -3,6 +3,25 @@
 Baseline: 2026-12-12, `main` at `4ddc0ed` — `ruff check`, `ruff format --check`,
 `mypy` and `pytest -q` are green (459 passed).
 
+### 2026-12-25 — Stage A closed (core 1.4.1 + yandex 0.6.2)
+
+Facts:
+- Yandex provider 0.6.2 released 2026-12-25: Y2 PR #49 (Range header support)
+  merged `7d90266e64e75e5a0072eb12fedeb06657089b6a`; Y3 PR #50 (bitrate/codec
+  accuracy) merged `2f6b2e0afbcc1135eeb897913109135a1aacadc1`; Y4 prep PR #51
+  (CHANGELOG) merged `52686767cf122c3ad51283865df4a4db715398a2`.
+- Annotated tag `v0.6.2` on `52686767cf122c3ad51283865df4a4db715398a2`;
+  Release workflow run 51706369206 success; PyPI
+  `subshim-provider-yandex` 0.6.2 published (wheel + sdist); GitHub Release
+  v0.6.2 with CHANGELOG [0.6.2] body:
+  https://github.com/phxrus/subshim-provider-yandex/releases/tag/v0.6.2;
+  yandex main CI run 51706312616 success.
+- Clean-venv Python 3.12 conformance gate: `subshim[testkit]==1.4.1` +
+  `subshim-provider-yandex==0.6.2` from PyPI in an empty temp directory ->
+  19 passed, 11 skipped, exit 0.
+- Stage A (core 1.4.1 + yandex 0.6.2) is DONE; Stage B (1.5.0) remains
+  planned / not started.
+
 ### 2026-12-25 — core subshim 1.4.1 released
 
 Facts:
