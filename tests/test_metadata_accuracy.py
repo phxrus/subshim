@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator, AsyncIterator
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import mutagen
 import pytest
 from smoke.make_fixture import flac_bytes
 from test_search_fanout import FakeProvider
@@ -79,6 +81,44 @@ def test_read_audio_info_returns_none_for_unreadable_file(tmp_path: Path) -> Non
     path.write_bytes(b"not audio at all")
 
     assert read_audio_info(path) is None
+
+
+def test_read_audio_info_returns_none_when_mutagen_returns_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(mutagen, "File", lambda _path: None)
+
+    assert read_audio_info(tmp_path / "song.xyz") is None
+
+
+def test_read_audio_info_handles_invalid_bitrate_and_unknown_reader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class UnknownAudio:
+        info = SimpleNamespace(bitrate=True)
+
+    monkeypatch.setattr(mutagen, "File", lambda _path: UnknownAudio())
+
+    info = read_audio_info(tmp_path / "song.xyz")
+
+    assert info is not None
+    assert info.bitrate is None
+    assert info.codec == "xyz"
+
+
+def test_read_audio_info_maps_mp4_codecs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class MP4:
+        info = SimpleNamespace(bitrate=128000.5, codec="alac")
+
+    monkeypatch.setattr(mutagen, "File", lambda _path: MP4())
+
+    info = read_audio_info(tmp_path / "song.m4a")
+
+    assert info is not None
+    assert info.bitrate == 128000
+    assert info.codec == "alac"
 
 
 class _Handle:
@@ -167,6 +207,32 @@ async def test_download_records_file_size_and_real_bitrate_codec(
 
 
 @pytest.mark.asyncio
+async def test_download_tolerates_stat_error_on_final_file(
+    download_env: tuple[
+        config_module.Settings, SQLiteTrackIndex, StreamService, MagicMock
+    ],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings, _storage, service, _provider = download_env
+    final_path = Path(settings.download.downloads_dir) / "Artist" / "Title.flac"
+    original_stat = Path.stat
+    calls = {"failed": False}
+
+    def flaky_stat(self: Path, *args: object, **kwargs: object) -> object:
+        if self == final_path and not calls["failed"]:
+            calls["failed"] = True
+            raise OSError("file disappeared")
+        return original_stat(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Path, "stat", flaky_stat)
+
+    mapping = await service.download_track("mock:1", quality=Quality.LOSSLESS)
+
+    assert mapping.file_size is None
+    assert mapping.codec == "flac"
+
+
+@pytest.mark.asyncio
 async def test_backfill_file_sizes_fills_null_and_stale_rows(tmp_path: Path) -> None:
     storage = SQLiteTrackIndex(str(tmp_path / "library.db"))
     await storage.initialize()
@@ -181,17 +247,20 @@ async def test_backfill_file_sizes_fills_null_and_stale_rows(tmp_path: Path) -> 
     await storage.upsert(_mapping("a", local_path="Artist/a.flac"))
     await storage.upsert(_mapping("b", local_path="Artist/b.flac", file_size=5))
     await storage.upsert(_mapping("missing", local_path="Artist/gone.flac"))
+    await storage.upsert(_mapping("nolocal", local_path=""))
 
     updated, missing = await storage.backfill_file_sizes(persisted, downloads)
 
-    assert (updated, missing) == (2, 1)
+    assert (updated, missing) == (2, 2)
     row_a = await storage.get("mock", "a")
     row_b = await storage.get("mock", "b")
     row_missing = await storage.get("mock", "missing")
+    row_nolocal = await storage.get("mock", "nolocal")
     assert row_a is not None and row_a.file_size == 100
     assert row_b is not None and row_b.file_size == 200
     assert row_missing is not None and row_missing.file_size is None
-    assert await storage.backfill_file_sizes(persisted, downloads) == (0, 1)
+    assert row_nolocal is not None and row_nolocal.file_size is None
+    assert await storage.backfill_file_sizes(persisted, downloads) == (0, 2)
     await storage.close()
 
 
@@ -232,4 +301,9 @@ async def test_search_overlays_stored_file_facts(tmp_path: Path) -> None:
     assert merged.tracks[0].file_size == 4242
     assert merged.tracks[0].bitrate == 320000
     assert merged.tracks[0].codec == "flac"
+
+    unmatched = await library._overlay_stored_facts(
+        [Track(id="nocolon", provider="mock", title="x", artist="y")]
+    )
+    assert unmatched[0].id == "nocolon"
     await storage.close()
