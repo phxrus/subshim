@@ -377,6 +377,7 @@ def test_serve_uses_config_host_port(
     os.environ.pop("SUBSHIM_SERVER_HOST", None)
     os.environ.pop("SUBSHIM_SERVER_PORT", None)
     os.environ.pop("SUBSHIM_CONFIG_FILE", None)
+    monkeypatch.setenv("SUBSHIM_DATA_DIR", str(tmp_path / "data"))
 
     config = tmp_path / "config.yaml"
     config.write_text(
@@ -415,6 +416,7 @@ def test_serve_cli_flags_set_env_vars(
     os.environ.pop("SUBSHIM_SERVER_HOST", None)
     os.environ.pop("SUBSHIM_SERVER_PORT", None)
     os.environ.pop("SUBSHIM_CONFIG_FILE", None)
+    monkeypatch.setenv("SUBSHIM_DATA_DIR", str(tmp_path / "data"))
 
     config = tmp_path / "config.yaml"
     config.write_text(
@@ -1333,6 +1335,10 @@ def test_serve_windows_default_data_dir_warns(
     os.environ.pop("SUBSHIM_SERVER_PORT", None)
     os.environ.pop("SUBSHIM_CONFIG_FILE", None)
     monkeypatch.delenv("LOCALAPPDATA", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.delenv("SUBSHIM_DATA_DIR", raising=False)
+    monkeypatch.delenv("SUBSHIM_PLUGINS_DIR", raising=False)
 
     config = tmp_path / "config.yaml"
     config.write_text(

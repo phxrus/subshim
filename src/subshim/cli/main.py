@@ -135,11 +135,18 @@ def serve(
 
     from subshim.api.main import get_app
     from subshim.core.config import _windows_data_dir, get_settings, load_config
+    from subshim.core.preflight import PreflightError, preflight_runtime_dirs
     from subshim.logging_setup import configure_logging
 
     load_config(config, allow_missing=True)
     settings = get_settings()
     configure_logging(settings.logging)
+
+    try:
+        preflight_runtime_dirs(settings)
+    except PreflightError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from None
 
     # Windows default data_dir: /data/library.db does not exist on Windows, so
     # config.py falls back to %LOCALAPPDATA%/Subshim. Warn once at startup so
