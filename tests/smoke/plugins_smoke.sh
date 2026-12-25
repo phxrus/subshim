@@ -120,6 +120,9 @@ check_plugin_container() {
   docker exec "${PLUGIN_CONTAINER}" python -c '
 import importlib.metadata
 
+from subshim.core.plugin_discovery import ensure_plugins_dir_on_sys_path
+
+ensure_plugins_dir_on_sys_path()
 matches = [
     ep
     for ep in importlib.metadata.entry_points(group="subshim.providers")
