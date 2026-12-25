@@ -224,7 +224,7 @@ for line in sys.stdin:
 loaded = [
     event
     for event in events
-    if event.get("event") == "provider_loaded" and event.get("provider") == "yandex"
+    if event.get("event") == "provider_loaded provider=yandex"
 ]
 assert len(loaded) == 1, f"expected one provider_loaded yandex event, got {len(loaded)}"
 problems = [
