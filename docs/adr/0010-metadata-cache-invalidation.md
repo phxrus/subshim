@@ -68,3 +68,29 @@ be added; this ADR does not introduce one.
 uv run pytest tests/test_storage.py -q -o addopts='' -k cache
 ```
 exercises `cache_get`/`cache_set` with `content_hash` mismatch → cache miss.
+
+---
+
+## Addendum — Negative-TTL negative cache (B3)
+
+**Scope:** a shared in-memory negative-TTL cache (`src/subshim/core/negative_cache.py`, service re-export `src/subshim/services/negative_cache.py`) that remembers definitive negative outcomes for allowlisted metadata operations. It replaces the previous A3 lyrics-only miss cache — no second lyrics cache runs beside it.
+
+**Config keys** (canonical, frozen):
+- `negative_cache.ttl_seconds` (env `SUBSHIM_NEGATIVE_CACHE__TTL_SECONDS`): float, default `300.0`, must be >= 0; `0` disables reads and writes entirely.
+- `negative_cache.max_entries` (env `SUBSHIM_NEGATIVE_CACHE__MAX_ENTRIES`): int, default `1024`, must be >= 1; LRU eviction.
+
+**Deprecated aliases** (warn + map to canonical, canonical wins):
+- `lyrics.miss_cache_ttl_seconds` / `SUBSHIM_LYRICS__MISS_CACHE_TTL_SECONDS` -> `negative_cache.ttl_seconds`
+- `lyrics.miss_cache_max_entries` / `SUBSHIM_LYRICS__MISS_CACHE_MAX_ENTRIES` -> `negative_cache.max_entries`
+
+**Cache key:** `metadata:{operation}:{provider_id}:{sha256(repr(frozen_positional_args))[:24]}` for metadata operations; lyrics uses `get_lyrics:{provider}:{track.id}` in `src/subshim/services/lyrics.py`. No secrets appear in keys (keyword args excluded).
+
+**Allowed operations:** imported/reused `NEGATIVE_CACHE_OPERATIONS` from `src/subshim/core/metadata_allowlist.py` (B4-owned). Operations outside this set are never cached.
+
+**Never cached (definitive-only cache):** timeouts, transport errors, HTTP 5xx, 429, 401/403, cancellations, circuit-breaker fail-fast/open (`CircuitOpenError`), and any operation outside the allowlist. Positive results are not cached.
+
+**Integration:** `core/singleflight.py` wires the negative cache into `call_metadata_timed` (allowlist enforcement; transient/circuit-open never cached). `services/lyrics.py` uses `get`/`set` for `get_lyrics` misses; errors propagate uncached.
+
+**Thread safety:** `threading.Lock` guards all `get`/`set`/eviction paths; expiry uses a pluggable clock (monotonic by default, mock-clock testable).
+
+**Migration:** remove `lyrics.miss_cache_ttl_seconds` / `lyrics.miss_cache_max_entries` from `config.yaml`; set `negative_cache.ttl_seconds` / `negative_cache.max_entries` instead. Alias env vars keep working with a deprecation warning.

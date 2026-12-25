@@ -108,10 +108,10 @@ def get_lyrics_miss_cache() -> NegativeTTLCache:
     """Shared negative cache for lyrics misses (bounded TTL, configured)."""
     global _lyrics_miss_cache
     if _lyrics_miss_cache is None:
-        lyrics = get_settings().lyrics
+        nc = get_settings().negative_cache
         _lyrics_miss_cache = NegativeTTLCache(
-            ttl_seconds=lyrics.miss_cache_ttl_seconds,
-            max_entries=lyrics.miss_cache_max_entries,
+            ttl_seconds=nc.ttl_seconds,
+            max_entries=nc.max_entries,
         )
     return _lyrics_miss_cache
 

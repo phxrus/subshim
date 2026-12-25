@@ -153,12 +153,24 @@ class LyricsService:
         await self._fetcher.aclose()
 
     async def fetch(self, track: Track) -> LyricsResult | None:
-        if self._miss_cache is not None and self._miss_cache.is_negative(track.id):
+        """Fetch lyrics for ``track``, caching definitive misses.
+
+        The cache key is ``get_lyrics`` + provider + track id so misses are
+        isolated per operation, provider, and track. Provider/transient
+        errors (timeouts, 4xx/5xx, cancellations) propagate and are never
+        cached. A ``None``/empty payload is a definitive miss and is cached.
+        """
+        key = f"get_lyrics:{track.provider}:{track.id}"
+        if self._miss_cache is not None and self._miss_cache.get(key):
             return None
-        payload = await self._fetcher.fetch(track)
+        try:
+            payload = await self._fetcher.fetch(track)
+        except Exception:
+            # Transient/uncertain failure: never populate the negative cache.
+            raise
         result = self._parse(payload)
         if result is None and self._miss_cache is not None:
-            self._miss_cache.record_miss(track.id)
+            self._miss_cache.set(key)
         return result
 
     @staticmethod

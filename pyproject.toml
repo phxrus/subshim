@@ -163,4 +163,5 @@ dev = [
     "types-aiofiles>=24.1.0",
     "diff-cover>=7.5.0",
     "setuptools-scm>=8",
+    "coverage>=7.18.0",
 ]
