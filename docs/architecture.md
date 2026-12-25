@@ -421,6 +421,17 @@ minutes and the client should not wait. Today, HTTP `stream`/`download`
 only proxy from the provider without saving; wiring `download_track`  
 into the API is the next iteration.
 
+Download integrity: after the provider stream finishes, the `.part` file is  
+validated before tagging or promotion. It must be non-empty, and when the  
+upstream handle exposes a `Content-Length` (`StreamHandle.content_length`) the  
+size must match it exactly (shorter or longer fails; chunked responses require  
+size > 0 only). On failure the `.part` and any `.tagging` temp file are  
+removed, `download_validation_failed` is logged (provider, external_id,  
+target, reason, expected_bytes, actual_bytes), nothing is indexed or promoted,  
+and a background failure still lets the originating stream request proxy from  
+the provider without HTTP 500. Unlink errors during cleanup log  
+`download_cleanup_failed` and never crash the background task.
+
 ### 5.3 `getCoverArt`
 ```text
 Client -> HTTP layer

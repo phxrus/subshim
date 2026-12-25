@@ -44,6 +44,21 @@ class InsufficientSpaceError(RuntimeError):
     """A new download was refused because ``download.min_free_bytes`` is not met."""
 
 
+class DownloadValidationError(RuntimeError):
+    """A downloaded file failed validation and was never promoted."""
+
+    def __init__(
+        self, reason: str, *, expected_bytes: int | None, actual_bytes: int
+    ) -> None:
+        self.reason = reason
+        self.expected_bytes = expected_bytes
+        self.actual_bytes = actual_bytes
+        super().__init__(
+            f"Download validation failed ({reason}): "
+            f"expected {expected_bytes} bytes, got {actual_bytes}"
+        )
+
+
 def _existing_ancestor(path: Path) -> Path:
     """Return the nearest existing directory at or above ``path``."""
     probe = path
@@ -78,6 +93,35 @@ def _has_min_free_space(target_dir: Path, required_bytes: int) -> bool:
         )
         return False
     return True
+
+
+def _download_validation_reason(
+    part_path: Path, expected_bytes: int | None
+) -> tuple[str | None, int]:
+    """Return ``(failure_reason, actual_bytes)`` for a completed ``.part`` file."""
+    actual_bytes = part_path.stat().st_size
+    if actual_bytes <= 0:
+        return "empty", actual_bytes
+    if expected_bytes is not None and actual_bytes != expected_bytes:
+        return "content_length_mismatch", actual_bytes
+    return None, actual_bytes
+
+
+def _cleanup_download_temps(
+    paths: tuple[Path, ...], *, provider_id: str, external_id: str
+) -> None:
+    """Remove temporary download files; log and continue if a unlink fails."""
+    for path in paths:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning(
+                "download_cleanup_failed",
+                provider=provider_id,
+                external_id=external_id,
+                path=str(path),
+                error=str(exc),
+            )
 
 
 @dataclass(frozen=True)
@@ -371,6 +415,10 @@ class StreamService:
         except InsufficientSpaceError:
             # Already logged as ``download_insufficient_space``: the refusal
             # is an expected outcome, not a background download failure.
+            return None
+        except DownloadValidationError:
+            # Already logged as ``download_validation_failed`` and the temp
+            # files were cleaned up in download_track.
             return None
         except Exception as exc:  # noqa: BLE001 - a background task must not crash the service
             logger.warning(
@@ -738,17 +786,42 @@ class StreamService:
         final_path.parent.mkdir(parents=True, exist_ok=True)
 
         part_path = final_path.with_suffix(final_path.suffix + ".part")
+        tag_path = final_path.with_name(
+            final_path.stem + ".tagging" + final_path.suffix
+        )
 
         # Stream the download into a temporary .part file
         stream_handle = await provider.open_stream(external_id, quality=quality)
+        expected_bytes: int | None = getattr(stream_handle, "content_length", None)
         try:
             async with aiofiles.open(part_path, "wb") as f:
                 async for chunk in stream_handle:
                     await f.write(chunk)
-        except Exception:
-            # Clean up .part file on error
-            if part_path.exists():
-                part_path.unlink(missing_ok=True)
+            reason, actual_bytes = _download_validation_reason(
+                part_path, expected_bytes
+            )
+            if reason is not None:
+                logger.warning(
+                    "download_validation_failed",
+                    provider=provider.id,
+                    external_id=external_id,
+                    target=str(final_path),
+                    reason=reason,
+                    expected_bytes=expected_bytes,
+                    actual_bytes=actual_bytes,
+                )
+                raise DownloadValidationError(
+                    reason,
+                    expected_bytes=expected_bytes,
+                    actual_bytes=actual_bytes,
+                )
+        except BaseException:
+            # A failed or invalid download must leave no temp files behind.
+            _cleanup_download_temps(
+                (part_path, tag_path),
+                provider_id=provider.id,
+                external_id=external_id,
+            )
             raise
         finally:
             await stream_handle.close()
@@ -759,9 +832,6 @@ class StreamService:
         # bytes, and Range seeks stall in the player. The .tagging temp file
         # is never served - it is atomically moved into place only after
         # tagging completes.
-        tag_path = final_path.with_name(
-            final_path.stem + ".tagging" + final_path.suffix
-        )
         os.replace(part_path, tag_path)
         await self._tag_downloaded_file(
             provider,
