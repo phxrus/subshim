@@ -5,7 +5,7 @@ import shutil
 import time
 from collections.abc import Awaitable, Callable, Iterable
 from pathlib import Path
-from typing import TypeVar
+from typing import TypeVar, cast
 
 import structlog
 
@@ -26,6 +26,7 @@ from subshim.core.provider import (
     SearchResult,
     UnsupportedOperation,
 )
+from subshim.core.singleflight import call_metadata
 from subshim.core.storage import (
     AlbumMapping,
     ArtistMapping,
@@ -271,7 +272,12 @@ class LibraryService:
         """Search one provider with a timeout; error → warning and re-raise."""
         started = time.perf_counter()
         return await self._run_search_with_retry(
-            provider, started, lambda: provider.search(query, limit=limit)
+            provider,
+            started,
+            lambda: cast(
+                Awaitable[list[Track]],
+                call_metadata(self._registry, provider, "search", query, limit=limit),
+            ),
         )
 
     async def _search_all_target(
@@ -292,24 +298,36 @@ class LibraryService:
             return await self._run_search_with_retry(
                 provider,
                 started,
-                lambda: provider.search_page(
-                    query,
-                    song_count=limit,
-                    song_offset=song_offset,
-                    artist_count=artist_count,
-                    artist_offset=artist_offset,
-                    album_count=album_count,
-                    album_offset=album_offset,
+                lambda: cast(
+                    Awaitable[SearchResult],
+                    call_metadata(
+                        self._registry,
+                        provider,
+                        "search_page",
+                        query,
+                        song_count=limit,
+                        song_offset=song_offset,
+                        artist_count=artist_count,
+                        artist_offset=artist_offset,
+                        album_count=album_count,
+                        album_offset=album_offset,
+                    ),
                 ),
             )
         return await self._run_search_with_retry(
             provider,
             started,
-            lambda: provider.search_all(
-                query,
-                limit=limit,
-                artist_count=artist_count,
-                album_count=album_count,
+            lambda: cast(
+                Awaitable[SearchResult],
+                call_metadata(
+                    self._registry,
+                    provider,
+                    "search_all",
+                    query,
+                    limit=limit,
+                    artist_count=artist_count,
+                    album_count=album_count,
+                ),
             ),
         )
 
@@ -397,7 +415,10 @@ class LibraryService:
             cache="metadata",
         )
         # Not in the cache — go to the provider
-        track = await provider.get_track(external_id)
+        track = cast(
+            Track | None,
+            await call_metadata(self._registry, provider, "get_track", external_id),
+        )
         return track
 
     async def find_track_by_artist_title(self, artist: str, title: str) -> Track | None:
@@ -424,13 +445,27 @@ class LibraryService:
     async def get_album(self, album_id: str) -> Album | None:
         """Get an album by composite ID."""
         provider, external_id = self._resolve_provider(album_id)
-        return await provider.get_album(self._strip_entity_prefix(external_id, "album"))
+        return cast(
+            Album | None,
+            await call_metadata(
+                self._registry,
+                provider,
+                "get_album",
+                self._strip_entity_prefix(external_id, "album"),
+            ),
+        )
 
     async def get_artist(self, artist_id: str) -> Artist | None:
         """Get an artist by composite ID."""
         provider, external_id = self._resolve_provider(artist_id)
-        return await provider.get_artist(
-            self._strip_entity_prefix(external_id, "artist")
+        return cast(
+            Artist | None,
+            await call_metadata(
+                self._registry,
+                provider,
+                "get_artist",
+                self._strip_entity_prefix(external_id, "artist"),
+            ),
         )
 
     @staticmethod
@@ -474,7 +509,10 @@ class LibraryService:
     async def _album_directory(
         self, provider: MusicProvider, dir_id: str, external_id: str
     ) -> Directory | None:
-        album = await provider.get_album(external_id)
+        album = cast(
+            Album | None,
+            await call_metadata(self._registry, provider, "get_album", external_id),
+        )
         if not album:
             return None
         return self._album_result(provider, dir_id, album)
@@ -492,7 +530,10 @@ class LibraryService:
     async def _artist_directory(
         self, provider: MusicProvider, dir_id: str, external_id: str
     ) -> Directory | None:
-        artist = await provider.get_artist(external_id)
+        artist = cast(
+            Artist | None,
+            await call_metadata(self._registry, provider, "get_artist", external_id),
+        )
         if not artist:
             return None
         return await self._artist_result(provider, dir_id, external_id, artist)
@@ -559,7 +600,10 @@ class LibraryService:
         self, provider: MusicProvider, external_id: str
     ) -> Album | None:
         try:
-            album = await provider.get_album(external_id)
+            album = cast(
+                Album | None,
+                await call_metadata(self._registry, provider, "get_album", external_id),
+            )
         except Exception as exc:  # noqa: BLE001 - not-found falls back to artist lookup
             if getattr(exc, "code", None) != 70:
                 raise
@@ -579,7 +623,12 @@ class LibraryService:
         self, provider: MusicProvider, external_id: str
     ) -> Artist | None:
         try:
-            artist = await provider.get_artist(external_id)
+            artist = cast(
+                Artist | None,
+                await call_metadata(
+                    self._registry, provider, "get_artist", external_id
+                ),
+            )
         except Exception as exc:  # noqa: BLE001 - not-found falls back to None
             if getattr(exc, "code", None) != 70:
                 raise
@@ -685,8 +734,16 @@ class LibraryService:
         # Cap the number of pages so the walk cannot loop forever.
         for _ in range(4):
             try:
-                batch = await provider.get_album_list(
-                    list_type, size=size, offset=offset
+                batch = cast(
+                    list[Album],
+                    await call_metadata(
+                        self._registry,
+                        provider,
+                        "get_album_list",
+                        list_type,
+                        size=size,
+                        offset=offset,
+                    ),
                 )
             except Exception as exc:  # noqa: BLE001 - one provider's list failure must not abort indexing
                 logger.warning(
@@ -735,7 +792,10 @@ class LibraryService:
             return []
 
         try:
-            artists = await provider.get_all_artists()
+            artists = cast(
+                list[Artist],
+                await call_metadata(self._registry, provider, "get_all_artists"),
+            )
         except Exception as exc:  # noqa: BLE001 - one provider's index failure must not abort indexing
             logger.warning("get_indexes_failed", provider=provider.id, error=str(exc))
             return []
@@ -759,7 +819,12 @@ class LibraryService:
         if not callable(hook):
             return None
         try:
-            value = await hook()
+            value = cast(
+                object,
+                await call_metadata(
+                    self._registry, provider, "get_library_last_modified"
+                ),
+            )
         except Exception as exc:  # noqa: BLE001 - scan metadata must not fail indexes
             logger.warning(
                 "get_library_last_modified_failed",
@@ -980,7 +1045,10 @@ class LibraryService:
             if not self._has_capability(provider, ProviderFeature.STARRED):
                 continue
             try:
-                upstream = await provider.get_starred_all()
+                upstream = cast(
+                    SearchResult,
+                    await call_metadata(self._registry, provider, "get_starred_all"),
+                )
             except Exception as exc:  # noqa: BLE001 - fall back to local flags
                 logger.warning(
                     "get_starred_provider_failed",

@@ -14,6 +14,7 @@ from subshim.core.models import (
     StreamHandle,
     Track,
 )
+from subshim.core.singleflight import Singleflight
 
 __all__ = [
     "MusicProvider",
@@ -429,11 +430,12 @@ class MusicProvider(ABC):
 class ProviderRegistry:
     """Registry of registered providers."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, singleflight: Singleflight | None = None) -> None:
         self._providers: dict[str, MusicProvider] = {}
         self._default_id: str | None = None
         self._search_targets: dict[str, bool] = {}
         self._timeouts: dict[str, float | None] = {}
+        self.singleflight = singleflight if singleflight is not None else Singleflight()
 
     def register(
         self,

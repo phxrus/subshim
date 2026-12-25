@@ -38,6 +38,7 @@ from subshim.core.provider import (
     MusicProvider,
     ProviderFeature,
 )
+from subshim.core.singleflight import call_metadata
 from subshim.services.library import LibraryService
 
 router: APIRouter = APIRouter()
@@ -331,7 +332,8 @@ async def _similar_songs(
     request: Request, f: str, item_id: str, count: int, field: str
 ) -> Response:
     provider_id, sep, external_id = item_id.partition(":")
-    provider = routes.get_provider_registry().get(provider_id) if sep else None
+    registry = routes.get_provider_registry()
+    provider = registry.get(provider_id) if sep else None
     if not _implements_capability(provider, ProviderFeature.SIMILAR_SONGS):
         from subshim.api.routers.relay import _select_upstream
 
@@ -360,7 +362,9 @@ async def _similar_songs(
             f,
         )
     try:
-        tracks = await provider.get_similar_songs(external_id, count=count)
+        tracks = await call_metadata(
+            registry, provider, "get_similar_songs", external_id, count=count
+        )
     except Exception:
         tracks = []
     songs = [child_entry_from_track(t) for t in tracks]
