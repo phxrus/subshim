@@ -84,4 +84,7 @@ class OrphanSweeper:
                         error=str(exc),
                     )
 
-        return {"removed": removed, "failed": failed}
+        return {
+            "removed": sorted(removed),
+            "failed": sorted(failed),
+        }
