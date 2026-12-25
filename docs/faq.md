@@ -94,6 +94,16 @@ prepends an `[au:<artist>]` tag when LRCLIB provides the artist. See
 [docs/lyrics.md](lyrics.md) and the lyrics/`.lrc` section of
 [docs/configuration.md](configuration.md).
 
+### Why does Feishin show no lyrics even though Subshim advertises songLyrics?
+
+Observed with Feishin: the client sent no `getLyrics*` requests at all even
+though Subshim returns `openSubsonic: true` and advertises the `songLyrics`
+extension (v1) from `getOpenSubsonicExtensions`. In Feishin, set the lyrics
+source to "server" and recreate the connection so the client applies that
+setting; if lyrics are still empty, inspect what Feishin expects from
+`getOpenSubsonicExtensions` (the request/response shape it uses to detect
+server-side lyrics support).
+
 ## Playlist sync
 
 Playlist sync is **pull-only** (ADR-0021): a sync job reads a provider
