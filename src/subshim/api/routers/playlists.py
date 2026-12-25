@@ -22,6 +22,7 @@ from subshim.api.models import (
 )
 from subshim.core.models import Playlist
 from subshim.core.provider import MusicProvider, ProviderFeature, ProviderRegistry
+from subshim.core.singleflight import call_metadata
 from subshim.providers.subsonic.api import SubsonicError as SubsonicAPIError
 
 logger = structlog.get_logger(__name__)
@@ -114,7 +115,7 @@ async def get_playlists(
         )
 
     try:
-        playlists = await provider.get_playlists()
+        playlists = await call_metadata(registry, provider, "get_playlists")
     except Exception as exc:  # noqa: BLE001 - playlist router keeps the endpoint alive
         logger.warning(
             "playlists_provider_failed",
@@ -169,7 +170,7 @@ async def get_playlist(
 
     external_id = id.split(":", 1)[1] if ":" in id else id
     try:
-        playlist = await provider.get_playlist(external_id)
+        playlist = await call_metadata(registry, provider, "get_playlist", external_id)
     except Exception as exc:  # noqa: BLE001 - playlist router keeps the endpoint alive
         logger.warning(
             "playlists_provider_failed",

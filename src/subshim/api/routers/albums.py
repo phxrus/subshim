@@ -23,6 +23,7 @@ from subshim.api.models import (
     child_entry_from_track,
 )
 from subshim.core.provider import MusicProvider, ProviderFeature
+from subshim.core.singleflight import call_metadata
 
 router: APIRouter = APIRouter()
 
@@ -89,23 +90,41 @@ async def _album_list_entries(
     resolved_to: int | None = None
     if list_type == "byYear":
         resolved_from, resolved_to = _resolve_year_bounds(from_year, to_year)
-    provider = routes.get_provider_registry().get_default()
+    registry = routes.get_provider_registry()
+    provider = registry.get_default()
     if provider is None:
         return []
     if list_type == "byYear":
         if _declares(
             provider, ProviderFeature.ALBUM_LIST_BY_YEAR, "get_album_list_by_year"
         ):
-            albums = await provider.get_album_list_by_year(
+            albums = await call_metadata(
+                registry,
+                provider,
+                "get_album_list_by_year",
                 from_year=resolved_from,
                 to_year=resolved_to,
                 size=size,
                 offset=offset,
             )
         else:
-            albums = await provider.get_album_list("byYear", size=size, offset=offset)
+            albums = await call_metadata(
+                registry,
+                provider,
+                "get_album_list",
+                "byYear",
+                size=size,
+                offset=offset,
+            )
     else:
-        albums = await provider.get_album_list(list_type, size=size, offset=offset)
+        albums = await call_metadata(
+            registry,
+            provider,
+            "get_album_list",
+            list_type,
+            size=size,
+            offset=offset,
+        )
     return [album_entry_from_album(album) for album in albums]
 
 
@@ -165,10 +184,17 @@ async def get_random_songs(
     toYear: int | None = Query(None),
     musicFolderId: str | None = Query(None),
 ) -> Response:
-    provider = routes.get_provider_registry().get_default()
+    registry = routes.get_provider_registry()
+    provider = registry.get_default()
     tracks = (
-        await provider.get_random_songs(
-            size=size, genre=genre, from_year=fromYear, to_year=toYear
+        await call_metadata(
+            registry,
+            provider,
+            "get_random_songs",
+            size=size,
+            genre=genre,
+            from_year=fromYear,
+            to_year=toYear,
         )
         if provider is not None
         else []
@@ -192,9 +218,17 @@ async def get_songs_by_genre(
     count: int = Query(10),
     offset: int = Query(0),
 ) -> Response:
-    provider = routes.get_provider_registry().get_default()
+    registry = routes.get_provider_registry()
+    provider = registry.get_default()
     tracks = (
-        await provider.get_songs_by_genre(genre, count=count, offset=offset)
+        await call_metadata(
+            registry,
+            provider,
+            "get_songs_by_genre",
+            genre,
+            count=count,
+            offset=offset,
+        )
         if provider is not None
         else []
     )

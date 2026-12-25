@@ -376,6 +376,18 @@ default 3600 s; invalidation: [ADR-0010](adr/0010-metadata-cache-invalidation.md
 but the search path in `LibraryService.search` does not use them yet — each  
 request goes straight to the provider.
 
+**Concurrent metadata calls:** identical read-only metadata calls that are
+in flight at the same time are coalesced by a per-`ProviderRegistry`
+singleflight group (`core/singleflight.py`; operation allowlist in
+`core/metadata_allowlist.py`). The integration point is the provider call
+helper used by `LibraryService` and the direct read-only metadata routers
+(album lists/random/genre, playlist reads, similar songs); provider
+selection and relay fallback semantics are unchanged. Results and failures
+are not cached — the in-flight entry is removed when the call finishes —
+and waiters are shielded from each other's cancellation or timeout.
+Stream/download payloads, cover art bytes, writes/auth operations and relay
+passthrough are not coalesced.
+
 ### 5.2 Stream (`stream`, `download`)
 ```text
 Client -> HTTP layer (parse + auth + Range header)
