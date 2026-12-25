@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Documentation
+- FAQ: Feishin lyrics troubleshooting note — the client can send zero `getLyrics*` requests even with `openSubsonic: true` and `songLyrics` v1 advertised; set Feishin's lyrics source to "server" and recreate the connection, then inspect its `getOpenSubsonicExtensions` expectations if lyrics are still empty (docs/faq.md).
+
 ## [1.4.1] - 2026-12-25
 
 ### Changed
