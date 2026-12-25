@@ -67,6 +67,96 @@ def test_preflight_plugins_dir_only_when_env_set(tmp_path: Path) -> None:
     assert plugins.is_dir()
 
 
+def test_preflight_plugins_dir_may_be_read_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A read-only /plugins mount (compose :ro) must not fail the write probe."""
+    settings = _settings(tmp_path)
+    plugins = tmp_path / "plugins"
+    plugins.mkdir()
+    real_mkstemp = tempfile.mkstemp
+
+    def deny_plugins(
+        suffix: str | None = None,
+        prefix: str | None = None,
+        dir: str | Path | None = None,
+        text: bool = False,
+    ) -> tuple[int, str]:
+        if dir is not None and Path(str(dir)) == plugins:
+            raise PermissionError(13, "Permission denied")
+        return real_mkstemp(suffix=suffix, prefix=prefix, dir=dir, text=text)
+
+    monkeypatch.setattr("subshim.core.preflight.tempfile.mkstemp", deny_plugins)
+
+    preflight_runtime_dirs(settings, env={"SUBSHIM_PLUGINS_DIR": str(plugins)})
+
+    assert plugins.is_dir()
+    assert list(plugins.iterdir()) == []
+
+
+def test_preflight_plugins_existing_file_is_failure(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    plugins = tmp_path / "plugins"
+    plugins.write_text("not a directory", encoding="utf-8")
+
+    with pytest.raises(PreflightError) as excinfo:
+        preflight_runtime_dirs(settings, env={"SUBSHIM_PLUGINS_DIR": str(plugins)})
+
+    message = str(excinfo.value)
+    assert str(plugins) in message
+    assert "not a directory" in message
+
+
+def test_preflight_plugins_mkdir_failure_names_path_and_hint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings(tmp_path)
+    plugins = tmp_path / "missing" / "plugins"
+    real_mkdir = Path.mkdir
+
+    def deny_plugins(
+        self: Path, mode: int = 0o777, parents: bool = False, exist_ok: bool = False
+    ) -> None:
+        if self == plugins:
+            raise PermissionError(13, "Permission denied")
+        real_mkdir(self, mode=mode, parents=parents, exist_ok=exist_ok)
+
+    monkeypatch.setattr(Path, "mkdir", deny_plugins)
+
+    with pytest.raises(PreflightError) as excinfo:
+        preflight_runtime_dirs(settings, env={"SUBSHIM_PLUGINS_DIR": str(plugins)})
+
+    message = str(excinfo.value)
+    assert str(plugins) in message
+    assert "cannot create plugins directory" in message
+    assert "uid 1000" in message
+
+
+def test_preflight_plugins_created_as_file_is_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings(tmp_path)
+    plugins = tmp_path / "plugins"
+    real_mkdir = Path.mkdir
+
+    def create_file_instead(
+        self: Path, mode: int = 0o777, parents: bool = False, exist_ok: bool = False
+    ) -> None:
+        if self == plugins:
+            self.write_text("not a directory", encoding="utf-8")
+            return
+        real_mkdir(self, mode=mode, parents=parents, exist_ok=exist_ok)
+
+    monkeypatch.setattr(Path, "mkdir", create_file_instead)
+
+    with pytest.raises(PreflightError) as excinfo:
+        preflight_runtime_dirs(settings, env={"SUBSHIM_PLUGINS_DIR": str(plugins)})
+
+    message = str(excinfo.value)
+    assert str(plugins) in message
+    assert "not a directory" in message
+
+
 def test_runtime_dirs_skips_empty_sqlite_and_cover_paths(tmp_path: Path) -> None:
     settings = _settings(tmp_path)
     settings.storage.sqlite_path = ""

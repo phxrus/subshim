@@ -4,8 +4,8 @@
 # Expects subshim already listening on BASE_URL and credentials ACCEPTED by it.
 # Checks:
 #   ping -> getIndexes -> search3 -> stream (HTTP 200 + non-empty body)   [item 32]
-#   star -> star returns ok, background download lands in /cache/downloads    [item 88]
-#   setRating -> rating hits threshold, file promotes to /cache/persisted     [item 88]
+#   star -> star returns ok, background download lands in /data/downloads     [item 88]
+#   setRating -> rating hits threshold, file promotes to /data/downloads-persisted [item 88]
 #
 # Env: BASE_URL (default http://localhost:18080), U/P (credentials), CONTAINER (log name),
 # CONTAINER_MODE (true when running against a real container, false in local-server mode).
@@ -16,8 +16,8 @@ U="${U:-admin}"
 P="${P:-smokepass}"
 CONTAINER="${CONTAINER:-subshim-ci}"
 CONTAINER_MODE="${CONTAINER_MODE:-false}"
-# Host bind dirs mounted into the container at /cache/downloads and
-# /cache/persisted (option b). Assertion checks files on-host too.
+# Host bind dirs mounted into the container at /data/downloads and
+# /data/downloads-persisted (option b). Assertion checks files on-host too.
 HOST_DOWNLOADS_DIR="${HOST_DOWNLOADS_DIR:-build/downloads}"
 HOST_PERSISTED_DIR="${HOST_PERSISTED_DIR:-build/persisted}"
 
@@ -80,19 +80,19 @@ curl "${common[@]}" "${BASE_URL}/rest/star.view" \
 [ "$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['subsonic-response']['status'])" "${tmp}/star.json")" = "ok" ] || fail "star status != ok"
 echo "star status=ok"
 
-# --- 6. wait for background download to land in /cache/downloads ---
+# --- 6. wait for background download to land in /data/downloads ---
 echo "== 6. wait for download (container mode only) =="
 if [ "${CONTAINER_MODE}" = true ]; then
   downloaded=false
   for i in $(seq 1 30); do
-    if docker exec "${CONTAINER}" test -f "/cache/downloads/${FLAC_PATH}"; then
+    if docker exec "${CONTAINER}" test -f "/data/downloads/${FLAC_PATH}"; then
       downloaded=true
       break
     fi
     sleep 2
   done
-  [ "${downloaded}" = true ] || fail "download did not land in /cache/downloads/${FLAC_PATH}"
-  echo "download landed: /cache/downloads/${FLAC_PATH}"
+  [ "${downloaded}" = true ] || fail "download did not land in /data/downloads/${FLAC_PATH}"
+  echo "download landed: /data/downloads/${FLAC_PATH}"
   # Assert on-host via bind mount (option b).
   [ -f "${HOST_DOWNLOADS_DIR}/${FLAC_PATH}" ] || fail "download not on host at ${HOST_DOWNLOADS_DIR}/${FLAC_PATH}"
   echo "download on host: ${HOST_DOWNLOADS_DIR}/${FLAC_PATH}"
@@ -112,19 +112,19 @@ curl "${common[@]}" "${BASE_URL}/rest/setRating.view" \
 [ "$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['subsonic-response']['status'])" "${tmp}/rating.json")" = "ok" ] || fail "setRating status != ok"
 echo "setRating status=ok"
 
-# --- 8. wait for promotion to /cache/persisted ---
+# --- 8. wait for promotion to /data/downloads-persisted ---
 echo "== 8. wait for promotion (container mode only) =="
 if [ "${CONTAINER_MODE}" = true ]; then
   promoted=false
   for i in $(seq 1 30); do
-    if docker exec "${CONTAINER}" test -f "/cache/persisted/${FLAC_PATH}"; then
+    if docker exec "${CONTAINER}" test -f "/data/downloads-persisted/${FLAC_PATH}"; then
       promoted=true
       break
     fi
     sleep 2
   done
-  [ "${promoted}" = true ] || fail "promotion did not land in /cache/persisted/${FLAC_PATH}"
-  echo "promoted: /cache/persisted/${FLAC_PATH}"
+  [ "${promoted}" = true ] || fail "promotion did not land in /data/downloads-persisted/${FLAC_PATH}"
+  echo "promoted: /data/downloads-persisted/${FLAC_PATH}"
   # Assert on-host via bind mount (option b).
   [ -f "${HOST_PERSISTED_DIR}/${FLAC_PATH}" ] || fail "promotion not on host at ${HOST_PERSISTED_DIR}/${FLAC_PATH}"
   echo "promotion on host: ${HOST_PERSISTED_DIR}/${FLAC_PATH}"

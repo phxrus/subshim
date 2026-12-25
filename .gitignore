@@ -35,3 +35,4 @@ Thumbs.db
 # Runtime media cache (downloads_dir default)
 /downloads/
 /persisted/
+/plugins/

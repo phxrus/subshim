@@ -10,14 +10,17 @@ services:
     ports:
       - "8080:8080"
     volumes:
-      # Host prep (run once): mkdir -p /opt/subshim/{config,data,downloads,persisted}
+      # Host prep (run once): mkdir -p /opt/subshim/{config,data,downloads,persisted,plugins}
       # && chown -R 1000:1000 /opt/subshim  (Docker creates missing bind dirs
       # root:root; the container runs as appuser uid/gid 1000 and cannot write
       # to root-owned dirs).
       - ./config:/config:ro
       - ./data:/data
-      - ./downloads:/cache/downloads
-      - ./persisted:/cache/persisted
+      - ./downloads:/data/downloads
+      - ./persisted:/data/downloads-persisted
+      # Plugins are installed by `subshim plugins sync` (write mount) and mounted
+      # read-only for normal serving.
+      - ./plugins:/plugins:ro
     environment:
       # Upstream and client come from .env; the keys on the left are what the
       # container settings expect, the values are this deployment's.
@@ -26,9 +29,9 @@ services:
       SUBSHIM_UPSTREAM_PASS: ${SUBSHIM_UPSTREAM_PASS}
       SUBSHIM_CLIENT_USER: ${SUBSHIM_CLIENT_USER}
       SUBSHIM_CLIENT_PASS: ${SUBSHIM_CLIENT_PASS}
-      # Image ENV already pins SUBSHIM_DOWNLOAD__DOWNLOADS_DIR=/cache/downloads
-      # and SUBSHIM_DOWNLOAD__PERSISTED_DIR=/cache/persisted; explicit env here
-      # would override them. Keep SUBSHIM_DATA_DIR for the DB/covers path.
+      # SUBSHIM_DATA_DIR drives the DB/covers path and fills download dirs when
+      # they are not set; the baked default config points them at
+      # /data/downloads and /data/downloads-persisted.
       SUBSHIM_DATA_DIR: /data
       SUBSHIM_STORAGE_MODE: ${SUBSHIM_STORAGE_MODE:-cache}
       SUBSHIM_CACHE_TTL: ${SUBSHIM_CACHE_TTL:-3600}
