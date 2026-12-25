@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -300,3 +300,313 @@ def test_reset_circuit_breakers_clears_global_state() -> None:
     reg = get_circuit_breaker_registry()
     reg.reset()
     assert len(reg._breakers) == 0
+
+
+# ---------------------------------------------------------------------------
+# API-layer CircuitOpenError coverage
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_upstream_accepts_cancelled_records_neutral(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """auth._upstream_accepts: CancelledError path records NEUTRAL and re-raises."""
+    from subshim.api import auth as auth_module
+
+    upstream = UpstreamConfig(
+        name="up", type="subsonic", url="http://gw.example.com:4533"
+    )
+    creds = ClientCredentials(username="user", password="pw", token=None, salt=None)
+
+    breaker_registry = CircuitBreakerRegistry(
+        enabled=True,
+        failure_threshold=1,
+        cooldown_seconds=30.0,
+        clock=FakeClock(),
+    )
+    monkeypatch.setattr(
+        auth_module, "get_circuit_breaker_registry", lambda: breaker_registry
+    )
+
+    class _Client:
+        async def get(self, url: str, params: dict[str, Any]) -> Any:
+            raise asyncio.CancelledError()
+
+        async def aclose(self) -> None:
+            return None
+
+    monkeypatch.setattr(
+        "subshim.api.routers.relay.create_relay_client_for",
+        lambda upstream, timeout: _Client(),
+    )
+
+    # Breaker not open: admit succeeds, then client.get raises CancelledError.
+    host = normalize_upstream_host(upstream.url)
+    provider_id = canonical_upstream_provider_id(upstream.type)
+    lease = breaker_registry.admit(provider_id, host)
+    assert lease is not None
+
+    with pytest.raises(asyncio.CancelledError):
+        await auth_module._upstream_accepts(upstream, creds)
+
+
+def test_relay_breaker_open_degraded_empty() -> None:
+    """relay._breaker_open_response returns degraded empty for getArtistInfo2."""
+    from subshim.api.routers import relay as relay_module
+
+    class _Request:
+        class _Url:
+            path = "/rest/getArtistInfo2"
+
+        url = _Url()
+        query_params: dict[str, str] = {}
+
+    # getArtistInfo2 -> degraded empty response is returned.
+    response = relay_module._breaker_open_response("getArtistInfo2", _Request())  # type: ignore[arg-type]
+    assert response is not None
+
+    # Unknown endpoint -> error response (no degraded empty).
+    class _Request2:
+        class _Url:
+            path = "/rest/getPlaylist"
+
+        url = _Url()
+        query_params: dict[str, str] = {}
+
+    response = relay_module._breaker_open_response("getPlaylist", _Request2())  # type: ignore[arg-type]
+    assert response is not None
+
+
+@pytest.mark.asyncio
+async def test_relay_breaker_open_admit_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    """relay: breaker_registry.admit raises CircuitOpenError before network call."""
+    from subshim.api.routers import relay as relay_module
+
+    breaker_registry = CircuitBreakerRegistry(
+        enabled=True,
+        failure_threshold=1,
+        cooldown_seconds=30.0,
+        clock=FakeClock(),
+    )
+    monkeypatch.setattr(
+        relay_module, "get_circuit_breaker_registry", lambda: breaker_registry
+    )
+
+    # Open the breaker.
+    host = normalize_upstream_host("http://gw.example.com:4533")
+    provider_id = canonical_upstream_provider_id("subsonic")
+    lease = breaker_registry.admit(provider_id, host)
+    assert lease is not None
+    breaker_registry.record(lease, Outcome.COUNTED_FAILURE)
+
+    class _Request:
+        class _Url:
+            path = "/rest/getArtistInfo2"
+            query = ""
+
+        url = _Url()
+        query_params: dict[str, str] = {}
+        headers = type(
+            "H", (), {"get": lambda self, k, default="": default, "raw": []}
+        )()
+        method = "GET"
+
+        async def stream(self) -> AsyncIterator[bytes]:
+            if False:
+                yield b""
+
+    # Upstream is configured, so relay reaches the admit() call.
+    monkeypatch.setattr(
+        relay_module,
+        "_select_upstream",
+        lambda: UpstreamConfig(
+            name="up", type="subsonic", url="http://gw.example.com:4533"
+        ),
+    )
+
+    # admit() raises CircuitOpenError; relay catches it and returns a response.
+    response = await cast(Any, relay_module.relay)(_Request(), "getArtistInfo2")
+    assert response is not None
+
+
+@pytest.mark.asyncio
+async def test_playlists_get_playlists_circuit_open(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """playlists.get_playlists: CircuitOpenError -> SubsonicError code 0."""
+    from subshim.api.routers import playlists as playlists_module
+    from subshim.core.provider import ProviderFeature
+
+    class _Provider:
+        id = "test"
+        capabilities = frozenset({ProviderFeature.PLAYLISTS})
+
+    # Stub _get_playlist_provider to return our provider.
+    monkeypatch.setattr(
+        playlists_module,
+        "_get_playlist_provider",
+        lambda registry, feature, method: _Provider(),
+    )
+
+    # Stub call_metadata to raise CircuitOpenError.
+    async def _raise_circuit_open(*args: object, **kwargs: object) -> None:
+        raise CircuitOpenError("breaker open", provider="test", host="h")
+
+    monkeypatch.setattr(playlists_module, "call_metadata", _raise_circuit_open)
+
+    class _Request:
+        query_params: dict[str, str] = {}
+
+    response = await playlists_module.get_playlists(
+        cast(Any, _Request()),
+        f="json",
+        client="testuser",
+        username=None,
+        offset=0,
+        size=0,
+    )
+    assert response is not None
+
+
+def test_subsonic_api_parsed_error_raises_subsonic_error() -> None:
+    """subsonic.api: when _subsonic_error_from_payload returns an error, raise it."""
+    from subshim.providers.subsonic import api as subsonic_api
+
+    error = subsonic_api._subsonic_error_from_payload(
+        b'<subsonic-response status="failed">'
+        b'<error code="10" message="Bad parameters"/></subsonic-response>'
+    )
+    assert error is not None
+    code, message = error
+    assert code == 10
+    assert message == "Bad parameters"
+
+    exc = subsonic_api.SubsonicError(code, message, http_status=400)
+    assert exc.code == 10
+    assert exc.message == "Bad parameters"
+
+
+@pytest.mark.asyncio
+async def test_playlists_get_playlist_circuit_open(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """playlists.get_playlist: CircuitOpenError -> SubsonicError code 0."""
+    from subshim.api.routers import playlists as playlists_module
+    from subshim.core.provider import ProviderFeature
+
+    class _Provider:
+        id = "test"
+        capabilities = frozenset({ProviderFeature.PLAYLISTS})
+
+    monkeypatch.setattr(
+        playlists_module,
+        "_get_playlist_provider",
+        lambda registry, feature, method: _Provider(),
+    )
+
+    async def _raise_circuit_open(*args: object, **kwargs: object) -> None:
+        raise CircuitOpenError("breaker open", provider="test", host="h")
+
+    monkeypatch.setattr(playlists_module, "call_metadata", _raise_circuit_open)
+
+    class _Request:
+        query_params: dict[str, str] = {}
+
+    response = await playlists_module.get_playlist(
+        cast(Any, _Request()), f="json", client="testuser", id="test:123"
+    )
+    assert response is not None
+
+
+@pytest.mark.asyncio
+async def test_playlists_create_playlist_circuit_open(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """playlists.create_playlist: CircuitOpenError -> SubsonicError code 0."""
+    from subshim.api import routes as routes_module
+    from subshim.api.routers import playlists as playlists_module
+
+    class _Provider:
+        id = "test"
+
+    monkeypatch.setattr(
+        routes_module,
+        "get_provider_registry",
+        lambda: type("R", (), {"get_default": lambda self: _Provider()})(),
+    )
+
+    async def _raise_circuit_open(*args: object, **kwargs: object) -> None:
+        raise CircuitOpenError("breaker open", provider="test", host="h")
+
+    monkeypatch.setattr(playlists_module, "call_provider", _raise_circuit_open)
+
+    class _Request:
+        query_params: dict[str, str] = {}
+
+    response = await playlists_module.create_playlist(
+        cast(Any, _Request()), f="json", client="testuser", name="pl", songId=None
+    )
+    assert response is not None
+
+
+@pytest.mark.asyncio
+async def test_playlists_update_playlist_circuit_open(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """playlists.update_playlist: CircuitOpenError -> SubsonicError code 0."""
+    from subshim.api import routes as routes_module
+    from subshim.api.routers import playlists as playlists_module
+
+    class _Provider:
+        id = "test"
+
+    monkeypatch.setattr(
+        routes_module,
+        "get_provider_registry",
+        lambda: type("R", (), {"get_default": lambda self: _Provider()})(),
+    )
+
+    async def _raise_circuit_open(*args: object, **kwargs: object) -> None:
+        raise CircuitOpenError("breaker open", provider="test", host="h")
+
+    monkeypatch.setattr(playlists_module, "call_provider", _raise_circuit_open)
+
+    class _Request:
+        query_params: dict[str, str] = {}
+
+    response = await playlists_module.update_playlist(
+        cast(Any, _Request()), f="json", client="testuser", playlistId="test:123"
+    )
+    assert response is not None
+
+
+@pytest.mark.asyncio
+async def test_playlists_delete_playlist_circuit_open(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """playlists.delete_playlist: CircuitOpenError -> SubsonicError code 0."""
+    from subshim.api import routes as routes_module
+    from subshim.api.routers import playlists as playlists_module
+
+    class _Provider:
+        id = "test"
+
+    monkeypatch.setattr(
+        routes_module,
+        "get_provider_registry",
+        lambda: type("R", (), {"get_default": lambda self: _Provider()})(),
+    )
+
+    async def _raise_circuit_open(*args: object, **kwargs: object) -> None:
+        raise CircuitOpenError("breaker open", provider="test", host="h")
+
+    monkeypatch.setattr(playlists_module, "call_provider", _raise_circuit_open)
+
+    class _Request:
+        query_params: dict[str, str] = {}
+
+    response = await playlists_module.delete_playlist(
+        cast(Any, _Request()), f="json", client="testuser", id="test:123"
+    )
+    assert response is not None

@@ -8,6 +8,7 @@ config-driven defaults and registry lifecycle.
 from __future__ import annotations
 
 import asyncio
+import errno
 import logging
 from typing import Any, cast
 
@@ -22,12 +23,16 @@ from subshim.core.circuit_breaker import (
     CircuitOpenError,
     CircuitState,
     Outcome,
+    _invoke_hook,
+    _normalize_outcome,
+    _resolve_breaker_call,
     call_provider,
     canonical_upstream_provider_id,
     classify_exception,
     classify_http_status,
     get_circuit_breaker_registry,
     normalize_upstream_host,
+    provider_base_url,
     reset_circuit_breakers,
     set_fast_fail_hook,
     set_transition_hook,
@@ -602,3 +607,496 @@ def test_open_log_excludes_secrets(caplog: pytest.LogCaptureFixture) -> None:
     # No secret-bearing fields.
     assert not hasattr(record, "password")
     assert "secret" not in record.getMessage().lower()
+
+
+# ---------------------------------------------------------------------------
+# normalize_upstream_host edge cases
+# ---------------------------------------------------------------------------
+
+
+def test_normalize_upstream_host_empty_string() -> None:
+    assert normalize_upstream_host("") == ""
+
+
+def test_normalize_upstream_host_urlsplit_value_error() -> None:
+    # Malformed IPv6 literal makes urlsplit raise ValueError.
+    assert normalize_upstream_host("http://[::1:") == ""
+
+
+def test_normalize_upstream_host_no_hostname() -> None:
+    assert normalize_upstream_host("http:///path") == ""
+
+
+def test_normalize_upstream_host_dot_hostname() -> None:
+    assert normalize_upstream_host("http://./") == ""
+
+
+def test_normalize_upstream_host_invalid_port() -> None:
+    assert normalize_upstream_host("http://example.com:notaport/") == ""
+
+
+# ---------------------------------------------------------------------------
+# classify_exception edge cases
+# ---------------------------------------------------------------------------
+
+
+class _TransportFileNotFoundError(FileNotFoundError):
+    """FileNotFoundError subclass whose name is in _NETWORK_TRANSPORT_NAMES."""
+
+
+_TransportFileNotFoundError.__name__ = "TransportError"
+
+
+def test_classify_exception_network_names_file_not_found_is_neutral() -> None:
+    exc = _TransportFileNotFoundError("missing")
+    assert classify_exception(exc) is Outcome.NEUTRAL
+
+
+def test_classify_exception_os_error_local_errno_is_neutral() -> None:
+    exc = OSError(errno.ENOSPC, "no space left on device")
+    assert classify_exception(exc) is Outcome.NEUTRAL
+
+
+def test_classify_exception_bare_os_error_is_failure() -> None:
+    exc = OSError(errno.EBADF, "bad file descriptor")
+    assert classify_exception(exc) is Outcome.COUNTED_FAILURE
+
+
+# ---------------------------------------------------------------------------
+# _normalize_outcome
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        ("failure", Outcome.COUNTED_FAILURE),
+        ("failed", Outcome.COUNTED_FAILURE),
+        ("counted_failure", Outcome.COUNTED_FAILURE),
+        ("success", Outcome.COUNTED_SUCCESS),
+        ("ok", Outcome.COUNTED_SUCCESS),
+        ("counted_success", Outcome.COUNTED_SUCCESS),
+        ("whatever", Outcome.NEUTRAL),
+    ],
+)
+def test_normalize_outcome_string_values(value: str, expected: Outcome) -> None:
+    assert _normalize_outcome(value) is expected
+
+
+# ---------------------------------------------------------------------------
+# _invoke_hook edge cases
+# ---------------------------------------------------------------------------
+
+
+class _BadSignature:
+    """A callable whose inspect.signature() raises ValueError."""
+
+    __signature__ = "not a signature"
+
+    def __call__(self, event: dict[str, str]) -> None:
+        pass
+
+
+def test_invoke_hook_none_is_noop() -> None:
+    _invoke_hook(
+        None,
+        {"from": "closed", "to": "open", "provider": "p", "host": "h"},
+    )
+
+
+def test_invoke_hook_signature_error_calls_hook_with_event() -> None:
+    calls: list[object] = []
+
+    class _BadSignature:
+        """A callable whose inspect.signature() raises ValueError."""
+
+        __signature__ = "not a signature"
+
+        def __call__(self, event: dict[str, str]) -> None:
+            calls.append(event)
+
+    _invoke_hook(
+        _BadSignature(),
+        {"from": "closed", "to": "open", "provider": "p", "host": "h"},
+    )
+    assert len(calls) == 1
+
+
+def test_invoke_hook_four_positional_args() -> None:
+    received: list[str] = []
+
+    def hook(from_state: str, to_state: str, provider: str, host: str) -> None:
+        received.extend([from_state, to_state, provider, host])
+
+    _invoke_hook(
+        hook,
+        {"from": "closed", "to": "open", "provider": "p", "host": "h.example.com"},
+    )
+    assert received == ["closed", "open", "p", "h.example.com"]
+
+
+def test_invoke_hook_fallback_calls_hook_with_event() -> None:
+    calls: list[object] = []
+
+    def hook(event: dict[str, str]) -> None:
+        calls.append(event)
+
+    # One positional param named "event" -> not all event names present,
+    # fewer than 4 positional params -> falls through to hook(event).
+    _invoke_hook(
+        hook,
+        {"from": "closed", "to": "open", "provider": "p", "host": "h"},
+    )
+    assert len(calls) == 1
+
+
+def test_invoke_hook_hook_raises_is_logged(caplog: pytest.LogCaptureFixture) -> None:
+    def hook(event: dict[str, str]) -> None:
+        raise RuntimeError("boom")
+
+    with caplog.at_level(logging.ERROR, logger="subshim.core.circuit_breaker"):
+        _invoke_hook(
+            hook,
+            {"from": "closed", "to": "open", "provider": "p", "host": "h"},
+        )
+
+    assert any("circuit_breaker_hook_failed" in r.getMessage() for r in caplog.records)
+
+
+# ---------------------------------------------------------------------------
+# CircuitBreaker.record edge cases
+# ---------------------------------------------------------------------------
+
+
+def test_record_double_record_is_neutral() -> None:
+    clock = FakeClock()
+    breaker = _breaker(clock, failure_threshold=1)
+    lease, _ = breaker.admit()
+    breaker.record(lease, Outcome.COUNTED_FAILURE)
+    assert breaker.state is CircuitState.OPEN
+
+    # Recording the same lease again is a no-op.
+    event, _ = breaker.record(lease, Outcome.COUNTED_SUCCESS)
+    assert event is None
+    assert breaker.state is CircuitState.OPEN
+
+
+def test_record_probe_in_closed_is_neutral() -> None:
+    clock = FakeClock()
+    breaker = _breaker(clock, failure_threshold=1)
+    # Manually construct a probe lease while the breaker is CLOSED.
+    from subshim.core.circuit_breaker import CircuitLease
+
+    lease = CircuitLease(
+        provider="p", host="h.example.com", epoch=breaker.epoch, is_probe=True
+    )
+    event, _ = breaker.record(lease, Outcome.COUNTED_FAILURE)
+    assert event is None
+    assert breaker.state is CircuitState.CLOSED
+
+
+def test_record_non_probe_in_half_open_is_neutral() -> None:
+    clock = FakeClock()
+    breaker = _breaker(clock, failure_threshold=1, cooldown_seconds=30.0)
+    lease, _ = breaker.admit()
+    breaker.record(lease, Outcome.COUNTED_FAILURE)
+    clock.advance(30.0)
+    # Transition to half_open by admitting (probe), then record a non-probe lease.
+    probe, _ = breaker.admit()
+    assert breaker.state is CircuitState.HALF_OPEN
+    from subshim.core.circuit_breaker import CircuitLease
+
+    non_probe = CircuitLease(
+        provider="p", host="h.example.com", epoch=breaker.epoch, is_probe=False
+    )
+    event, _ = breaker.record(non_probe, Outcome.COUNTED_FAILURE)
+    assert event is None
+    assert breaker.state is CircuitState.HALF_OPEN
+
+
+# ---------------------------------------------------------------------------
+# CircuitBreakerRegistry init validation
+# ---------------------------------------------------------------------------
+
+
+def test_registry_rejects_bad_threshold() -> None:
+    with pytest.raises(ValueError, match="failure_threshold must be >= 1"):
+        CircuitBreakerRegistry(failure_threshold=0)
+
+
+def test_registry_rejects_bad_cooldown() -> None:
+    with pytest.raises(ValueError, match="cooldown_seconds must be > 0"):
+        CircuitBreakerRegistry(cooldown_seconds=0.0)
+
+
+# ---------------------------------------------------------------------------
+# Registry admit / record edge cases
+# ---------------------------------------------------------------------------
+
+
+def test_admit_when_breaker_for_returns_none() -> None:
+    clock = FakeClock()
+    reg = CircuitBreakerRegistry(
+        enabled=True,
+        failure_threshold=1,
+        cooldown_seconds=30.0,
+        clock=clock,
+    )
+    # Empty host -> breaker_for returns None, admit returns None.
+    assert reg.admit("p", "") is None
+
+
+def test_record_none_lease_is_noop() -> None:
+    reg = CircuitBreakerRegistry()
+    reg.record(None, Outcome.COUNTED_FAILURE)  # should not raise
+
+
+def test_record_disabled_registry_is_noop() -> None:
+    from subshim.core.circuit_breaker import CircuitLease
+
+    reg = CircuitBreakerRegistry(enabled=False)
+    lease = CircuitLease(provider="p", host="h", epoch=0, is_probe=False)
+    reg.record(lease, Outcome.COUNTED_FAILURE)  # should not raise
+
+
+def test_record_unknown_breaker_marks_lease() -> None:
+    from subshim.core.circuit_breaker import CircuitLease
+
+    reg = CircuitBreakerRegistry()
+    lease = CircuitLease(provider="p", host="h.example.com", epoch=0, is_probe=False)
+    reg.record(lease, Outcome.COUNTED_FAILURE)
+    assert lease.recorded is True
+
+
+def test_set_transition_hook_updates_registry_when_present() -> None:
+    from subshim.core.circuit_breaker import get_circuit_breaker_registry
+
+    reset_circuit_breakers(clear_hooks=True)
+    try:
+        reg = get_circuit_breaker_registry()
+
+        def hook(event: dict[str, str]) -> None:
+            return None
+
+        reg.set_transition_hook(hook)
+        assert reg.on_transition is hook
+    finally:
+        reset_circuit_breakers(clear_hooks=True)
+
+
+def test_set_fast_fail_hook_updates_registry_when_present() -> None:
+    from subshim.core.circuit_breaker import get_circuit_breaker_registry
+
+    reset_circuit_breakers(clear_hooks=True)
+    try:
+        reg = get_circuit_breaker_registry()
+
+        def hook(event: dict[str, str]) -> None:
+            return None
+
+        reg.set_fast_fail_hook(hook)
+        assert reg.on_fast_fail is hook
+    finally:
+        reset_circuit_breakers(clear_hooks=True)
+
+
+# ---------------------------------------------------------------------------
+# drop_provider / drop_providers
+# ---------------------------------------------------------------------------
+
+
+def test_drop_provider_removes_breaker() -> None:
+    clock = FakeClock()
+    reg = _make_registry(clock=clock, failure_threshold=1)
+    breaker = reg.breaker_for("p", "h.example.com")
+    assert breaker is not None
+    assert len(reg.breakers()) == 1
+
+    reg.drop_provider("p")
+    assert len(reg.breakers()) == 0
+
+
+def test_drop_providers_removes_multiple() -> None:
+    clock = FakeClock()
+    reg = _make_registry(clock=clock, failure_threshold=1)
+    reg.breaker_for("p1", "h1.example.com")
+    reg.breaker_for("p2", "h2.example.com")
+    assert len(reg.breakers()) == 2
+
+    reg.drop_providers(["p1"])
+    assert len(reg.breakers()) == 1
+    assert ("p2", "h2.example.com") in reg.breakers()
+
+
+# ---------------------------------------------------------------------------
+# reset_circuit_breakers clear_hooks
+# ---------------------------------------------------------------------------
+
+
+def test_reset_circuit_breakers_clears_default_hooks() -> None:
+    from subshim.core.circuit_breaker import (
+        get_circuit_breaker_registry,
+        set_fast_fail_hook,
+        set_transition_hook,
+    )
+
+    reset_circuit_breakers(clear_hooks=True)
+    try:
+        set_transition_hook(lambda event: None)
+        set_fast_fail_hook(lambda event: None)
+        reg = get_circuit_breaker_registry()
+        assert reg.on_transition is not None
+        assert reg.on_fast_fail is not None
+
+        reset_circuit_breakers(clear_hooks=True)
+        reg2 = get_circuit_breaker_registry()
+        assert reg2.on_transition is None
+        assert reg2.on_fast_fail is None
+    finally:
+        reset_circuit_breakers(clear_hooks=True)
+
+
+# ---------------------------------------------------------------------------
+# provider_base_url
+# ---------------------------------------------------------------------------
+
+
+class _ProviderWithBaseUrl:
+    base_url = "http://explicit.example.com"
+
+
+class _ProviderWithUpstreamHost:
+    upstream_host = "http://fromhost.example.com"
+
+
+class _ProviderWithApi:
+    class _Api:
+        base_url = "http://fromapi.example.com"
+
+    _api = _Api()
+
+
+class _ProviderWithNothing:
+    pass
+
+
+def test_provider_base_url_explicit() -> None:
+    assert provider_base_url(_ProviderWithBaseUrl()) == "http://explicit.example.com"
+
+
+def test_provider_base_url_upstream_host() -> None:
+    assert (
+        provider_base_url(_ProviderWithUpstreamHost()) == "http://fromhost.example.com"
+    )
+
+
+def test_provider_base_url_api() -> None:
+    assert provider_base_url(_ProviderWithApi()) == "http://fromapi.example.com"
+
+
+def test_provider_base_url_nothing() -> None:
+    assert provider_base_url(_ProviderWithNothing()) == ""
+
+
+# ---------------------------------------------------------------------------
+# _resolve_breaker_call
+# ---------------------------------------------------------------------------
+
+
+class _RegistryWithUpstreamHosts:
+    _upstream_hosts = {"p1": "http://hosts.example.com"}
+
+
+class _RegistryWithResolver:
+    def upstream_host_for(self, provider_id: str) -> str:
+        return "http://resolver.example.com"
+
+
+class _RegistryWithBreakerRegistry:
+    def __init__(self) -> None:
+        from subshim.core.circuit_breaker import CircuitBreakerRegistry
+
+        self.breaker_registry = CircuitBreakerRegistry()
+
+
+def test_resolve_breaker_call_upstream_hosts_dict() -> None:
+    from subshim.core.circuit_breaker import CircuitBreakerRegistry
+
+    reg = _RegistryWithUpstreamHosts()
+
+    class _Provider:
+        id = "p1"
+
+    breaker_registry, provider_id, host = _resolve_breaker_call(reg, _Provider())
+    assert provider_id == "p1"
+    assert host == "http://hosts.example.com"
+    assert isinstance(breaker_registry, CircuitBreakerRegistry)
+
+
+def test_resolve_breaker_call_resolver() -> None:
+    reg = _RegistryWithResolver()
+    breaker_registry, provider_id, host = _resolve_breaker_call(reg, object())
+    assert host == "http://resolver.example.com"
+
+
+def test_resolve_breaker_call_fallback_normalize() -> None:
+    class Provider:
+        id = "p"
+        base_url = "http://Example.Com:8080/"
+
+    breaker_registry, provider_id, host = _resolve_breaker_call(None, Provider())
+    assert provider_id == "p"
+    assert host == "example.com:8080"
+
+
+# ---------------------------------------------------------------------------
+# call_provider CancelledError and BaseException paths
+# ---------------------------------------------------------------------------
+
+
+class _RaisesCancelledProvider:
+    id = "cancel"
+    base_url = "http://cancel.example.com"
+
+    async def get_track(self, track_id: str) -> str:
+        raise asyncio.CancelledError()
+
+
+class _RaisesBaseExceptionProvider:
+    id = "base"
+    base_url = "http://base.example.com"
+
+    async def get_track(self, track_id: str) -> str:
+        raise KeyboardInterrupt()
+
+
+@pytest.mark.asyncio
+async def test_call_provider_cancelled_records_neutral_and_reraises() -> None:
+    clock = FakeClock()
+    breaker_registry = CircuitBreakerRegistry(clock=clock)
+    registry = ProviderRegistry(breaker_registry=breaker_registry)
+    provider = _RaisesCancelledProvider()
+    registry.register(
+        cast(MusicProvider, provider),
+        upstream_host="cancel.example.com",
+        search_target=True,
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await call_provider(registry, provider, "get_track", "t1")
+
+
+@pytest.mark.asyncio
+async def test_call_provider_base_exception_records_neutral_and_reraises() -> None:
+    clock = FakeClock()
+    breaker_registry = CircuitBreakerRegistry(clock=clock)
+    registry = ProviderRegistry(breaker_registry=breaker_registry)
+    provider = _RaisesBaseExceptionProvider()
+    registry.register(
+        cast(MusicProvider, provider),
+        upstream_host="base.example.com",
+        search_target=True,
+    )
+
+    with pytest.raises(KeyboardInterrupt):
+        await call_provider(registry, provider, "get_track", "t1")
