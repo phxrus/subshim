@@ -25,6 +25,27 @@ Built-in providers declare capabilities on their class (`ProviderFeature`):
 capabilities, and the skip reason when a provider fails to load. See
 [docs/providers.md](providers.md) for the full catalog.
 
+### Why do getArtistInfo2 / getTopSongs return empty when an upstream is down?
+
+`getArtistInfo2` and `getTopSongs` are optional enrichments. When the relay
+has no upstream configured, or the upstream cannot be reached (DNS failure,
+connection error, HTTP 5xx), Subshim answers with a valid empty success
+envelope (`artistInfo2: {}` or `topSongs: {song: []}`) instead of a failed
+response, so clients still render the artist or track page. Other relayed
+endpoints keep returning the failure envelope.
+
+Search stays usable: a provider that fails with a transient connection/DNS
+error is retried once and then skipped while the remaining search-target
+providers return results.
+
+If logs show `relay_failed` with `Name or service not known` and Subshim and
+Navidrome run as separate Docker Compose services, put both services on the
+same Docker network (or use a hostname that resolves from the Subshim
+container, such as the service or container alias). If no upstream is used
+at all, remove the `upstreams` entry (or unset `SUBSHIM_UPSTREAM_URL`) so the
+relay stays off and optional info endpoints return empty responses without
+connection attempts.
+
 ### Where does config live, and where do secrets go?
 
 Configuration loads in priority order: `config.yaml` (file), then

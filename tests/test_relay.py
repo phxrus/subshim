@@ -969,3 +969,66 @@ async def test_relay_logs_upstream_recovered_after_failures(
     assert len(recovered) == 1
     assert recovered[0][0] == "upstream_recovered"
     assert recovered[0][1]["suppressed_repeats"] == 1
+
+
+async def test_artist_info_and_top_songs_degrade_when_relay_disabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(relay_module, "_select_upstream", lambda: None)
+
+    artist = await relay_module.relay(_request(query="id=ar-1"), "getArtistInfo2")
+    artist_json = __import__("json").loads(artist.body)["subsonic-response"]
+    assert artist_json["status"] == "ok"
+    assert artist_json["artistInfo2"] == {}
+
+    songs = await relay_module.relay(_request(query="artist=ar-1"), "getTopSongs")
+    songs_json = __import__("json").loads(songs.body)["subsonic-response"]
+    assert songs_json["status"] == "ok"
+    assert songs_json["topSongs"] == {"song": []}
+
+    other = await relay_module.relay(_request(query="id=7"), "getSong")
+    other_json = __import__("json").loads(other.body)["subsonic-response"]
+    assert other_json["status"] == "failed"
+
+
+async def test_artist_info_and_top_songs_degrade_when_upstream_unreachable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("Name or service not known")
+
+    _patch(monkeypatch, handler)
+
+    artist = await relay_module.relay(_request(query="id=1"), "getArtistInfo2")
+    artist_json = __import__("json").loads(artist.body)["subsonic-response"]
+    assert artist.status_code == 200
+    assert artist_json["status"] == "ok"
+    assert artist_json["artistInfo2"] == {}
+    assert "error" not in artist_json
+
+    songs = await relay_module.relay(_request(query="id=1"), "getTopSongs.view")
+    songs_json = __import__("json").loads(songs.body)["subsonic-response"]
+    assert songs_json["status"] == "ok"
+    assert songs_json["topSongs"] == {"song": []}
+
+
+async def test_artist_info_and_top_songs_degrade_on_upstream_5xx_xml(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    state = _Stub()
+    state.status = 502
+    state.headers = {"content-type": "text/plain"}
+    state.stream = _Stream(_parts(b"bad gateway"))
+    _patch(monkeypatch, state)
+
+    response = await relay_module.relay(_request(query="f=xml&id=1"), "getTopSongs")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/xml")
+    body = bytes(response.body).decode("utf-8")
+    assert "<status>ok</status>" in body
+    assert "<topSongs" in body
+    assert "<error" not in body
+
+    other = await relay_module.relay(_request(query="id=1"), "getSong")
+    other_json = __import__("json").loads(other.body)["subsonic-response"]
+    assert other_json["status"] == "failed"

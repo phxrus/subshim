@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 
+import httpx
 import pytest
 
 from subshim.core.models import Album, Artist, Quality, StreamHandle, Track
@@ -74,6 +75,45 @@ class FakeProvider(MusicProvider):
         self, track_id: str, *, quality: Quality | None = None
     ) -> StreamHandle:
         raise NotImplementedError
+
+
+class FlakyProvider(FakeProvider):
+    """Fake provider that fails a configurable number of calls first."""
+
+    def __init__(
+        self,
+        provider_id: str,
+        *,
+        failures: int = 1,
+        error: Exception | None = None,
+        **kwargs: object,
+    ) -> None:
+        super().__init__(provider_id, **kwargs)  # type: ignore[arg-type]
+        self.failures = failures
+        self.error = error or httpx.ConnectError("Name or service not known")
+        self.calls = 0
+
+    def _maybe_fail(self) -> None:
+        self.calls += 1
+        if self.calls <= self.failures:
+            raise self.error
+
+    async def search(self, query: str, *, limit: int = 20) -> list[Track]:
+        self._maybe_fail()
+        return await super().search(query, limit=limit)
+
+    async def search_all(
+        self,
+        query: str,
+        *,
+        limit: int = 20,
+        artist_count: int = 10,
+        album_count: int = 10,
+    ) -> SearchResult:
+        self._maybe_fail()
+        return await super().search_all(
+            query, limit=limit, artist_count=artist_count, album_count=album_count
+        )
 
 
 class PagedFakeProvider(FakeProvider):
@@ -458,3 +498,64 @@ def test_search_targets_default_true_without_config() -> None:
     registry.register(FakeProvider("plain"))
 
     assert [p.id for p in registry.search_targets()] == ["plain"]
+
+
+async def test_search_retries_transient_connect_error_once(
+    library: LibraryService,
+) -> None:
+    flaky = FlakyProvider("flaky", failures=1, tracks=[_track("flaky", 1)])
+    library._registry = _registry((flaky, True, None))
+
+    tracks = await library.search("q")
+
+    assert [t.id for t in tracks] == ["flaky:1"]
+    assert flaky.calls == 2
+
+
+async def test_search_skips_provider_that_keeps_failing_connect(
+    library: LibraryService,
+) -> None:
+    broken = FlakyProvider("broken", failures=99)
+    ok = FakeProvider("ok", tracks=[_track("ok", 1)])
+    library._registry = _registry((broken, True, None), (ok, True, None))
+
+    tracks = await library.search("q")
+
+    assert [t.id for t in tracks] == ["ok:1"]
+    assert broken.calls == 2
+
+
+async def test_search_does_not_retry_timeout(library: LibraryService) -> None:
+    slow = FlakyProvider("slow", failures=0, delay=0.2, tracks=[_track("slow", 1)])
+    fast = FakeProvider("fast", tracks=[_track("fast", 1)])
+    library._registry = _registry((slow, True, 0.01), (fast, True, 1.0))
+
+    tracks = await library.search("q")
+
+    assert [t.id for t in tracks] == ["fast:1"]
+    assert slow.calls == 1
+
+
+async def test_search_all_retries_transient_connect_error_once(
+    library: LibraryService,
+) -> None:
+    flaky = FlakyProvider("flaky", failures=1, tracks=[_track("flaky", 1)])
+    library._registry = _registry((flaky, True, None))
+
+    result = await library.search_all("q")
+
+    assert [t.id for t in result.tracks] == ["flaky:1"]
+    assert flaky.calls == 2
+
+
+async def test_search_all_raises_when_retry_also_fails(
+    library: LibraryService,
+) -> None:
+    broken = FlakyProvider("broken", failures=99)
+    library._registry = _registry((broken, True, None))
+
+    with pytest.raises(ProviderUnavailableError) as exc_info:
+        await library.search_all("q")
+
+    assert exc_info.value.provider_ids == ["broken"]
+    assert broken.calls == 2
