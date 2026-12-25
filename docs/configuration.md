@@ -431,6 +431,7 @@ variables work without a double underscore.
 |`SUBSHIM_CLIENT_PASS`|clients[0].password|player password|
 |`SUBSHIM_AUTH__GUEST_MODE`|auth.guest_mode|accept missing or arbitrary credentials as the synthetic `guest` user (default `false`); UNSAFE for public exposure|
 |`SUBSHIM_DATA_DIR`|data_dir|data directory: `library.db`, `covers/`, `downloads/`|
+|`SUBSHIM_PLUGINS_DIR`|— (environment only)|directory appended to the end of `sys.path` before plugin discovery for both `subshim.providers` and `subshim.enrichers`; unset or empty/whitespace disables the loader; a missing directory is ignored|
 |`SUBSHIM_DOWNLOAD__ENABLED`|download.enabled|background track download on stream miss (default `false`)|
 |`SUBSHIM_DOWNLOAD__DOWNLOADS_DIR`|download.downloads_dir|directory downloads are staged in (default `downloads`, relative to cwd unless `SUBSHIM_DATA_DIR` set; the Docker image bakes `/cache/downloads`)|
 |`SUBSHIM_DOWNLOAD__PERSISTED_DIR`|download.persisted_dir|directory promoted tracks move to (default `downloads-persisted`, relative to cwd unless `SUBSHIM_DATA_DIR` set; the Docker image bakes `/cache/persisted`)|
@@ -471,6 +472,15 @@ not set explicitly - a value from YAML takes precedence.
 
 
 On Windows, when `SUBSHIM_DATA_DIR` is not set at all, Subshim falls back to `%LOCALAPPDATA%/Subshim` (e.g. `C:\Users\<user>\AppData\Local\Subshim`) so the database, covers, and downloads land in a user-writable location instead of the Linux-style `/data/` path. Startup logs a warning naming both paths.
+
+`SUBSHIM_PLUGINS_DIR` is an environment-only setting for plugin packaging:
+when set, the directory is appended to the end of `sys.path` (never prepended,
+so core and site-packages keep import precedence) before provider and enricher
+entry-point discovery. Installed plugin distributions under that directory are
+then discovered like any other installed package. Unset or empty/whitespace
+leaves `sys.path` and plugin discovery unchanged. The directory is not created
+by the loader, and a missing directory is tolerated.
+
 ## Server mode (`server.mode`)
 
 `server.mode` selects the deployment mode. Two values are supported:
