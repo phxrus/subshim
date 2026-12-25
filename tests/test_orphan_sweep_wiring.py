@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import time
 from pathlib import Path
 from typing import Any
 
@@ -69,7 +70,7 @@ async def test_orphan_sweep_runs_and_removes_old_temp(
     downloads.mkdir()
     old_part = downloads / "Old.flac.part"
     old_part.write_bytes(b"data")
-    ts = asyncio.get_running_loop().time() - 200_000
+    ts = time.time() - 200_000
     os.utime(old_part, (ts, ts))
 
     swept = asyncio.Event()
