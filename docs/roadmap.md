@@ -389,15 +389,25 @@ Source: HANDOFF-1.3.0-to-1.4.4 (defects P0x4, P1x7, P2x6) and the owner-approved
 container image and downstream patches can be dropped.
 
 Core 1.4.1 PRs (subshim):
-- A1 stream local-first + tagging race + background lyrics (patch13/16, P2#17)
-- A2 lrclib keep-alive off + `/api/get` only (patch17, P2#14)
-- A3 lyrics fast miss: negative cache for misses + `lyrics.timeout_seconds` default 3 s (P0#1)
-- A4 OpenSubsonic flag + sidecar lyrics in `getLyricsBySongId` + legacy `/rest/getLyrics` (patch15, P1#6, P2#12)
-- A5 metadata accuracy: `tracks.file_size` after tagging + backfill, real bitrate/codec from file (P1#5, P1#10)
-- A6 stream integrity: missing file returns 404/empty, non-empty stream error (P1#8, P1#11)
-- A7 atomic `.lrc` write (`.lrc.tmp` + os.replace) (P1#7)
-- A8 graceful degradation: relay failure/disabled `getArtistInfo2`/`getTopSongs` returns valid empty response; search isolates a DNS-failing provider; docs navidrome network alias (P0#4, P2#15)
-- A9 release 1.4.1: tag v1.4.1, PyPI + GitHub Release, clean-venv conformance, roadmap/PROGRESS
+- A1 stream local-first + tagging race + background lyrics (patch13/16, P2#17): PR #393, `791a71c`
+- A2 lrclib keep-alive off + `/api/get` only (patch17, P2#14): PR #394, `2b0c54d`
+- A3 lyrics fast miss: negative cache for misses + `lyrics.timeout_seconds` default 3 s (P0#1): PR #396, `42d19b6`
+- A4 OpenSubsonic flag + sidecar lyrics in `getLyricsBySongId` + legacy `/rest/getLyrics` (patch15, P1#6, P2#12): PR #398, `6f694ca`
+- A5 metadata accuracy: `tracks.file_size` after tagging + backfill, real bitrate/codec from file (P1#5, P1#10): PR #401, `fbf5456`
+- A6 stream integrity: missing file returns 404/empty, non-empty stream error (P1#8, P1#11): PR #399, `2332aa1`
+- A7 atomic `.lrc` write (`.lrc.tmp` + os.replace) (P1#7): PR #397, `9bf90c0`
+- A8 graceful degradation: relay failure/disabled `getArtistInfo2`/`getTopSongs` returns valid empty response; search isolates a DNS-failing provider; docs navidrome network alias (P0#4, P2#15): PR #400, `ad53d99`
+- A9 release 1.4.1: tag v1.4.1, PyPI + GitHub Release, clean-venv conformance, roadmap/PROGRESS: PR #403, `eaca993`
+- Docs: align promotion docs with setRating-only promotion: PR #402, `e97acbd`
+
+Releases:
+
+- subshim v1.4.1 @ `eaca993` (PyPI + GitHub Releases published 2026-12-25).
+
+Release facts:
+- Annotated tag `v1.4.1` on `eaca9933a26866182c0d5a9b0d418c189c3b40b3`; PyPI subshim 1.4.1 published via Release workflow run 51703782409; GitHub Release v1.4.1 with the CHANGELOG [1.4.1] section as body: https://github.com/phxrus/subshim/releases/tag/v1.4.1.
+- Main CI on `eaca9933a26866182c0d5a9b0d418c189c3b40b3` 9/9 green: audit, benchmark, check, conformance, image, smoke, windows, release, release-image.
+- Clean-venv conformance gate: fresh Python 3.12 venv, `subshim[testkit]==1.4.1` and `subshim-provider-yandex 0.6.1` from PyPI, empty temp working directory, `pytest --conformance -q` -> 19 passed, 11 skipped, exit 0.
 
 Yandex provider 0.6.2 (phxrus/subshim-provider-yandex):
 - Y1 report fixes: always request lossless codecs (full track on free token), unwrap nested `downloadInfo` + codec/bitrate/transport, bounded 403 retry on `/download-info`

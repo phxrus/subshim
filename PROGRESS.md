@@ -3,6 +3,24 @@
 Baseline: 2026-12-12, `main` at `4ddc0ed` — `ruff check`, `ruff format --check`,
 `mypy` and `pytest -q` are green (459 passed).
 
+### 2026-12-25 — core subshim 1.4.1 released
+
+Facts:
+- Core `subshim` 1.4.1 released 2026-12-25: annotated tag `v1.4.1` on
+  `eaca9933a26866182c0d5a9b0d418c189c3b40b3` (`docs(changelog): release 1.4.1 (#403)`).
+- PyPI `subshim` 1.4.1 published via Release workflow run 51703782409 (success);
+  GitHub Release v1.4.1 with the CHANGELOG [1.4.1] section as body:
+  https://github.com/phxrus/subshim/releases/tag/v1.4.1.
+- Main CI on `eaca9933a26866182c0d5a9b0d418c189c3b40b3` 9/9 green: audit,
+  benchmark, check, conformance, image, smoke, windows, release, release-image.
+- Clean-venv conformance gate: fresh Python 3.12 venv, `subshim[testkit]==1.4.1`
+  and `subshim-provider-yandex 0.6.1` installed from PyPI, empty temp working
+  directory, `pytest --conformance -q` -> 19 passed, 11 skipped, exit 0.
+- Core PRs merged since v1.4.0: #393 `791a71c`, #394 `2b0c54d`, #396 `42d19b6`,
+  #397 `9bf90c0`, #398 `6f694ca`, #399 `2332aa1`, #400 `ad53d99`, #401 `fbf5456`,
+  #402 `e97acbd`, #403 `eaca993`.
+- Stage A remains IN PROGRESS: yandex 0.6.2 is not released yet.
+
 ### 2026-12-13 — epic 2.2 closed
 
 Epic 2.2 (Community Provider Template) is closed on 2026-12-13.
