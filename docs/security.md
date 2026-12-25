@@ -80,6 +80,13 @@ Client and upstream passwords/tokens are the service's main secrets.
 - The Docker image bakes only a default config with placeholder credentials
   and expects the real config/secrets to be mounted at `/config` or supplied
   via `SUBSHIM_*` env vars at runtime.
+- `*_FILE` variables (documented in `docs/configuration.md`) let secrets be
+  supplied through Docker secrets / any file mount instead of plain env vars:
+  `SUBSHIM_UPSTREAM_PASS_FILE`, `SUBSHIM_CLIENT_PASS_FILE` and
+  `SUBSHIM_YANDEX_OAUTH_TOKEN_FILE`. A `_FILE` value wins over its plain
+  counterpart, and a missing, unreadable or empty file fails config load
+  naming the variable and path, never the secret; all secret values are masked
+  (`***`) in logs and config dumps.
 
 **Gaps**
 

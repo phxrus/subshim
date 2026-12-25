@@ -511,10 +511,12 @@ variables work without a double underscore.
 |`SUBSHIM_UPSTREAM_URL`|upstream url|upstream server URL|
 |`SUBSHIM_UPSTREAM_USER`|upstream username|upstream username|
 |`SUBSHIM_UPSTREAM_PASS`|upstream password|upstream password|
+|`SUBSHIM_UPSTREAM_PASS_FILE`|upstream password (file)|path to a file whose content (exactly one trailing newline stripped) is the upstream password; wins over `SUBSHIM_UPSTREAM_PASS`; a missing, unreadable or empty file fails config load naming the variable and path, never the secret|
 |`SUBSHIM_UPSTREAM_VERIFY`|upstreams[0].verify|verify the upstream TLS certificate (default `true`)|
 |`SUBSHIM_UPSTREAM_CA_BUNDLE`|upstreams[0].ca_bundle|path to a custom CA bundle file (requires `verify: true`)|
 |`SUBSHIM_CLIENT_USER`|clients[0].username|player username|
 |`SUBSHIM_CLIENT_PASS`|clients[0].password|player password|
+|`SUBSHIM_CLIENT_PASS_FILE`|client password (file)|path to a file whose content (exactly one trailing newline stripped) is the client password; wins over `SUBSHIM_CLIENT_PASS`; a missing, unreadable or empty file fails config load naming the variable and path, never the secret|
 |`SUBSHIM_AUTH__GUEST_MODE`|auth.guest_mode|accept missing or arbitrary credentials as the synthetic `guest` user (default `false`); UNSAFE for public exposure|
 |`SUBSHIM_DATA_DIR`|data_dir|data directory: `library.db`, `covers/`, `downloads/`|
 |`SUBSHIM_PLUGINS_DIR`|— (environment only)|plugin directory: appended to the end of `sys.path` before plugin discovery for both `subshim.providers` and `subshim.enrichers` (baked as `/plugins` in the image); default target for `subshim plugins sync --target`; unset or empty/whitespace disables the loader; a missing directory is ignored|
@@ -556,6 +558,33 @@ variables work without a double underscore.
 |`SUBSHIM_CIRCUIT_BREAKER__ENABLED`|circuit_breaker.enabled|enable per-upstream circuit breaker (default `true`); `false` bypasses all breaker checks|
 |`SUBSHIM_CIRCUIT_BREAKER__FAILURE_THRESHOLD`|circuit_breaker.failure_threshold|consecutive upstream failures before the breaker opens (default `5`, must be >= 1)|
 |`SUBSHIM_CIRCUIT_BREAKER__COOLDOWN_SECONDS`|circuit_breaker.cooldown_seconds|seconds the breaker stays open before allowing a probe (default `30.0`, must be > 0)|
+
+### File secrets (`*_FILE`)
+
+For Docker and other secret-store deployments, three secrets can be loaded
+from files instead of plain environment variables:
+
+- `SUBSHIM_UPSTREAM_PASS_FILE` -> `SUBSHIM_UPSTREAM_PASS` (upstream password)
+- `SUBSHIM_CLIENT_PASS_FILE` -> `SUBSHIM_CLIENT_PASS` (client password)
+- `SUBSHIM_YANDEX_OAUTH_TOKEN_FILE` -> `SUBSHIM_YANDEX_OAUTH_TOKEN` (Yandex
+  OAuth token)
+
+Rules:
+
+- Each `_FILE` variable is read as UTF-8 text and exactly one trailing
+  newline is stripped (other whitespace and embedded newlines are preserved).
+- A `_FILE` variable wins over its plain counterpart. When both are set,
+  startup logs a warning naming the variables (never the values).
+- A missing, unreadable or empty-after-strip file fails config load with an
+  error naming the variable and the path — never the secret content — so the
+  service fails fast before serving.
+- All secret values are masked (`***`) in config dumps, log records and
+  error output by variable name, so POSIX-style (`/run/secrets/...`) and
+  Windows-style (`C:\secrets\...`) path strings are masked alike without being
+  parsed.
+- `SUBSHIM_YANDEX_OAUTH_TOKEN_FILE` has no settings field; its resolved value
+  is kept in `SUBSHIM_YANDEX_OAUTH_TOKEN` in the environment for the yandex
+  provider package.
 
 `SUBSHIM_DATA_DIR` fills in `storage.sqlite_path`, `storage.cover_cache_dir`,  
 `download.downloads_dir`, and `download.persisted_dir`, but only when they are  
@@ -788,6 +817,10 @@ cannot be loaded.
 With the package installed, the settings below work:
 - `SUBSHIM_YANDEX_OAUTH_TOKEN` - Yandex Music OAuth token (config `token`, or
   this env var)
+- `SUBSHIM_YANDEX_OAUTH_TOKEN_FILE` - Yandex Music OAuth token (file): path to
+  a file whose content (exactly one trailing newline stripped) is the OAuth
+  token; wins over `SUBSHIM_YANDEX_OAUTH_TOKEN`; read into the environment so
+  the yandex provider package can consume it
 - `SUBSHIM_YANDEX_QUALITY` - stream quality (config `extra.quality`, or this
   env var; default `MP3_320`)
 - `SUBSHIM_YANDEX_INCLUDE_UNAVAILABLE` - include unavailable tracks (config

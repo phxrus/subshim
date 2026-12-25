@@ -35,6 +35,7 @@ from structlog.stdlib import ProcessorFormatter
 from structlog.typing import EventDict, Processor, WrappedLogger
 
 from subshim.core.config import LoggingConfig, get_settings
+from subshim.core.config_secrets import SECRET_ENV_VARS
 
 _LEVELS: dict[str, int] = {
     "trace": logging.DEBUG,
@@ -269,6 +270,12 @@ def _configured_secrets() -> list[str]:
             value = getattr(client, attr, None)
             if value:
                 secrets.add(str(value))
+    # Env-resolved secrets (``*_FILE`` values) may not be in settings yet
+    # (for example the yandex OAuth token read from a file): mask them too.
+    for name in SECRET_ENV_VARS:
+        value = os.environ.get(name)
+        if value:
+            secrets.add(str(value))
     return sorted((s for s in secrets if s and s != "***"), key=len, reverse=True)
 
 
