@@ -203,6 +203,38 @@ async def test_outside_paths_not_deleted(tmp_path: Path) -> None:
     assert old_part_outside.exists()
 
 
+async def test_stat_not_found_race_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """stat raising FileNotFoundError after is_file True is skipped as a race."""
+    downloads = tmp_path / "downloads"
+    downloads.mkdir()
+
+    old_part = downloads / "Race.flac.part"
+    _touch(old_part, age_seconds=200_000)
+
+    real_is_file = Path.is_file
+    real_stat = Path.stat
+
+    def fake_is_file(self: Path) -> bool:
+        if self == old_part:
+            return True
+        return real_is_file(self)
+
+    def fake_stat(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        if self == old_part:
+            raise FileNotFoundError("vanished")
+        return real_stat(self, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(Path, "is_file", fake_is_file)
+    monkeypatch.setattr(Path, "stat", fake_stat)
+
+    removed, failed = await _sweep(downloads, max_age_seconds=86400)
+
+    assert removed == []
+    assert failed == []
+
+
 async def _sweep(
     downloads_dir: Path,
     max_age_seconds: int,

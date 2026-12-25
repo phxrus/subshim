@@ -840,7 +840,6 @@ class StreamService:
             raise
         finally:
             await stream_handle.close()
-            _release_temp_paths()
 
         # Tagging rewrites the file in place (mutagen), so it must happen
         # before the file becomes visible at final_path: otherwise a stream
@@ -849,13 +848,16 @@ class StreamService:
         # is never served - it is atomically moved into place only after
         # tagging completes.
         os.replace(part_path, tag_path)
-        await self._tag_downloaded_file(
-            provider,
-            external_id,
-            tag_path,
-            track,
-        )
-        os.replace(tag_path, final_path)
+        try:
+            await self._tag_downloaded_file(
+                provider,
+                external_id,
+                tag_path,
+                track,
+            )
+            os.replace(tag_path, final_path)
+        finally:
+            _release_temp_paths()
 
         # Record the facts of the file that was actually written (after
         # tagging rewrote it), not the provider's nominal quality claim.

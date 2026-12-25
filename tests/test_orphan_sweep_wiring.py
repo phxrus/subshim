@@ -128,3 +128,32 @@ async def test_orphan_sweep_not_started_when_disabled(
         await asyncio.sleep(0.05)
 
     assert created == []
+
+
+async def test_orphan_sweep_loop_swallows_sweep_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A sweep error is logged and does not crash the loop/startup."""
+    _write_config(tmp_path, monkeypatch, storage_mode="cache", cache_ttl=0)
+
+    started = asyncio.Event()
+
+    class ExplodingSweeper:
+        def __init__(
+            self: Any,
+            downloads_dir: Path,
+            max_age_seconds: int,
+            is_active_temp: Any = None,
+        ) -> None:
+            pass
+
+        async def sweep(self) -> dict[str, list[str]]:
+            started.set()
+            raise RuntimeError("boom")
+
+    monkeypatch.setattr(OrphanSweeper, "__init__", ExplodingSweeper.__init__)
+    monkeypatch.setattr(OrphanSweeper, "sweep", ExplodingSweeper.sweep)
+
+    async with main_module.lifespan(FastAPI()):
+        await asyncio.wait_for(started.wait(), timeout=5)
+        await asyncio.sleep(0.05)
