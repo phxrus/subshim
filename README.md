@@ -128,8 +128,9 @@ docker run -d --name subshim \
   -p 8080:8080 \
   -v "$PWD/config:/config:ro" \
   -v "$PWD/data:/data" \
-  -v "$PWD/downloads:/cache/downloads" \
-  -v "$PWD/persisted:/cache/persisted" \
+  -v "$PWD/downloads:/data/downloads" \
+  -v "$PWD/persisted:/data/downloads-persisted" \
+  -v "$PWD/plugins:/plugins:ro" \
   -e SUBSHIM_UPSTREAM_URL="https://music.example.com" \
   -e SUBSHIM_UPSTREAM_USER="user" \
   -e SUBSHIM_UPSTREAM_PASS="secret" \
@@ -142,11 +143,13 @@ docker run -d --name subshim \
 Host prep (run once): create the bind dirs and chown them to uid/gid 1000 so the container's `appuser` can write to them — Docker creates missing bind dirs as `root:root`, which `appuser` cannot write to:
 
 ```bash
-mkdir -p config data downloads persisted
-chown -R 1000:1000 config data downloads persisted
+mkdir -p config data downloads persisted plugins
+chown -R 1000:1000 config data downloads persisted plugins
 ```
 
-`SUBSHIM_DOWNLOAD__ENABLED=true` is required for downloads to actually run; without it the image's baked-in `SUBSHIM_DOWNLOAD__DOWNLOADS_DIR=/cache/downloads` and `SUBSHIM_DOWNLOAD__PERSISTED_DIR=/cache/persisted` paths still apply but nothing is staged there. `/cache/downloads` is the TTL-swept temp cache (disposable); `/cache/persisted` holds tracks rated≥`promote_min_rating` (promotion happens only on `setRating`, not on star) and is never swept — back it up.
+`SUBSHIM_DOWNLOAD__ENABLED=true` is required for downloads to actually run; without it nothing is staged in the image's baked download directories. The baked default config (`docker/config.default.yaml`) uses `/data/downloads` (TTL-swept temp cache, disposable) and `/data/downloads-persisted` (tracks rated≥`promote_min_rating`, promotion only on `setRating`, never swept — back it up) under `SUBSHIM_DATA_DIR=/data`; explicit `SUBSHIM_DOWNLOAD__*` values override them.
+
+Plugins: the image bakes `SUBSHIM_PLUGINS_DIR=/plugins` and creates `/plugins` owned by uid/gid 1000; the example above mounts `./plugins:/plugins:ro` so the container starts with no providers installed. Install providers offline from a manifest — run `docker compose run --rm --entrypoint subshim plugins sync --manifest /config/plugins.yaml --target /plugins` with a writable `./plugins` mount (the sync target must be writable), then serve with `./plugins:/plugins:ro` and restart — check status with `subshim plugins list` (see the "Plugins" section of [docs/configuration.md](docs/configuration.md)). Only `subshim plugins sync` writes to `/plugins`; `serve` never reads `plugins.yaml` and never installs anything at startup.
 
 Place `config.yaml` in `config/` (see `config.yaml.example`).
 

@@ -164,8 +164,9 @@ docker run -d --name subshim \
   -p 8080:8080 \
   -v "$PWD/config:/config:ro" \
   -v "$PWD/data:/data" \
-  -v "$PWD/downloads:/cache/downloads" \
-  -v "$PWD/persisted:/cache/persisted" \
+  -v "$PWD/downloads:/data/downloads" \
+  -v "$PWD/persisted:/data/downloads-persisted" \
+  -v "$PWD/plugins:/plugins:ro" \
   -e SUBSHIM_UPSTREAM_URL="http://navidrome:4533" \
   -e SUBSHIM_UPSTREAM_USER="me" \
   -e SUBSHIM_UPSTREAM_PASS="secret" \
@@ -184,14 +185,19 @@ docker run -d --name subshim \
   -p 8080:8080 \
   -v "$PWD/config:/config:ro" \
   -v "$PWD/data:/data" \
-  -v "$PWD/downloads:/cache/downloads" \
-  -v "$PWD/persisted:/cache/persisted" \
+  -v "$PWD/downloads:/data/downloads" \
+  -v "$PWD/persisted:/data/downloads-persisted" \
+  -v "$PWD/plugins:/plugins:ro" \
   subshim:local
 ```
 
 `docker-compose.yml` passes variables from `.env` into the container and mounts
-`./config` to `/config`, `./data` to `/data`, `./downloads` to
-`/cache/downloads`, and `./persisted` to `/cache/persisted`. See the Compose file
+`./config` to `/config:ro`, `./data` to `/data`, `./downloads` to
+`/data/downloads`, `./persisted` to `/data/downloads-persisted`, and
+`./plugins` to `/plugins:ro`. The compose mounts match the baked default config
+(`docker/config.default.yaml`: `downloads_dir: /data/downloads`,
+`persisted_dir: /data/downloads-persisted` under `SUBSHIM_DATA_DIR=/data`), so
+no download-env overrides are needed for the default layout. See the Compose file
 for the full variable list (`SUBSHIM_STORAGE_MODE`, `SUBSHIM_CACHE_TTL`, …).
 
 Host prep (run once): create the bind dirs and chown them to uid/gid 1000 so the
@@ -199,12 +205,13 @@ container's `appuser` can write to them — Docker creates missing bind dirs as
 `root:root`, which `appuser` cannot write to:
 
 ```bash
-mkdir -p config data downloads persisted
-chown -R 1000:1000 config data downloads persisted
+mkdir -p config data downloads persisted plugins
+chown -R 1000:1000 config data downloads persisted plugins
 ```
 
-Inside the container these are `/config`, `/data`, `/cache/downloads` and
-`/cache/persisted`; `appuser` is uid/gid 1000.
+Inside the container these are `/config`, `/data`, `/data/downloads` and
+`/data/downloads-persisted`; `/plugins` is the plugin target, owned by
+uid/gid 1000 and mounted read-only for serving. `appuser` is uid/gid 1000.
 
 The image's entry point is `subshim serve --config /config/config.yaml`; mount
 your own `config.yaml` to `/config/config.yaml` or supply `SUBSHIM_*` env vars
@@ -219,23 +226,26 @@ Volumes created by the old image are still owned by `10000`; fix ownership once
 from the host:
 
 ```bash
-sudo chown -R 1000:1000 ./data ./config ./downloads ./persisted
+sudo chown -R 1000:1000 ./data ./config ./downloads ./persisted ./plugins
 ```
 
-Inside the container the equivalent paths are `/data`, `/config`,
-`/cache/downloads` and `/cache/persisted` (`chown -R 1000:1000 /data`).
-
-**Upgrade note — downloads moved from `/data/downloads` to `/cache/*`:** existing
-installs stored downloads under `/data/downloads` and `/data/downloads-persisted`.
-After switching to `/cache/downloads` and `/cache/persisted`, the SQLite
-`tracks.local_path` rows still point at the old `/data/downloads/...` paths, so
-those tracks become cache misses — moving the files alone does not rewrite the
-index. To keep using old paths, set
-`SUBSHIM_DOWNLOAD__DOWNLOADS_DIR` / `SUBSHIM_DOWNLOAD__PERSISTED_DIR` to the old
-locations (or move the folders and re-scan). Before removing the old `data`
-directory, copy any persisted files you want to keep into the host `./persisted`
-directory — persisted files are never swept and grow unbounded, while
-`./downloads` is disposable and bound by host quota only.
+**Upgrade note — downloads moved from `/cache/*` to `/data/*`:** the 1.5.0 image
+stores downloads under `/data/downloads` (temp cache, swept by TTL) and
+`/data/downloads-persisted` (promoted tracks, never swept), matching
+`SUBSHIM_DATA_DIR=/data`; the baked image `ENV` values
+`SUBSHIM_DOWNLOAD__DOWNLOADS_DIR=/cache/downloads` and
+`SUBSHIM_DOWNLOAD__PERSISTED_DIR=/cache/persisted` are gone (they were image ENV,
+now the baked default config in `docker/config.default.yaml`). Existing
+deployments that mounted `./downloads` at `/cache/downloads` and
+`./persisted` at `/cache/persisted` must remap those mounts to
+`/data/downloads` and `/data/downloads-persisted`, or set
+`SUBSHIM_DOWNLOAD__DOWNLOADS_DIR` / `SUBSHIM_DOWNLOAD__PERSISTED_DIR` explicitly.
+The SQLite `tracks.local_path` rows still point at the old
+`/cache/downloads/...` paths, so those tracks become cache misses — moving the
+files alone does not rewrite the index; re-scan after moving. Before removing
+old host data, copy any persisted files you want to keep — persisted files are
+never swept and grow unbounded, while downloads are disposable and bounded by
+host quota only.
 
 ## 4. Connect a Subsonic client
 
