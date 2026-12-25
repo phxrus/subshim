@@ -18,6 +18,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
+from subshim.core.circuit_breaker import CircuitOpenError, call_provider
 from subshim.core.models import Quality
 from subshim.core.provider import ProviderRegistry
 
@@ -1146,7 +1147,12 @@ async def _library_upgrade(
         query = f"{track.artist} {track.title}".strip()
         match: tuple[Any, Any] | None = None
         for provider in targets:
-            found = await provider.search(query, limit=5)
+            try:
+                found = await call_provider(
+                    registry, provider, "search", query, limit=5
+                )
+            except CircuitOpenError:
+                continue
             for hit in found:
                 hit_quality = TrackQuality(
                     bitrate=hit.bitrate,

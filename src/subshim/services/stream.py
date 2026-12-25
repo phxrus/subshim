@@ -11,11 +11,12 @@ from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import aiofiles
 import structlog
 
+from subshim.core.circuit_breaker import call_provider
 from subshim.core.config import Settings, TaggingConfig, get_settings
 from subshim.core.media import guess_image_content_type
 from subshim.core.models import Quality, StreamHandle, Track
@@ -355,11 +356,28 @@ class StreamService:
                         return ready_handle
         # No file — proxy from the provider
         if byte_range is not None and _accepts_range_header(provider):
-            handle = await provider.open_stream(  # type: ignore[call-arg]
-                external_id, quality=quality, range_header=range_header
+            handle = cast(
+                StreamHandle,
+                await call_provider(
+                    self._registry,
+                    provider,
+                    "open_stream",
+                    external_id,
+                    quality=quality,
+                    range_header=range_header,
+                ),
             )
         else:
-            handle = await provider.open_stream(external_id, quality=quality)
+            handle = cast(
+                StreamHandle,
+                await call_provider(
+                    self._registry,
+                    provider,
+                    "open_stream",
+                    external_id,
+                    quality=quality,
+                ),
+            )
 
         status_code = int(getattr(handle, "status_code", 200))
         if status_code == 416:
@@ -522,7 +540,12 @@ class StreamService:
             cover_target = await self._resolve_cover_target(provider, external_id)
             if cover_target is None:
                 return None
-            return await provider.get_cover(cover_target)
+            return cast(
+                bytes | None,
+                await call_provider(
+                    self._registry, provider, "get_cover", cover_target
+                ),
+            )
 
         url_hash = hashlib.sha256(cover_id.encode()).hexdigest()[:32]
 
@@ -552,7 +575,10 @@ class StreamService:
         cover_target = await self._resolve_cover_target(provider, external_id)
         if cover_target is None:
             return None
-        cover_bytes = await provider.get_cover(cover_target)
+        cover_bytes = cast(
+            bytes | None,
+            await call_provider(self._registry, provider, "get_cover", cover_target),
+        )
         if cover_bytes is None:
             return None
 
@@ -594,14 +620,20 @@ class StreamService:
         raw_id = raw_id.removeprefix(f"{provider.id}:")
         try:
             if kind == "artist":
-                artist = await provider.get_artist(raw_id)
-                cover_url = artist.cover_url if artist else None
+                artist = await call_provider(
+                    self._registry, provider, "get_artist", raw_id
+                )
+                cover_url = cast(str | None, artist.cover_url if artist else None)
             elif kind == "album":
-                album = await provider.get_album(raw_id)
-                cover_url = album.cover_url if album else None
+                album = await call_provider(
+                    self._registry, provider, "get_album", raw_id
+                )
+                cover_url = cast(str | None, album.cover_url if album else None)
             else:
-                track = await provider.get_track(raw_id)
-                cover_url = track.cover_url if track else None
+                track = await call_provider(
+                    self._registry, provider, "get_track", raw_id
+                )
+                cover_url = cast(str | None, track.cover_url if track else None)
         except Exception as exc:  # noqa: BLE001 - missing entity becomes no artwork
             if not self._is_not_found(exc):
                 raise
@@ -765,7 +797,7 @@ class StreamService:
                 return existing
 
         # Fetch track metadata
-        track = await provider.get_track(external_id)
+        track = await call_provider(self._registry, provider, "get_track", external_id)
         if track is None:
             raise ValueError(f"Track not found: {track_id}")
 
@@ -806,7 +838,9 @@ class StreamService:
             self._active_temp_paths.discard(tag_path)
 
         # Stream the download into a temporary .part file
-        stream_handle = await provider.open_stream(external_id, quality=quality)
+        stream_handle = await call_provider(
+            self._registry, provider, "open_stream", external_id, quality=quality
+        )
         expected_bytes: int | None = getattr(stream_handle, "content_length", None)
         try:
             async with aiofiles.open(part_path, "wb") as f:

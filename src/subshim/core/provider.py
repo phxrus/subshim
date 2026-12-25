@@ -5,6 +5,10 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import ClassVar
 
+from subshim.core.circuit_breaker import (
+    CircuitBreakerRegistry,
+    get_circuit_breaker_registry,
+)
 from subshim.core.models import (
     Album,
     Artist,
@@ -430,12 +434,29 @@ class MusicProvider(ABC):
 class ProviderRegistry:
     """Registry of registered providers."""
 
-    def __init__(self, *, singleflight: Singleflight | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        singleflight: Singleflight | None = None,
+        breaker_registry: CircuitBreakerRegistry | None = None,
+    ) -> None:
         self._providers: dict[str, MusicProvider] = {}
         self._default_id: str | None = None
         self._search_targets: dict[str, bool] = {}
         self._timeouts: dict[str, float | None] = {}
+        self._upstream_hosts: dict[str, str] = {}
+        self._breaker_registry = breaker_registry
         self.singleflight = singleflight if singleflight is not None else Singleflight()
+
+    @property
+    def breaker_registry(self) -> CircuitBreakerRegistry:
+        """Circuit breaker registry for this provider registry."""
+        explicit: CircuitBreakerRegistry | None = getattr(
+            self, "_breaker_registry", None
+        )
+        if explicit is not None:
+            return explicit
+        return get_circuit_breaker_registry()
 
     def register(
         self,
@@ -444,19 +465,27 @@ class ProviderRegistry:
         default: bool = False,
         search_target: bool = True,
         timeout: float | None = None,
+        upstream_host: str = "",
     ) -> None:
         """Register a provider.
 
         search_target - whether the provider takes part in the search fan-out;
-        timeout - the per-provider search timeout in seconds (None - no timeout).
+        timeout - the per-provider search timeout in seconds (None - no timeout);
+        upstream_host - normalized configured breaker host ("" for local-only).
         """
         if provider.id in self._providers:
             raise ValueError(f"Provider already registered: {provider.id}")
         self._providers[provider.id] = provider
         self._search_targets[provider.id] = search_target
         self._timeouts[provider.id] = timeout
+        self._upstream_hosts[provider.id] = upstream_host
         if default or self._default_id is None:
             self._default_id = provider.id
+
+    def upstream_host_for(self, provider_id: str) -> str:
+        """Return the configured normalized upstream host for a provider."""
+        hosts: dict[str, str] = getattr(self, "_upstream_hosts", {})
+        return hosts.get(provider_id, "")
 
     def search_targets(self) -> list[MusicProvider]:
         """Search-target providers in registration order (= priority)."""
@@ -488,7 +517,11 @@ class ProviderRegistry:
         """Close all providers."""
         for p in self._providers.values():
             await p.close()
+        provider_ids = set(self._providers)
         self._providers.clear()
         self._search_targets.clear()
         self._timeouts.clear()
+        self._upstream_hosts.clear()
         self._default_id = None
+        if provider_ids:
+            self.breaker_registry.drop_providers(provider_ids)

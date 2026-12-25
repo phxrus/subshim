@@ -13,6 +13,7 @@ from collections.abc import Set as AbstractSet
 from functools import partial
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
+from subshim.core.circuit_breaker import call_provider
 from subshim.core.metadata_allowlist import SINGLEFLIGHT_OPERATIONS
 
 if TYPE_CHECKING:
@@ -118,18 +119,38 @@ async def call_metadata(
     *args: object,
     **kwargs: object,
 ) -> Any:
-    """Call a provider metadata operation through the registry's singleflight.
+    """Call a provider metadata operation through singleflight and breaker.
 
     Falls back to a direct call when the registry has no real Singleflight
-    instance (for example a mocked registry in legacy tests).
+    instance (for example a mocked registry in legacy tests).  Breaker
+    admission runs inside the shared leader call so one coalesced call does at
+    most one admission and followers never touch breaker state.
     """
+    return await call_metadata_timed(
+        registry, provider, operation, *args, timeout=None, **kwargs
+    )
+
+
+async def call_metadata_timed(
+    registry: object | None,
+    provider: MusicProvider,
+    operation: str,
+    *args: object,
+    timeout: float | None,
+    **kwargs: object,
+) -> Any:
+    """Metadata call with a provider-level timeout inside breaker admission."""
     singleflight = _singleflight_for(registry)
     if singleflight is None:
-        return await getattr(provider, operation)(*args, **kwargs)
+        return await call_provider(
+            registry, provider, operation, *args, timeout=timeout, **kwargs
+        )
     return await singleflight.run(
         operation,
         provider_id=str(getattr(provider, "id", "")),
         args=args,
         kwargs=kwargs,
-        call=lambda: getattr(provider, operation)(*args, **kwargs),
+        call=lambda: call_provider(
+            registry, provider, operation, *args, timeout=timeout, **kwargs
+        ),
     )

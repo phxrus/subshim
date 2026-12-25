@@ -107,6 +107,12 @@ observability:
   metrics_enabled: true           # enable GET /metrics (prometheus_client defaults only; see Observability and metrics)
   metrics_path: "/metrics"        # metrics endpoint path
 
+# circuit_breaker - per-upstream circuit breaker (ADR-0029)
+circuit_breaker:
+  enabled: true                   # enable per-upstream circuit breaker; false bypasses all breaker checks
+  failure_threshold: 5            # consecutive upstream failures before the breaker opens (must be >= 1)
+  cooldown_seconds: 30.0          # seconds the breaker stays open before allowing a probe (must be > 0)
+
 # path_templates - path templates for downloaded files
 path_templates:
   default: "{artist}/{album}/{track:02d} - {title}"
@@ -547,6 +553,9 @@ variables work without a double underscore.
 |`SUBSHIM_PLAYLIST_SYNC__AUTO_UPDATE`|playlist_sync.auto_update|enable automatic playlist updates (default `false`)|
 |`SUBSHIM_PLAYLIST_SYNC__INTERVAL_SECONDS`|playlist_sync.interval_seconds|interval in seconds between automatic updates|
 |`SUBSHIM_PLAYLIST_SYNC__PLAYLISTS`|playlist_sync.playlists|playlist entries as a JSON array of objects|
+|`SUBSHIM_CIRCUIT_BREAKER__ENABLED`|circuit_breaker.enabled|enable per-upstream circuit breaker (default `true`); `false` bypasses all breaker checks|
+|`SUBSHIM_CIRCUIT_BREAKER__FAILURE_THRESHOLD`|circuit_breaker.failure_threshold|consecutive upstream failures before the breaker opens (default `5`, must be >= 1)|
+|`SUBSHIM_CIRCUIT_BREAKER__COOLDOWN_SECONDS`|circuit_breaker.cooldown_seconds|seconds the breaker stays open before allowing a probe (default `30.0`, must be > 0)|
 
 `SUBSHIM_DATA_DIR` fills in `storage.sqlite_path`, `storage.cover_cache_dir`,  
 `download.downloads_dir`, and `download.persisted_dir`, but only when they are  

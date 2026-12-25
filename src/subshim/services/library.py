@@ -9,6 +9,7 @@ from typing import TypeVar, cast
 
 import structlog
 
+from subshim.core.circuit_breaker import call_provider
 from subshim.core.config import get_settings
 from subshim.core.models import (
     Album,
@@ -26,7 +27,7 @@ from subshim.core.provider import (
     SearchResult,
     UnsupportedOperation,
 )
-from subshim.core.singleflight import call_metadata
+from subshim.core.singleflight import call_metadata, call_metadata_timed
 from subshim.core.storage import (
     AlbumMapping,
     ArtistMapping,
@@ -271,12 +272,20 @@ class LibraryService:
     ) -> list[Track]:
         """Search one provider with a timeout; error → warning and re-raise."""
         started = time.perf_counter()
+        timeout = self._registry.timeout_for(provider.id)
         return await self._run_search_with_retry(
             provider,
             started,
             lambda: cast(
                 Awaitable[list[Track]],
-                call_metadata(self._registry, provider, "search", query, limit=limit),
+                call_metadata_timed(
+                    self._registry,
+                    provider,
+                    "search",
+                    query,
+                    timeout=timeout,
+                    limit=limit,
+                ),
             ),
         )
 
@@ -294,17 +303,19 @@ class LibraryService:
     ) -> SearchResult:
         """search_all for one provider with a timeout; error → warning and re-raise."""
         started = time.perf_counter()
+        timeout = self._registry.timeout_for(provider.id)
         if self._declares(provider, ProviderFeature.SEARCH_OFFSETS, "search_page"):
             return await self._run_search_with_retry(
                 provider,
                 started,
                 lambda: cast(
                     Awaitable[SearchResult],
-                    call_metadata(
+                    call_metadata_timed(
                         self._registry,
                         provider,
                         "search_page",
                         query,
+                        timeout=timeout,
                         song_count=limit,
                         song_offset=song_offset,
                         artist_count=artist_count,
@@ -319,11 +330,12 @@ class LibraryService:
             started,
             lambda: cast(
                 Awaitable[SearchResult],
-                call_metadata(
+                call_metadata_timed(
                     self._registry,
                     provider,
                     "search_all",
                     query,
+                    timeout=timeout,
                     limit=limit,
                     artist_count=artist_count,
                     album_count=album_count,
@@ -340,9 +352,7 @@ class LibraryService:
         """Run one provider search attempt, retrying once on transient errors."""
         for attempt in range(1, _SEARCH_RETRY_ATTEMPTS + 1):
             try:
-                return await asyncio.wait_for(
-                    attempt_fn(), timeout=self._registry.timeout_for(provider.id)
-                )
+                return await attempt_fn()
             except Exception as exc:
                 if attempt < _SEARCH_RETRY_ATTEMPTS and (
                     _is_retryable_search_error(exc)
@@ -900,7 +910,7 @@ class LibraryService:
         if provider is not None and self._has_capability(
             provider, ProviderFeature.STARRED
         ):
-            await provider.star(external_id)
+            await call_provider(self._registry, provider, "star", external_id)
         await self._storage.star_track(provider_id, external_id)
 
     async def unstar_track(self, track_id: str) -> None:
@@ -909,7 +919,7 @@ class LibraryService:
         if provider is not None and self._has_capability(
             provider, ProviderFeature.STARRED
         ):
-            await provider.unstar(external_id)
+            await call_provider(self._registry, provider, "unstar", external_id)
         await self._storage.update_flags(provider_id, external_id, starred=False)
 
     async def star_album(self, album_id: str) -> None:
@@ -920,7 +930,7 @@ class LibraryService:
         ):
             return
         try:
-            await provider.star_album(external_id)
+            await call_provider(self._registry, provider, "star_album", external_id)
         except UnsupportedOperation:
             logger.info("star_album_unsupported", provider=provider.id)
 
@@ -932,7 +942,7 @@ class LibraryService:
         ):
             return
         try:
-            await provider.unstar_album(external_id)
+            await call_provider(self._registry, provider, "unstar_album", external_id)
         except UnsupportedOperation:
             logger.info("unstar_album_unsupported", provider=provider.id)
 
@@ -944,7 +954,7 @@ class LibraryService:
         ):
             return
         try:
-            await provider.star_artist(external_id)
+            await call_provider(self._registry, provider, "star_artist", external_id)
         except UnsupportedOperation:
             logger.info("star_artist_unsupported", provider=provider.id)
 
@@ -956,7 +966,7 @@ class LibraryService:
         ):
             return
         try:
-            await provider.unstar_artist(external_id)
+            await call_provider(self._registry, provider, "unstar_artist", external_id)
         except UnsupportedOperation:
             logger.info("unstar_artist_unsupported", provider=provider.id)
 
@@ -966,7 +976,9 @@ class LibraryService:
         if provider is not None and self._has_capability(
             provider, ProviderFeature.RATINGS
         ):
-            await provider.set_rating(external_id, rating)
+            await call_provider(
+                self._registry, provider, "set_rating", external_id, rating
+            )
         await self._storage.update_flags(provider_id, external_id, rating=rating)
         await self.promote_if_needed(provider_id, external_id)
 
@@ -983,7 +995,14 @@ class LibraryService:
         if provider is not None and self._has_capability(
             provider, ProviderFeature.RATINGS
         ):
-            await provider.scrobble(external_id, submission=submission, time=time)
+            await call_provider(
+                self._registry,
+                provider,
+                "scrobble",
+                external_id,
+                submission=submission,
+                time=time,
+            )
         await self._storage.record_play(provider_id, external_id, played_at)
 
     @staticmethod

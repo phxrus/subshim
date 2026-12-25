@@ -17,6 +17,7 @@ import aiofiles
 import aiofiles.os
 import structlog
 
+from subshim.core.circuit_breaker import call_provider
 from subshim.core.config import get_settings
 from subshim.core.models import StreamHandle
 from subshim.core.provider import MusicProvider, ProviderFeature
@@ -129,7 +130,9 @@ async def apply_candidate(
     part_path = destination.with_name(f"{destination.name}.part-{uuid.uuid4().hex[:8]}")
 
     try:
-        handle = await provider.open_stream(candidate.provider_track_id)
+        handle = await call_provider(
+            None, provider, "open_stream", candidate.provider_track_id
+        )
     except Exception as exc:  # noqa: BLE001 - transport failure with candidate identity
         raise StreamFetchError(
             f"open_stream failed: {exc}", candidate=candidate

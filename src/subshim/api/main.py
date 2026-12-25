@@ -16,6 +16,7 @@ from subshim import __version__
 from subshim.adapters.lrclib import LrclibClient
 from subshim.api.errors import SubsonicErrorMiddleware, register_error_handlers
 from subshim.api.routes import router as api_router
+from subshim.core.circuit_breaker import call_provider
 from subshim.core.config import Settings, get_settings
 from subshim.core.provider import ProviderRegistry
 from subshim.core.provider_registry import (
@@ -421,7 +422,7 @@ async def _check_upstreams() -> None:
     for provider in registry.all():
         try:
             # A simple ping (for example a search with an empty query)
-            await provider.search("", limit=1)
+            await call_provider(registry, provider, "search", "", limit=1)
             logger.info("upstream_healthy", provider=provider.id)
         except Exception as _:
             logger.warning("upstream_unhealthy", provider=provider.id)

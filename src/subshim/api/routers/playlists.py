@@ -20,6 +20,7 @@ from subshim.api.models import (
     SubsonicResponseBase,
     child_entry_from_track,
 )
+from subshim.core.circuit_breaker import CircuitOpenError, call_provider
 from subshim.core.models import Playlist
 from subshim.core.provider import MusicProvider, ProviderFeature, ProviderRegistry
 from subshim.core.singleflight import call_metadata
@@ -116,6 +117,11 @@ async def get_playlists(
 
     try:
         playlists = await call_metadata(registry, provider, "get_playlists")
+    except CircuitOpenError as exc:
+        return routes.render_response(
+            SubsonicErrorResponse(error=SubsonicError(code=0, message=exc.message)),
+            f,
+        )
     except Exception as exc:  # noqa: BLE001 - playlist router keeps the endpoint alive
         logger.warning(
             "playlists_provider_failed",
@@ -171,6 +177,11 @@ async def get_playlist(
     external_id = id.split(":", 1)[1] if ":" in id else id
     try:
         playlist = await call_metadata(registry, provider, "get_playlist", external_id)
+    except CircuitOpenError as exc:
+        return routes.render_response(
+            SubsonicErrorResponse(error=SubsonicError(code=0, message=exc.message)),
+            f,
+        )
     except Exception as exc:  # noqa: BLE001 - playlist router keeps the endpoint alive
         logger.warning(
             "playlists_provider_failed",
@@ -200,7 +211,8 @@ async def create_playlist(
     name: str = Query(...),
     songId: list[str] | None = Query(None),  # noqa: B008 - Subsonic clients may omit songId; FastAPI default
 ) -> Response:
-    provider = routes.get_provider_registry().get_default()
+    registry = routes.get_provider_registry()
+    provider = registry.get_default()
     if provider is None:
         return routes.render_response(
             SubsonicErrorResponse(
@@ -210,10 +222,17 @@ async def create_playlist(
         )
 
     try:
-        playlist = await provider.create_playlist(name, song_ids=songId or [])
+        playlist = await call_provider(
+            registry, provider, "create_playlist", name, song_ids=songId or []
+        )
     except SubsonicAPIError as e:
         return routes.render_response(
             SubsonicErrorResponse(error=SubsonicError(code=e.code, message=e.message)),
+            f,
+        )
+    except CircuitOpenError as e:
+        return routes.render_response(
+            SubsonicErrorResponse(error=SubsonicError(code=0, message=e.message)),
             f,
         )
     except Exception as e:  # noqa: BLE001 - playlist router keeps the endpoint alive on provider failure
@@ -243,7 +262,8 @@ async def update_playlist(
     comment: str | None = Query(None),
     songId: list[str] | None = Query(None),  # noqa: B008 - Subsonic clients may omit songId; FastAPI default
 ) -> Response:
-    provider = routes.get_provider_registry().get_default()
+    registry = routes.get_provider_registry()
+    provider = registry.get_default()
     if provider is None:
         return routes.render_response(
             SubsonicErrorResponse(
@@ -255,7 +275,10 @@ async def update_playlist(
     external_id = playlistId.split(":", 1)[1] if ":" in playlistId else playlistId
 
     try:
-        await provider.update_playlist(
+        await call_provider(
+            registry,
+            provider,
+            "update_playlist",
             external_id,
             name=name,
             comment=comment,
@@ -271,6 +294,11 @@ async def update_playlist(
             )
         return routes.render_response(
             SubsonicErrorResponse(error=SubsonicError(code=e.code, message=e.message)),
+            f,
+        )
+    except CircuitOpenError as e:
+        return routes.render_response(
+            SubsonicErrorResponse(error=SubsonicError(code=0, message=e.message)),
             f,
         )
     except Exception as e:  # noqa: BLE001 - playlist router keeps the endpoint alive on provider failure
@@ -293,7 +321,8 @@ async def delete_playlist(
     client: str = Depends(get_current_client),
     id: str = Query(...),
 ) -> Response:
-    provider = routes.get_provider_registry().get_default()
+    registry = routes.get_provider_registry()
+    provider = registry.get_default()
     if provider is None:
         return routes.render_response(
             SubsonicErrorResponse(
@@ -305,7 +334,7 @@ async def delete_playlist(
     external_id = id.split(":", 1)[1] if ":" in id else id
 
     try:
-        await provider.delete_playlist(external_id)
+        await call_provider(registry, provider, "delete_playlist", external_id)
     except SubsonicAPIError as e:
         if e.code == 70:
             return routes.render_response(
@@ -316,6 +345,11 @@ async def delete_playlist(
             )
         return routes.render_response(
             SubsonicErrorResponse(error=SubsonicError(code=e.code, message=e.message)),
+            f,
+        )
+    except CircuitOpenError as e:
+        return routes.render_response(
+            SubsonicErrorResponse(error=SubsonicError(code=0, message=e.message)),
             f,
         )
     except Exception as e:  # noqa: BLE001 - playlist router keeps the endpoint alive on provider failure
