@@ -5,6 +5,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- Download free-space guard (1.5.0 B1b): `download.min_free_bytes` (env `SUBSHIM_DOWNLOAD__MIN_FREE_BYTES`, int, default `0`, must be >= 0). Before a new download creates `.part` in `download.downloads_dir`, free space on the target filesystem is checked; below the threshold the download is refused with no files written, a structured `download_insufficient_space` warning (`target`, `available_bytes`, `required_bytes`), and the stream request still proxies without HTTP 500; `disk_usage` failures log `download_disk_usage_failed` and fail open: feat/1.5.0-b1b-min-free-bytes.
 - Plugins directory loader: `SUBSHIM_PLUGINS_DIR`, when set, is appended to the end of `sys.path` before provider and enricher entry-point discovery so plugin distributions installed under that directory are discovered; unset or empty/whitespace leaves `sys.path` and behavior unchanged.
 - Startup preflight for runtime directories (1.5.0 B1a): `subshim serve` creates and verifies writability of the SQLite parent, `download.downloads_dir`, `download.persisted_dir`, `storage.cover_cache_dir`, and `SUBSHIM_PLUGINS_DIR` (when set) before serving; a missing/unwritable path or an existing file exits non-zero with an error naming the path and the uid 1000 volume hint: feat/1.5.0-b1a-preflight.
 

@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import inspect
 import os
+import shutil
 import time
 from collections.abc import AsyncIterator
 from contextlib import suppress
@@ -37,6 +38,46 @@ class RangeNotSatisfiableError(Exception):
     def __init__(self, total: int | None = None) -> None:
         self.total = total
         super().__init__("Range not satisfiable")
+
+
+class InsufficientSpaceError(RuntimeError):
+    """A new download was refused because ``download.min_free_bytes`` is not met."""
+
+
+def _existing_ancestor(path: Path) -> Path:
+    """Return the nearest existing directory at or above ``path``."""
+    probe = path
+    while not probe.exists() and probe.parent != probe:
+        probe = probe.parent
+    return probe
+
+
+def _has_min_free_space(target_dir: Path, required_bytes: int) -> bool:
+    """Check free space on the filesystem that will hold ``target_dir``.
+
+    ``0`` disables the check. A ``disk_usage`` failure is logged and treated
+    as fail-open so a stat error never blocks streaming.
+    """
+    if required_bytes <= 0:
+        return True
+    try:
+        available = shutil.disk_usage(_existing_ancestor(target_dir)).free
+    except OSError as exc:
+        logger.warning(
+            "download_disk_usage_failed",
+            target=str(target_dir),
+            error=str(exc),
+        )
+        return True
+    if available < required_bytes:
+        logger.warning(
+            "download_insufficient_space",
+            target=str(target_dir),
+            available_bytes=available,
+            required_bytes=required_bytes,
+        )
+        return False
+    return True
 
 
 @dataclass(frozen=True)
@@ -327,6 +368,10 @@ class StreamService:
         """Wrapper around download_track: logs errors instead of raising them."""
         try:
             return await self.download_track(track_id, quality=quality)
+        except InsufficientSpaceError:
+            # Already logged as ``download_insufficient_space``: the refusal
+            # is an expected outcome, not a background download failure.
+            return None
         except Exception as exc:  # noqa: BLE001 - a background task must not crash the service
             logger.warning(
                 "background_download_failed",
@@ -683,8 +728,13 @@ class StreamService:
 
         # Download path
         downloads_dir = Path(settings.download.downloads_dir)
-        downloads_dir.mkdir(parents=True, exist_ok=True)
         final_path = downloads_dir / rel_path
+        if not _has_min_free_space(final_path, settings.download.min_free_bytes):
+            raise InsufficientSpaceError(
+                f"Insufficient free space for download in {downloads_dir}: "
+                f"requires at least {settings.download.min_free_bytes} free bytes"
+            )
+        downloads_dir.mkdir(parents=True, exist_ok=True)
         final_path.parent.mkdir(parents=True, exist_ok=True)
 
         part_path = final_path.with_suffix(final_path.suffix + ".part")
