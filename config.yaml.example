@@ -61,6 +61,7 @@ download:
   chunk_size: 8192
   downloads_dir: "downloads"      # relative to cwd unless SUBSHIM_DATA_DIR is set
   persisted_dir: "downloads-persisted"
+  min_free_bytes: 0               # refuse new downloads when free space < N bytes (0 = disabled)
 
 # storage_mode - what happens to a downloaded file
 # cache   - temp folder; promoted on star/rating, removed after cache_ttl minutes

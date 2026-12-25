@@ -133,6 +133,7 @@ download:
   chunk_size: 8192
   downloads_dir: "downloads"
   persisted_dir: "downloads-persisted"
+  min_free_bytes: 0                # refuse new downloads when free space is below this (0 = disabled)
 ```
 
 ---
@@ -210,6 +211,43 @@ To keep using old paths, set `SUBSHIM_DOWNLOAD__DOWNLOADS_DIR` /
 re-scan). Before removing the old `data` directory, copy any persisted files you
 want to keep into the host `./persisted` directory — persisted files should be
 backed up since they are never swept and grow unbounded.
+
+---
+
+## Download free-space guard (`download.min_free_bytes`)
+
+`download.min_free_bytes` refuses a **new** download when the filesystem that
+would hold the target file in `download.downloads_dir` has less free space
+than the configured threshold.
+
+|Field|Type|Default|What it does|
+|---|---|---|---|
+|`download.min_free_bytes`|int (bytes)|`0`|minimum free bytes required before a new download starts; `0` disables the check and keeps the previous behavior|
+
+```yaml
+download:
+  min_free_bytes: 2147483648   # 2 GiB; 0 = disabled (default)
+```
+
+With a nonzero threshold, the free space of the target filesystem is checked
+before any `.part` file is created (using the nearest existing ancestor when
+`download.downloads_dir` does not exist yet). If free space is below the
+threshold, the download is refused before `.part`/`.tagging`/final files are
+written, a structured `download_insufficient_space` warning is logged with
+`target`, `available_bytes`, and `required_bytes`, and no index entry is
+created. The stream request still succeeds through the provider proxy/fallback
+path; refusal is never surfaced as HTTP 500. Equality (`available ==
+min_free_bytes`) allows the download to proceed.
+
+**Migration note:** the default `0` leaves downloads unchanged. Setting a
+nonzero value is opt-in and changes behavior only by refusing new downloads
+that would start with less free space than the threshold; existing cached or
+promoted files are untouched.
+
+If the disk-usage query itself fails (`OSError`), the failure is logged as
+`download_disk_usage_failed` (with `target` and `error`) and the download
+proceeds (fail-open) so a stat error never crashes the server or turns into an
+HTTP 500.
 
 ---
 
@@ -435,6 +473,7 @@ variables work without a double underscore.
 |`SUBSHIM_DOWNLOAD__ENABLED`|download.enabled|background track download on stream miss (default `false`)|
 |`SUBSHIM_DOWNLOAD__DOWNLOADS_DIR`|download.downloads_dir|directory downloads are staged in (default `downloads`, relative to cwd unless `SUBSHIM_DATA_DIR` set; the Docker image bakes `/cache/downloads`)|
 |`SUBSHIM_DOWNLOAD__PERSISTED_DIR`|download.persisted_dir|directory promoted tracks move to (default `downloads-persisted`, relative to cwd unless `SUBSHIM_DATA_DIR` set; the Docker image bakes `/cache/persisted`)|
+|`SUBSHIM_DOWNLOAD__MIN_FREE_BYTES`|download.min_free_bytes|minimum free bytes required before a new download starts; `0` disables the check (default `0`)|
 |`SUBSHIM_PATH_TEMPLATE`|path_templates.default|path template for the downloaded file|
 |`SUBSHIM_STORAGE_MODE`|storage_mode|`cache` or `persist`|
 |`SUBSHIM_CACHE_TTL`|cache_ttl|cache retention in minutes in `cache` mode|
@@ -885,6 +924,9 @@ Environment variables:
     accepted and disables TLS certificate verification for that upstream.
 11. **`upstreams[].ca_bundle`**: if non-empty, must name an existing file and
     cannot be combined with `verify: false`.
+12. **`download.min_free_bytes`**: integer not less than zero; negative values
+    fail startup with a `ValidationError` naming `download.min_free_bytes`.
+    `0` disables the free-space guard.
 
 ---
 

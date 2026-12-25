@@ -237,6 +237,14 @@ class DownloadConfig(BaseSettings):
     chunk_size: int = 8192
     downloads_dir: str = "downloads"
     persisted_dir: str = "downloads-persisted"
+    min_free_bytes: int = 0
+
+    @field_validator("min_free_bytes", mode="after")
+    @classmethod
+    def validate_min_free_bytes(cls, v: int) -> int:
+        if v < 0:
+            raise ValueError(f"download.min_free_bytes must be >= 0, got {v!r}")
+        return v
 
 
 class LibraryConfig(BaseSettings):
