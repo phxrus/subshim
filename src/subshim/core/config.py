@@ -15,6 +15,7 @@ from pydantic_settings import (
     SettingsConfigDict,
 )
 
+from subshim.core.config_secrets import apply_file_secrets
 from subshim.core.quality import QUALITY_NAMES, quality_rank
 
 #: Documented default for ``library.min_quality`` (see docs/configuration.md).
@@ -584,6 +585,31 @@ class Settings(BaseSettings):
         # data may be a dict or an already-built Settings instance
         if not isinstance(data, dict):
             return data
+
+        # 0. `*_FILE` secrets (1.5.0 B8): read the secret from the file; it
+        #    wins over the matching plain env var (`apply_file_secrets` logs
+        #    a warning naming the variables, never the values, when both are
+        #    set). A missing/unreadable/empty file raises FileSecretError,
+        #    failing config load fast and naming the var and path without the
+        #    content; resolved plain vars are kept in os.environ for consumers
+        #    that read the environment directly (for example the yandex
+        #    provider package reading SUBSHIM_YANDEX_OAUTH_TOKEN).
+        file_secrets = apply_file_secrets(os.environ)
+        # `SUBSHIM_UPSTREAM_PASS` / `SUBSHIM_CLIENT_PASS` are flat env fields
+        # (settings fields `upstream_pass` / `client_pass`) that flow into
+        # upstreams[].password / clients[].password below; the env prefix
+        # `SUBSHIM_` is stripped, so the flat data keys are `upstream_pass` and
+        # `client_pass`, not the full env var names.
+        # `SUBSHIM_YANDEX_OAUTH_TOKEN` has no settings field (the yandex
+        # provider package reads it from os.environ, which
+        # `apply_file_secrets` already updated).
+        for plain_env_var, flat_key in (
+            ("SUBSHIM_UPSTREAM_PASS", "upstream_pass"),
+            ("SUBSHIM_CLIENT_PASS", "client_pass"),
+        ):
+            file_var = f"{plain_env_var}_FILE"
+            if file_var in os.environ:
+                data[flat_key] = file_secrets[plain_env_var]
 
         # Pull out the flat fields (pydantic-settings already passes them in data)
         upstream_type = data.get("upstream_type")

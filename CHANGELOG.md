@@ -5,6 +5,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- File secrets (`*_FILE`, 1.5.0 B8): `SUBSHIM_UPSTREAM_PASS_FILE`,
+  `SUBSHIM_CLIENT_PASS_FILE` and `SUBSHIM_YANDEX_OAUTH_TOKEN_FILE` load
+  secrets from a file (exactly one trailing newline stripped); a `_FILE` value
+  wins over its plain counterpart with a warning naming the variables, never
+  the values; a missing, unreadable or empty file fails config load naming the
+  variable and path without the secret; all secret values are masked (`***`)
+  in logs and config dumps: feat/1.5.0-b8-file-secrets
 - Download free-space guard (1.5.0 B1b): `download.min_free_bytes` (env `SUBSHIM_DOWNLOAD__MIN_FREE_BYTES`, int, default `0`, must be >= 0). Before a new download creates `.part` in `download.downloads_dir`, free space on the target filesystem is checked; below the threshold the download is refused with no files written, a structured `download_insufficient_space` warning (`target`, `available_bytes`, `required_bytes`), and the stream request still proxies without HTTP 500; `disk_usage` failures log `download_disk_usage_failed` and fail open: feat/1.5.0-b1b-min-free-bytes.
 - Orphan temp-file sweep (1.5.0 B2b): `download.orphan_max_age_seconds` (env `SUBSHIM_DOWNLOAD__ORPHAN_MAX_AGE_SECONDS`, int, default `86400`, must be >= 0; `0` disables). Every 5 minutes the sweep deletes `.part`/`.tagging` temp files under `download.downloads_dir` older than the threshold, never deleting a temp path of an active download, never touching persisted files, never following symlinks, and never crashing on a missing file or a failed unlink; removals log `download_orphan_swept` (`path`, `age_seconds`) and failures log `download_orphan_sweep_failed` (`path`, `error`): feat/1.5.0-b2b-orphan-sweep.
 - Plugins directory loader: `SUBSHIM_PLUGINS_DIR`, when set, is appended to the end of `sys.path` before provider and enricher entry-point discovery so plugin distributions installed under that directory are discovered; unset or empty/whitespace leaves `sys.path` and behavior unchanged.

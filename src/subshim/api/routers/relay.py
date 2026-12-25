@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 import time
 from collections.abc import AsyncIterator, Iterable
@@ -41,6 +42,7 @@ from subshim.core.circuit_breaker import (
     normalize_upstream_host,
 )
 from subshim.core.config import UpstreamConfig, get_settings
+from subshim.core.config_secrets import SECRET_ENV_VARS
 from subshim.logging_setup import sanitize_url
 
 logger = structlog.get_logger()
@@ -99,6 +101,12 @@ def _redact(text: str) -> str:
             value = getattr(client, attr, None)
             if value:
                 secrets.append(str(value))
+    # Env-resolved secrets (``*_FILE`` values) may not be in settings yet
+    # (for example the yandex OAuth token read from a file): mask them too.
+    for name in SECRET_ENV_VARS:
+        value = os.environ.get(name)
+        if value:
+            secrets.append(str(value))
     for secret in secrets:
         text = text.replace(secret, "***")
     return text
