@@ -252,8 +252,12 @@ changes needed for a new provider, works in Docker without rebuilding
 the image.
 
 **Community providers:** separate pip packages (`subshim-provider-<name>`)
-installed into the container via a `requirements` manifest and registered
-automatically.
+installed into the container's `/plugins` directory (`SUBSHIM_PLUGINS_DIR`,
+appended to the end of `sys.path` before discovery) from exact pins in
+`/config/plugins.yaml` via `subshim plugins sync`, then registered
+automatically through their entry points. Enrichers use the same directory,
+manifest and discovery path; `serve` reads what is installed and never runs
+installation or reads the manifest itself.
 
 ### 4.4 Storage layer — (decided) [ADR-0004](adr/0004-sqlite-storage.md)
 **What it does:**
