@@ -13,6 +13,12 @@ WORKDIR /app
 # Copy dependency files first (cache layer)
 COPY pyproject.toml uv.lock* ./
 
+# Export the exact locked runtime versions as pip constraints for plugin sync
+# (`subshim plugins sync` reads /app/constraints.txt by default).
+RUN uv export --frozen --no-dev --no-hashes --no-emit-project \
+        --no-annotate --no-header --output-file /app/constraints.txt \
+    && test -s /app/constraints.txt
+
 # Install dependencies (no dev, compile bytecode).
 # --no-install-project: the project itself is installed below, after src/ is
 # copied. Without it uv tries to build the editable install while src/ is
@@ -40,10 +46,11 @@ RUN uv pip install --no-deps -e .
 FROM python:3.12-slim AS runtime
 
 # Non-root user. uid/gid 1000 matches the usual first host user.
-# Bind-mounted dirs that Docker creates (e.g. /cache/downloads, /cache/persisted,
-# /config, /data) are owned root:root on the host, so the host must chown them
-# to 1000:1000 (see the docker-compose.yml host prep comment). Existing volumes
-# created by 1.0.0 (uid 10000) need a one-time `chown -R 1000:1000 /data`
+# Bind-mounted dirs that Docker creates (e.g. /data/downloads,
+# /data/downloads-persisted, /config, /data, /plugins) are owned root:root on
+# the host, so the host must chown them to 1000:1000 (see the
+# docker-compose.yml host prep comment). Existing volumes created by 1.0.0
+# (uid 10000) need a one-time `chown -R 1000:1000 /data`
 # (see docs/getting-started.md).
 RUN groupadd --gid 1000 appuser \
     && useradd --no-create-home --uid 1000 --gid 1000 appuser
@@ -62,19 +69,26 @@ WORKDIR /app
 # Copy virtual env from builder
 COPY --from=builder /app/.venv /app/.venv
 
+# Exact core dependency pins used as plugin-sync constraints. Kept in /app
+# (not /config) so mounting ./config:/config:ro cannot hide it.
+COPY --from=builder /app/constraints.txt /app/constraints.txt
+RUN chmod 0444 /app/constraints.txt && test -r /app/constraints.txt
+
 # Add venv to PATH
 ENV PATH="/app/.venv/bin:$PATH"
 
 # Copy source (for entry points, config)
 COPY --from=builder /app/src ./src
 
-# Data directories. /cache/downloads is the tmp download cache (swept by TTL),
-# /cache/persisted holds starred / rating>=promote_min_rating tracks (never swept).
-# /data holds library.db and covers. /config holds the optional config.yaml.
-ENV SUBSHIM_DOWNLOAD__DOWNLOADS_DIR=/cache/downloads \
-    SUBSHIM_DOWNLOAD__PERSISTED_DIR=/cache/persisted
-RUN mkdir -p /data /config /music /cache/downloads /cache/persisted \
-    && chown -R appuser:appuser /data /config /cache/downloads /cache/persisted
+# Data directories. /data holds library.db, covers, and the default download
+# directories /data/downloads (tmp cache, swept by TTL) and
+# /data/downloads-persisted (starred / rating>=promote_min_rating, never swept).
+# /plugins is the plugin target (mounted read-only at run time); /config holds
+# the optional config.yaml. Download paths are set in docker/config.default.yaml
+# rather than baked into ENV so users can override them via SUBSHIM_* or YAML.
+ENV SUBSHIM_PLUGINS_DIR=/plugins
+RUN mkdir -p /data/downloads /data/downloads-persisted /config /music /plugins \
+    && chown -R appuser:appuser /data /config /plugins
 
 # Default config so the container starts without a mounted config file.
 # Replace it at run time (mount your own /config/config.yaml or use the

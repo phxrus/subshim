@@ -5,10 +5,12 @@ from __future__ import annotations
 import hashlib
 import importlib.metadata
 import json
+import os
 import platform
 import shutil
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -1188,6 +1190,140 @@ def test_sync_failure_rolls_back_commit_rename(
         run_sync(tmp_path, manifest, target, fake2)
     assert snapshot(target) == before
     assert staging_siblings(tmp_path, "plugins") == []
+
+
+def test_sync_mountpoint_target_stages_and_commits_in_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest = write_manifest(tmp_path / "plugins.yaml", ["fake==1.0.0"])
+    target = tmp_path / "plugins"
+    target.mkdir()
+    (target / "stale.txt").write_text("stale", encoding="utf-8")
+    fake = FakePipRunner([plugin_pkg()])
+    inode = target.stat().st_ino
+    monkeypatch.setattr(os.path, "ismount", lambda path: Path(path) == target)
+
+    result = run_sync(tmp_path, manifest, target, fake)
+
+    assert result.changed is True
+    assert target.stat().st_ino == inode
+    assert fake.targets[0].parent == target
+    assert not (target / "stale.txt").exists()
+    assert (target / "fake-1.0.0.dist-info" / "METADATA").is_file()
+    assert staging_siblings(tmp_path, "plugins") == []
+    leftovers = [
+        entry.name
+        for entry in target.iterdir()
+        if entry.name.startswith((".plugins.staging-", ".plugins.backup-"))
+    ]
+    assert leftovers == []
+
+
+def test_sync_unwritable_target_parent_falls_back_to_staging_inside(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest = write_manifest(tmp_path / "plugins.yaml", ["fake==1.0.0"])
+    target = tmp_path / "plugins"
+    target.mkdir()
+    fake = FakePipRunner([plugin_pkg()])
+    real_mkdtemp = tempfile.mkdtemp
+
+    def deny_parent(*args: Any, **kwargs: Any) -> str:
+        directory = kwargs.get("dir")
+        if directory is not None and Path(directory) == tmp_path:
+            raise PermissionError(13, "Permission denied")
+        return cast(str, real_mkdtemp(*args, **kwargs))
+
+    monkeypatch.setattr(tempfile, "mkdtemp", deny_parent)
+
+    result = run_sync(tmp_path, manifest, target, fake)
+
+    assert result.changed is True
+    assert fake.targets[0].parent == target
+    assert (target / "fake-1.0.0.dist-info" / "METADATA").is_file()
+
+
+def test_sync_in_place_commit_rolls_back_on_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest = write_manifest(tmp_path / "plugins.yaml", ["fake==1.0.0"])
+    target = tmp_path / "plugins"
+    run_sync(tmp_path, manifest, target, FakePipRunner([plugin_pkg()]))
+    before = snapshot(target)
+    write_manifest(tmp_path / "plugins.yaml", ["fake==1.0.0", "second==1.0.0"])
+    fake = FakePipRunner([plugin_pkg(), plugin_pkg(name="second")])
+    monkeypatch.setattr(os.path, "ismount", lambda path: Path(path) == target)
+    original_rename = Path.rename
+
+    def failing_rename(self: Path, destination: Path) -> Path:
+        if (
+            self.parent.name.startswith(".plugins.staging-")
+            and destination.name == ".plugins-state.json"
+        ):
+            raise OSError("simulated in-place swap failure")
+        return original_rename(self, destination)
+
+    monkeypatch.setattr(Path, "rename", failing_rename)
+
+    with pytest.raises(OSError, match="simulated in-place swap failure"):
+        run_sync(tmp_path, manifest, target, fake)
+
+    assert snapshot(target) == before
+    leftovers = [
+        entry.name
+        for entry in target.iterdir()
+        if entry.name.startswith((".plugins.staging-", ".plugins.backup-"))
+    ]
+    assert leftovers == []
+
+
+def test_sync_in_place_commit_rolls_back_files_and_dirs_after_swap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest = write_manifest(tmp_path / "plugins.yaml", ["fake==1.0.0"])
+    target = tmp_path / "plugins"
+    run_sync(tmp_path, manifest, target, FakePipRunner([plugin_pkg()]))
+    before = snapshot(target)
+    write_manifest(tmp_path / "plugins.yaml", ["fake==1.0.0", "second==1.0.0"])
+    fake = FakePipRunner([plugin_pkg(), plugin_pkg(name="second")])
+    monkeypatch.setattr(os.path, "ismount", lambda path: Path(path) == target)
+    original_rmdir = Path.rmdir
+
+    def failing_rmdir(self: Path) -> None:
+        if self.name.startswith(".plugins.staging-"):
+            raise OSError("simulated staging cleanup failure")
+        original_rmdir(self)
+
+    monkeypatch.setattr(Path, "rmdir", failing_rmdir)
+
+    with pytest.raises(OSError, match="simulated staging cleanup failure"):
+        run_sync(tmp_path, manifest, target, fake)
+
+    assert snapshot(target) == before
+    leftovers = [
+        entry.name
+        for entry in target.iterdir()
+        if entry.name.startswith((".plugins.staging-", ".plugins.backup-"))
+    ]
+    assert leftovers == []
+
+
+def test_sync_missing_target_does_not_fallback_to_parentless_staging(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest = write_manifest(tmp_path / "plugins.yaml", ["fake==1.0.0"])
+    target = tmp_path / "plugins"
+    fake = FakePipRunner([plugin_pkg()])
+
+    def deny_all(*args: Any, **kwargs: Any) -> str:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(tempfile, "mkdtemp", deny_all)
+
+    with pytest.raises(PermissionError, match="Permission denied"):
+        run_sync(tmp_path, manifest, target, fake)
+
+    assert not target.exists()
 
 
 def test_sync_target_is_file_and_staging_failure_cleans_up(

@@ -1166,7 +1166,31 @@ def _build_state(
     }
 
 
+def _create_staging(target: Path) -> Path:
+    parent = target.parent if str(target.parent) else Path(".")
+    parent.mkdir(parents=True, exist_ok=True)
+    if target.is_dir() and os.path.ismount(target):
+        return Path(
+            tempfile.mkdtemp(prefix=f".{target.name}.staging-", dir=str(target))
+        )
+    try:
+        return Path(
+            tempfile.mkdtemp(prefix=f".{target.name}.staging-", dir=str(parent))
+        )
+    except OSError:
+        if not target.is_dir():
+            raise
+        # The target may be a writable mount with an unwritable parent
+        # (for example /plugins with / not owned by the container user).
+        return Path(
+            tempfile.mkdtemp(prefix=f".{target.name}.staging-", dir=str(target))
+        )
+
+
 def _commit_staging(staging: Path, target: Path) -> None:
+    if staging.parent == target:
+        _commit_staging_in_place(staging, target)
+        return
     parent = target.parent
     backup: Path | None = None
     if target.exists():
@@ -1182,6 +1206,47 @@ def _commit_staging(staging: Path, target: Path) -> None:
             backup.rename(target)
         raise
     if backup is not None and backup.exists():
+        shutil.rmtree(backup)
+
+
+def _commit_staging_in_place(staging: Path, target: Path) -> None:
+    """Swap validated staging contents into a mounted target directory.
+
+    A bind-mounted target such as the container's ``/plugins`` cannot be
+    renamed (``rename`` on a mount point fails with ``EBUSY``) and its parent
+    (``/``) is not writable by the container user. Stage inside the target
+    instead, move the old entries to a backup directory inside the target,
+    move the new entries in, then remove the backup; restore the old entries
+    if any move fails.
+    """
+    backup = Path(tempfile.mkdtemp(prefix=f".{target.name}.backup-", dir=str(target)))
+    moved_old: list[Path] = []
+    moved_new: list[Path] = []
+    try:
+        for entry in list(target.iterdir()):
+            if entry == staging or entry == backup:
+                continue
+            entry.rename(backup / entry.name)
+            moved_old.append(entry)
+        for entry in list(staging.iterdir()):
+            destination = target / entry.name
+            entry.rename(destination)
+            moved_new.append(destination)
+        staging.rmdir()
+    except BaseException:
+        for destination in moved_new:
+            if destination.is_dir():
+                shutil.rmtree(destination)
+            elif destination.exists() or destination.is_symlink():
+                destination.unlink()
+        for original in moved_old:
+            backup_entry = backup / original.name
+            if backup_entry.exists():
+                backup_entry.rename(original)
+        if backup.exists():
+            shutil.rmtree(backup)
+        raise
+    if backup.exists():
         shutil.rmtree(backup)
 
 
@@ -1460,9 +1525,7 @@ def sync_plugins(
     )
     resolved_runner: PipRunner = runner if runner is not None else _default_runner
 
-    parent = target.parent if str(target.parent) else Path(".")
-    parent.mkdir(parents=True, exist_ok=True)
-    staging = Path(tempfile.mkdtemp(prefix=f".{target.name}.staging-", dir=str(parent)))
+    staging = _create_staging(target)
     try:
         plugin_dists: list[InstalledDist] = []
         for pin in manifest.plugins:

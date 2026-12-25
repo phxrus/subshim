@@ -33,8 +33,8 @@ download:
   enabled: false                  # true - on stream miss, cache the track in background
   concurrent_downloads: 3
   chunk_size: 8192
-  downloads_dir: "/cache/downloads"   # tmp cache, swept by TTL
-  persisted_dir: "/cache/persisted"   # starred / rating>=promote_min_rating, never swept
+  downloads_dir: "/data/downloads"              # tmp cache, swept by TTL
+  persisted_dir: "/data/downloads-persisted"    # starred / rating>=promote_min_rating, never swept
 
 # storage_mode - what happens to a downloaded file
 # cache   - temp folder; promoted on star/rating, removed after cache_ttl minutes
