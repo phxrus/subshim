@@ -23,11 +23,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from subshim.adapters.tagging import SUPPORTED_SUFFIXES
+from subshim.adapters.tagging import SUPPORTED_SUFFIXES, AudioFileInfo
 from subshim.adapters.tagging import apply_tags as _apply_tags
+from subshim.adapters.tagging import read_audio_info as _read_audio_info
 from subshim.core.models import TrackMetadata
 
-__all__ = ["SUPPORTED_SUFFIXES", "apply_tags"]
+__all__ = ["SUPPORTED_SUFFIXES", "AudioFileInfo", "apply_tags", "read_audio_info"]
 
 
 def apply_tags(
@@ -59,3 +60,8 @@ def apply_tags(
         r128=r128,
         lyrics=lyrics,
     )
+
+
+def read_audio_info(path: Path) -> AudioFileInfo | None:
+    """Read the real bitrate/codec of an audio file; None if unreadable."""
+    return _read_audio_info(path)

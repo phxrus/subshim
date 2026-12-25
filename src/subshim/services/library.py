@@ -176,7 +176,7 @@ class LibraryService:
         # A single search-target provider returns its own order unchanged.
         if len(targets) > 1:
             tracks = dedupe_tracks(tracks)
-        return tracks[:limit]
+        return await self._overlay_stored_facts(tracks[:limit])
 
     async def search_all(
         self,
@@ -235,7 +235,35 @@ class LibraryService:
         merged.tracks = merged.tracks[:limit]
         merged.artists = merged.artists[:artist_count]
         merged.albums = merged.albums[:album_count]
+        merged.tracks = await self._overlay_stored_facts(merged.tracks)
         return merged
+
+    async def _overlay_stored_facts(self, tracks: list[Track]) -> list[Track]:
+        """Replace provider quality claims with facts of the stored local file.
+
+        Search results and track serialization must report the real
+        ``file_size``/``bitrate``/``codec`` recorded for a downloaded track,
+        not the provider's nominal upload claim.
+        """
+        overlaid: list[Track] = []
+        for track in tracks:
+            provider_id, sep, external_id = track.id.partition(":")
+            if not sep:
+                overlaid.append(track)
+                continue
+            mapping = await self._storage.get(provider_id, external_id)
+            if mapping is None or not mapping.local_path:
+                overlaid.append(track)
+                continue
+            updates: dict[str, object] = {}
+            if mapping.file_size is not None:
+                updates["file_size"] = mapping.file_size
+            if mapping.bitrate is not None:
+                updates["bitrate"] = mapping.bitrate
+            if mapping.codec:
+                updates["codec"] = mapping.codec
+            overlaid.append(track.model_copy(update=updates) if updates else track)
+        return overlaid
 
     async def _search_target(
         self, provider: MusicProvider, query: str, *, limit: int

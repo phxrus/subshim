@@ -21,7 +21,7 @@ from subshim.core.models import Quality, StreamHandle, Track
 from subshim.core.path_template import PathTemplate
 from subshim.core.provider import MusicProvider, ProviderRegistry
 from subshim.core.storage import TrackIndex, TrackMapping
-from subshim.core.tagging import apply_tags
+from subshim.core.tagging import apply_tags, read_audio_info
 from subshim.services.lyrics import (
     LyricsResult,
     LyricsService,
@@ -721,6 +721,24 @@ class StreamService:
         )
         os.replace(tag_path, final_path)
 
+        # Record the facts of the file that was actually written (after
+        # tagging rewrote it), not the provider's nominal quality claim.
+        try:
+            file_size: int | None = final_path.stat().st_size
+        except OSError:
+            file_size = None
+        audio_info = read_audio_info(final_path)
+        bitrate = (
+            audio_info.bitrate
+            if audio_info is not None and audio_info.bitrate is not None
+            else track.bitrate
+        )
+        codec = (
+            audio_info.codec
+            if audio_info is not None and audio_info.codec
+            else track.codec
+        )
+
         # Save to the index
         state = "persisted" if settings.storage_mode == "persist" else "tmp"
         now = datetime.now(UTC).isoformat()
@@ -747,8 +765,9 @@ class StreamService:
             explicit=track.explicit,
             cover_url=track.cover_url,
             downloaded_quality=quality or Quality.UNKNOWN,
-            bitrate=track.bitrate,
-            codec=track.codec,
+            file_size=file_size,
+            bitrate=bitrate,
+            codec=codec,
             downloaded_at=now,
             state=state,
             extra=track.extra,
