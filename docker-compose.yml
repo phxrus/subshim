@@ -26,9 +26,12 @@ services:
       # container settings expect, the values are this deployment's.
       SUBSHIM_UPSTREAM_URL: ${SUBSHIM_UPSTREAM_URL}
       SUBSHIM_UPSTREAM_USER: ${SUBSHIM_UPSTREAM_USER}
+      # Plain env (from .env) or a *_FILE secret mount wins over it:
       SUBSHIM_UPSTREAM_PASS: ${SUBSHIM_UPSTREAM_PASS}
+      # SUBSHIM_UPSTREAM_PASS_FILE: /run/secrets/subshim_upstream_pass
       SUBSHIM_CLIENT_USER: ${SUBSHIM_CLIENT_USER}
       SUBSHIM_CLIENT_PASS: ${SUBSHIM_CLIENT_PASS}
+      # SUBSHIM_CLIENT_PASS_FILE: /run/secrets/subshim_client_pass
       # SUBSHIM_DATA_DIR drives the DB/covers path and fills download dirs when
       # they are not set; the baked default config points them at
       # /data/downloads and /data/downloads-persisted.
