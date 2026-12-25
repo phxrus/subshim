@@ -1707,6 +1707,7 @@ testkit = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "coverage" },
     { name = "diff-cover" },
     { name = "mypy" },
     { name = "pytest" },
@@ -1755,6 +1756,7 @@ provides-extras = ["dev", "test", "testkit", "mcp"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "coverage", specifier = ">=7.18.0" },
     { name = "diff-cover", specifier = ">=7.5.0" },
     { name = "mypy", specifier = ">=1.10.0" },
     { name = "pytest", specifier = ">=8.2.0" },

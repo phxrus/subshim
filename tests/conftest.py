@@ -129,6 +129,18 @@ def _isolate_subshim_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _isolate_negative_cache() -> Generator[None, None, None]:
+    """Reset the process-global negative cache between tests so module-level
+    state does not leak across test modules.
+    """
+    from subshim.core import singleflight as sf
+
+    sf._negative_cache = None
+    yield
+    sf._negative_cache = None
+
+
+@pytest.fixture(autouse=True)
 def _isolate_logging() -> Generator[None, None, None]:
     """Restore stdlib and structlog configuration after every test."""
     import logging

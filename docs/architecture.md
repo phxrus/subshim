@@ -419,6 +419,22 @@ and waiters are shielded from each other's cancellation or timeout.
 Stream/download payloads, cover art bytes, writes/auth operations and relay
 passthrough are not coalesced.
 
+**Negative cache (B3):** an in-memory negative-TTL cache
+(`core/negative_cache.py`, service re-export `services/negative_cache.py`)
+remembers definitive negative outcomes — not-found / 404 / definitive empty
+results — keyed by operation + provider identity + relevant parameters, for
+`negative_cache.ttl_seconds` with LRU eviction at
+`negative_cache.max_entries`. Only allowlisted read-only metadata operations
+(reused `NEGATIVE_CACHE_OPERATIONS` from `core/metadata_allowlist.py`) are
+eligible; stream/download/cover/write/auth/side-effect operations are never
+cached. Transient/uncertain failures — timeouts, transport errors, HTTP 5xx,
+429, 401/403, cancellations, and circuit-breaker fail-fast/open
+(`CircuitOpenError`) — are never cached and never populate it. `ttl_seconds =
+0` disables reads and writes entirely. Lyrics misses use this shared generic
+cache (key `get_lyrics:{provider}:{track.id}`) instead of a separate
+lyrics-only cache; legacy `lyrics.miss_cache_*` aliases map to the canonical
+keys with a deprecation warning.
+
 ### 5.2 Stream (`stream`, `download`)
 ```text
 Client -> HTTP layer (parse + auth + Range header)

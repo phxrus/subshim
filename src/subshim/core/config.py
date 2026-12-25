@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 import platform
 from collections.abc import Mapping
@@ -30,6 +31,8 @@ _LOG_LEVELS = frozenset(
     {"trace", "debug", "info", "warning", "warn", "error", "critical"}
 )
 _LOG_FORMATS = frozenset({"json", "console"})
+
+logger = logging.getLogger("subshim.core.config")
 
 
 class ServerConfig(BaseSettings):
@@ -171,6 +174,32 @@ class TaggingConfig(BaseSettings):
     embed_cover: bool = True
     embed_lyrics: bool = False
     cover_max_size: int = 1048576  # 1 MB
+
+
+class NegativeCacheConfig(BaseSettings):
+    """Generic negative TTL cache settings (1.5.0 B3).
+
+    ``ttl_seconds`` is the TTL for cached definitive misses. ``max_entries``
+    bounds the cache; the oldest entry is evicted when the limit is reached.
+    ``ttl_seconds = 0`` disables the negative cache completely.
+    """
+
+    ttl_seconds: float = 300.0
+    max_entries: int = 1024
+
+    @field_validator("ttl_seconds", mode="after")
+    @classmethod
+    def validate_ttl_seconds(cls, v: float) -> float:
+        if v < 0:
+            raise ValueError(f"negative_cache.ttl_seconds must be >= 0, got {v!r}")
+        return v
+
+    @field_validator("max_entries", mode="after")
+    @classmethod
+    def validate_max_entries(cls, v: int) -> int:
+        if v < 1:
+            raise ValueError(f"negative_cache.max_entries must be >= 1, got {v!r}")
+        return v
 
 
 class LyricsConfig(BaseSettings):
@@ -400,6 +429,7 @@ class Settings(BaseSettings):
     path_templates: PathTemplateConfig = Field(default_factory=PathTemplateConfig)
     tagging: TaggingConfig = Field(default_factory=TaggingConfig)
     lyrics: LyricsConfig = Field(default_factory=LyricsConfig)
+    negative_cache: NegativeCacheConfig = Field(default_factory=NegativeCacheConfig)
     download: DownloadConfig = Field(default_factory=DownloadConfig)
     circuit_breaker: CircuitBreakerConfig = Field(default_factory=CircuitBreakerConfig)
     enrichment: EnrichmentConfig = Field(default_factory=EnrichmentConfig)
@@ -486,6 +516,66 @@ class Settings(BaseSettings):
             raise ValueError(
                 "At least one client is required (or enable auth.guest_mode)"
             )
+        return self
+
+    @model_validator(mode="after")
+    def map_negative_cache_aliases(self) -> Settings:
+        """Map deprecated ``lyrics.miss_cache_*`` aliases to canonical
+        ``negative_cache.*`` keys.
+
+        Canonical key wins when both canonical and alias env vars are set; a
+        warning names the keys, never the values. Alias-only sets the canonical
+        field from the alias value and emits a deprecation warning.
+        """
+        alias_pairs = [
+            (
+                "SUBSHIM_LYRICS__MISS_CACHE_TTL_SECONDS",
+                "lyrics",
+                "miss_cache_ttl_seconds",
+                "SUBSHIM_NEGATIVE_CACHE__TTL_SECONDS",
+                "negative_cache",
+                "ttl_seconds",
+            ),
+            (
+                "SUBSHIM_LYRICS__MISS_CACHE_MAX_ENTRIES",
+                "lyrics",
+                "miss_cache_max_entries",
+                "SUBSHIM_NEGATIVE_CACHE__MAX_ENTRIES",
+                "negative_cache",
+                "max_entries",
+            ),
+        ]
+        for (
+            alias_env,
+            alias_section,
+            alias_attr,
+            canonical_env,
+            canonical_section,
+            canonical_attr,
+        ) in alias_pairs:
+            alias_set = alias_env in os.environ
+            canonical_set = canonical_env in os.environ
+            if alias_set and canonical_set:
+                logger.warning(
+                    "negative_cache: deprecated alias %s and canonical %s both set; "
+                    "canonical key wins",
+                    alias_env,
+                    canonical_env,
+                )
+                continue
+            if alias_set and not canonical_set:
+                alias_value = getattr(getattr(self, alias_section), alias_attr)
+                setattr(
+                    getattr(self, canonical_section),
+                    canonical_attr,
+                    alias_value,
+                )
+                logger.warning(
+                    "negative_cache: deprecated alias %s is set; "
+                    "use canonical %s instead",
+                    alias_env,
+                    canonical_env,
+                )
         return self
 
     @model_validator(mode="before")

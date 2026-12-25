@@ -158,7 +158,7 @@ async def test_lyrics_service_empty_payload_counts_as_miss() -> None:
     assert await service.fetch(track) is None
     assert await service.fetch(track) is None
     assert fetcher.calls == 1
-    assert cache.is_negative("mock:empty") is True
+    assert cache.is_negative("get_lyrics:mock:mock:empty") is True
 
 
 async def test_lyrics_service_fetcher_error_is_not_cached() -> None:
@@ -250,4 +250,4 @@ def test_api_returns_empty_without_refetching_cached_miss(
         assert response.json()["subsonic-response"]["lyricsList"] == {}
 
     assert fetcher.calls == 1
-    assert cache.is_negative("mock:api-miss") is True
+    assert cache.is_negative("get_lyrics:mock:mock:api-miss") is True
