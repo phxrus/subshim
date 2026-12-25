@@ -469,7 +469,7 @@ variables work without a double underscore.
 |`SUBSHIM_CLIENT_PASS`|clients[0].password|player password|
 |`SUBSHIM_AUTH__GUEST_MODE`|auth.guest_mode|accept missing or arbitrary credentials as the synthetic `guest` user (default `false`); UNSAFE for public exposure|
 |`SUBSHIM_DATA_DIR`|data_dir|data directory: `library.db`, `covers/`, `downloads/`|
-|`SUBSHIM_PLUGINS_DIR`|— (environment only)|directory appended to the end of `sys.path` before plugin discovery for both `subshim.providers` and `subshim.enrichers`; unset or empty/whitespace disables the loader; a missing directory is ignored|
+|`SUBSHIM_PLUGINS_DIR`|— (environment only)|plugin directory: appended to the end of `sys.path` before plugin discovery for both `subshim.providers` and `subshim.enrichers` (baked as `/plugins` in the image); default target for `subshim plugins sync --target`; unset or empty/whitespace disables the loader; a missing directory is ignored|
 |`SUBSHIM_DOWNLOAD__ENABLED`|download.enabled|background track download on stream miss (default `false`)|
 |`SUBSHIM_DOWNLOAD__DOWNLOADS_DIR`|download.downloads_dir|directory downloads are staged in (default `downloads`, relative to cwd unless `SUBSHIM_DATA_DIR` set; the Docker image bakes `/cache/downloads`)|
 |`SUBSHIM_DOWNLOAD__PERSISTED_DIR`|download.persisted_dir|directory promoted tracks move to (default `downloads-persisted`, relative to cwd unless `SUBSHIM_DATA_DIR` set; the Docker image bakes `/cache/persisted`)|
@@ -532,6 +532,64 @@ naming the offending path. Mounted volumes/directories must be writable by
 uid 1000, because the container runs as uid 1000. Other CLI commands (`plugins
 list`, `library index`, …) do not run this preflight and still work with
 read-only data directories.
+
+## Plugins (`plugins.yaml` and `subshim plugins sync`)
+
+Plugin **installation** is driven by a separate manifest, `/config/plugins.yaml`
+(`--manifest PATH` overrides it). It is deliberately not part of `config.yaml`
+and is read only by `subshim plugins sync`; `subshim serve` does not read or
+require it and never installs anything at startup.
+
+The manifest schema has one key — a list of PEP 508 requirement strings with
+exact pins:
+
+```yaml
+plugins:
+  - subshim-provider-yandex==0.6.2
+```
+
+Only exact `name==version` pins are accepted; unpinned names, version ranges
+(`>=`, `~=`, `==1.2.*`), extras, markers, direct URLs, duplicate names,
+unknown top-level keys and entries naming the core `subshim` package are
+rejected with a clear error and leave the target untouched. Provider
+parameters do **not** move into the manifest: they stay in `config.yaml`
+(`upstreams[].type`, `extra`) and `SUBSHIM_<NAME>_*` environment variables.
+The provider catalog lives in [`docs/providers.md`](providers.md).
+
+`subshim plugins sync` fills the plugin target:
+
+```bash
+subshim plugins sync --manifest /config/plugins.yaml --target /plugins
+```
+
+- `--target` defaults to `SUBSHIM_PLUGINS_DIR`; if neither is set the command
+  exits non-zero with an error.
+- The command is idempotent and offline when nothing changed: the target holds
+  `.plugins-state.json` (manifest SHA-256 plus installed plugins and shared
+  versions). If the manifest matches and the recorded distributions are
+  present, sync exits 0 without running pip or touching the network.
+- It installs the plugin package with `--no-deps` and checks every
+  `Requires-Dist` against the core environment. `subshim` itself is never
+  installed into the target — only the core `subshim` version is checked
+  against the plugin's requirement. Shared dependencies already satisfied by
+  core are not copied into the target; dependencies absent from core are
+  installed into the target (with their own requirements resolved the same
+  way). Core pins come from `/app/constraints.txt` when present (the image
+  exports them from the lockfile), otherwise from installed core package
+  metadata.
+- If a plugin requires a core package outside the core pin/constraints, sync
+  fails with a clear error; it never silently shadows core versions. Installs
+  happen in a staging directory and the target is swapped only after
+  validation. Any manifest, pip, conflict or validation error cleans staging
+  and leaves the target unchanged.
+- Adding, removing or updating a plugin is: edit the pin in `plugins.yaml`,
+  run `subshim plugins sync`, then restart the container. The old
+  manifest-managed version/dist-info is removed without rebuilding the image.
+- Discovery runs once at startup, so a running container must be restarted
+  after a sync. `subshim plugins list` remains the only status check
+  (`loaded`/`skipped`/`failed` with reasons). Enrichers are installed and
+  discovered through the same manifest and mechanism; no auto-update and no
+  install on `serve` startup.
 
 ## Server mode (`server.mode`)
 
