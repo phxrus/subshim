@@ -187,6 +187,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Initialize storage
     _storage = get_storage()
     await _storage.initialize()
+    from subshim.storage.sqlite import SQLiteTrackIndex
+
+    if isinstance(_storage, SQLiteTrackIndex):
+        updated, missing = await _storage.backfill_file_sizes(
+            Path(settings.download.persisted_dir),
+            Path(settings.download.downloads_dir),
+        )
+        logger.info("file_size_backfill", updated=updated, missing=missing)
 
     # Cache TTL sweep: only for storage_mode=cache with a non-zero cache_ttl
     cache_sweep_task: asyncio.Task[None] | None = None

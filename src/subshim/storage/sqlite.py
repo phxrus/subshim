@@ -4,6 +4,7 @@ import json
 import sqlite3
 import time
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, cast
 
 from subshim.core.storage import AlbumMapping, ArtistMapping, TrackIndex, TrackMapping
@@ -539,6 +540,46 @@ class SQLiteTrackIndex(TrackIndex):
             ),
         )
         self._conn.commit()
+
+    async def backfill_file_sizes(
+        self, persisted_dir: Path, downloads_dir: Path
+    ) -> tuple[int, int]:
+        """Fill tracks.file_size from disk where NULL or stale.
+
+        Returns ``(updated, missing)``: rows whose size was written and rows
+        whose local file could not be found (skipped). No schema change.
+        """
+        assert self._conn is not None
+        rows = self._conn.execute(
+            "SELECT provider, external_id, local_path, file_size FROM tracks"
+        ).fetchall()
+        updated = 0
+        missing = 0
+        for row in rows:
+            local_path = row["local_path"]
+            if not local_path:
+                missing += 1
+                continue
+            path: Path | None = None
+            for root in (persisted_dir, downloads_dir):
+                candidate = root / local_path
+                if candidate.is_file():
+                    path = candidate
+                    break
+            if path is None:
+                missing += 1
+                continue
+            size = path.stat().st_size
+            if row["file_size"] == size:
+                continue
+            self._conn.execute(
+                "UPDATE tracks SET file_size = ? "
+                "WHERE provider = ? AND external_id = ?",
+                (size, row["provider"], row["external_id"]),
+            )
+            updated += 1
+        self._conn.commit()
+        return updated, missing
 
     async def delete(self, provider: str, external_id: str) -> bool:
         assert self._conn is not None

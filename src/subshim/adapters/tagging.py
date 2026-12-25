@@ -486,6 +486,59 @@ def read_tags(path: Path) -> TagSet | None:
     )
 
 
+_CODEC_BY_READER = {
+    "MP3": "mp3",
+    "FLAC": "flac",
+    "OggVorbis": "ogg",
+    "OggOpus": "opus",
+    "OggFLAC": "ogg",
+    "WAVE": "wav",
+    "ASF": "wma",
+    "AIFF": "aiff",
+    "WavPack": "wv",
+    "TrueAudio": "tta",
+    "MonkeysAudio": "ape",
+    "OptimFROG": "ofr",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class AudioFileInfo:
+    """Facts about the audio in a file, read from its stream info."""
+
+    bitrate: int | None = None  # bits per second
+    codec: str | None = None
+
+
+def read_audio_info(path: Path) -> AudioFileInfo | None:
+    """Read bitrate and codec from an audio file via mutagen.
+
+    None when mutagen cannot read the file (unknown format or corrupt
+    contents); this helper never raises.
+    """
+    try:
+        audio = mutagen.File(path)
+    except Exception:  # noqa: BLE001 - mutagen raises many error types
+        return None
+    if audio is None:
+        return None
+    info = audio.info
+    bitrate = getattr(info, "bitrate", None)
+    if isinstance(bitrate, bool) or not isinstance(bitrate, (int, float)):
+        bitrate = None
+    bitrate_int = int(bitrate) if bitrate and bitrate > 0 else None
+    reader = type(audio).__name__
+    if reader == "MP4":
+        raw_codec = str(getattr(info, "codec", "")).lower()
+        codec: str | None = "alac" if raw_codec.startswith("alac") else "m4a"
+    else:
+        codec = _CODEC_BY_READER.get(reader)
+    if codec is None:
+        suffix = path.suffix.lower().lstrip(".")
+        codec = suffix or None
+    return AudioFileInfo(bitrate=bitrate_int, codec=codec)
+
+
 def _value(tags: Any, name: str) -> Any:
     """One tag value by name, first element for multi-value tags, "" as absent."""
     try:
