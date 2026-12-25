@@ -481,6 +481,19 @@ then discovered like any other installed package. Unset or empty/whitespace
 leaves `sys.path` and plugin discovery unchanged. The directory is not created
 by the loader, and a missing directory is tolerated.
 
+### Startup directory preflight
+
+Before `subshim serve` accepts requests it creates and checks every effective
+runtime directory: the `storage.sqlite_path` parent, `download.downloads_dir`,
+`download.persisted_dir`, `storage.cover_cache_dir` (when non-empty), and
+`SUBSHIM_PLUGINS_DIR` (when the environment variable is set). Missing
+directories are created with their parents; a path that exists as a file, or a
+directory that is not writable, stops startup with a non-zero exit and an error
+naming the offending path. Mounted volumes/directories must be writable by
+uid 1000, because the container runs as uid 1000. Other CLI commands (`plugins
+list`, `library index`, …) do not run this preflight and still work with
+read-only data directories.
+
 ## Server mode (`server.mode`)
 
 `server.mode` selects the deployment mode. Two values are supported:

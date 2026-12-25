@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 - Plugins directory loader: `SUBSHIM_PLUGINS_DIR`, when set, is appended to the end of `sys.path` before provider and enricher entry-point discovery so plugin distributions installed under that directory are discovered; unset or empty/whitespace leaves `sys.path` and behavior unchanged.
+- Startup preflight for runtime directories (1.5.0 B1a): `subshim serve` creates and verifies writability of the SQLite parent, `download.downloads_dir`, `download.persisted_dir`, `storage.cover_cache_dir`, and `SUBSHIM_PLUGINS_DIR` (when set) before serving; a missing/unwritable path or an existing file exits non-zero with an error naming the path and the uid 1000 volume hint: feat/1.5.0-b1a-preflight.
 
 ### Documentation
 - FAQ: Feishin lyrics troubleshooting note — the client can send zero `getLyrics*` requests even with `openSubsonic: true` and `songLyrics` v1 advertised; set Feishin's lyrics source to "server" and recreate the connection, then inspect its `getOpenSubsonicExtensions` expectations if lyrics are still empty (docs/faq.md).

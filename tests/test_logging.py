@@ -1365,6 +1365,7 @@ def test_serve_missing_config_emits_no_plain_text_stderr_line(
     import subshim.cli.main as cli_module
 
     missing = tmp_path / "missing.yaml"
+    monkeypatch.setenv("SUBSHIM_DATA_DIR", str(tmp_path / "data"))
 
     class _FakeUvicorn:
         def run(self, app: Any, **kwargs: Any) -> None:
