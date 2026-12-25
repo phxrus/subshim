@@ -605,8 +605,11 @@ services:
     volumes:
       - ./config:/config:ro
       - ./data:/data
-      - ./downloads:/cache/downloads
-      - ./persisted:/cache/persisted
+      - ./downloads:/data/downloads
+      - ./persisted:/data/downloads-persisted
+      # sync target: writable when running `subshim plugins sync`, read-only
+      # for serving (`SUBSHIM_PLUGINS_DIR=/plugins` is baked in the image).
+      - ./plugins:/plugins:ro
     environment:
       - SUBSHIM_UPSTREAM_USER=...
       - SUBSHIM_UPSTREAM_PASS=...

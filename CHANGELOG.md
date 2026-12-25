@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Documentation
 - FAQ: Feishin lyrics troubleshooting note — the client can send zero `getLyrics*` requests even with `openSubsonic: true` and `songLyrics` v1 advertised; set Feishin's lyrics source to "server" and recreate the connection, then inspect its `getOpenSubsonicExtensions` expectations if lyrics are still empty (docs/faq.md).
+- Docs: align README.md, docs/getting-started.md, docs/configuration.md and docs/architecture.md with the B7a container layout — `./downloads:/data/downloads`, `./persisted:/data/downloads-persisted`, read-only `./plugins:/plugins:ro`, baked `SUBSHIM_PLUGINS_DIR=/plugins` and `/app/constraints.txt`, preflight-checked read-only `/plugins`, offline sync/no-op/restart behavior, and the `/cache/*` → `/data/*` download migration note (1.5.0 B7b); ADR-0008 documents the PEP 508 sync + constraints mechanism (`requirements-docker.txt` retired): feat/1.5.0-b7b-docs
 
 ## [1.4.1] - 2026-12-25
 
