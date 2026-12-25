@@ -244,6 +244,7 @@ class StreamService:
         self._background_tasks: set[asyncio.Task[Any]] = set()
         self._downloads_in_flight: set[str] = set()
         self._download_tasks: dict[str, asyncio.Task[TrackMapping | None]] = {}
+        self._active_temp_paths: set[Path] = set()
 
     def _resolve_provider(self, track_id: str) -> tuple[MusicProvider, str]:
         if ":" not in track_id:
@@ -438,8 +439,13 @@ class StreamService:
         self._background_tasks.clear()
         self._download_tasks.clear()
         self._downloads_in_flight.clear()
+        self._active_temp_paths.clear()
         if self._lyrics_service is not None:
             await self._lyrics_service.aclose()
+
+    def is_active_temp(self, path: Path) -> bool:
+        """Return whether ``path`` is a temp file of an in-flight download."""
+        return path in self._active_temp_paths
 
     async def _resolve_local_file(self, local_path: str) -> Path | None:
         """Resolve local file path checking persisted_dir first, then downloads_dir."""
@@ -790,6 +796,15 @@ class StreamService:
             final_path.stem + ".tagging" + final_path.suffix
         )
 
+        # These temp paths belong to an active download: the orphan sweep must
+        # never delete them even if they are older than the threshold.
+        self._active_temp_paths.add(part_path)
+        self._active_temp_paths.add(tag_path)
+
+        def _release_temp_paths() -> None:
+            self._active_temp_paths.discard(part_path)
+            self._active_temp_paths.discard(tag_path)
+
         # Stream the download into a temporary .part file
         stream_handle = await provider.open_stream(external_id, quality=quality)
         expected_bytes: int | None = getattr(stream_handle, "content_length", None)
@@ -833,13 +848,16 @@ class StreamService:
         # is never served - it is atomically moved into place only after
         # tagging completes.
         os.replace(part_path, tag_path)
-        await self._tag_downloaded_file(
-            provider,
-            external_id,
-            tag_path,
-            track,
-        )
-        os.replace(tag_path, final_path)
+        try:
+            await self._tag_downloaded_file(
+                provider,
+                external_id,
+                tag_path,
+                track,
+            )
+            os.replace(tag_path, final_path)
+        finally:
+            _release_temp_paths()
 
         # Record the facts of the file that was actually written (after
         # tagging rewrote it), not the provider's nominal quality claim.

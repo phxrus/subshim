@@ -238,12 +238,20 @@ class DownloadConfig(BaseSettings):
     downloads_dir: str = "downloads"
     persisted_dir: str = "downloads-persisted"
     min_free_bytes: int = 0
+    orphan_max_age_seconds: int = 86400
 
     @field_validator("min_free_bytes", mode="after")
     @classmethod
     def validate_min_free_bytes(cls, v: int) -> int:
         if v < 0:
             raise ValueError(f"download.min_free_bytes must be >= 0, got {v!r}")
+        return v
+
+    @field_validator("orphan_max_age_seconds", mode="after")
+    @classmethod
+    def validate_orphan_max_age_seconds(cls, v: int) -> int:
+        if v < 0:
+            raise ValueError(f"download.orphan_max_age_seconds must be >= 0, got {v!r}")
         return v
 
 

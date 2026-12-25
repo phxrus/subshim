@@ -33,6 +33,7 @@ from subshim.logging_setup import (
 from subshim.services.enrichment_service import EnrichmentService
 from subshim.services.library import LibraryService
 from subshim.services.lyrics import LyricsService
+from subshim.services.orphan_sweep import OrphanSweeper
 from subshim.services.playlist_sync import run_auto_update_pass
 from subshim.services.stream import StreamService
 
@@ -106,6 +107,10 @@ def get_stream_service() -> StreamService:
 # cache_ttl value; the SQLite index query itself is cheap.
 _CACHE_SWEEP_INTERVAL_SECONDS = 300.0
 
+# Orphan sweep period: 5 minutes. A fixed interval keeps orphan temp files
+# bounded without a busy loop; the directory scan itself is cheap.
+_ORPHAN_SWEEP_INTERVAL_SECONDS = 300.0
+
 
 async def _cache_sweep_loop(storage: TrackIndex, ttl_minutes: int) -> None:
     """Periodically delete expired tmp tracks (storage_mode=cache)."""
@@ -120,6 +125,33 @@ async def _cache_sweep_loop(storage: TrackIndex, ttl_minutes: int) -> None:
                 logger.info("cache_swept", removed=len(removed))
         except Exception as exc:
             logger.warning("cache_sweep_failed", error=str(exc))
+
+
+async def _orphan_sweep_loop(
+    downloads_dir: Path, max_age_seconds: int, stream_service: StreamService
+) -> None:
+    """Periodically delete orphan ``.part``/``.tagging`` temp files.
+
+    Runs only when ``orphan_max_age_seconds`` is non-zero. Never deletes a temp
+    path belonging to an active/in-flight download.
+    """
+    sweeper = OrphanSweeper(
+        downloads_dir,
+        max_age_seconds,
+        is_active_temp=stream_service.is_active_temp,
+    )
+    while True:
+        await asyncio.sleep(_ORPHAN_SWEEP_INTERVAL_SECONDS)
+        try:
+            result = await sweeper.sweep()
+            if result["removed"]:
+                logger.info(
+                    "download_orphan_sweep",
+                    removed=len(result["removed"]),
+                    failed=len(result["failed"]),
+                )
+        except Exception as exc:
+            logger.warning("download_orphan_sweep_failed", error=str(exc))
 
 
 async def _wait_for_next_auto_update(
@@ -202,6 +234,19 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         cache_sweep_task = asyncio.create_task(
             _cache_sweep_loop(_storage, settings.cache_ttl),
             name="cache-sweeper",
+        )
+
+    # Orphan sweep: delete stale .part/.tagging temp files. Runs when
+    # download.orphan_max_age_seconds is non-zero.
+    orphan_sweep_task: asyncio.Task[None] | None = None
+    if settings.download.orphan_max_age_seconds > 0:
+        orphan_sweep_task = asyncio.create_task(
+            _orphan_sweep_loop(
+                Path(settings.download.downloads_dir),
+                settings.download.orphan_max_age_seconds,
+                get_stream_service(),
+            ),
+            name="orphan-sweeper",
         )
 
     # Enrichment service: load enrichers and create the runner.
@@ -303,6 +348,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         cache_sweep_task.cancel()
         with suppress(asyncio.CancelledError):
             await cache_sweep_task
+    if orphan_sweep_task is not None:
+        orphan_sweep_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await orphan_sweep_task
     if _stream_service is not None:
         await _stream_service.aclose()
     if _enrichment_service is not None:

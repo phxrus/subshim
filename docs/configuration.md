@@ -251,6 +251,39 @@ HTTP 500.
 
 ---
 
+## Orphan temp-file sweep (`download.orphan_max_age_seconds`)
+
+`download.orphan_max_age_seconds` sweeps stale ``.part``/``.tagging`` temp
+files from `download.downloads_dir`. Every 5 minutes the sweep scans
+`downloads_dir` (recursively, never following symlinks) and deletes regular
+files whose extension matches ``.part`` or ``.tagging`` and whose mtime age is
+at least `orphan_max_age_seconds` seconds. A temp path belonging to an active
+(in-flight) download is never deleted, even if old; missing files and unlink
+failures are logged and never crash the sweep or the server.
+
+|Field|Type|Default|What it does|
+|---|---|---|---|
+|`download.orphan_max_age_seconds`|int (seconds)|`86400`|delete ``.part``/``.tagging`` temp files older than this many seconds; `0` disables the sweep entirely|
+
+```yaml
+download:
+  orphan_max_age_seconds: 86400   # 24 h; 0 = disabled (default)
+```
+
+Temp files are created by A1 download staging (``.part`` while streaming, then
+``.tagging`` during tagging, then atomically moved into place). A crash or
+network failure can leave them behind; the sweep bounds how long they can linger.
+Only files under `download.downloads_dir` are ever considered — never
+`download.persisted_dir`, never outside `downloads_dir`, never other extensions,
+never directories, never symlinks.
+
+Structured events: `download_orphan_swept` (path, age_seconds) on removal and
+`download_orphan_sweep_failed` (path, error) on unlink failure. Cadence is fixed
+at 5 minutes (no second config key); set `orphan_max_age_seconds` to `0` to opt
+out.
+
+---
+
 ## Logging
 
 The `logging` section configures both `structlog` events and stdlib loggers in
@@ -474,6 +507,7 @@ variables work without a double underscore.
 |`SUBSHIM_DOWNLOAD__DOWNLOADS_DIR`|download.downloads_dir|directory downloads are staged in (default `downloads`, relative to cwd unless `SUBSHIM_DATA_DIR` set; the Docker image bakes `/cache/downloads`)|
 |`SUBSHIM_DOWNLOAD__PERSISTED_DIR`|download.persisted_dir|directory promoted tracks move to (default `downloads-persisted`, relative to cwd unless `SUBSHIM_DATA_DIR` set; the Docker image bakes `/cache/persisted`)|
 |`SUBSHIM_DOWNLOAD__MIN_FREE_BYTES`|download.min_free_bytes|minimum free bytes required before a new download starts; `0` disables the check (default `0`)|
+|`SUBSHIM_DOWNLOAD__ORPHAN_MAX_AGE_SECONDS`|download.orphan_max_age_seconds|delete ``.part``/``.tagging`` temp files older than this many seconds; `0` disables the sweep (default `86400`)|
 |`SUBSHIM_PATH_TEMPLATE`|path_templates.default|path template for the downloaded file|
 |`SUBSHIM_STORAGE_MODE`|storage_mode|`cache` or `persist`|
 |`SUBSHIM_CACHE_TTL`|cache_ttl|cache retention in minutes in `cache` mode|

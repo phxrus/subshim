@@ -313,6 +313,56 @@ def test_cache_ttl_negative_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "cache_ttl" in str(exc_info.value).lower()
 
 
+def test_orphan_max_age_seconds_default_is_86400(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Default orphan_max_age_seconds is 86400."""
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
+
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    assert settings.download.orphan_max_age_seconds == 86400
+
+
+def test_orphan_max_age_seconds_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """SUBSHIM_DOWNLOAD__ORPHAN_MAX_AGE_SECONDS parses into orphan_max_age_seconds."""
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
+    monkeypatch.setenv("SUBSHIM_DOWNLOAD__ORPHAN_MAX_AGE_SECONDS", "7200")
+
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    assert settings.download.orphan_max_age_seconds == 7200
+
+
+def test_orphan_max_age_seconds_zero_is_allowed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """orphan_max_age_seconds of 0 disables the sweep."""
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
+    monkeypatch.setenv("SUBSHIM_DOWNLOAD__ORPHAN_MAX_AGE_SECONDS", "0")
+
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    assert settings.download.orphan_max_age_seconds == 0
+
+
+def test_orphan_max_age_seconds_negative_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Negative orphan_max_age_seconds raises ValidationError."""
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
+    monkeypatch.setenv("SUBSHIM_DOWNLOAD__ORPHAN_MAX_AGE_SECONDS", "-1")
+
+    with pytest.raises(Exception) as exc_info:
+        Settings(_env_file=None)  # type: ignore[call-arg]
+
+    assert "orphan_max_age_seconds" in str(exc_info.value).lower()
+
+
 @pytest.mark.skipif(
     sys.platform != "win32",
     reason="Windows default data_dir; localised to Windows only",
