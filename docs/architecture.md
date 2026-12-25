@@ -354,6 +354,33 @@ class PathTemplate:
 
 - **No admin UI. No web dashboard.
 
+### 4.7 Circuit breaker (per-upstream, ADR-0029) — (decided)
+
+**What it does:**
+- Wraps upstream provider calls with a per-`(provider_id, upstream_host)` circuit breaker.
+- Counts upstream failures (HTTP 5xx, transport/timeout errors) and successes (HTTP 2xx/4xx).
+- Opens the breaker after `circuit_breaker.failure_threshold` consecutive failures (default 5).
+- While open, admits fail fast with `CircuitOpenError` (Subsonic code 0) — no upstream call is attempted.
+- After `circuit_breaker.cooldown_seconds` (default 30s), transitions to half-open and allows one probe call.
+- Probe success closes the breaker (failure count resets); probe failure reopens for a full cooldown.
+- Neutral outcomes (cancellation, validation errors, local OS errors) do not change the failure count.
+- Local-only providers (empty host, e.g. filesystem paths) use an empty-host breaker that never opens.
+
+**States:** `closed` → `open` → `half_open` → `closed`. The `open → half_open` transition happens only after the cooldown elapses; `half_open → closed` on probe success; `half_open → open` on probe failure.
+
+**Fail-fast behavior by call site:**
+- **LibraryService.search** — skips open providers; returns partial results from healthy providers. `search_all` raises `ProviderUnavailableError` when all providers are open.
+- **LibraryService.get_track / get_album / get_artist** — direct-ID calls fail fast with `CircuitOpenError` when the provider's breaker is open.
+- **Relay (`/rest/{method}` passthrough)** — admission is checked before the upstream HTTP call; while open, `getArtistInfo2`/`getTopSongs` return a degraded empty envelope (HTTP 200); other methods return `CircuitOpenError` (code 0, message preserved).
+- **Gateway auth (`_upstream_accepts` ping)** — breaker open refuses the ping without network; authentication falls through as failed.
+- **4xx responses** are counted as success (client error, not upstream failure).
+
+**Logging:** emits `circuit_open` (WARNING) and `circuit_recovered` (INFO) events with `provider`, `host`, `failure_count`, `cooldown_seconds`, `retry_after_seconds`. No URLs with credentials are logged.
+
+**Config:** `circuit_breaker.enabled` (default `true`), `circuit_breaker.failure_threshold` (default `5`), `circuit_breaker.cooldown_seconds` (default `30.0`). Disable via `enabled: false` or `SUBSHIM_CIRCUIT_BREAKER__ENABLED=false`.
+
+---
+
 ## 5. Data flows
 
 ### 5.1 Metadata (`search3`, `getAlbum`, `getMusicDirectory`)

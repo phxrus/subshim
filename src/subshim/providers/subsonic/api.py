@@ -216,7 +216,9 @@ class SubsonicAPI:
         if subsonic_resp.get("status") == "failed":
             error = subsonic_resp.get("error", {})
             raise SubsonicError(
-                error.get("code", 0), error.get("message", "Unknown error")
+                error.get("code", 0),
+                error.get("message", "Unknown error"),
+                http_status=response.status_code,
             )
 
         return dict(subsonic_resp)
@@ -508,9 +510,11 @@ class SubsonicAPI:
             log_upstream(len(body))
             error = _subsonic_error_from_payload(body)
             if error is not None:
-                raise SubsonicError(*error)
+                raise SubsonicError(*error, http_status=status_code)
             raise SubsonicError(
-                0, f"Upstream stream request failed (HTTP {status_code})"
+                0,
+                f"Upstream stream request failed (HTTP {status_code})",
+                http_status=status_code,
             )
 
         raw_content_type = response.headers.get("Content-Type")
@@ -530,11 +534,12 @@ class SubsonicAPI:
             log_upstream(len(body))
             error = _subsonic_error_from_payload(body)
             if error is not None:
-                raise SubsonicError(*error)
+                raise SubsonicError(*error, http_status=status_code)
             raise SubsonicError(
                 0,
                 "Upstream stream returned non-audio content "
                 f"({raw_content_type or 'unknown content type'})",
+                http_status=status_code,
             )
 
         raw_length = _parse_int(response.headers.get("Content-Length"), -1)
@@ -635,7 +640,8 @@ class SubsonicAPI:
 
 
 class SubsonicError(Exception):
-    def __init__(self, code: int, message: str):
+    def __init__(self, code: int, message: str, *, http_status: int | None = None):
         self.code = code
         self.message = message
+        self.http_status = http_status
         super().__init__(f"Subsonic error {code}: {message}")

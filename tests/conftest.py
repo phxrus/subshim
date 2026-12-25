@@ -108,6 +108,16 @@ def event_loop() -> Generator[asyncio.AbstractEventLoop, None, None]:
 
 
 @pytest.fixture(autouse=True)
+def _isolate_circuit_breakers() -> Generator[None, None, None]:
+    """Reset the process-global circuit breaker registry between tests."""
+    from subshim.core.circuit_breaker import reset_circuit_breakers
+
+    reset_circuit_breakers(clear_hooks=True)
+    yield
+    reset_circuit_breakers(clear_hooks=True)
+
+
+@pytest.fixture(autouse=True)
 def _isolate_subshim_env(monkeypatch: pytest.MonkeyPatch) -> None:
     """Remove SUBSHIM_* from the environment so tests do not depend on the machine.
 

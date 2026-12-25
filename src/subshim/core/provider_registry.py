@@ -200,11 +200,14 @@ class ProviderCandidateRegistry:
                     candidate.id = provider.id
                     candidate.declared_capabilities = declared_list or None
                     candidate.status = ProviderCandidateStatus.LOADED
+                    from subshim.core.circuit_breaker import normalize_upstream_host
+
                     core_registry.register(
                         provider,
                         default=upstream_config.default,
                         search_target=upstream_config.search_target,
                         timeout=upstream_config.timeout,
+                        upstream_host=normalize_upstream_host(upstream_config.url),
                     )
                     logger.info("provider_loaded provider=%s", entry_point.name)
                     continue

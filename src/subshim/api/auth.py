@@ -20,6 +20,14 @@ import time
 from fastapi import HTTPException, Request
 from pydantic import BaseModel
 
+from subshim.core.circuit_breaker import (
+    Outcome,
+    canonical_upstream_provider_id,
+    classify_exception,
+    classify_http_status,
+    get_circuit_breaker_registry,
+    normalize_upstream_host,
+)
 from subshim.core.config import Settings, UpstreamConfig, get_settings
 from subshim.logging_setup import sanitize_url
 
@@ -149,12 +157,21 @@ async def _upstream_accepts(upstream: UpstreamConfig, creds: ClientCredentials) 
     else:
         params["p"] = creds.password or ""
 
+    breaker_registry = get_circuit_breaker_registry()
+    breaker_provider = canonical_upstream_provider_id(upstream.type)
+    breaker_host = normalize_upstream_host(upstream.url)
+    lease = breaker_registry.admit(breaker_provider, breaker_host)
+
     client = create_relay_client_for(upstream, upstream.timeout)
     url = f"{base}/ping" if base.endswith("/rest") else f"{base}/rest/ping"
     started = time.perf_counter()
     try:
         response = await client.get(url, params=params)
+    except asyncio.CancelledError:
+        breaker_registry.record(lease, Outcome.NEUTRAL)
+        raise
     except Exception as exc:
+        breaker_registry.record(lease, classify_exception(exc))
         logger.debug(
             "upstream_http",
             extra={
@@ -167,6 +184,8 @@ async def _upstream_accepts(upstream: UpstreamConfig, creds: ClientCredentials) 
             },
         )
         raise
+    else:
+        breaker_registry.record(lease, classify_http_status(response.status_code))
     finally:
         await client.aclose()
     logger.debug(

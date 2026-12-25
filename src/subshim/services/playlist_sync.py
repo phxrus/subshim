@@ -17,6 +17,7 @@ from collections import Counter, defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import cast
 
 import aiofiles
 import aiofiles.os
@@ -24,6 +25,7 @@ import structlog
 from structlog.contextvars import bound_contextvars, get_contextvars
 
 from subshim.adapters.m3u8 import parse_m3u8, path_line, render_m3u8, write_m3u8_atomic
+from subshim.core.circuit_breaker import call_provider
 from subshim.core.config import PlaylistEntryConfig, PlaylistSyncConfig, Settings
 from subshim.core.models import Playlist
 from subshim.core.provider import ProviderFeature, ProviderRegistry
@@ -190,7 +192,12 @@ async def _fetch_playlist(
         )
     playlist_id = _playlist_lookup_id(job.provider, job.playlist_id)
     try:
-        playlist = await provider.get_playlist(playlist_id)
+        playlist = cast(
+            Playlist | None,
+            await call_provider(
+                provider_registry, provider, "get_playlist", playlist_id
+            ),
+        )
     except Exception as exc:
         raise PlaylistSyncError(
             f"Provider {job.provider} failed to fetch playlist {playlist_id!r}: {exc}"

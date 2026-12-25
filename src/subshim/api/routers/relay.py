@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 import time
 from collections.abc import AsyncIterator, Iterable
@@ -28,6 +29,16 @@ from subshim.api.relay_info import (
     response_kind,
     translate_artist_info_response,
     translate_info_query,
+)
+from subshim.core.circuit_breaker import (
+    DEFAULT_RELAY_OPEN_MESSAGE,
+    CircuitOpenError,
+    Outcome,
+    canonical_upstream_provider_id,
+    classify_exception,
+    classify_http_status,
+    get_circuit_breaker_registry,
+    normalize_upstream_host,
 )
 from subshim.core.config import UpstreamConfig, get_settings
 from subshim.logging_setup import sanitize_url
@@ -293,6 +304,20 @@ def _degraded_empty_response(path: str, request: Request) -> Response | None:
 router: APIRouter = APIRouter(tags=["relay"])
 
 
+def _breaker_open_response(path: str, request: Request) -> Response:
+    """Render a relay fail-fast response without touching the network."""
+    degraded = _degraded_empty_response(path, request)
+    if degraded is not None:
+        return degraded
+    response_format = get_format(request, request.query_params.get("f"))
+    return render_response(
+        SubsonicErrorResponse(
+            error=SubsonicError(code=0, message=DEFAULT_RELAY_OPEN_MESSAGE)
+        ),
+        response_format,
+    )
+
+
 @router.api_route("/rest/{path:path}", methods=_METHODS)
 async def relay(request: Request, path: str) -> Response:
     """Relay an unknown `/rest/*` request to the configured Subsonic upstream."""
@@ -318,10 +343,6 @@ async def relay(request: Request, path: str) -> Response:
     started = time.perf_counter()
     mode = _deployment_mode()
     strip_credentials = mode == "standalone"
-    client = create_relay_client_for(
-        upstream,
-        get_settings().server.request_timeout,
-    )
     headers = _headers(
         request.headers.raw,
         True,
@@ -339,23 +360,42 @@ async def relay(request: Request, path: str) -> Response:
         else:
             content = _limited_body(request, limit)
     except _BodyTooLarge:
-        await client.aclose()
         return JSONResponse(status_code=413, content=too_large)
 
+    breaker_registry = get_circuit_breaker_registry()
+    breaker_provider = canonical_upstream_provider_id(upstream.type)
+    breaker_host = normalize_upstream_host(upstream.url)
+    try:
+        breaker_lease = breaker_registry.admit(breaker_provider, breaker_host)
+    except CircuitOpenError:
+        return _breaker_open_response(path, request)
+
+    client = create_relay_client_for(
+        upstream,
+        get_settings().server.request_timeout,
+    )
     query = translate_info_query(
         path,
         _relay_query(request.url.query, upstream, mode),
     )
-    outbound = client.build_request(
-        request.method,
-        _upstream_url(upstream.url, f"/rest/{path}", query),
-        headers=headers,
-        content=content,
-    )
+    try:
+        outbound = client.build_request(
+            request.method,
+            _upstream_url(upstream.url, f"/rest/{path}", query),
+            headers=headers,
+            content=content,
+        )
+    except Exception:
+        breaker_registry.record(breaker_lease, Outcome.NEUTRAL)
+        await client.aclose()
+        raise
     safe_url = sanitize_url(str(outbound.url))
     sent_at = time.perf_counter()
     try:
         upstream_response = await client.send(outbound, stream=True)
+        breaker_registry.record(
+            breaker_lease, classify_http_status(upstream_response.status_code)
+        )
         result = request.app.state.upstream_state.record(
             upstream.name,
             _upstream_host(upstream.url),
@@ -386,9 +426,15 @@ async def relay(request: Request, path: str) -> Response:
                 duration_ms=round((time.perf_counter() - started) * 1000, 1),
             )
     except _BodyTooLarge:
+        breaker_registry.record(breaker_lease, Outcome.NEUTRAL)
         await client.aclose()
         return JSONResponse(status_code=413, content=too_large)
+    except asyncio.CancelledError:
+        breaker_registry.record(breaker_lease, Outcome.NEUTRAL)
+        await client.aclose()
+        raise
     except httpx.HTTPError as exc:
+        breaker_registry.record(breaker_lease, classify_exception(exc))
         await client.aclose()
         result = request.app.state.upstream_state.record(
             upstream.name,

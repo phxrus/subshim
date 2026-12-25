@@ -231,6 +231,34 @@ class EnrichmentConfig(BaseSettings):
     enrichers: dict[str, EnricherConfig] = Field(default_factory=dict)
 
 
+class CircuitBreakerConfig(BaseSettings):
+    """Per-upstream circuit breaker settings (docs/configuration.md, ADR-0029)."""
+
+    model_config = SettingsConfigDict(extra="ignore", frozen=True)
+
+    enabled: bool = True
+    failure_threshold: int = 5
+    cooldown_seconds: float = 30.0
+
+    @field_validator("failure_threshold", mode="after")
+    @classmethod
+    def validate_failure_threshold(cls, v: int) -> int:
+        if v < 1:
+            raise ValueError(
+                f"circuit_breaker.failure_threshold must be >= 1, got {v!r}"
+            )
+        return v
+
+    @field_validator("cooldown_seconds", mode="after")
+    @classmethod
+    def validate_cooldown_seconds(cls, v: float) -> float:
+        if not v > 0:
+            raise ValueError(
+                f"circuit_breaker.cooldown_seconds must be greater than 0, got {v!r}"
+            )
+        return v
+
+
 class DownloadConfig(BaseSettings):
     enabled: bool = False
     concurrent_downloads: int = 3
@@ -372,6 +400,7 @@ class Settings(BaseSettings):
     tagging: TaggingConfig = Field(default_factory=TaggingConfig)
     lyrics: LyricsConfig = Field(default_factory=LyricsConfig)
     download: DownloadConfig = Field(default_factory=DownloadConfig)
+    circuit_breaker: CircuitBreakerConfig = Field(default_factory=CircuitBreakerConfig)
     enrichment: EnrichmentConfig = Field(default_factory=EnrichmentConfig)
     library: LibraryConfig = Field(default_factory=LibraryConfig)
     playlist_sync: PlaylistSyncConfig = PlaylistSyncConfig()
@@ -678,6 +707,9 @@ def load_config(
         settings = _DefaultsSettings(**yaml_data)
     else:
         settings = Settings(**yaml_data)
+    from subshim.core.circuit_breaker import reset_circuit_breakers
+
+    reset_circuit_breakers()
     return settings
 
 
