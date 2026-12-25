@@ -146,7 +146,7 @@ mkdir -p config data downloads persisted
 chown -R 1000:1000 config data downloads persisted
 ```
 
-`SUBSHIM_DOWNLOAD__ENABLED=true` is required for downloads to actually run; without it the image's baked-in `SUBSHIM_DOWNLOAD__DOWNLOADS_DIR=/cache/downloads` and `SUBSHIM_DOWNLOAD__PERSISTED_DIR=/cache/persisted` paths still apply but nothing is staged there. `/cache/downloads` is the TTL-swept temp cache (disposable); `/cache/persisted` holds starred / rated≥`promote_min_rating` tracks and is never swept — back it up.
+`SUBSHIM_DOWNLOAD__ENABLED=true` is required for downloads to actually run; without it the image's baked-in `SUBSHIM_DOWNLOAD__DOWNLOADS_DIR=/cache/downloads` and `SUBSHIM_DOWNLOAD__PERSISTED_DIR=/cache/persisted` paths still apply but nothing is staged there. `/cache/downloads` is the TTL-swept temp cache (disposable); `/cache/persisted` holds tracks rated≥`promote_min_rating` (promotion happens only on `setRating`, not on star) and is never swept — back it up.
 
 Place `config.yaml` in `config/` (see `config.yaml.example`).
 
