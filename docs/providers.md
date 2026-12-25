@@ -241,14 +241,42 @@ the package and class, update `id`/`name`/`capabilities`, the entry point, and
 
 ## How to install a provider
 
-1. Install the package (it depends on a released `subshim` from PyPI — never
-   pin a VCS revision):
+1. Install the package into the plugin directory. In the Docker setup the
+   plugin folder is mounted at `/plugins` (`SUBSHIM_PLUGINS_DIR=/plugins`) and
+   filling it is a one-off step outside the service. Add an exact pin to
+   `/config/plugins.yaml`:
+
+   ```yaml
+   plugins:
+     - subshim-provider-yandex==0.6.2
+   ```
+
+   and run sync:
+
+   ```bash
+   docker compose run --rm --entrypoint subshim subshim \
+     plugins sync --manifest /config/plugins.yaml
+   ```
+
+   Outside Docker (or for local development), install the package with pip
+   (it depends on a released `subshim` from PyPI — never pin a VCS revision):
 
    ```bash
    pip install subshim-provider-yandex==0.3.0
    ```
 
    Or, from source, `pip install -e ".[testkit]"` in the provider repo.
+   `plugins sync` defaults `--target` to `SUBSHIM_PLUGINS_DIR`, accepts only
+   exact `name==version` pins in the manifest, never installs `subshim` into
+   the target, checks the plugin's `Requires-Dist` against core (failing on a
+   core-version conflict rather than shadowing it), skips shared dependencies
+   already satisfied by core, and installs missing shared dependencies into
+   the target. It is an offline no-op when the manifest and installed state
+   already match; re-run it after editing a pin. See
+   [`docs/configuration.md`](configuration.md) for the manifest schema and
+   rollback details. Discovery happens once at startup — restart the container
+   after sync. Adding, removing or updating a plugin does not require an image
+   rebuild.
 
 2. Add a matching `upstreams` entry in `config.yaml`:
 

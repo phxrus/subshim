@@ -711,6 +711,43 @@ def plugins_list(
     console.print(table)
 
 
+@plugins_app.command(name="sync")
+def plugins_sync(
+    manifest: Annotated[
+        Path,
+        typer.Option(
+            "--manifest",
+            help="Path to the plugins manifest (exact-pinned plugins.yaml)",
+        ),
+    ] = Path("/config/plugins.yaml"),
+    target: Annotated[
+        Path | None,
+        typer.Option(
+            "--target",
+            help=("Plugin target directory (defaults to SUBSHIM_PLUGINS_DIR)"),
+        ),
+    ] = None,
+) -> None:
+    """Install pinned plugins from the manifest into the plugins target."""
+    from subshim.core.plugin_sync import (
+        PluginSyncError,
+        resolve_target,
+        sync_plugins,
+    )
+
+    try:
+        target_dir = resolve_target(target)
+        result = sync_plugins(manifest, target_dir)
+    except PluginSyncError as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    if result.changed:
+        typer.echo(f"Synced {len(result.plugins)} plugin(s) to {result.target}")
+    else:
+        typer.echo(f"Plugins already up to date in {result.target}")
+
+
 @app.command(name="preview-path")
 def preview_path(
     template: Annotated[
