@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- Plugins directory loader: `SUBSHIM_PLUGINS_DIR`, when set, is appended to the end of `sys.path` before provider and enricher entry-point discovery so plugin distributions installed under that directory are discovered; unset or empty/whitespace leaves `sys.path` and behavior unchanged.
+
 ### Documentation
 - FAQ: Feishin lyrics troubleshooting note — the client can send zero `getLyrics*` requests even with `openSubsonic: true` and `songLyrics` v1 advertised; set Feishin's lyrics source to "server" and recreate the connection, then inspect its `getOpenSubsonicExtensions` expectations if lyrics are still empty (docs/faq.md).
 

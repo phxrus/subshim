@@ -14,7 +14,10 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
-from subshim.core.plugin_discovery import classify_entry_point
+from subshim.core.plugin_discovery import (
+    classify_entry_point,
+    ensure_plugins_dir_on_sys_path,
+)
 from subshim.core.provider import (
     CAPABILITY_METHOD_MAP,
     PLUGIN_API_VERSION,
@@ -91,6 +94,7 @@ class ProviderCandidateRegistry:
         """
         from subshim.api.main import canonical_provider_type
 
+        ensure_plugins_dir_on_sys_path()
         for entry_point in importlib.metadata.entry_points(group="subshim.providers"):
             is_builtin_flag, declared, reason = classify_entry_point(entry_point)
             dist = entry_point.dist

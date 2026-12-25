@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import importlib.metadata
 import logging
+import os
+import sys
 
 from subshim.core.provider import PLUGIN_API_VERSION
 
@@ -19,6 +21,23 @@ logger = logging.getLogger(__name__)
 
 _CORE_DIST_NAME = "subshim"
 _PLUGIN_API_PREFIX = "subshim-plugin-api-"
+_PLUGINS_DIR_ENV = "SUBSHIM_PLUGINS_DIR"
+
+
+def ensure_plugins_dir_on_sys_path() -> None:
+    """Append ``SUBSHIM_PLUGINS_DIR`` to the end of ``sys.path`` when set.
+
+    Unset or empty/whitespace values disable the plugins directory loader and
+    leave ``sys.path`` untouched. The directory is appended (never prepended)
+    so core, venv and site-packages keep import precedence, and it is added at
+    most once even if it is already on ``sys.path``. A missing directory is
+    tolerated: the import machinery simply ignores it.
+    """
+    value = os.environ.get(_PLUGINS_DIR_ENV, "").strip()
+    if not value:
+        return
+    if value not in sys.path:
+        sys.path.append(value)
 
 
 def is_builtin(entry_point: importlib.metadata.EntryPoint) -> bool:
@@ -88,6 +107,7 @@ def discover_entry_points() -> list[importlib.metadata.EntryPoint]:
     When the version does not match or the extra is missing, the provider is
     skipped with a warning.
     """
+    ensure_plugins_dir_on_sys_path()
     discovered: list[importlib.metadata.EntryPoint] = []
     for entry_point in importlib.metadata.entry_points(group="subshim.providers"):
         _builtin, declared, reason = classify_entry_point(entry_point)
@@ -117,6 +137,7 @@ def discover_enricher_entry_points() -> list[importlib.metadata.EntryPoint]:
     When the version does not match or the extra is missing, the enricher is
     skipped with a warning.
     """
+    ensure_plugins_dir_on_sys_path()
     discovered: list[importlib.metadata.EntryPoint] = []
     for entry_point in importlib.metadata.entry_points(group="subshim.enrichers"):
         _builtin, declared, reason = classify_entry_point(entry_point)

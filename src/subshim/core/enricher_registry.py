@@ -16,7 +16,10 @@ from enum import Enum
 from typing import Any
 
 from subshim.core.enricher import check_enricher_capabilities
-from subshim.core.plugin_discovery import classify_entry_point
+from subshim.core.plugin_discovery import (
+    classify_entry_point,
+    ensure_plugins_dir_on_sys_path,
+)
 from subshim.core.provider import PLUGIN_API_VERSION, ProviderFeature
 
 logger = logging.getLogger(__name__)
@@ -88,6 +91,7 @@ class EnricherCandidateRegistry:
         """
         seen_ids: set[str] = set()
 
+        ensure_plugins_dir_on_sys_path()
         for entry_point in importlib.metadata.entry_points(group=_ENRICHER_GROUP):
             _builtin, declared, reason = classify_entry_point(entry_point)
             dist = entry_point.dist
