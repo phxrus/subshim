@@ -18,6 +18,12 @@ from subshim.api.errors import SubsonicErrorMiddleware, register_error_handlers
 from subshim.api.routes import router as api_router
 from subshim.core.circuit_breaker import call_provider
 from subshim.core.config import Settings, get_settings
+from subshim.core.metrics import (
+    METRICS_CONTENT_TYPE,
+    Metrics,
+    configure_metrics,
+    use_metrics,
+)
 from subshim.core.provider import ProviderRegistry
 from subshim.core.provider_registry import (
     ProviderCandidate,
@@ -496,12 +502,83 @@ class _RequestLoggingMiddleware:
                 emit(response_status or 500)
 
 
+class _MetricsMiddleware:
+    """Record HTTP request count, status and latency by matched route template.
+
+    The metrics scrape endpoint is excluded from its own instrumentation.
+    Labels never include the raw request path, query string or path params;
+    unmatched requests use a fixed ``unmatched`` route label.
+    """
+
+    def __init__(
+        self,
+        app: ASGIApp,
+        *,
+        metrics: Metrics,
+        excluded_path: str | None,
+    ) -> None:
+        self.app = app
+        self.metrics = metrics
+        self.excluded_path = excluded_path
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        path = str(scope.get("path", ""))
+        if self.excluded_path is not None and path == self.excluded_path:
+            await self.app(scope, receive, send)
+            return
+
+        started = time.perf_counter()
+        response_status: int | None = None
+        observed = False
+
+        async def send_wrapper(message: Message) -> None:
+            nonlocal response_status
+            if message["type"] == "http.response.start":
+                response_status = int(message["status"])
+            await send(message)
+
+        def observe() -> None:
+            nonlocal observed
+            if observed:
+                return
+            observed = True
+            route = scope.get("route")
+            route_path = getattr(route, "path", None)
+            if self.excluded_path is not None and route_path == self.excluded_path:
+                return
+            try:
+                self.metrics.observe_http_request(
+                    method=scope.get("method", ""),
+                    route=route_path if route is not None else "unmatched",
+                    status=response_status if response_status is not None else 500,
+                    duration_seconds=time.perf_counter() - started,
+                )
+            except Exception:
+                logger.warning("http_metrics_update_failed", exc_info=True)
+
+        with use_metrics(self.metrics):
+            try:
+                await self.app(scope, receive, send_wrapper)
+            except BaseException:
+                observe()
+                raise
+            finally:
+                observe()
+
+
 def create_app(config_path: Path | None = None) -> FastAPI:
     global _config_path, _config_missing
     _config_path = config_path
     _config_missing = config_path is not None and not config_path.exists()
     settings = get_settings()
     configure_logging(settings.logging)
+    metrics_enabled = settings.observability.metrics_enabled
+    metrics_path = settings.observability.metrics_path
+    app_metrics = configure_metrics(enabled=metrics_enabled)
 
     app = FastAPI(
         title="Subshim",
@@ -514,9 +591,15 @@ def create_app(config_path: Path | None = None) -> FastAPI:
     # Per-upstream reachability state (R5) lives on app state, injected into
     # the relay routes via request.app.state — no module-level singleton.
     app.state.upstream_state = UpstreamState()
+    app.state.metrics = app_metrics
     app.add_middleware(SubsonicErrorMiddleware)
     # Outermost so it records the status after error-layer envelope mapping.
     app.add_middleware(_RequestLoggingMiddleware)
+    app.add_middleware(
+        _MetricsMiddleware,
+        metrics=app_metrics,
+        excluded_path=metrics_path if metrics_enabled else None,
+    )
 
     # CORS
     if settings.server.cors_origins:
@@ -543,13 +626,16 @@ def create_app(config_path: Path | None = None) -> FastAPI:
     async def health() -> dict[str, str]:
         return {"status": "ok", "version": __version__}
 
-    if settings.observability.metrics_enabled:
+    if metrics_enabled:
 
-        @app.get(settings.observability.metrics_path)
-        async def metrics() -> Response:
-            from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
-
-            return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
+        @app.get(metrics_path)
+        async def metrics_endpoint() -> Response:
+            try:
+                content = app_metrics.render()
+            except Exception:
+                logger.warning("metrics_endpoint_render_failed", exc_info=True)
+                content = b""
+            return Response(content=content, media_type=METRICS_CONTENT_TYPE)
 
     return app
 
