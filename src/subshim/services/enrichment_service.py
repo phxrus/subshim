@@ -15,7 +15,11 @@ from typing import Any, cast
 import structlog
 
 from subshim.core.config import Settings, get_settings
-from subshim.core.enricher import AudioSource, EnricherProvider
+from subshim.core.enricher import (
+    AudioSource,
+    EnricherProvider,
+    select_enrichers_for_audio,
+)
 from subshim.core.enricher_registry import (
     EnricherCandidate,
     EnricherCandidateRegistry,
@@ -318,13 +322,7 @@ class EnrichmentService:
 
     def _select_for_audio(self, audio: AudioSource | None) -> list[EnricherProvider]:
         """Enrichers applicable to the audio already available for a track."""
-        if audio is not None:
-            return list(self._enrichers)
-        return [
-            enricher
-            for enricher in self._enrichers
-            if not getattr(enricher, "requires_audio", False)
-        ]
+        return select_enrichers_for_audio(self._enrichers, audio)
 
     async def _drain_background_tasks(self) -> None:
         """Await persistence tasks scheduled by the runner callbacks."""

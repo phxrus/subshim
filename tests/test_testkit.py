@@ -14,7 +14,7 @@ import importlib.metadata
 import json
 import pathlib
 from collections.abc import AsyncIterator
-from typing import Any, ClassVar
+from typing import Any, ClassVar, cast
 from unittest.mock import MagicMock
 
 import pytest
@@ -22,12 +22,22 @@ from _pytest.outcomes import Skipped
 
 import subshim.testkit.conformance_plugin as conformance_plugin
 import subshim.testkit.plugin as plugin
+from subshim.core.enricher import (
+    AudioSource,
+    EnricherProvider,
+    MetadataPatch,
+    select_enrichers_for_audio,
+)
 from subshim.core.models import Album, Quality, StreamHandle, Track
 from subshim.core.provider import MusicProvider, ProviderFeature, SearchResult
 from subshim.testkit.plugin import (
     check_capabilities,
     check_capability_methods,
     check_cover_art,
+    check_enricher_close,
+    check_enricher_contract,
+    check_enricher_enrich,
+    check_enricher_requires_audio,
     check_get_track_idempotent,
     check_lossless_fallback,
     check_manifest,
@@ -327,7 +337,7 @@ def test_pytest_addoption_registers_conformance_option() -> None:
         "--conformance",
         action="store_true",
         default=False,
-        help="Run conformance tests for providers (skipped otherwise)",
+        help="Run conformance tests for providers and enrichers (skipped otherwise)",
     )
     parser.addoption.assert_any_call(
         "--provider",
@@ -516,6 +526,30 @@ def test_pytest_collection_modifyitems_provider_filters_to_named_provider() -> N
     other.keywords = {"conformance": True}
     other.nodeid = "test_conformance.py::test_foo[spotify]"
     items: list[Any] = [matching, other]
+    conformance_plugin.pytest_collection_modifyitems(config, items)
+    assert items == [matching]
+
+
+def test_pytest_collection_modifyitems_provider_ignores_enricher_items() -> None:
+    """--provider never selects enricher conformance tests."""
+    config = MagicMock()
+    config.getoption.side_effect = lambda name: (
+        False
+        if name == "--conformance"
+        else ["yandex"]
+        if name == "--provider"
+        else None
+    )
+    config.option = MagicMock(markexpr="")
+    matching = MagicMock()
+    matching.keywords = {"conformance": True}
+    matching.name = "test_conformance_search[yandex]"
+    matching.nodeid = "test_conformance.py::test_conformance_search[yandex]"
+    enricher = MagicMock()
+    enricher.keywords = {"conformance": True}
+    enricher.name = "test_conformance_enricher_contract[yandex]"
+    enricher.nodeid = "test_conformance.py::test_conformance_enricher_contract[yandex]"
+    items: list[Any] = [matching, enricher]
     conformance_plugin.pytest_collection_modifyitems(config, items)
     assert items == [matching]
 
@@ -1770,3 +1804,418 @@ def test_conformance_mark_collects_at_least_one_test() -> None:
         "conformance selector matched no tests; item 125 slice 1 made the "
         "conformance marker mandatory. Restore the marked conformance tests."
     )
+
+
+# ---------------------------------------------------------------------------
+# Enricher conformance checks
+# ---------------------------------------------------------------------------
+
+
+class ConformingEnricher(EnricherProvider):
+    """Reference stub enricher satisfying every enricher conformance check."""
+
+    id = "test-enricher"
+    name = "Test Enricher"
+    capabilities: ClassVar[frozenset[ProviderFeature]] = frozenset(
+        {ProviderFeature.BPM}
+    )
+
+    async def enrich(
+        self, track: Track, *, audio: AudioSource | None = None
+    ) -> MetadataPatch:
+        return MetadataPatch(bpm=120)
+
+
+class RequiresAudioEnricher(EnricherProvider):
+    """requires_audio=True enricher that must be skipped without audio."""
+
+    id = "test-requires-audio"
+    name = "Test Requires Audio"
+    capabilities: ClassVar[frozenset[ProviderFeature]] = frozenset(
+        {ProviderFeature.GENRE}
+    )
+    requires_audio = True
+
+    async def enrich(
+        self, track: Track, *, audio: AudioSource | None = None
+    ) -> MetadataPatch:
+        if audio is None:
+            raise RuntimeError("audio is required")
+        return MetadataPatch(genre="Rock")
+
+
+def test_conforming_enricher_passes_all_checks() -> None:
+    """A conforming enricher passes every enricher conformance check."""
+    check_enricher_contract(ConformingEnricher)
+    check_enricher_enrich(ConformingEnricher)
+    check_enricher_requires_audio(ConformingEnricher)
+    check_enricher_close(ConformingEnricher)
+    check_enricher_contract(RequiresAudioEnricher)
+    check_enricher_enrich(RequiresAudioEnricher)
+    check_enricher_requires_audio(RequiresAudioEnricher)
+    check_enricher_close(RequiresAudioEnricher)
+
+
+def test_check_enricher_contract_rejects_non_subclass() -> None:
+    """A class that does not implement EnricherProvider fails the contract."""
+    with pytest.raises(AssertionError, match="EnricherProvider subclass"):
+        check_enricher_contract(cast(type[EnricherProvider], object))
+
+
+def test_all_enricher_checks_reject_non_subclass() -> None:
+    """Every enricher check rejects an entry point that is not an EnricherProvider."""
+    for check in (
+        check_enricher_contract,
+        check_enricher_enrich,
+        check_enricher_requires_audio,
+        check_enricher_close,
+    ):
+        with pytest.raises(AssertionError, match="EnricherProvider subclass"):
+            check(cast(type[EnricherProvider], object))
+
+
+def test_check_enricher_contract_rejects_missing_capability_method() -> None:
+    """Declaring a capability without its mapped method fails conformance."""
+
+    class MissingEnrichEnricher(EnricherProvider):
+        id = "missing-enrich"
+        name = "Missing Enrich"
+        capabilities: ClassVar[frozenset[ProviderFeature]] = frozenset(
+            {ProviderFeature.MOOD}
+        )
+
+    with pytest.raises(AssertionError, match="missing-enrich"):
+        check_enricher_contract(cast(type[EnricherProvider], MissingEnrichEnricher))
+
+
+def test_check_enricher_contract_rejects_empty_id() -> None:
+    """An empty enricher id fails conformance."""
+
+    class EmptyIdEnricher(ConformingEnricher):
+        id = ""
+
+    with pytest.raises(AssertionError, match="non-empty string"):
+        check_enricher_contract(EmptyIdEnricher)
+
+
+def test_check_enricher_contract_rejects_empty_name() -> None:
+    """An empty enricher name fails conformance."""
+
+    class EmptyNameEnricher(ConformingEnricher):
+        name = ""
+
+    with pytest.raises(AssertionError, match="non-empty string"):
+        check_enricher_contract(EmptyNameEnricher)
+
+
+@pytest.mark.parametrize("priority", ["high", True, 1.5])
+def test_check_enricher_contract_rejects_non_int_priority(priority: Any) -> None:
+    """A non-int (or bool) priority fails conformance."""
+
+    class BadPriorityEnricher(ConformingEnricher):
+        pass
+
+    BadPriorityEnricher.priority = priority
+    with pytest.raises(AssertionError, match="'priority' must be an int"):
+        check_enricher_contract(BadPriorityEnricher)
+
+
+def test_check_enricher_contract_rejects_non_bool_requires_audio() -> None:
+    """A non-bool requires_audio fails conformance."""
+
+    class BadRequiresAudioEnricher(ConformingEnricher):
+        requires_audio: ClassVar[Any] = "yes"
+
+    with pytest.raises(AssertionError, match="'requires_audio' must be a bool"):
+        check_enricher_contract(BadRequiresAudioEnricher)
+
+
+def test_check_enricher_contract_rejects_non_enricher_capability() -> None:
+    """A capability outside ENRICHER_FEATURES fails conformance."""
+
+    class ProviderCapabilityEnricher(ConformingEnricher):
+        capabilities: ClassVar[frozenset[ProviderFeature]] = frozenset(
+            {ProviderFeature.SEARCH}
+        )
+
+    with pytest.raises(AssertionError):
+        check_enricher_contract(ProviderCapabilityEnricher)
+
+
+def test_check_enricher_contract_rejects_empty_capabilities() -> None:
+    """An empty capability set fails conformance."""
+
+    class EmptyCapabilitiesEnricher(ConformingEnricher):
+        capabilities: ClassVar[frozenset[ProviderFeature]] = frozenset()
+
+    with pytest.raises(AssertionError):
+        check_enricher_contract(EmptyCapabilitiesEnricher)
+
+
+def test_check_enricher_contract_requires_subclass_method_not_inherited() -> None:
+    """A capability method inherited from a base enricher does not count."""
+
+    class InheritedEnrichEnricher(ConformingEnricher):
+        id = "inherited-enrich"
+        name = "Inherited Enrich"
+
+    with pytest.raises(AssertionError):
+        check_enricher_contract(InheritedEnrichEnricher)
+
+
+def test_check_enricher_enrich_rejects_wrong_return_type() -> None:
+    """A wrong enrich() return type fails conformance."""
+
+    class WrongReturnEnricher(ConformingEnricher):
+        id = "wrong-return"
+
+        async def enrich(
+            self, track: Track, *, audio: AudioSource | None = None
+        ) -> Any:
+            return {"bpm": 120}
+
+    with pytest.raises(AssertionError, match="must return MetadataPatch"):
+        check_enricher_enrich(WrongReturnEnricher)
+
+
+def test_check_enricher_enrich_rejects_none_without_audio() -> None:
+    """None returned for audio=None is not a MetadataPatch."""
+
+    class NoneWithoutAudioEnricher(ConformingEnricher):
+        id = "none-without-audio"
+
+        async def enrich(
+            self, track: Track, *, audio: AudioSource | None = None
+        ) -> Any:
+            if audio is None:
+                return None
+            return MetadataPatch(bpm=120)
+
+    with pytest.raises(AssertionError, match="must return MetadataPatch"):
+        check_enricher_enrich(NoneWithoutAudioEnricher)
+
+
+def test_check_enricher_enrich_reports_exception() -> None:
+    """An exception from enrich() is reported as a conformance failure."""
+
+    class RaisingEnricher(ConformingEnricher):
+        id = "raising"
+
+        async def enrich(
+            self, track: Track, *, audio: AudioSource | None = None
+        ) -> MetadataPatch:
+            raise RuntimeError("boom")
+
+    with pytest.raises(AssertionError, match="RuntimeError: boom"):
+        check_enricher_enrich(RaisingEnricher)
+
+
+def test_check_enricher_instance_wraps_constructor_error() -> None:
+    """A non-zero-argument enricher constructor fails with a clear message."""
+
+    class BadInitEnricher(ConformingEnricher):
+        id = "bad-init"
+
+        def __init__(self, required: str) -> None:
+            self.required = required
+
+    with pytest.raises(AssertionError, match="constructible with no arguments"):
+        check_enricher_close(cast(type[EnricherProvider], BadInitEnricher))
+
+
+def test_check_enricher_close_rejects_non_idempotent_close() -> None:
+    """close() raising on its second call fails conformance."""
+
+    class NonIdempotentCloseEnricher(ConformingEnricher):
+        id = "non-idempotent-close"
+
+        def __init__(self) -> None:
+            self.closed = 0
+
+        async def close(self) -> None:
+            self.closed += 1
+            if self.closed > 1:
+                raise RuntimeError("already closed")
+
+    with pytest.raises(AssertionError, match="close\\(\\) must be optional"):
+        check_enricher_close(NonIdempotentCloseEnricher)
+
+
+def test_check_enricher_close_rejects_non_callable_close() -> None:
+    """An enricher overriding close with a non-callable fails conformance."""
+
+    class NonCallableCloseEnricher(ConformingEnricher):
+        id = "non-callable-close"
+        close: Any = None
+
+    with pytest.raises(AssertionError, match="close\\(\\) hook must be callable"):
+        check_enricher_close(NonCallableCloseEnricher)
+
+
+def test_select_enrichers_for_audio_skips_requires_audio_without_audio() -> None:
+    """Core selection keeps metadata-only enrichers and skips audio-only ones."""
+    metadata_only = ConformingEnricher()
+    audio_only = RequiresAudioEnricher()
+    assert select_enrichers_for_audio([metadata_only, audio_only], None) == [
+        metadata_only
+    ]
+    audio = AudioSource()
+    audio.track_id = "test:1"
+    assert select_enrichers_for_audio([metadata_only, audio_only], audio) == [
+        metadata_only,
+        audio_only,
+    ]
+
+
+def test_check_enricher_requires_audio_rejects_non_bool() -> None:
+    """check_enricher_requires_audio validates the requires_audio type."""
+
+    class BadRequiresAudioEnricher(ConformingEnricher):
+        requires_audio: ClassVar[Any] = "yes"
+
+    with pytest.raises(AssertionError, match="'requires_audio' must be a bool"):
+        check_enricher_requires_audio(BadRequiresAudioEnricher)
+
+
+def test_check_enricher_requires_audio_detects_core_dropping_metadata_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A core selection regression dropping a metadata-only enricher is caught."""
+    monkeypatch.setattr(
+        plugin, "select_enrichers_for_audio", lambda enrichers, audio: []
+    )
+    with pytest.raises(AssertionError, match="requires_audio=False expects kept"):
+        check_enricher_requires_audio(ConformingEnricher)
+
+
+def test_check_enricher_requires_audio_detects_core_dropping_with_audio(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A core selection regression dropping an enricher with audio is caught."""
+    monkeypatch.setattr(
+        plugin, "select_enrichers_for_audio", lambda enrichers, audio: []
+    )
+    with pytest.raises(AssertionError, match="core drops the enricher"):
+        check_enricher_requires_audio(RequiresAudioEnricher)
+
+
+# ---------------------------------------------------------------------------
+# enricher_class fixture and conformance discovery
+# ---------------------------------------------------------------------------
+
+
+def test_resolve_enricher_class_returns_class_directly() -> None:
+    """_resolve_enricher_class returns the class as-is when given a type."""
+    assert plugin._resolve_enricher_class(ConformingEnricher) is ConformingEnricher
+
+
+def test_resolve_enricher_class_via_entry_point(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """_resolve_enricher_class loads an enricher from its entry point."""
+    mock_ep = MagicMock()
+    mock_ep.name = "test-enricher"
+    mock_ep.load.return_value = ConformingEnricher
+    monkeypatch.setattr(
+        importlib.metadata,
+        "entry_points",
+        lambda group=None: [mock_ep] if group == "subshim.enrichers" else [],
+    )
+    assert plugin._resolve_enricher_class("test-enricher") is ConformingEnricher
+    mock_ep.load.assert_called_once()
+
+
+def test_resolve_enricher_class_unknown_entry_point(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """_resolve_enricher_class calls pytest.fail when no matching entry point."""
+    monkeypatch.setattr(importlib.metadata, "entry_points", lambda group=None: [])
+    with pytest.raises(pytest.fail.Exception, match="no entry point"):
+        plugin._resolve_enricher_class("nonexistent-enricher")
+
+
+def test_enricher_class_parametrized_with_class() -> None:
+    """enricher_class fixture returns the class when parametrized with a type."""
+    request = MagicMock()
+    request.param = ConformingEnricher
+    result = plugin.enricher_class.__wrapped__(request)  # type: ignore[attr-defined]
+    assert result is ConformingEnricher
+
+
+def test_enricher_class_parametrized_with_entry_point(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """enricher_class fixture resolves an entry point name when parametrized."""
+    mock_ep = MagicMock()
+    mock_ep.name = "test-enricher"
+    mock_ep.load.return_value = ConformingEnricher
+    monkeypatch.setattr(
+        importlib.metadata,
+        "entry_points",
+        lambda group=None: [mock_ep] if group == "subshim.enrichers" else [],
+    )
+    request = MagicMock()
+    request.param = "test-enricher"
+    result = plugin.enricher_class.__wrapped__(request)  # type: ignore[attr-defined]
+    assert result is ConformingEnricher
+
+
+def test_enricher_class_no_param_single_entry_point(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """enricher_class fixture uses the single installed enricher."""
+    mock_ep = MagicMock()
+    mock_ep.name = "test-enricher"
+    mock_ep.load.return_value = ConformingEnricher
+    monkeypatch.setattr(
+        importlib.metadata,
+        "entry_points",
+        lambda group=None: [mock_ep] if group == "subshim.enrichers" else [],
+    )
+    request = MagicMock(spec=["param"])
+    del request.param
+    result = plugin.enricher_class.__wrapped__(request)  # type: ignore[attr-defined]
+    assert result is ConformingEnricher
+
+
+def test_enricher_class_no_param_multiple_entry_points(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """enricher_class fixture calls pytest.fail when multiple enrichers installed."""
+    monkeypatch.setattr(
+        importlib.metadata,
+        "entry_points",
+        lambda group=None: (
+            [MagicMock(), MagicMock()] if group == "subshim.enrichers" else []
+        ),
+    )
+    request = MagicMock(spec=["param"])
+    del request.param
+    with pytest.raises(pytest.fail.Exception, match="no enricher name specified"):
+        plugin.enricher_class.__wrapped__(request)  # type: ignore[attr-defined]
+
+
+def test_installed_enricher_names_sorted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Conformance discovery reads the subshim.enrichers entry-point group."""
+    import subshim.testkit.conformance as conformance
+
+    b = MagicMock()
+    b.name = "beta"
+    a = MagicMock()
+    a.name = "alpha"
+    monkeypatch.setattr(
+        importlib.metadata,
+        "entry_points",
+        lambda group=None: [b, a] if group == "subshim.enrichers" else [],
+    )
+    assert conformance._installed_enricher_names() == ["alpha", "beta"]
+
+
+def test_conformance_enricher_cases_accept_reference_enricher() -> None:
+    """The shipped enricher conformance cases pass on a conforming enricher."""
+    import subshim.testkit.conformance as conformance
+
+    conformance.test_conformance_enricher_contract(ConformingEnricher)
+    conformance.test_conformance_enricher_enrich(ConformingEnricher)
+    conformance.test_conformance_enricher_requires_audio(ConformingEnricher)
+    conformance.test_conformance_enricher_close(ConformingEnricher)

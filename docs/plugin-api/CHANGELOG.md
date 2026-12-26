@@ -1,5 +1,15 @@
 # Plugin API changelog
 
+## plugin_api v1.0 (additive, unchanged major) — 2026-12-27 (subshim 1.6.0)
+
+Enricher conformance support (1.6.0 A1). `PLUGIN_API_VERSION` stays `"1"`:
+existing enrichers keep loading unchanged.
+
+- `subshim.core.enricher` adds `select_enrichers_for_audio(enrichers, audio)`,
+  the core selection helper shared by the enrichment service and the testkit:
+  it returns every enricher when audio is available and filters out
+  `requires_audio = True` enrichers when `audio` is `None`.
+
 ## plugin_api v1.0 (additive, unchanged major) — 2026-12-23 (subshim 1.3.0)
 
 Similar songs / radio support added as optional `MusicProvider` methods with

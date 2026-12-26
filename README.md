@@ -96,8 +96,10 @@ work exactly like the built-in ones.
   install steps: [docs/providers.md](docs/providers.md). Add yours with a PR.
 - **Write a provider** — [docs/provider-template.md](docs/provider-template.md),
   contract in [docs/plugin-api/](docs/plugin-api/) (`plugin_api v1.0`).
-- **Test a provider** — the `testkit` extra ships the conformance suite:
-  `pip install "subshim[testkit]"` and `pytest -m conformance`.
+- **Test a provider or enricher** — the `testkit` extra ships the conformance
+  suite: `pip install "subshim[testkit]"` and `pytest --conformance` (or
+  `pytest -m conformance` inside the checkout). It covers installed
+  `subshim.providers` and `subshim.enrichers` entry points.
 - **Provider ideas and provider structure** are inspired by
   [Music Assistant](https://github.com/music-assistant/server).
 
@@ -107,7 +109,7 @@ work exactly like the built-in ones.
 
 ```bash
 pip install subshim
-# with the provider conformance suite
+# with the provider and enricher conformance suite
 pip install "subshim[testkit]"
 ```
 

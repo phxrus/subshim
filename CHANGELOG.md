@@ -4,6 +4,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- Enricher conformance in `subshim[testkit]` (1.6.0 A1): `pytest --conformance`
+  covers installed `subshim.enrichers` entry points — `EnricherProvider`
+  subclass, non-empty `id`/`name`, int `priority`, capability subset and
+  mapped-method checks, `enrich` returning `MetadataPatch`, core
+  `requires_audio` skip without audio, and optional idempotent `close()` — with
+  `docs/plugin-api/enricher.md` documenting how to run it:
+  feat/1.6.0-a1-enricher-conformance (#433)
+
 ### Changed
 - `star` promotes a cached track to `download.persisted_dir` like
   `setRating >= promote_min_rating` (owner decision 2026-12-26); starring an
