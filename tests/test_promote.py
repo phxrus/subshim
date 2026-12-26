@@ -16,6 +16,7 @@ from subshim.core.config import (
 )
 from subshim.core.storage import TrackIndex, TrackMapping
 from subshim.services.library import LibraryService
+from subshim.storage.sqlite import SQLiteTrackIndex
 
 
 def _mapping(
@@ -31,6 +32,7 @@ def _mapping(
         state=state,
         starred=starred,
         rating=rating,
+        downloaded_at="2026-01-01T00:00:00Z",
     )
 
 
@@ -136,3 +138,110 @@ async def test_missing_file_keeps_tmp_no_crash(
 
     assert storage.get.return_value.state == "tmp"
     storage.upsert.assert_not_awaited()
+
+
+def _star_service(storage: TrackIndex) -> LibraryService:
+    registry = MagicMock()
+    registry.get.return_value = None
+    return LibraryService(provider_registry=registry, storage=storage)
+
+
+async def _sqlite_with_mapping(
+    tmp_path: Path, mapping: TrackMapping
+) -> tuple[SQLiteTrackIndex, Path]:
+    index = SQLiteTrackIndex(str(tmp_path / "index.db"))
+    await index.initialize()
+    await index.upsert(mapping)
+    root = (
+        tmp_path / "persisted"
+        if mapping.state == "persisted"
+        else tmp_path / "downloads"
+    )
+    path = root / mapping.local_path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"audio")
+    return index, path
+
+
+@pytest.mark.asyncio
+async def test_star_track_promotes_cached_track_and_updates_index(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _install_settings(monkeypatch, tmp_path)
+    index, src = await _sqlite_with_mapping(
+        tmp_path, _mapping(state="tmp", local_path="a/b.flac")
+    )
+    try:
+        svc = _star_service(index)
+        await svc.star_track("mock:1")
+
+        dst = tmp_path / "persisted" / "a" / "b.flac"
+        assert dst.exists()
+        assert not src.exists()
+        record = await index.get("mock", "1")
+        assert record is not None
+        assert record.state == "persisted"
+        assert record.starred is True
+    finally:
+        await index.close()
+
+
+@pytest.mark.asyncio
+async def test_unstar_after_promotion_keeps_track_persisted(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _install_settings(monkeypatch, tmp_path)
+    index, src = await _sqlite_with_mapping(
+        tmp_path, _mapping(state="tmp", local_path="a/b.flac")
+    )
+    try:
+        svc = _star_service(index)
+        await svc.star_track("mock:1")
+        await svc.unstar_track("mock:1")
+
+        dst = tmp_path / "persisted" / "a" / "b.flac"
+        assert dst.exists()
+        assert not src.exists()
+        record = await index.get("mock", "1")
+        assert record is not None
+        assert record.state == "persisted"
+        assert record.starred is False
+    finally:
+        await index.close()
+
+
+@pytest.mark.asyncio
+async def test_star_track_already_persisted_is_noop(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _install_settings(monkeypatch, tmp_path)
+    index, dst = await _sqlite_with_mapping(
+        tmp_path, _mapping(state="persisted", local_path="a/b.flac")
+    )
+    try:
+        svc = _star_service(index)
+        await svc.star_track("mock:1")
+
+        assert dst.exists()
+        assert not (tmp_path / "downloads" / "a" / "b.flac").exists()
+        record = await index.get("mock", "1")
+        assert record is not None
+        assert record.state == "persisted"
+    finally:
+        await index.close()
+
+
+@pytest.mark.asyncio
+async def test_star_track_not_downloaded_does_not_download(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _install_settings(monkeypatch, tmp_path)
+    storage = _storage(None)
+    svc = _star_service(storage)
+
+    await svc.star_track("mock:1")
+
+    storage.star_track.assert_awaited_once_with("mock", "1")
+    storage.upsert.assert_not_awaited()
+    assert not (tmp_path / "downloads").exists()
+    assert not (tmp_path / "persisted").exists()

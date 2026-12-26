@@ -5,6 +5,8 @@
 # Checks:
 #   ping -> getIndexes -> search3 -> stream (HTTP 200 + non-empty body)   [item 32]
 #   star -> star returns ok, background download lands in /data/downloads     [item 88]
+#           (or is promoted to /data/downloads-persisted when the star is applied
+#           after the download landed) [item 147]
 #   setRating -> rating hits threshold, file promotes to /data/downloads-persisted [item 88]
 #
 # Env: BASE_URL (default http://localhost:18080), U/P (credentials), CONTAINER (log name),
@@ -80,22 +82,36 @@ curl "${common[@]}" "${BASE_URL}/rest/star.view" \
 [ "$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['subsonic-response']['status'])" "${tmp}/star.json")" = "ok" ] || fail "star status != ok"
 echo "star status=ok"
 
-# --- 6. wait for background download to land in /data/downloads ---
+# --- 6. wait for background download to land (/data/downloads or persisted) ---
 echo "== 6. wait for download (container mode only) =="
 if [ "${CONTAINER_MODE}" = true ]; then
-  downloaded=false
+  landed=""
+  promoted_by_star=false
   for i in $(seq 1 30); do
     if docker exec "${CONTAINER}" test -f "/data/downloads/${FLAC_PATH}"; then
-      downloaded=true
+      landed="/data/downloads/${FLAC_PATH}"
+      break
+    fi
+    if docker exec "${CONTAINER}" test -f "/data/downloads-persisted/${FLAC_PATH}"; then
+      landed="/data/downloads-persisted/${FLAC_PATH}"
+      promoted_by_star=true
       break
     fi
     sleep 2
   done
-  [ "${downloaded}" = true ] || fail "download did not land in /data/downloads/${FLAC_PATH}"
-  echo "download landed: /data/downloads/${FLAC_PATH}"
+  if [ -z "${landed}" ]; then
+    fail "download did not land in /data/downloads/${FLAC_PATH} or /data/downloads-persisted/${FLAC_PATH}"
+  fi
+  echo "download landed: ${landed}"
+  if [ "${promoted_by_star}" = true ]; then
+    echo "star promoted the cached download to persisted_dir"
+    host_dir="${HOST_PERSISTED_DIR}"
+  else
+    host_dir="${HOST_DOWNLOADS_DIR}"
+  fi
   # Assert on-host via bind mount (option b).
-  [ -f "${HOST_DOWNLOADS_DIR}/${FLAC_PATH}" ] || fail "download not on host at ${HOST_DOWNLOADS_DIR}/${FLAC_PATH}"
-  echo "download on host: ${HOST_DOWNLOADS_DIR}/${FLAC_PATH}"
+  [ -f "${host_dir}/${FLAC_PATH}" ] || fail "download not on host at ${host_dir}/${FLAC_PATH}"
+  echo "download on host: ${host_dir}/${FLAC_PATH}"
   # Give the background download task time to finish writing the storage
   # record (done after tagging, post file-write). Without this, setRating
   # → promote_if_needed runs before the record exists and promotion never fires.
