@@ -585,6 +585,35 @@ class CircuitBreakerRegistry:
             _invoke_hook(self.on_transition, event)
         for hook in list(self._transition_hooks):
             _invoke_hook(hook, event)
+        # B9b metrics: record transitions, maintain state gauge, derive upstream
+        # availability from breaker state. Never change breaker behavior.
+        try:
+            metrics = get_metrics()
+            if metrics.enabled:
+                provider = event.get("provider", "")
+                host = event.get("host", "")
+                from_state = event.get("from", "")
+                to_state = event.get("to", "")
+                metrics.record_circuit_breaker_transition(
+                    provider=provider,
+                    upstream_host=host,
+                    from_state=from_state,
+                    to_state=to_state,
+                )
+                metrics.set_circuit_breaker_state(
+                    provider=provider,
+                    upstream_host=host,
+                    state=to_state,
+                )
+                # Upstream availability derived from breaker state:
+                # closed/half_open = available (1), open = unavailable (0).
+                metrics.set_upstream_state(
+                    provider=provider,
+                    upstream_host=host,
+                    available=(to_state != "open"),
+                )
+        except Exception:  # pragma: no cover - metrics must never affect behavior
+            logger.exception("circuit_breaker_metrics_failed")
 
     def _notify_fast_fail(self, provider_id: str, host: str) -> None:
         event: TransitionEvent = {

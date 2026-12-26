@@ -14,10 +14,15 @@ values rather than raw credentials or tokens.
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable
+
+from subshim.core.metrics import get_metrics
+
+logger = logging.getLogger("subshim.core.negative_cache")
 
 
 class NegativeTTLCache:
@@ -58,6 +63,12 @@ class NegativeTTLCache:
                 return False
             if now >= expires_at:
                 del self._entries[key]
+                try:
+                    metrics = get_metrics()
+                    if metrics.enabled:
+                        metrics.set_negative_cache_entries(count=len(self._entries))
+                except Exception:  # pragma: no cover - metrics never affect behavior
+                    logger.debug("negative_cache_metrics_failed", exc_info=True)
                 return False
             return True
 
@@ -76,6 +87,12 @@ class NegativeTTLCache:
             while len(self._entries) >= self._max_entries:
                 self._entries.popitem(last=False)
             self._entries[key] = expires_at
+        try:
+            metrics = get_metrics()
+            if metrics.enabled:
+                metrics.set_negative_cache_entries(count=len(self._entries))
+        except Exception:  # pragma: no cover - metrics never affect behavior
+            logger.debug("negative_cache_metrics_failed", exc_info=True)
 
     # --- Backward-compatible aliases for the A3 lyrics cache API ---
     def is_negative(self, key: str) -> bool:
@@ -93,11 +110,23 @@ class NegativeTTLCache:
         """Drop a single cached miss, if present. No-op when absent."""
         with self._lock:
             self._entries.pop(key, None)
+        try:
+            metrics = get_metrics()
+            if metrics.enabled:
+                metrics.set_negative_cache_entries(count=len(self._entries))
+        except Exception:  # pragma: no cover - metrics never affect behavior
+            logger.debug("negative_cache_metrics_failed", exc_info=True)
 
     def clear(self) -> None:
         """Drop every cached miss."""
         with self._lock:
             self._entries.clear()
+        try:
+            metrics = get_metrics()
+            if metrics.enabled:
+                metrics.set_negative_cache_entries(count=len(self._entries))
+        except Exception:  # pragma: no cover - metrics never affect behavior
+            logger.debug("negative_cache_metrics_failed", exc_info=True)
 
     def __len__(self) -> int:
         with self._lock:

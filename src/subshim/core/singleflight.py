@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 from collections.abc import Awaitable, Callable, Hashable, Mapping
 from collections.abc import Set as AbstractSet
 from functools import partial
@@ -25,7 +26,10 @@ from subshim.core.metadata_allowlist import (
     NEGATIVE_CACHE_OPERATIONS,
     SINGLEFLIGHT_OPERATIONS,
 )
+from subshim.core.metrics import get_metrics
 from subshim.core.negative_cache import NegativeTTLCache
+
+logger = logging.getLogger("subshim.core.singleflight")
 
 if TYPE_CHECKING:
     from subshim.core.provider import MusicProvider
@@ -220,6 +224,12 @@ class Singleflight:
             future.add_done_callback(partial(self._cleanup, key))
         elif self.on_join is not None:
             self.on_join(operation)
+            try:
+                metrics = get_metrics()
+                if metrics.enabled:
+                    metrics.record_singleflight_coalesced(operation=operation)
+            except Exception:  # pragma: no cover - metrics never affect behavior
+                logger.debug("singleflight_metrics_failed", exc_info=True)
         return cast(_T, await asyncio.shield(future))
 
     def _cleanup(self, key: _Key, future: asyncio.Future[Any]) -> None:
@@ -302,7 +312,20 @@ async def call_metadata_timed(
     key = _cache_key(operation, provider_id, args)
     if cache.get(key):
         # Cached definitive miss: short-circuit without touching the provider.
+        try:
+            metrics = get_metrics()
+            if metrics.enabled:
+                metrics.record_cache_hit(cache="negative", operation=operation)
+        except Exception:  # pragma: no cover - metrics never affect behavior
+            logger.debug("cache_hit_metrics_failed", exc_info=True)
         return None if operation in _SCALAR_MISS_OPS else _empty_miss_result(operation)
+
+    try:
+        metrics = get_metrics()
+        if metrics.enabled:
+            metrics.record_cache_miss(cache="negative", operation=operation)
+    except Exception:  # pragma: no cover - metrics never affect behavior
+        logger.debug("cache_miss_metrics_failed", exc_info=True)
 
     try:
         result = await _call()

@@ -27,7 +27,10 @@ from prometheus_client import (
     generate_latest,
 )
 
-from subshim.core.metadata_allowlist import SINGLEFLIGHT_OPERATIONS
+from subshim.core.metadata_allowlist import (
+    NEGATIVE_CACHE_OPERATIONS,
+    SINGLEFLIGHT_OPERATIONS,
+)
 
 logger = logging.getLogger("subshim.core.metrics")
 
@@ -176,6 +179,52 @@ def _normalize_sweep_kind(value: object) -> str:
     return ".part"
 
 
+# --- B9b closed enumerations (ADR-0030 §2) ---
+# All labels are bounded enums. Unknown values map to a safe fixed label so
+# callers can never introduce unbounded cardinality or secret/raw values.
+
+CACHE_KINDS: frozenset[str] = frozenset({"negative"})
+CACHE_OPERATIONS: frozenset[str] = frozenset(
+    SINGLEFLIGHT_OPERATIONS | NEGATIVE_CACHE_OPERATIONS
+)
+
+SINGLEFLIGHT_OPERATION_LABELS: frozenset[str] = frozenset(SINGLEFLIGHT_OPERATIONS)
+
+CIRCUIT_STATES: frozenset[str] = frozenset({"closed", "open", "half_open"})
+PLUGIN_GROUPS: frozenset[str] = frozenset({"provider", "enricher"})
+PLUGIN_STATES: frozenset[str] = frozenset({"loaded", "failed", "skipped"})
+
+
+def _normalize_cache_kind(value: object) -> str:
+    if isinstance(value, str) and value in CACHE_KINDS:
+        return value
+    return "unknown"
+
+
+def _normalize_cache_operation(value: object) -> str:
+    if isinstance(value, str) and value in CACHE_OPERATIONS:
+        return value
+    return "other"
+
+
+def _normalize_circuit_state(value: object) -> str:
+    if isinstance(value, str) and value in CIRCUIT_STATES:
+        return value
+    return "unknown"
+
+
+def _normalize_plugin_group(value: object) -> str:
+    if isinstance(value, str) and value in PLUGIN_GROUPS:
+        return value
+    return "unknown"
+
+
+def _normalize_plugin_state(value: object) -> str:
+    if isinstance(value, str) and value in PLUGIN_STATES:
+        return value
+    return "unknown"
+
+
 class Metrics:
     """Prometheus registry plus a no-op facade when metrics are disabled."""
 
@@ -191,6 +240,16 @@ class Metrics:
         self.downloaded_bytes: Counter | None = None
         self.downloads_active: Gauge | None = None
         self.downloads_swept: Counter | None = None
+        # B9b families (ADR-0030 §2)
+        self.circuit_breaker_transitions: Counter | None = None
+        self.circuit_breaker_state: Gauge | None = None
+        self.singleflight_coalesced: Counter | None = None
+        self.cache_hits: Counter | None = None
+        self.cache_misses: Counter | None = None
+        self.negative_cache_entries: Gauge | None = None
+        self.plugins_loaded: Gauge | None = None
+        self.plugin_load_total: Counter | None = None
+        self.upstream_state: Gauge | None = None
         if not enabled:
             return
         try:
@@ -256,6 +315,59 @@ class Metrics:
             "subshim_downloads_swept_total",
             "Orphan temp files swept by kind.",
             ["kind"],
+            registry=registry,
+        )
+        self.circuit_breaker_transitions = Counter(
+            "subshim_circuit_breaker_transitions_total",
+            "Circuit breaker state transitions.",
+            ["provider", "upstream_host", "from", "to"],
+            registry=registry,
+        )
+        self.circuit_breaker_state = Gauge(
+            "subshim_circuit_breaker_state",
+            "Current breaker state: 0=closed, 1=open, 2=half_open.",
+            ["provider", "upstream_host"],
+            registry=registry,
+        )
+        self.singleflight_coalesced = Counter(
+            "subshim_singleflight_coalesced_total",
+            "Singleflight coalesced follower calls by operation.",
+            ["operation"],
+            registry=registry,
+        )
+        self.cache_hits = Counter(
+            "subshim_cache_hits_total",
+            "Cache hits by cache kind and operation.",
+            ["cache", "operation"],
+            registry=registry,
+        )
+        self.cache_misses = Counter(
+            "subshim_cache_misses_total",
+            "Cache misses by cache kind and operation.",
+            ["cache", "operation"],
+            registry=registry,
+        )
+        self.negative_cache_entries = Gauge(
+            "subshim_negative_cache_entries",
+            "Current entries in the generic negative cache.",
+            registry=registry,
+        )
+        self.plugins_loaded = Gauge(
+            "subshim_plugins_loaded",
+            "Discovered plugins currently loaded by group and load state.",
+            ["group", "state"],
+            registry=registry,
+        )
+        self.plugin_load_total = Counter(
+            "subshim_plugin_load_total",
+            "Plugin load outcomes by group and load state.",
+            ["group", "state"],
+            registry=registry,
+        )
+        self.upstream_state = Gauge(
+            "subshim_upstream_state",
+            "Upstream availability derived from breaker state.",
+            ["provider", "upstream_host"],
             registry=registry,
         )
         self.registry = registry
@@ -371,6 +483,143 @@ class Metrics:
         kind_label = _normalize_sweep_kind(kind)
         self._safe(lambda: self.downloads_swept.labels(kind=kind_label).inc())  # type: ignore[union-attr]
 
+    # ------------------------------------------------------------------ #
+    # B9b: breaker / singleflight / cache / plugin / upstream state
+    # ------------------------------------------------------------------ #
+
+    def record_circuit_breaker_transition(
+        self,
+        *,
+        provider: object,
+        upstream_host: object,
+        from_state: object,
+        to_state: object,
+    ) -> None:
+        """Increment breaker state transition counter on actual transitions only."""
+        if not self.enabled or self.circuit_breaker_transitions is None:
+            return
+
+        def update() -> None:
+            self.circuit_breaker_transitions.labels(  # type: ignore[union-attr]
+                _normalize_provider(provider),
+                _normalize_provider(upstream_host),
+                _normalize_circuit_state(from_state),
+                _normalize_circuit_state(to_state),
+            ).inc()
+
+        self._safe(update)
+
+    def set_circuit_breaker_state(
+        self,
+        *,
+        provider: object,
+        upstream_host: object,
+        state: object,
+    ) -> None:
+        """Set current breaker state gauge (0=closed, 1=open, 2=half_open)."""
+        if not self.enabled or self.circuit_breaker_state is None:
+            return
+        state_label = _normalize_circuit_state(state)
+        value = {"closed": 0, "open": 1, "half_open": 2}[state_label]
+
+        def update() -> None:
+            self.circuit_breaker_state.labels(  # type: ignore[union-attr]
+                provider=_normalize_provider(provider),
+                upstream_host=_normalize_provider(upstream_host),
+            ).set(value)
+
+        self._safe(update)
+
+    def record_singleflight_coalesced(self, *, operation: object) -> None:
+        """Count one singleflight follower call coalesced onto an in-flight leader."""
+        if not self.enabled or self.singleflight_coalesced is None:
+            return
+        op_label = _normalize_operation(operation)
+
+        def update() -> None:
+            self.singleflight_coalesced.labels(operation=op_label).inc()  # type: ignore[union-attr]
+
+        self._safe(update)
+
+    def record_cache_hit(self, *, cache: object, operation: object) -> None:
+        """Record one cache hit by bounded cache kind and operation."""
+        if not self.enabled or self.cache_hits is None:
+            return
+
+        def update() -> None:
+            self.cache_hits.labels(  # type: ignore[union-attr]
+                cache=_normalize_cache_kind(cache),
+                operation=_normalize_cache_operation(operation),
+            ).inc()
+
+        self._safe(update)
+
+    def record_cache_miss(self, *, cache: object, operation: object) -> None:
+        """Record one cache miss by bounded cache kind and operation."""
+        if not self.enabled or self.cache_misses is None:
+            return
+
+        def update() -> None:
+            self.cache_misses.labels(  # type: ignore[union-attr]
+                cache=_normalize_cache_kind(cache),
+                operation=_normalize_cache_operation(operation),
+            ).inc()
+
+        self._safe(update)
+
+    def set_negative_cache_entries(self, *, count: int) -> None:
+        """Set the current negative cache entry count gauge."""
+        if not self.enabled or self.negative_cache_entries is None:
+            return
+        self._safe(lambda: self.negative_cache_entries.set(max(0, int(count))))  # type: ignore[union-attr]
+
+    def set_plugin_loaded(
+        self, *, group: object, state: object, count: int = 0
+    ) -> None:
+        """Set the currently-loaded plugin gauge for a group/state."""
+        if not self.enabled or self.plugins_loaded is None:
+            return
+
+        def update() -> None:
+            self.plugins_loaded.labels(  # type: ignore[union-attr]
+                group=_normalize_plugin_group(group),
+                state=_normalize_plugin_state(state),
+            ).set(max(0, int(count)))
+
+        self._safe(update)
+
+    def record_plugin_load(self, *, group: object, state: object) -> None:
+        """Count one plugin load outcome by group and state."""
+        if not self.enabled or self.plugin_load_total is None:
+            return
+
+        def update() -> None:
+            self.plugin_load_total.labels(  # type: ignore[union-attr]
+                group=_normalize_plugin_group(group),
+                state=_normalize_plugin_state(state),
+            ).inc()
+
+        self._safe(update)
+
+    def set_upstream_state(
+        self,
+        *,
+        provider: object,
+        upstream_host: object,
+        available: bool,
+    ) -> None:
+        """Set upstream availability gauge: 1 for closed/half_open, 0 for open."""
+        if not self.enabled or self.upstream_state is None:
+            return
+
+        def update() -> None:
+            self.upstream_state.labels(  # type: ignore[union-attr]
+                provider=_normalize_provider(provider),
+                upstream_host=_normalize_provider(upstream_host),
+            ).set(1 if available else 0)
+
+        self._safe(update)
+
     def render(self) -> bytes:
         """Return the Prometheus text exposition for this instance."""
         if not self.enabled or self.registry is None:
@@ -450,4 +699,10 @@ __all__ = [
     "get_metrics",
     "reset_metrics",
     "use_metrics",
+    "CACHE_KINDS",
+    "CACHE_OPERATIONS",
+    "CIRCUIT_STATES",
+    "PLUGIN_GROUPS",
+    "PLUGIN_STATES",
+    "SINGLEFLIGHT_OPERATION_LABELS",
 ]

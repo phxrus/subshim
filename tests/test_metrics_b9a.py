@@ -858,3 +858,305 @@ async def test_orphan_sweep_metrics_failure_does_not_block(
     result = await OrphanSweeper(downloads, max_age_seconds=60).sweep()
     assert result["removed"] == [str(part)]
     assert not part.exists()
+
+
+# --- B9b families: normalizers ---
+
+
+def test_normalize_cache_kind_unknown_maps_to_unknown() -> None:
+    from subshim.core.metadata_allowlist import NEGATIVE_CACHE_OPERATIONS
+    from subshim.core.metrics import (
+        _normalize_cache_kind,
+        _normalize_cache_operation,
+    )
+
+    valid_op = next(iter(NEGATIVE_CACHE_OPERATIONS))
+    assert _normalize_cache_kind("negative") == "negative"
+    assert _normalize_cache_kind("") == "unknown"
+    assert _normalize_cache_kind(123) == "unknown"
+    assert _normalize_cache_operation(valid_op) == valid_op
+    assert _normalize_cache_operation("not-an-op") == "other"
+    assert _normalize_cache_operation(42) == "other"
+
+
+def test_normalize_circuit_state_unknown_maps_to_unknown() -> None:
+    from subshim.core.metrics import _normalize_circuit_state
+
+    assert _normalize_circuit_state("closed") == "closed"
+    assert _normalize_circuit_state("open") == "open"
+    assert _normalize_circuit_state("half_open") == "half_open"
+    assert _normalize_circuit_state("") == "unknown"
+    assert _normalize_circuit_state(99) == "unknown"
+
+
+def test_normalize_plugin_group_and_state_unknown_maps_to_unknown() -> None:
+    from subshim.core.metrics import _normalize_plugin_group, _normalize_plugin_state
+
+    assert _normalize_plugin_group("provider") == "provider"
+    assert _normalize_plugin_group("enricher") == "enricher"
+    assert _normalize_plugin_group("") == "unknown"
+    assert _normalize_plugin_state("loaded") == "loaded"
+    assert _normalize_plugin_state("failed") == "failed"
+    assert _normalize_plugin_state("skipped") == "skipped"
+    assert _normalize_plugin_state("") == "unknown"
+
+
+# --- B9b families: circuit breaker ---
+
+
+def test_record_circuit_breaker_transition_counts_and_normalizes() -> None:
+    metrics = Metrics(enabled=True)
+    assert metrics.registry is not None
+
+    metrics.record_circuit_breaker_transition(
+        provider="p",
+        upstream_host="example.test",
+        from_state="closed",
+        to_state="open",
+    )
+    assert (
+        metrics.registry.get_sample_value(
+            "subshim_circuit_breaker_transitions_total",
+            {
+                "provider": "p",
+                "upstream_host": "example.test",
+                "from": "closed",
+                "to": "open",
+            },
+        )
+        == 1.0
+    )
+
+    # Unknown circuit state normalizes to "unknown".
+    metrics.record_circuit_breaker_transition(
+        provider="p",
+        upstream_host="example.test",
+        from_state="bogus",
+        to_state="bogus",
+    )
+    assert (
+        metrics.registry.get_sample_value(
+            "subshim_circuit_breaker_transitions_total",
+            {
+                "provider": "p",
+                "upstream_host": "example.test",
+                "from": "unknown",
+                "to": "unknown",
+            },
+        )
+        == 1.0
+    )
+
+
+def test_set_circuit_breaker_state_sets_gauge() -> None:
+    metrics = Metrics(enabled=True)
+    assert metrics.registry is not None
+
+    metrics.set_circuit_breaker_state(provider="p", upstream_host="h", state="open")
+    assert (
+        metrics.registry.get_sample_value(
+            "subshim_circuit_breaker_state",
+            {"provider": "p", "upstream_host": "h"},
+        )
+        == 1.0
+    )
+    metrics.set_circuit_breaker_state(provider="p", upstream_host="h", state="closed")
+    assert (
+        metrics.registry.get_sample_value(
+            "subshim_circuit_breaker_state",
+            {"provider": "p", "upstream_host": "h"},
+        )
+        == 0.0
+    )
+    metrics.set_circuit_breaker_state(
+        provider="p", upstream_host="h", state="half_open"
+    )
+    assert (
+        metrics.registry.get_sample_value(
+            "subshim_circuit_breaker_state",
+            {"provider": "p", "upstream_host": "h"},
+        )
+        == 2.0
+    )
+
+
+def test_set_upstream_state_derives_from_breaker() -> None:
+    metrics = Metrics(enabled=True)
+    assert metrics.registry is not None
+
+    metrics.set_upstream_state(provider="p", upstream_host="h", available=True)
+    assert (
+        metrics.registry.get_sample_value(
+            "subshim_upstream_state", {"provider": "p", "upstream_host": "h"}
+        )
+        == 1.0
+    )
+    metrics.set_upstream_state(provider="p", upstream_host="h", available=False)
+    assert (
+        metrics.registry.get_sample_value(
+            "subshim_upstream_state", {"provider": "p", "upstream_host": "h"}
+        )
+        == 0.0
+    )
+
+
+# --- B9b families: singleflight + negative cache ---
+
+
+def test_record_singleflight_coalesced_counts_follower_only() -> None:
+    metrics = Metrics(enabled=True)
+    assert metrics.registry is not None
+
+    metrics.record_singleflight_coalesced(operation="search")
+    metrics.record_singleflight_coalesced(operation="search")
+    assert (
+        metrics.registry.get_sample_value(
+            "subshim_singleflight_coalesced_total", {"operation": "search"}
+        )
+        == 2.0
+    )
+
+
+def test_record_cache_hit_and_miss_by_kind_and_operation() -> None:
+    metrics = Metrics(enabled=True)
+    assert metrics.registry is not None
+
+    metrics.record_cache_hit(cache="negative", operation="search")
+    metrics.record_cache_miss(cache="negative", operation="get_track")
+    assert (
+        metrics.registry.get_sample_value(
+            "subshim_cache_hits_total", {"cache": "negative", "operation": "search"}
+        )
+        == 1.0
+    )
+    assert (
+        metrics.registry.get_sample_value(
+            "subshim_cache_misses_total",
+            {"cache": "negative", "operation": "get_track"},
+        )
+        == 1.0
+    )
+
+
+def test_set_negative_cache_entries_gauge() -> None:
+    metrics = Metrics(enabled=True)
+    assert metrics.registry is not None
+
+    metrics.set_negative_cache_entries(count=3)
+    assert (
+        metrics.registry.get_sample_value("subshim_negative_cache_entries", {}) == 3.0
+    )
+    metrics.set_negative_cache_entries(count=7)
+    assert (
+        metrics.registry.get_sample_value("subshim_negative_cache_entries", {}) == 7.0
+    )
+
+
+# --- B9b families: plugin load metrics ---
+
+
+def test_record_plugin_load_counts_outcomes() -> None:
+    metrics = Metrics(enabled=True)
+    assert metrics.registry is not None
+
+    metrics.record_plugin_load(group="provider", state="loaded")
+    metrics.record_plugin_load(group="provider", state="failed")
+    metrics.record_plugin_load(group="enricher", state="skipped")
+    assert (
+        metrics.registry.get_sample_value(
+            "subshim_plugin_load_total", {"group": "provider", "state": "loaded"}
+        )
+        == 1.0
+    )
+    assert (
+        metrics.registry.get_sample_value(
+            "subshim_plugin_load_total", {"group": "provider", "state": "failed"}
+        )
+        == 1.0
+    )
+    assert (
+        metrics.registry.get_sample_value(
+            "subshim_plugin_load_total", {"group": "enricher", "state": "skipped"}
+        )
+        == 1.0
+    )
+
+
+def test_set_plugin_loaded_gauge_takes_count() -> None:
+    metrics = Metrics(enabled=True)
+    assert metrics.registry is not None
+
+    metrics.set_plugin_loaded(group="provider", state="loaded", count=2)
+    assert (
+        metrics.registry.get_sample_value(
+            "subshim_plugins_loaded", {"group": "provider", "state": "loaded"}
+        )
+        == 2.0
+    )
+    metrics.set_plugin_loaded(group="provider", state="loaded", count=5)
+    assert (
+        metrics.registry.get_sample_value(
+            "subshim_plugins_loaded", {"group": "provider", "state": "loaded"}
+        )
+        == 5.0
+    )
+
+
+# --- B9b families: disabled metrics are no-op ---
+
+
+def test_b9b_families_disabled_are_noop() -> None:
+    metrics = Metrics(enabled=False)
+    assert metrics.render() == b""
+
+    # None of these should raise when disabled.
+    metrics.record_circuit_breaker_transition(
+        provider="p", upstream_host="h", from_state="closed", to_state="open"
+    )
+    metrics.set_circuit_breaker_state(provider="p", upstream_host="h", state="open")
+    metrics.set_upstream_state(provider="p", upstream_host="h", available=True)
+    metrics.record_singleflight_coalesced(operation="artist_search")
+    metrics.record_cache_hit(cache="negative", operation="artist_search")
+    metrics.record_cache_miss(cache="negative", operation="artist_search")
+    metrics.set_negative_cache_entries(count=3)
+    metrics.record_plugin_load(group="provider", state="loaded")
+    metrics.set_plugin_loaded(group="provider", state="loaded", count=1)
+
+
+# --- B9b families: metric failures never change behavior ---
+
+
+def test_b9b_metric_failure_isolation_does_not_crash(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    metrics = Metrics(enabled=True)
+
+    class _Boom:
+        def labels(self, *args: Any, **kwargs: Any) -> Any:
+            raise RuntimeError("collector exploded")
+
+    monkeypatch.setattr(metrics, "circuit_breaker_transitions", _Boom())
+    monkeypatch.setattr(metrics, "circuit_breaker_state", _Boom())
+    monkeypatch.setattr(metrics, "upstream_state", _Boom())
+    monkeypatch.setattr(metrics, "singleflight_coalesced", _Boom())
+    monkeypatch.setattr(metrics, "cache_hits", _Boom())
+    monkeypatch.setattr(metrics, "cache_misses", _Boom())
+    monkeypatch.setattr(metrics, "negative_cache_entries", _Boom())
+    monkeypatch.setattr(metrics, "plugins_loaded", _Boom())
+    monkeypatch.setattr(metrics, "plugin_load_total", _Boom())
+
+    # Every call must survive despite broken collectors.
+    metrics.record_circuit_breaker_transition(
+        provider="p", upstream_host="h", from_state="closed", to_state="open"
+    )
+    metrics.set_circuit_breaker_state(provider="p", upstream_host="h", state="open")
+    metrics.set_upstream_state(provider="p", upstream_host="h", available=True)
+    metrics.record_singleflight_coalesced(operation="artist_search")
+    metrics.record_cache_hit(cache="negative", operation="artist_search")
+    metrics.record_cache_miss(cache="negative", operation="artist_search")
+    metrics.set_negative_cache_entries(count=3)
+    metrics.record_plugin_load(group="provider", state="loaded")
+    metrics.set_plugin_loaded(group="provider", state="loaded", count=1)
+
+    # Render still works.
+    metrics.render()

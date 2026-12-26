@@ -5,17 +5,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
-- Prometheus application metrics (1.5.0 B9a, ADR-0030): explicit app-owned
+- Prometheus application metrics (1.5.0 B9a+B9b, ADR-0030): explicit app-owned
   registry and exception-safe `Metrics` facade (`core/metrics.py`) serving the
   default Python/process/GC collectors plus bounded Subshim families for HTTP
   requests/latency (matched route templates only, metrics scrape excluded),
   provider calls/latency (allowlisted operations and closed outcomes),
   download terminal results/failure reasons/bytes/active gauge and orphan
   sweep kinds (reasons distinguish validation empty vs content-length
-  mismatch, upstream error, timeout, circuit open, space, cancellation and IO);
-  disabled metrics return 404 and instrumentation never changes
-  request/download behavior or exposes secrets/raw paths/IDs; B9b adds cache,
-  singleflight, plugin-load, breaker and upstream-state families: feat/1.5.0-b9a-application-metrics
+  mismatch, upstream error, timeout, circuit open, space, cancellation and IO),
+  circuit-breaker transitions/state and derived upstream availability,
+  singleflight coalescing, negative cache hits/misses/entries, and plugin load
+  states (`provider`/`enricher` x `loaded`/`failed`/`skipped`). All labels are
+  closed/bounded; disabled metrics return 404 and instrumentation never changes
+  request/download behavior or exposes secrets/raw paths/IDs: feat/1.5.0-b9a-application-metrics feat/1.5.0-b9b-extended-metrics
 - File secrets (`*_FILE`, 1.5.0 B8): `SUBSHIM_UPSTREAM_PASS_FILE`,
   `SUBSHIM_CLIENT_PASS_FILE` and `SUBSHIM_YANDEX_OAUTH_TOKEN_FILE` load
   secrets from a file (exactly one trailing newline stripped); a `_FILE` value

@@ -16,6 +16,7 @@ from enum import Enum
 from typing import Any
 
 from subshim.core.enricher import check_enricher_capabilities
+from subshim.core.metrics import get_metrics
 from subshim.core.plugin_discovery import (
     classify_entry_point,
     ensure_plugins_dir_on_sys_path,
@@ -116,6 +117,12 @@ class EnricherCandidateRegistry:
                     declared,
                     PLUGIN_API_VERSION,
                 )
+                try:
+                    metrics = get_metrics()
+                    if metrics.enabled:
+                        metrics.record_plugin_load(group="enricher", state="skipped")
+                except Exception:  # pragma: no cover - metrics never affect behavior
+                    logger.debug("plugin_metrics_failed", exc_info=True)
                 continue
 
             try:
@@ -157,6 +164,12 @@ class EnricherCandidateRegistry:
                 logger.info(
                     "enricher_loaded enricher=%s id=%s", entry_point.name, enricher_id
                 )
+                try:
+                    metrics = get_metrics()
+                    if metrics.enabled:
+                        metrics.record_plugin_load(group="enricher", state="loaded")
+                except Exception:  # pragma: no cover - metrics never affect behavior
+                    logger.debug("plugin_metrics_failed", exc_info=True)
                 continue
 
             except Exception as exc:  # noqa: BLE001 - load isolation, no crash
