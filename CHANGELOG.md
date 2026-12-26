@@ -40,7 +40,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   trailing-dash, or bare trailing forms) before retrying once; a fallback hit
   is not recorded in the negative cache, genuine double misses keep the
   existing per-track negative-cache behavior, and titles without a suffix make
-  no extra query: feat/1.6.0-b3-lrclib-title-cleanup
+  no extra query: PR #439 (feat/1.6.0-b3-lrclib-title-cleanup)
 
 ### Changed
 - `star` promotes a cached track to `download.persisted_dir` like
