@@ -25,15 +25,8 @@ Facts:
   + `subshim-provider-kion==0.2.0`, empty temp dir;
   `pytest --conformance -v -o addopts=''` -> exit 0, 20 passed, 20 skipped;
   `YandexProvider.capabilities` contains `ProviderFeature.SIMILAR_SONGS` -> True.
-- Postmortem: last per-milestone lookback 2026-12-26 (caught-before-merge B11
-  dead-code `_shutting_down` 503 path fixed + regression test; B12 Windows CRLF
-  schema drift fixed via .gitattributes eol=lf + newline normalization; B12
-  pre-existing Windows playlist file-lock flake rerun green on same head, watch
-  in next periodic lookback; B12 justified scope overage accepted by Reviewer;
-  B14 host PyPI IPv6 / no system Python 3.12 friction worked around via IPv4 +
-  uv-managed Python 3.12.14). No owner-intervention/bypass incidents observed.
-  Open action items: 2 (release-verification fallback proposal [owner
-  Orchestrator]; Windows playlist flake watch [owner Assistant]).
+- Postmortem: last per-milestone lookback 2026-12-26; last periodic lookback not recorded; open action items: 2 (release-verification fallback proposal [owner Orchestrator]; Windows playlist flake watch [owner Assistant]).
+- Details: caught-before-merge B11 dead-code `_shutting_down` 503 path fixed + regression test; B12 Windows CRLF schema drift fixed via .gitattributes eol=lf + newline normalization; B12 pre-existing Windows playlist file-lock flake rerun green on same head, watch in next periodic lookback; B12 justified scope overage accepted by Reviewer; B14 host PyPI IPv6 / no system Python 3.12 friction worked around via IPv4 + uv-managed Python 3.12.14. No owner-intervention/bypass incidents observed.
 
 ### 2026-12-25 — Stage A closed (core 1.4.1 + yandex 0.6.2)
 
