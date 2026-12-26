@@ -20,6 +20,34 @@ with an error if it is missing.
 Secrets come **only** from environment variables. `${VAR}` substitution
 inside `config.yaml` is not performed: pydantic does not expand it and
 reads the value literally. In YAML, write real values or nothing.
+
+---
+## Editor validation (JSON Schema)
+
+`docs/config.schema.json` is a JSON Schema 2020-12 schema generated from the
+actual config model (`src/subshim/core/config.py`) by the dev-only script
+`scripts/generate_config_schema.py`. It covers every config key, including all
+Stage A/B keys (for example `server.shutdown_timeout_seconds`, the B1/B2
+`download.*` keys, B3 `negative_cache`, B5 `circuit_breaker`, B8
+secrets/`*_FILE`-related fields, and B9 `observability.metrics_*` keys), and is
+kept in sync by CI: the `check` job runs
+`scripts/generate_config_schema.py --check` and fails when the schema has
+drifted from the config model.
+
+Enable inline validation in editors that support the yaml-language-server by
+keeping the first line of `config.yaml.example`:
+
+```yaml
+# yaml-language-server: $schema=./docs/config.schema.json
+```
+
+Regenerate the schema after any config-model change:
+
+    uv run python scripts/generate_config_schema.py
+
+The schema is dev-tooling only: no runtime code validates config against it,
+and `jsonschema` is a dev/test-only dependency, not a runtime dependency.
+
 ---
 ## Quick start via .env
 A single upstream and a single client can be set up without YAML at all -

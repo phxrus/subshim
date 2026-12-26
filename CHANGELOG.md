@@ -5,6 +5,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- JSON Schema for the config (1.5.0 B12): `docs/config.schema.json` generated
+  from the config model by the dev-only `scripts/generate_config_schema.py`,
+  covering all config keys including all Stage A/B keys; CI fails on schema
+  drift (`scripts/generate_config_schema.py --check` in the `check` job), and
+  `config.yaml.example` opts into editor validation via
+  `# yaml-language-server: $schema=./docs/config.schema.json`:
+  feat/1.5.0-b12-config-schema
 - Configuration CLI (1.5.0 B10): `subshim config validate` validates the
   effective configuration (built-in defaults + YAML + `SUBSHIM_*` environment
   overlay, same resolution as `serve`) and reports every error with its key

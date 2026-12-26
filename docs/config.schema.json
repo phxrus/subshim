@@ -1,0 +1,886 @@
+{
+  "$defs": {
+    "AuthConfig": {
+      "additionalProperties": true,
+      "description": "Authentication settings (docs/configuration.md).",
+      "properties": {
+        "guest_mode": {
+          "default": false,
+          "title": "Guest Mode",
+          "type": "boolean"
+        }
+      },
+      "title": "AuthConfig",
+      "type": "object"
+    },
+    "CircuitBreakerConfig": {
+      "additionalProperties": true,
+      "description": "Per-upstream circuit breaker settings (docs/configuration.md, ADR-0029).",
+      "properties": {
+        "cooldown_seconds": {
+          "default": 30.0,
+          "exclusiveMinimum": 0,
+          "title": "Cooldown Seconds",
+          "type": "number"
+        },
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "failure_threshold": {
+          "default": 5,
+          "minimum": 1,
+          "title": "Failure Threshold",
+          "type": "integer"
+        }
+      },
+      "title": "CircuitBreakerConfig",
+      "type": "object"
+    },
+    "ClientConfig": {
+      "additionalProperties": true,
+      "properties": {
+        "allowed_upstreams": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Allowed Upstreams",
+          "type": "array"
+        },
+        "max_bitrate": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Bitrate"
+        },
+        "password": {
+          "title": "Password",
+          "type": "string",
+          "writeOnly": true
+        },
+        "username": {
+          "title": "Username",
+          "type": "string"
+        }
+      },
+      "required": [
+        "username",
+        "password"
+      ],
+      "title": "ClientConfig",
+      "type": "object"
+    },
+    "DownloadConfig": {
+      "additionalProperties": true,
+      "properties": {
+        "chunk_size": {
+          "default": 8192,
+          "title": "Chunk Size",
+          "type": "integer"
+        },
+        "concurrent_downloads": {
+          "default": 3,
+          "title": "Concurrent Downloads",
+          "type": "integer"
+        },
+        "downloads_dir": {
+          "default": "downloads",
+          "title": "Downloads Dir",
+          "type": "string"
+        },
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "min_free_bytes": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Min Free Bytes",
+          "type": "integer"
+        },
+        "orphan_max_age_seconds": {
+          "default": 86400,
+          "minimum": 0,
+          "title": "Orphan Max Age Seconds",
+          "type": "integer"
+        },
+        "persisted_dir": {
+          "default": "downloads-persisted",
+          "title": "Persisted Dir",
+          "type": "string"
+        }
+      },
+      "title": "DownloadConfig",
+      "type": "object"
+    },
+    "EnricherConfig": {
+      "additionalProperties": true,
+      "description": "Per-enricher overrides (keyed by enricher ``id`` in ``enrichment.enrichers``).",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "priority": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Priority"
+        }
+      },
+      "title": "EnricherConfig",
+      "type": "object"
+    },
+    "EnrichmentConfig": {
+      "additionalProperties": true,
+      "properties": {
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "enrichers": {
+          "additionalProperties": {
+            "$ref": "#/$defs/EnricherConfig"
+          },
+          "title": "Enrichers",
+          "type": "object"
+        }
+      },
+      "title": "EnrichmentConfig",
+      "type": "object"
+    },
+    "LibraryConfig": {
+      "additionalProperties": true,
+      "description": "Library policies (docs/configuration.md, milestone 0.3.0).",
+      "properties": {
+        "duplicate_fuzzy": {
+          "default": false,
+          "title": "Duplicate Fuzzy",
+          "type": "boolean"
+        },
+        "min_quality": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Quality"
+        },
+        "trash_retention_days": {
+          "default": 30,
+          "title": "Trash Retention Days",
+          "type": "integer"
+        }
+      },
+      "title": "LibraryConfig",
+      "type": "object"
+    },
+    "LoggingConfig": {
+      "additionalProperties": true,
+      "properties": {
+        "access": {
+          "default": true,
+          "title": "Access",
+          "type": "boolean"
+        },
+        "component_levels": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Component Levels",
+          "type": "object"
+        },
+        "extra_fields": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Extra Fields",
+          "type": "object"
+        },
+        "format": {
+          "default": "json",
+          "enum": [
+            "json",
+            "console"
+          ],
+          "title": "Format",
+          "type": "string"
+        },
+        "level": {
+          "default": "info",
+          "enum": [
+            "trace",
+            "debug",
+            "info",
+            "warning",
+            "warn",
+            "error",
+            "critical"
+          ],
+          "title": "Level",
+          "type": "string"
+        },
+        "suppress": {
+          "default": [
+            "httpx",
+            "httpcore",
+            "httpx2",
+            "httpcore2"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "title": "Suppress",
+          "type": "array"
+        },
+        "upstream_interval": {
+          "default": 60,
+          "title": "Upstream Interval",
+          "type": "integer"
+        }
+      },
+      "title": "LoggingConfig",
+      "type": "object"
+    },
+    "LyricsConfig": {
+      "additionalProperties": true,
+      "description": "LRCLIB client settings (docs/configuration.md).",
+      "properties": {
+        "base_url": {
+          "default": "https://lrclib.net/api",
+          "title": "Base Url",
+          "type": "string"
+        },
+        "miss_cache_max_entries": {
+          "default": 1024,
+          "minimum": 1,
+          "title": "Miss Cache Max Entries",
+          "type": "integer"
+        },
+        "miss_cache_ttl_seconds": {
+          "default": 300.0,
+          "minimum": 0,
+          "title": "Miss Cache Ttl Seconds",
+          "type": "number"
+        },
+        "timeout_seconds": {
+          "default": 3.0,
+          "exclusiveMinimum": 0,
+          "title": "Timeout Seconds",
+          "type": "number"
+        },
+        "user_agent": {
+          "default": "",
+          "title": "User Agent",
+          "type": "string"
+        }
+      },
+      "title": "LyricsConfig",
+      "type": "object"
+    },
+    "NegativeCacheConfig": {
+      "additionalProperties": true,
+      "description": "Generic negative TTL cache settings (1.5.0 B3).\n\n``ttl_seconds`` is the TTL for cached definitive misses. ``max_entries``\nbounds the cache; the oldest entry is evicted when the limit is reached.\n``ttl_seconds = 0`` disables the negative cache completely.",
+      "properties": {
+        "max_entries": {
+          "default": 1024,
+          "minimum": 1,
+          "title": "Max Entries",
+          "type": "integer"
+        },
+        "ttl_seconds": {
+          "default": 300.0,
+          "minimum": 0,
+          "title": "Ttl Seconds",
+          "type": "number"
+        }
+      },
+      "title": "NegativeCacheConfig",
+      "type": "object"
+    },
+    "ObservabilityConfig": {
+      "additionalProperties": true,
+      "properties": {
+        "health_check_interval": {
+          "default": 30,
+          "title": "Health Check Interval",
+          "type": "integer"
+        },
+        "metrics_enabled": {
+          "default": true,
+          "title": "Metrics Enabled",
+          "type": "boolean"
+        },
+        "metrics_path": {
+          "default": "/metrics",
+          "title": "Metrics Path",
+          "type": "string"
+        }
+      },
+      "title": "ObservabilityConfig",
+      "type": "object"
+    },
+    "PathTemplateConfig": {
+      "additionalProperties": true,
+      "properties": {
+        "default": {
+          "default": "{artist}/{album}/{track:02d} - {title}",
+          "title": "Default",
+          "type": "string"
+        },
+        "templates": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Templates",
+          "type": "object"
+        }
+      },
+      "title": "PathTemplateConfig",
+      "type": "object"
+    },
+    "PlaylistEntryConfig": {
+      "additionalProperties": true,
+      "description": "One provider playlist to sync to a local M3U8 file (ADR-0021).",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "output": {
+          "title": "Output",
+          "type": "string"
+        },
+        "playlist_id": {
+          "title": "Playlist Id",
+          "type": "string"
+        },
+        "provider": {
+          "title": "Provider",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "provider",
+        "playlist_id",
+        "output"
+      ],
+      "title": "PlaylistEntryConfig",
+      "type": "object"
+    },
+    "PlaylistSyncConfig": {
+      "additionalProperties": true,
+      "description": "Playlist sync settings (docs/configuration.md, ADR-0021).",
+      "properties": {
+        "auto_update": {
+          "default": false,
+          "title": "Auto Update",
+          "type": "boolean"
+        },
+        "interval_seconds": {
+          "default": 3600,
+          "exclusiveMinimum": 0,
+          "title": "Interval Seconds",
+          "type": "integer"
+        },
+        "playlists": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/PlaylistEntryConfig"
+          },
+          "title": "Playlists",
+          "type": "array"
+        }
+      },
+      "title": "PlaylistSyncConfig",
+      "type": "object"
+    },
+    "ServerConfig": {
+      "additionalProperties": true,
+      "properties": {
+        "cors_origins": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Cors Origins",
+          "type": "array"
+        },
+        "debug": {
+          "default": false,
+          "title": "Debug",
+          "type": "boolean"
+        },
+        "host": {
+          "default": "0.0.0.0",
+          "title": "Host",
+          "type": "string"
+        },
+        "max_request_size": {
+          "default": 104857600,
+          "title": "Max Request Size",
+          "type": "integer"
+        },
+        "mode": {
+          "default": "standalone",
+          "enum": [
+            "standalone",
+            "gateway"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "port": {
+          "default": 8080,
+          "title": "Port",
+          "type": "integer"
+        },
+        "request_timeout": {
+          "default": 30,
+          "title": "Request Timeout",
+          "type": "integer"
+        },
+        "shutdown_timeout_seconds": {
+          "default": 15.0,
+          "exclusiveMinimum": 0,
+          "title": "Shutdown Timeout Seconds",
+          "type": "number"
+        },
+        "ssl": {
+          "default": false,
+          "title": "Ssl",
+          "type": "boolean"
+        },
+        "ssl_cert": {
+          "default": "",
+          "title": "Ssl Cert",
+          "type": "string"
+        },
+        "ssl_key": {
+          "default": "",
+          "title": "Ssl Key",
+          "type": "string"
+        }
+      },
+      "title": "ServerConfig",
+      "type": "object"
+    },
+    "StorageConfig": {
+      "additionalProperties": true,
+      "properties": {
+        "backend": {
+          "default": "sqlite",
+          "title": "Backend",
+          "type": "string"
+        },
+        "busy_timeout": {
+          "default": 5000,
+          "title": "Busy Timeout",
+          "type": "integer"
+        },
+        "cover_cache_dir": {
+          "default": "/data/covers",
+          "title": "Cover Cache Dir",
+          "type": "string"
+        },
+        "cover_cache_max_size": {
+          "default": 536870912,
+          "title": "Cover Cache Max Size",
+          "type": "integer"
+        },
+        "metadata_cache_ttl": {
+          "default": 3600,
+          "title": "Metadata Cache Ttl",
+          "type": "integer"
+        },
+        "sqlite_path": {
+          "default": "/data/library.db",
+          "title": "Sqlite Path",
+          "type": "string"
+        },
+        "synchronous": {
+          "default": "NORMAL",
+          "title": "Synchronous",
+          "type": "string"
+        },
+        "wal_mode": {
+          "default": true,
+          "title": "Wal Mode",
+          "type": "boolean"
+        }
+      },
+      "title": "StorageConfig",
+      "type": "object"
+    },
+    "TaggingConfig": {
+      "additionalProperties": true,
+      "properties": {
+        "cover_max_size": {
+          "default": 1048576,
+          "title": "Cover Max Size",
+          "type": "integer"
+        },
+        "embed_cover": {
+          "default": true,
+          "title": "Embed Cover",
+          "type": "boolean"
+        },
+        "embed_lyrics": {
+          "default": false,
+          "title": "Embed Lyrics",
+          "type": "boolean"
+        },
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        }
+      },
+      "title": "TaggingConfig",
+      "type": "object"
+    },
+    "UpstreamConfig": {
+      "additionalProperties": true,
+      "properties": {
+        "ca_bundle": {
+          "default": "",
+          "title": "Ca Bundle",
+          "type": "string"
+        },
+        "default": {
+          "default": false,
+          "title": "Default",
+          "type": "boolean"
+        },
+        "extra": {
+          "additionalProperties": true,
+          "title": "Extra",
+          "type": "object"
+        },
+        "max_connections": {
+          "default": 20,
+          "title": "Max Connections",
+          "type": "integer"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "password": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Password",
+          "writeOnly": true
+        },
+        "priority": {
+          "default": 10,
+          "title": "Priority",
+          "type": "integer"
+        },
+        "search_target": {
+          "default": true,
+          "title": "Search Target",
+          "type": "boolean"
+        },
+        "timeout": {
+          "default": 15,
+          "title": "Timeout",
+          "type": "integer"
+        },
+        "token": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Token"
+        },
+        "type": {
+          "title": "Type",
+          "type": "string"
+        },
+        "url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Url"
+        },
+        "username": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Username"
+        },
+        "verify": {
+          "default": true,
+          "title": "Verify",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "type"
+      ],
+      "title": "UpstreamConfig",
+      "type": "object"
+    }
+  },
+  "$id": "https://subshim.org/config.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "description": "Subshim effective configuration schema, generated from the config model in src/subshim/core/config.py by scripts/generate_config_schema.py. Covers all config keys (server, upstreams, clients, auth, storage, logging, observability, path_templates, tagging, lyrics, negative_cache, download, circuit_breaker, enrichment, library, playlist_sync) plus the flat SUBSHIM_* environment fields. Unknown keys are allowed (forward compat; they are warnings at load time, not errors). Regenerate with scripts/generate_config_schema.py after any config-model change.",
+  "properties": {
+    "auth": {
+      "$ref": "#/$defs/AuthConfig"
+    },
+    "cache_ttl": {
+      "default": 3600,
+      "minimum": 0,
+      "title": "Cache Ttl",
+      "type": "integer"
+    },
+    "circuit_breaker": {
+      "$ref": "#/$defs/CircuitBreakerConfig"
+    },
+    "client_pass": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Client Pass",
+      "writeOnly": true
+    },
+    "client_user": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Client User"
+    },
+    "clients": {
+      "items": {
+        "$ref": "#/$defs/ClientConfig"
+      },
+      "title": "Clients",
+      "type": "array"
+    },
+    "data_dir": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Data Dir"
+    },
+    "download": {
+      "$ref": "#/$defs/DownloadConfig"
+    },
+    "enrichment": {
+      "$ref": "#/$defs/EnrichmentConfig"
+    },
+    "library": {
+      "$ref": "#/$defs/LibraryConfig"
+    },
+    "logging": {
+      "$ref": "#/$defs/LoggingConfig"
+    },
+    "lyrics": {
+      "$ref": "#/$defs/LyricsConfig"
+    },
+    "negative_cache": {
+      "$ref": "#/$defs/NegativeCacheConfig"
+    },
+    "observability": {
+      "$ref": "#/$defs/ObservabilityConfig"
+    },
+    "path_template": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Path Template"
+    },
+    "path_templates": {
+      "$ref": "#/$defs/PathTemplateConfig"
+    },
+    "playlist_sync": {
+      "$ref": "#/$defs/PlaylistSyncConfig",
+      "default": {
+        "auto_update": false,
+        "interval_seconds": 3600,
+        "playlists": []
+      }
+    },
+    "promote_min_rating": {
+      "default": 5,
+      "maximum": 5,
+      "minimum": 0,
+      "title": "Promote Min Rating",
+      "type": "integer"
+    },
+    "server": {
+      "$ref": "#/$defs/ServerConfig"
+    },
+    "storage": {
+      "$ref": "#/$defs/StorageConfig"
+    },
+    "storage_mode": {
+      "default": "cache",
+      "enum": [
+        "cache",
+        "persist"
+      ],
+      "title": "Storage Mode",
+      "type": "string"
+    },
+    "tagging": {
+      "$ref": "#/$defs/TaggingConfig"
+    },
+    "upstream_ca_bundle": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Upstream Ca Bundle"
+    },
+    "upstream_pass": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Upstream Pass",
+      "writeOnly": true
+    },
+    "upstream_type": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Upstream Type"
+    },
+    "upstream_url": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Upstream Url"
+    },
+    "upstream_user": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Upstream User"
+    },
+    "upstream_verify": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Upstream Verify"
+    },
+    "upstreams": {
+      "items": {
+        "$ref": "#/$defs/UpstreamConfig"
+      },
+      "title": "Upstreams",
+      "type": "array"
+    }
+  },
+  "title": "Subshim configuration",
+  "type": "object"
+}
