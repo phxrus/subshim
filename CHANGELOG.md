@@ -4,6 +4,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Documentation
+- Deployment examples: `docs/deployment.md` with docker-compose stacks
+  (subshim + Navidrome, subshim + Yandex Music) and reverse-proxy configs
+  (Caddy, Nginx, Traefik) with streaming-critical settings — no response
+  buffering that breaks audio streaming/download, range headers passed
+  through for seeking; linked from `docs/getting-started.md` and
+  `docs/faq.md`.
+
 ## [1.5.1] - 2026-12-26
 
 ### Fixed

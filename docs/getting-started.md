@@ -311,3 +311,4 @@ subshim diagnose
 - Security model (secrets, rate limiting at the edge): [docs/security.md](security.md)
 - Performance numbers: [docs/performance.md](performance.md)
 - FAQ: [docs/faq.md](faq.md)
+- Deployment examples (docker-compose + reverse proxy): [docs/deployment.md](deployment.md)

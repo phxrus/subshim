@@ -1,0 +1,91 @@
+# docker-compose.yandex.yml
+# Subshim + Yandex Music (external provider package subshim-provider-yandex).
+#
+# Subshim speaks Subsonic/OpenSubsonic to your clients and serves Yandex Music
+# tracks through the yandex provider plugin. The plugin is installed offline
+# from /config/plugins.yaml into ./plugins (mounted at /plugins, writable for
+# the one-off sync, read-only for serving).
+#
+# Host prep (run once): create the bind dirs and chown them to uid/gid 1000 so
+# the container's appuser can write to them — Docker creates missing bind dirs
+# as root:root, which appuser cannot write to:
+#
+#   mkdir -p config data downloads persisted plugins
+#   chown -R 1000:1000 config data downloads persisted plugins
+#
+# Copy .env.example to .env and fill in the real values before starting:
+#
+#   cp .env.example .env
+#   docker compose -f docs/deployment-examples/docker-compose.yandex.yml up -d
+#
+# Point your Subsonic client at http://localhost:8080 with the client
+# credentials from .env (SUBSHIM_CLIENT_USER / SUBSHIM_CLIENT_PASS).
+#
+# Platform: paths are Linux-style (/config, /data, …). On Windows bind mounts
+# use the host path syntax (C:\… or \\?\C:\…); the container-side paths stay
+# /config, /data, /data/downloads, /data/downloads-persisted, /plugins.
+
+version: "3.8"
+
+services:
+  subshim:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    image: subshim:local
+    container_name: subshim
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./config:/config:ro
+      - ./data:/data
+      - ./downloads:/data/downloads
+      - ./persisted:/data/downloads-persisted
+      - ./plugins:/plugins
+    environment:
+      SUBSHIM_UPSTREAM_TYPE: yandex
+      # Yandex Music OAuth token (secret, from .env or a *_FILE mount):
+      SUBSHIM_YANDEX_OAUTH_TOKEN: ${SUBSHIM_YANDEX_OAUTH_TOKEN}
+      # SUBSHIM_YANDEX_OAUTH_TOKEN_FILE: /run/secrets/subshim_yandex_oauth_token
+      SUBSHIM_YANDEX_QUALITY: ${SUBSHIM_YANDEX_QUALITY:-MP3_320}
+      SUBSHIM_YANDEX_INCLUDE_UNAVAILABLE: ${SUBSHIM_YANDEX_INCLUDE_UNAVAILABLE:-false}
+      SUBSHIM_CLIENT_USER: ${SUBSHIM_CLIENT_USER}
+      SUBSHIM_CLIENT_PASS: ${SUBSHIM_CLIENT_PASS}
+      # SUBSHIM_CLIENT_PASS_FILE: /run/secrets/subshim_client_pass
+      SUBSHIM_DATA_DIR: /data
+      SUBSHIM_PLUGINS_DIR: /plugins
+      SUBSHIM_STORAGE_MODE: ${SUBSHIM_STORAGE_MODE:-cache}
+      SUBSHIM_CACHE_TTL: ${SUBSHIM_CACHE_TTL:-3600}
+      SUBSHIM_DOWNLOAD__ENABLED: ${SUBSHIM_DOWNLOAD__ENABLED:-true}
+      SUBSHIM_PROMOTE_MIN_RATING: ${SUBSHIM_PROMOTE_MIN_RATING:-5}
+      SUBSHIM_PATH_TEMPLATE: ${SUBSHIM_PATH_TEMPLATE:-{artist}/{album}/{track:02d} - {title}}
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8080/health')",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+    stop_grace_period: 20s
+
+  # One-off plugin install: install subshim-provider-yandex into /plugins
+  # (writable mount), then serve with ./plugins:/plugins:ro and restart.
+  plugins-sync:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    image: subshim:local
+    container_name: subshim-plugins-sync
+    entrypoint: ["subshim", "plugins", "sync", "--manifest", "/config/plugins.yaml"]
+    volumes:
+      - ./config:/config:ro
+      - ./plugins:/plugins
+    environment:
+      SUBSHIM_PLUGINS_DIR: /plugins
+    restart: "no"

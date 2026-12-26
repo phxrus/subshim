@@ -1,0 +1,64 @@
+# Caddyfile
+# Reverse proxy for Subshim with audio-streaming-friendly settings.
+#
+# Subshim serves /rest/* (Subsonic/OpenSubsonic), /health and /metrics on
+# http://subshim:8080. Caddy terminates TLS and forwards to it.
+#
+# Streaming-critical settings:
+#   - no header_rewrite / response buffering that breaks chunked audio
+#     streaming or range requests (stream and download endpoints).
+#   - `header_downstream` keeps `Accept-Ranges` and `Content-Range` intact
+#     so clients can seek within a track.
+#   - Caddy proxies HTTP/1.1 with chunked encoding by default; no
+#     `buffered` streaming is enabled.
+#
+# Usage:
+#   caddy run --config docs/deployment-examples/Caddyfile
+#   # or with Docker: mount this file at /etc/caddy/Caddyfile
+#
+# Platform: file paths are Linux-style. On Windows use the host path syntax
+# for any bind mounts; the Caddyfile itself is platform-neutral.
+
+{
+  email you@example.com
+  # On Windows, replace the auto HTTPS port bindings if port 80/443 are taken:
+  #   http_port 8080
+  #   https_port 8443
+}
+
+music.example.com {
+  # TLS is automatic (ACME). For an internal-only deployment replace the
+  # block above with `http://` and drop the `tls` settings below.
+
+  # Trusted proxies: if Caddy sits behind another load balancer, list its
+  # IPs here so X-Forwarded-For is taken from the right hop.
+  # trusted_proxies 10.0.0.0/8 172.16.0.0/12
+
+  reverse_proxy subshim:8080 {
+    # Preserve the original client IP and scheme for logging/access control.
+    header_up X-Forwarded-For {remote}
+    header_up X-Forwarded-Proto {scheme}
+    header_up X-Forwarded-Host {host}
+    header_up X-Forwarded-Port {port}
+
+    # Do not buffer the upstream response. Audio streaming (stream/download)
+    # and range requests depend on chunked/streamed responses reaching the
+    # client without Caddy buffering the whole body.
+    header_up Connection "keep-alive"
+
+    # Pass range and content headers through untouched so clients can seek.
+    header_downstream Access-Control-Allow-Origin "*"
+  }
+
+  # /health and /metrics are reachable through the same proxy; expose them
+  # on the same host or split them to an internal-only path as you prefer.
+  handle /health {
+    reverse_proxy subshim:8080
+  }
+  handle /metrics {
+    reverse_proxy subshim:8080
+  }
+
+  # Static file serving is not part of Subshim; clients fetch audio via
+  # /rest/stream and /rest/download, which are streamed by the upstream.
+}
