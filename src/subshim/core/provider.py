@@ -514,7 +514,12 @@ class ProviderRegistry:
         return list(self._providers.values())
 
     async def close_all(self) -> None:
-        """Close all providers."""
+        """Close all providers.
+
+        In-flight singleflight calls are cancelled first so pending provider
+        lookups cannot outlive the providers being closed.
+        """
+        self.singleflight.shutdown()
         for p in self._providers.values():
             await p.close()
         provider_ids = set(self._providers)

@@ -521,3 +521,55 @@ async def test_library_get_album_does_not_coalesce_different_ids() -> None:
     assert isinstance(second, Album)
     assert first.id == "fake:a1"
     assert second.id == "fake:a2"
+
+
+async def test_singleflight_shutdown_cancels_inflight_calls() -> None:
+    """shutdown cancels in-flight calls so provider work cannot outlive shutdown."""
+    singleflight = Singleflight()
+
+    async def slow() -> str:
+        await asyncio.sleep(3600)
+        return "result"
+
+    runner = asyncio.create_task(
+        singleflight.run("get_album", provider_id="p", args=("a1",), call=slow)
+    )
+    await asyncio.sleep(0.05)
+    assert singleflight.inflight_count == 1
+
+    singleflight.shutdown()
+
+    with pytest.raises(asyncio.CancelledError):
+        await runner
+    assert singleflight.inflight_count == 0
+
+
+async def test_provider_registry_close_all_cancels_singleflight_first() -> None:
+    """close_all cancels singleflight before closing providers (shutdown order)."""
+    singleflight = Singleflight()
+    registry = ProviderRegistry(singleflight=singleflight)
+
+    closed: list[str] = []
+
+    class _FakeProvider:
+        id = "fake"
+
+        async def close(self) -> None:
+            closed.append("fake")
+
+    registry.register(_FakeProvider())  # type: ignore[arg-type]
+
+    async def slow() -> str:
+        await asyncio.sleep(3600)
+        return "result"
+
+    runner = asyncio.create_task(singleflight.run("search", provider_id="p", call=slow))
+    await asyncio.sleep(0.05)
+    assert singleflight.inflight_count == 1
+
+    await registry.close_all()
+
+    assert closed == ["fake"]
+    with pytest.raises(asyncio.CancelledError):
+        await runner
+    assert singleflight.inflight_count == 0

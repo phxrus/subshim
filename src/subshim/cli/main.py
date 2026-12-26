@@ -5,12 +5,14 @@ import importlib
 import json
 import os
 import platform
+import signal
 import sys
 import tempfile
 from collections.abc import Callable, Mapping
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
+from types import FrameType
 from typing import TYPE_CHECKING, Annotated, Any, cast
 
 import aiofiles
@@ -37,6 +39,25 @@ app = typer.Typer(
     invoke_without_command=True,
 )
 console = Console()
+
+# B11 graceful shutdown: set once shutdown has begun. A second signal while
+# shutting down exits immediately instead of waiting for the drain and
+# teardown timeouts. Uvicorn installs its own signal handlers (it overrides
+# these on Unix); this handler applies the same rule wherever uvicorn does
+# not intercept the signal, and it is exercised directly by tests without
+# sending real signals so it stays safe on Windows CI.
+_shutting_down: bool = False
+
+
+def _handle_shutdown_signal(signum: int, frame: FrameType | None) -> None:
+    """Handle SIGTERM/SIGINT: first starts graceful shutdown, second exits now."""
+    global _shutting_down
+
+    if _shutting_down:
+        # Second signal during shutdown: exit immediately, do not wait for
+        # the drain/teardown timeouts.
+        os._exit(0)
+    _shutting_down = True
 
 
 def _version_callback(value: bool) -> None:
@@ -142,6 +163,9 @@ def serve(
     load_config(config, allow_missing=True)
     settings = get_settings()
     configure_logging(settings.logging)
+
+    signal.signal(signal.SIGINT, _handle_shutdown_signal)
+    signal.signal(signal.SIGTERM, _handle_shutdown_signal)
 
     try:
         preflight_runtime_dirs(settings)

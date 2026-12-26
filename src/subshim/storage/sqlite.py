@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import time
 from datetime import UTC, datetime
@@ -8,6 +9,8 @@ from pathlib import Path
 from typing import Any, cast
 
 from subshim.core.storage import AlbumMapping, ArtistMapping, TrackIndex, TrackMapping
+
+logger = logging.getLogger("subshim.storage.sqlite")
 
 
 def _now_iso() -> str:
@@ -420,6 +423,17 @@ class SQLiteTrackIndex(TrackIndex):
 
     async def close(self) -> None:
         if self._conn:
+            # Checkpoint the WAL so the database file is left consistent on
+            # shutdown. A checkpoint failure must not prevent the connection
+            # from being closed.
+            try:
+                self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            except sqlite3.Error as exc:  # pragma: no cover - defensive
+                logger.warning(
+                    "sqlite_wal_checkpoint_failed path=%s error=%s",
+                    str(self.db_path),
+                    str(exc),
+                )
             self._conn.close()
             self._conn = None
 

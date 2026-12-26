@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import platform
+import signal
 import sys
 from pathlib import Path
 from typing import Any
@@ -1373,3 +1374,41 @@ def test_serve_windows_default_data_dir_warns(
         and "Local" in result.stderr
         and "Subshim" in result.stderr
     )
+
+
+def _capture_exit(exited: list[int]) -> Any:
+    def _fake_exit(code: int) -> None:
+        exited.append(code)
+
+    return _fake_exit
+
+
+def test_second_shutdown_signal_exits_immediately(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """serve: a second signal during shutdown exits immediately (exit code 0)."""
+    import subshim.cli.main as cli_main
+
+    exited: list[int] = []
+    monkeypatch.setattr(os, "_exit", _capture_exit(exited))
+    monkeypatch.setattr(cli_main, "_shutting_down", True)
+
+    cli_main._handle_shutdown_signal(signal.SIGTERM, None)
+
+    assert exited == [0]
+
+
+def test_first_shutdown_signal_records_shutdown_without_exiting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """serve: the first signal only records that shutdown began."""
+    import subshim.cli.main as cli_main
+
+    exited: list[int] = []
+    monkeypatch.setattr(os, "_exit", _capture_exit(exited))
+    monkeypatch.setattr(cli_main, "_shutting_down", False)
+
+    cli_main._handle_shutdown_signal(signal.SIGINT, None)
+
+    assert cli_main._shutting_down is True
+    assert exited == []
