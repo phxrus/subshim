@@ -31,7 +31,8 @@ logger = structlog.get_logger(__name__)
 router: APIRouter = APIRouter()
 
 
-def _playlist_detail(playlist: Playlist) -> PlaylistDetail:
+async def _playlist_detail(playlist: Playlist) -> PlaylistDetail:
+    hires = await routes.get_hires_map(playlist.entries)
     return PlaylistDetail(
         id=playlist.id,
         name=playlist.name,
@@ -43,7 +44,9 @@ def _playlist_detail(playlist: Playlist) -> PlaylistDetail:
         created=playlist.created,
         changed=playlist.changed,
         coverArt=playlist.cover_url,
-        entry=[child_entry_from_track(t) for t in playlist.entries],
+        entry=[
+            child_entry_from_track(t, hires=hires.get(t.id)) for t in playlist.entries
+        ],
     )
 
 
@@ -195,7 +198,7 @@ async def get_playlist(
         return _render_playlists_error("Playlist not found", f)
 
     return routes.render_response(
-        PlaylistResponse(playlist=_playlist_detail(playlist)), f
+        PlaylistResponse(playlist=await _playlist_detail(playlist)), f
     )
 
 
@@ -244,7 +247,7 @@ async def create_playlist(
         )
 
     return routes.render_response(
-        PlaylistResponse(playlist=_playlist_detail(playlist)), f
+        PlaylistResponse(playlist=await _playlist_detail(playlist)), f
     )
 
 

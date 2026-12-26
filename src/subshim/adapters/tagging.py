@@ -508,10 +508,20 @@ class AudioFileInfo:
 
     bitrate: int | None = None  # bits per second
     codec: str | None = None
+    bit_depth: int | None = None  # bits per sample
+    sampling_rate: int | None = None  # Hz
+    channel_count: int | None = None
+
+
+def _positive_int(value: object) -> int | None:
+    """Return a positive int, or None for missing/invalid stream values."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return int(value) if value > 0 else None
 
 
 def read_audio_info(path: Path) -> AudioFileInfo | None:
-    """Read bitrate and codec from an audio file via mutagen.
+    """Read bitrate, codec, and hi-res stream facts from a file via mutagen.
 
     None when mutagen cannot read the file (unknown format or corrupt
     contents); this helper never raises.
@@ -536,7 +546,22 @@ def read_audio_info(path: Path) -> AudioFileInfo | None:
     if codec is None:
         suffix = path.suffix.lower().lstrip(".")
         codec = suffix or None
-    return AudioFileInfo(bitrate=bitrate_int, codec=codec)
+    bit_depth = _positive_int(
+        getattr(info, "bits_per_sample", None) or getattr(info, "bit_depth", None)
+    )
+    sampling_rate = _positive_int(
+        getattr(info, "sample_rate", None) or getattr(info, "sampling_rate", None)
+    )
+    channel_count = _positive_int(
+        getattr(info, "channels", None) or getattr(info, "channel_count", None)
+    )
+    return AudioFileInfo(
+        bitrate=bitrate_int,
+        codec=codec,
+        bit_depth=bit_depth,
+        sampling_rate=sampling_rate,
+        channel_count=channel_count,
+    )
 
 
 def _value(tags: Any, name: str) -> Any:

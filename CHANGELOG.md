@@ -20,6 +20,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   the audio, atomically, skipping unsupported formats and never overwriting
   an existing sidecar; cover fetch/format/write errors are logged and never
   fail the download or promotion: PR #434 (feat/1.6.0-b2-cover-sidecar)
+- Optional Subsonic Hi-Res song fields (1.6.0 B1): song responses now include
+  `bitDepth`, `samplingRate`, and `channelCount` when known from the actual
+  local or cached audio file (read via mutagen); fields are omitted when
+  unknown and relay/upstream responses remain untouched:
+  feat/1.6.0-b1-hires-fields (#438)
 
 ### Changed
 - `star` promotes a cached track to `download.persisted_dir` like

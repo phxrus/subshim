@@ -403,6 +403,9 @@ Grouping:
           "contentType": "flac",
           "suffix": "flac",
           "bitRate": 1411,
+          "bitDepth": 24,
+          "samplingRate": 96000,
+          "channelCount": 2,
           "path": "Artist/Album/01 - Track.flac"
         }
       ]
@@ -415,6 +418,26 @@ When `id` is an artist, the `directory` object carries the artist
 directory-level fields `coverArt`, `albumCount`, `roles`, `sortName`,
 `musicBrainzId` and `artistImageUrl`, and `directory.child` contains the
 artist's albums. Album and root directories omit those fields.
+
+Song objects across song-bearing responses (`getSong`, album songs,
+`getMusicDirectory` children, `search`/`search2`/`search3`, starred songs,
+random songs, genre songs, playlist entries and similar songs) may include
+three optional OpenSubsonic Hi-Res fields when the track is backed by a local
+provider file or a downloaded/cached local file:
+
+| Field | Meaning |
+|---|---|
+| `bitDepth` | bits per sample (integer) |
+| `samplingRate` | sample rate in Hz (integer) |
+| `channelCount` | number of audio channels (integer) |
+
+The values are read from the actual local/cached audio file via mutagen (the
+stream info in the file, not upstream metadata). Each field is omitted when
+unknown — for example lossy files without bit depth, unreadable or missing
+files, or remote-only tracks — and null/0 placeholders are never emitted.
+Relayed upstream/Subsonic proxy responses are untouched: existing keys and
+values are neither stripped nor rewritten, and no Hi-Res fields are
+synthesized for remote-only tracks.
 
 ### search3
 

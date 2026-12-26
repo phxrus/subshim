@@ -17,6 +17,7 @@ from subshim.core.models import (
     Artist,
     ArtistIndex,
     Directory,
+    HiresInfo,
     Quality,
     Track,
     canonical_entity_id,
@@ -35,6 +36,7 @@ from subshim.core.storage import (
     TrackIndex,
     TrackMapping,
 )
+from subshim.core.tagging import read_audio_info
 from subshim.services.cover_sidecar import COVER_SIDECAR_NAMES, write_cover_sidecar
 from subshim.services.dedupe import dedupe_tracks
 
@@ -268,6 +270,80 @@ class LibraryService:
                 updates["codec"] = mapping.codec
             overlaid.append(track.model_copy(update=updates) if updates else track)
         return overlaid
+
+    async def get_hires_info(self, tracks: Iterable[Track]) -> dict[str, HiresInfo]:
+        """Read optional hi-res fields for local/cached tracks by track ID."""
+        unique = {track.id: track for track in tracks}
+        if not unique:
+            return {}
+        entries = await asyncio.gather(
+            *(self._hires_for_track(track) for track in unique.values())
+        )
+        return {
+            track_id: info
+            for track_id, info in zip(unique, entries, strict=True)
+            if info is not None
+        }
+
+    async def _hires_for_track(self, track: Track) -> HiresInfo | None:
+        path = await self._resolve_hires_path(track)
+        if path is None:
+            return None
+        info = await asyncio.to_thread(read_audio_info, path)
+        if info is None:
+            return None
+        if (
+            info.bit_depth is None
+            and info.sampling_rate is None
+            and info.channel_count is None
+        ):
+            return None
+        return HiresInfo(
+            bit_depth=info.bit_depth,
+            sampling_rate=info.sampling_rate,
+            channel_count=info.channel_count,
+        )
+
+    async def _resolve_hires_path(self, track: Track) -> Path | None:
+        if track.local_path:
+            path = self._resolve_download_path(track.local_path)
+            if path is not None:
+                return path
+        provider_id, sep, external_id = track.id.partition(":")
+        if not sep:
+            provider_id = track.provider
+            external_id = track.id
+        provider = self._registry.get(provider_id)
+        resolver = getattr(provider, "resolve_audio_path", None)
+        if isinstance(provider, MusicProvider) and callable(resolver):
+            try:
+                resolved = resolver(track.id)
+            except Exception as exc:  # noqa: BLE001 - enrichment must not break responses
+                logger.debug(
+                    "hires_path_resolve_failed",
+                    provider=provider_id,
+                    track_id=track.id,
+                    error=str(exc),
+                )
+                resolved = None
+            if isinstance(resolved, Path) and resolved.is_file():
+                return resolved
+        mapping = await self._storage.get(provider_id, external_id)
+        if mapping is None or not mapping.local_path:
+            return None
+        return self._resolve_download_path(mapping.local_path)
+
+    @staticmethod
+    def _resolve_download_path(local_path: str) -> Path | None:
+        settings = get_settings()
+        for base in (
+            settings.download.persisted_dir,
+            settings.download.downloads_dir,
+        ):
+            candidate = Path(base) / local_path
+            if candidate.is_file():
+                return candidate
+        return None
 
     async def _search_target(
         self, provider: MusicProvider, query: str, *, limit: int

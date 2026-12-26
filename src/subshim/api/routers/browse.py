@@ -189,12 +189,14 @@ async def get_music_directory(
         )
 
     starred = await _starred_map(directory.children)
+    hires = await routes.get_hires_map(directory.children)
     for track in directory.children:
         children.append(
             child_entry_from_track(
                 track,
                 parent=directory.id,
                 starred=starred.get(track.id),
+                hires=hires.get(track.id),
             )
         )
 
@@ -237,8 +239,11 @@ async def get_album(
         )
 
     starred = await _starred_map(album.tracks)
+    hires = await routes.get_hires_map(album.tracks)
     songs = [
-        child_entry_from_track(track, starred=starred.get(track.id))
+        child_entry_from_track(
+            track, starred=starred.get(track.id), hires=hires.get(track.id)
+        )
         for track in album.tracks
     ]
     raw_artist_id = album.artist_id
@@ -321,8 +326,9 @@ async def get_song(
             ),
             f,
         )
+    hires = await routes.get_hires_map([track])
     return routes.render_response(
-        SongResponse(song=child_entry_from_track(track)),
+        SongResponse(song=child_entry_from_track(track, hires=hires.get(track.id))),
         f,
     )
 
@@ -367,7 +373,8 @@ async def _similar_songs(
         )
     except Exception:
         tracks = []
-    songs = [child_entry_from_track(t) for t in tracks]
+    hires = await routes.get_hires_map(tracks)
+    songs = [child_entry_from_track(t, hires=hires.get(t.id)) for t in tracks]
     if field == "similarSongs2":
         envelope: SimilarSongs2Response | SimilarSongsResponse = SimilarSongs2Response(
             similarSongs2=SimilarSongs(song=songs)
