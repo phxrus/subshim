@@ -430,7 +430,7 @@ Starts after Stage A. Scope from the owner-approved 1.5.0 plan (2026-12-24):
 - B8 `*_FILE` secrets (#240)
 - B9 Prometheus app metrics (#161, #133, ADR-0030)
 - B10 `subshim config validate` / `subshim config dump` (#167, #168)
-- B11 graceful shutdown (#239) (done)
+- B11 graceful shutdown (#239)
 - B12 config JSON Schema (#217)
 - B13 leftover P2 fixes (cover resize > `cover_max_size`, Feishin lyrics client note)
 - B14 release 1.5.0

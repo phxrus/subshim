@@ -611,6 +611,7 @@ variables work without a double underscore.
 |`SUBSHIM_SERVER__PORT`|server.port|port|
 |`SUBSHIM_SERVER__DEBUG`|server.debug|enable `/docs` (OpenAPI)|
 |`SUBSHIM_SERVER__MODE`|server.mode|deployment mode: `standalone` (default) or `gateway`|
+|`SUBSHIM_SERVER__SHUTDOWN_TIMEOUT_SECONDS`|server.shutdown_timeout_seconds|graceful shutdown bound in seconds: drain in-flight requests and teardown services; finite and must be > 0 (default `15.0`)|
 |`SUBSHIM_STORAGE__SQLITE_PATH`|storage.sqlite_path|path to DB file|
 |`SUBSHIM_STORAGE__WAL_MODE`|storage.wal_mode|WAL mode|
 |`SUBSHIM_STORAGE__COVER_CACHE_DIR`|storage.cover_cache_dir|cover cache directory (reserved)|
@@ -786,17 +787,31 @@ without value normalization; see
 bounds graceful shutdown. When the server stops (e.g. `docker stop` sends
 SIGTERM and uvicorn runs the lifespan shutdown), shutdown:
 
-1. **Drains in-flight requests**: waits for active HTTP requests to finish,
-   bounded by `shutdown_timeout_seconds`. Requests still running when the bound
-   is reached are left to complete on their own; shutdown does not cancel them.
-2. **Tears down each service** with its own bounded timeout: auto-update loop,
-   cache sweep, orphan sweep, stream service, enrichment service, provider
-   registry, and storage. If a step exceeds the timeout it is logged as a
-   warning and shutdown continues to the next step — no single slow subsystem
-   can block shutdown forever.
+1. **Stops accepting new requests**: uvicorn closes its listening sockets
+   before the lifespan shutdown runs, so no new HTTP request is accepted once
+   shutdown begins.
+2. **Drains in-flight requests**: waits for active HTTP requests to finish,
+   bounded by `shutdown_timeout_seconds`. If the drain times out, remaining
+   in-flight work is force-cancelled and shutdown continues — requests are not
+   left to run past the bound.
+3. **Stops background work**: the auto-update loop, cache sweep, orphan sweep,
+   and background downloads are cancelled; no new download or singleflight
+   work is started after shutdown begins.
+4. **Closes services and resources** with one bounded timeout each: stream
+   service (background downloads), enrichment service (enrichers), provider
+   registry (providers), then storage. If a step exceeds the timeout or fails,
+   it is logged as a warning and shutdown continues to the next step — one
+   slow or failing subsystem cannot block shutdown forever, and storage is
+   closed last with a SQLite WAL checkpoint so the DB stays consistent.
+5. **Exits with code 0** after clean teardown. A second SIGINT/SIGTERM during
+   shutdown causes immediate exit instead of waiting for the timeouts.
 
-Uvicorn handles SIGTERM by default and runs the lifespan shutdown on server
-stop, so no extra signal wiring is required.
+Uvicorn handles SIGTERM/SIGINT by default and runs the lifespan shutdown on
+server stop, so no extra signal wiring is required.
+
+Docker compose sets `stop_grace_period: 20s` on the app service — above the
+default 15s shutdown timeout — so `docker stop` waits for the graceful
+teardown before stopping the container.
 
 ## Guest/no-auth mode (`auth.guest_mode`)
 

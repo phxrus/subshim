@@ -193,11 +193,25 @@ class Singleflight:
         )
         self.on_join = on_join
         self._inflight: dict[_Key, asyncio.Future[Any]] = {}
+        self._shutting_down: bool = False
 
     @property
     def inflight_count(self) -> int:
         """Number of provider calls currently in flight."""
         return len(self._inflight)
+
+    def shutdown(self) -> None:
+        """Mark singleflight as shut down and cancel all in-flight calls.
+
+        After this, ``run()`` rejects new calls. Cancelled in-flight futures
+        are removed from the registry; their awaiters will receive
+        ``asyncio.CancelledError``.
+        """
+        self._shutting_down = True
+        for future in list(self._inflight.values()):
+            if not future.done():
+                future.cancel()
+        self._inflight.clear()
 
     async def run(
         self,
@@ -209,6 +223,8 @@ class Singleflight:
         call: Callable[[], Awaitable[_T]],
     ) -> _T:
         """Await one call, sharing an existing identical in-flight call."""
+        if self._shutting_down:
+            raise asyncio.CancelledError("singleflight is shut down")
         if operation not in self._operations:
             return await call()
         key: _Key = (
