@@ -18,7 +18,9 @@ worse than failing.
 
 from __future__ import annotations
 
+import asyncio
 import importlib.metadata
+import inspect
 import json
 import pathlib
 from collections.abc import Awaitable, Callable
@@ -26,6 +28,15 @@ from typing import Any, cast
 
 import pytest
 
+from subshim.core.enricher import (
+    ENRICHER_CAPABILITY_MAP,
+    ENRICHER_FEATURES,
+    AudioSource,
+    EnricherProvider,
+    MetadataPatch,
+    check_enricher_capabilities,
+    select_enrichers_for_audio,
+)
 from subshim.core.models import Quality, Track
 
 # testkit imports CAPABILITY_METHOD_MAP and ProviderFeature from core;
@@ -46,16 +57,23 @@ DEFAULT_MANIFEST_STAGE = "stable"
 
 __all__ = [
     "CAPABILITY_METHOD_MAP",
+    "ENRICHER_CAPABILITY_MAP",
+    "ENRICHER_FEATURES",
     "check_capabilities",
     "check_capability_methods",
     "check_cover_art",
     "check_delete",
+    "check_enricher_close",
+    "check_enricher_contract",
+    "check_enricher_enrich",
+    "check_enricher_requires_audio",
     "check_get_track_idempotent",
     "check_lossless_fallback",
     "check_manifest",
     "check_search",
     "check_stream",
     "check_write",
+    "enricher_class",
     "provider_class",
     "pytest_addoption",
     "pytest_collection_modifyitems",
@@ -96,6 +114,44 @@ def provider_class(request: pytest.FixtureRequest) -> type[MusicProvider]:
             "use @pytest.mark.parametrize('provider_class', [...], indirect=True)"
         )
     return _resolve_provider_class(param)
+
+
+def _resolve_enricher_class(
+    name: str | type[EnricherProvider],
+) -> type[EnricherProvider]:
+    """Resolve an enricher class from an entry point name or return a class directly."""
+    if isinstance(name, type):
+        return name
+    eps = importlib.metadata.entry_points(group="subshim.enrichers")
+    for ep in eps:
+        if ep.name == name:
+            return cast(type[EnricherProvider], ep.load())
+    raise pytest.fail(f"enricher_class: no entry point {name!r} in subshim.enrichers")
+
+
+@pytest.fixture
+def enricher_class(request: pytest.FixtureRequest) -> type[EnricherProvider]:
+    """Resolve the enricher class under test from the installed entry point.
+
+    When parametrized with a string, that string is treated as a
+    ``subshim.enrichers`` entry point name. When parametrized with a class,
+    the class is returned directly (useful for stub enrichers in tests of the
+    testkit itself). Without a parameter, a single installed enricher is used.
+    """
+    try:
+        param = request.param
+    except AttributeError:
+        param = None
+    if param is None:
+        eps = list(importlib.metadata.entry_points(group="subshim.enrichers"))
+        if len(eps) == 1:
+            return cast(type[EnricherProvider], eps[0].load())
+        pytest.fail(
+            "enricher_class: no enricher name specified and "
+            f"{len(eps)} enrichers installed; "
+            "use @pytest.mark.parametrize('enricher_class', [...], indirect=True)"
+        )
+    return _resolve_enricher_class(param)
 
 
 def _provider_name(cls: type[MusicProvider]) -> str:
@@ -518,3 +574,166 @@ def check_manifest(cls: type[MusicProvider]) -> None:
     # A manifest without 'stage' defaults to DEFAULT_MANIFEST_STAGE
     # ("stable"): the provider is actively maintained and bugs are fixed
     # on a normal cadence.
+
+
+# --- Enricher conformance checks ------------------------------------------ #
+
+
+def _enricher_name(cls: type[EnricherProvider]) -> str:
+    return str(getattr(cls, "id", getattr(cls, "__name__", repr(cls))))
+
+
+def _require_enricher_class(cls: type[EnricherProvider]) -> None:
+    if not isinstance(cls, type) or not issubclass(cls, EnricherProvider):
+        raise AssertionError(
+            f"{cls!r}: entry point must resolve to an EnricherProvider subclass"
+        )
+
+
+def _enricher_instance(cls: type[EnricherProvider]) -> EnricherProvider:
+    name = _enricher_name(cls)
+    try:
+        return cls()
+    except Exception as exc:  # noqa: BLE001 - conformance harness reports, not crashes
+        raise AssertionError(
+            f"{name}: enricher must be constructible with no arguments; "
+            f"{cls.__name__}() raised {type(exc).__name__}: {exc}"
+        ) from exc
+
+
+def check_enricher_contract(cls: type[EnricherProvider]) -> None:
+    """Validate the class-level ``EnricherProvider`` contract.
+
+    Covers: ``EnricherProvider`` subclass, non-empty ``id``/``name``, int
+    ``priority``, bool ``requires_audio``, and capabilities drawn from
+    ``ENRICHER_FEATURES`` with every mapped method present on the class.
+    """
+    _require_enricher_class(cls)
+    name = _enricher_name(cls)
+    enricher_id = getattr(cls, "id", None)
+    if not isinstance(enricher_id, str) or not enricher_id.strip():
+        raise AssertionError(
+            f"{name}: enricher 'id' must be a non-empty string, got {enricher_id!r}"
+        )
+    enricher_display_name = getattr(cls, "name", None)
+    if not isinstance(enricher_display_name, str) or not enricher_display_name.strip():
+        raise AssertionError(
+            f"{name}: enricher 'name' must be a non-empty string, "
+            f"got {enricher_display_name!r}"
+        )
+    priority = getattr(cls, "priority", None)
+    if not isinstance(priority, int) or isinstance(priority, bool):
+        raise AssertionError(
+            f"{name}: enricher 'priority' must be an int, got {priority!r}"
+        )
+    requires_audio = getattr(cls, "requires_audio", None)
+    if not isinstance(requires_audio, bool):
+        raise AssertionError(
+            f"{name}: enricher 'requires_audio' must be a bool, got {requires_audio!r}"
+        )
+    # Core owns capability validation (subset of ENRICHER_FEATURES and mapped
+    # methods from ENRICHER_CAPABILITY_MAP); the testkit imports, never
+    # reimplements it.
+    check_enricher_capabilities(cls)
+
+
+def check_enricher_enrich(cls: type[EnricherProvider]) -> None:
+    """``enrich(track, audio=...)`` returns a ``MetadataPatch``.
+
+    A ``requires_audio=False`` enricher must also accept ``audio=None``.
+    """
+    _require_enricher_class(cls)
+    name = _enricher_name(cls)
+    enricher = _enricher_instance(cls)
+    track = Track(
+        id="conformance:track-1",
+        provider="conformance",
+        title="Conformance Track",
+        artist="Conformance Artist",
+    )
+    audio = AudioSource()
+    audio.track_id = track.id
+    audio.local_path = None
+    audio.content_type = None
+
+    async def _run() -> tuple[Any, Any, bool]:
+        with_audio = await enricher.enrich(track, audio=audio)
+        called_without_audio = not getattr(cls, "requires_audio", False)
+        without_audio = None
+        if called_without_audio:
+            without_audio = await enricher.enrich(track, audio=None)
+        return with_audio, without_audio, called_without_audio
+
+    try:
+        with_audio, without_audio, called_without_audio = asyncio.run(_run())
+    except Exception as exc:  # noqa: BLE001 - conformance harness reports, not crashes
+        raise AssertionError(
+            f"{name}: enrich(track, audio=...) raised {type(exc).__name__}: {exc}"
+        ) from exc
+    if not isinstance(with_audio, MetadataPatch):
+        raise AssertionError(
+            f"{name}: enrich(track, audio=...) must return MetadataPatch, "
+            f"got {type(with_audio).__name__}"
+        )
+    if called_without_audio and not isinstance(without_audio, MetadataPatch):
+        raise AssertionError(
+            f"{name}: enrich(track, audio=None) must return MetadataPatch, "
+            f"got {type(without_audio).__name__}"
+        )
+
+
+def check_enricher_requires_audio(cls: type[EnricherProvider]) -> None:
+    """``requires_audio=True`` enrichers are skipped by core without audio."""
+    _require_enricher_class(cls)
+    name = _enricher_name(cls)
+    requires_audio = getattr(cls, "requires_audio", None)
+    if not isinstance(requires_audio, bool):
+        raise AssertionError(
+            f"{name}: enricher 'requires_audio' must be a bool, got {requires_audio!r}"
+        )
+    enricher = _enricher_instance(cls)
+    selected_without_audio = select_enrichers_for_audio([enricher], None)
+    expected_kept = not requires_audio
+    if (enricher in selected_without_audio) != expected_kept:
+        raise AssertionError(
+            f"{name}: core selection without AudioSource was "
+            f"{'kept' if enricher in selected_without_audio else 'skipped'}; "
+            f"requires_audio={requires_audio} expects "
+            f"{'kept' if expected_kept else 'skipped'}"
+        )
+    audio = AudioSource()
+    audio.track_id = "conformance:track-1"
+    audio.local_path = None
+    audio.content_type = None
+    if enricher not in select_enrichers_for_audio([enricher], audio):
+        raise AssertionError(
+            f"{name}: core drops the enricher even when an AudioSource is available"
+        )
+
+
+def check_enricher_close(cls: type[EnricherProvider]) -> None:
+    """``close()`` is optional and idempotent: calling it twice never raises."""
+    _require_enricher_class(cls)
+    name = _enricher_name(cls)
+    enricher = _enricher_instance(cls)
+    close = getattr(enricher, "close", None)
+    if not callable(close):
+        raise AssertionError(
+            f"{name}: optional close() hook must be callable when present"
+        )
+
+    async def _run() -> None:
+        first = close()
+        if inspect.isawaitable(first):
+            await first
+        second = close()
+        if inspect.isawaitable(second):
+            await second
+
+    try:
+        asyncio.run(_run())
+    except Exception as exc:  # noqa: BLE001 - conformance harness reports, not crashes
+        raise AssertionError(
+            f"{name}: close() must be optional and idempotent; calling it "
+            f"twice raised {type(exc).__name__}: {exc}"
+        ) from exc

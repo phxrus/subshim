@@ -1,4 +1,4 @@
-"""Conformance tests for the built-in providers.
+"""Conformance tests for installed providers and enrichers.
 
 The contract comes from the testkit (``subshim.testkit.plugin``): the
 ``provider_class`` fixture resolves the provider from its entry point and the
@@ -6,6 +6,11 @@ The contract comes from the testkit (``subshim.testkit.plugin``): the
 lives in core and is imported, never reimplemented here. This file wires real
 construction: each provider is built the way the service builds it (a config
 dict), and the checks run against the live instance with real ids.
+
+Enrichers are resolved from the ``subshim.enrichers`` entry-point group and
+run through the EnricherProvider checks (contract, ``enrich`` return type,
+``requires_audio`` skip, optional idempotent ``close``). When no enrichers are
+installed, the enricher cases are collected as skipped.
 
 Run with ``uv run pytest -m conformance`` (or ``--conformance``).
 """
@@ -31,11 +36,16 @@ from subshim.testkit.plugin import (
     check_capabilities,
     check_cover_art,
     check_delete,
+    check_enricher_close,
+    check_enricher_contract,
+    check_enricher_enrich,
+    check_enricher_requires_audio,
     check_get_track_idempotent,
     check_lossless_fallback,
     check_search,
     check_stream,
     check_write,
+    enricher_class,
     provider_class,
 )
 
@@ -44,6 +54,7 @@ pytestmark = pytest.mark.conformance
 # Parametrize by the testkit fixture's name; importing the fixture registers it
 # with pytest, which then resolves the name at runtime.
 _PROVIDER_CLASS_FIXTURE = provider_class.__name__
+_ENRICHER_CLASS_FIXTURE = enricher_class.__name__
 
 
 def _installed_provider_names() -> list[str]:
@@ -61,6 +72,22 @@ def _installed_provider_names() -> list[str]:
 # Providers under test: every installed ``subshim.providers`` entry point, so the
 # suite exercises third-party providers (e.g. yandex) alongside the built-ins.
 _PROVIDERS = _installed_provider_names()
+
+
+def _installed_enricher_names() -> list[str]:
+    """Every installed ``subshim.enrichers`` entry point name, sorted for stable ids.
+
+    Only entry point *names* are read here; classes are resolved lazily by the
+    ``enricher_class`` fixture, so collection never crashes on an enricher whose
+    code cannot be imported.
+    """
+    return sorted(
+        ep.name for ep in importlib.metadata.entry_points(group="subshim.enrichers")
+    )
+
+
+# Enrichers under test: every installed ``subshim.enrichers`` entry point.
+_ENRICHERS = _installed_enricher_names()
 
 # A query no fixture contains: search returning tracks for it would mean the
 # provider (or its mocked transport) ignores the query, which would make the
@@ -530,3 +557,40 @@ def test_conformance_delete(provider_class: Any, provider: _ProviderUnderTest) -
         # An empty query matches every track: the provider's own listing.
         list_tracks=lambda: provider.provider.search("", limit=10_000),
     )
+
+
+# --- Enricher contract checks --------------------------------------------- #
+
+
+@pytest.mark.parametrize(
+    _ENRICHER_CLASS_FIXTURE, _ENRICHERS, indirect=True, ids=_ENRICHERS
+)
+def test_conformance_enricher_contract(enricher_class: Any) -> None:
+    """Entry point resolves to an EnricherProvider subclass with non-empty
+    id/name, int priority, and capabilities subset of ENRICHER_FEATURES whose
+    mapped methods exist."""
+    check_enricher_contract(enricher_class)
+
+
+@pytest.mark.parametrize(
+    _ENRICHER_CLASS_FIXTURE, _ENRICHERS, indirect=True, ids=_ENRICHERS
+)
+def test_conformance_enricher_enrich(enricher_class: Any) -> None:
+    """enrich(track, audio=...) returns MetadataPatch."""
+    check_enricher_enrich(enricher_class)
+
+
+@pytest.mark.parametrize(
+    _ENRICHER_CLASS_FIXTURE, _ENRICHERS, indirect=True, ids=_ENRICHERS
+)
+def test_conformance_enricher_requires_audio(enricher_class: Any) -> None:
+    """requires_audio=True is skipped by core when no AudioSource is available."""
+    check_enricher_requires_audio(enricher_class)
+
+
+@pytest.mark.parametrize(
+    _ENRICHER_CLASS_FIXTURE, _ENRICHERS, indirect=True, ids=_ENRICHERS
+)
+def test_conformance_enricher_close(enricher_class: Any) -> None:
+    """close() is optional and idempotent (calling it twice never raises)."""
+    check_enricher_close(enricher_class)

@@ -265,6 +265,33 @@ before exiting. It exits `0` when the trigger ran even if an enricher failed or
 returned no fields, and non-zero when `enrichment.enabled` is false, no
 enricher is enabled, or the track id is unknown.
 
+## Conformance
+
+The `subshim[testkit]` extra ships enricher conformance tests. Install it next
+to your enricher package and run pytest from outside any checkout:
+
+```shell
+pip install "subshim[testkit]"
+pytest --conformance -v -o addopts=''
+```
+
+The suite discovers every installed `subshim.enrichers` entry point and checks:
+
+- the entry point resolves to an `EnricherProvider` subclass;
+- `id` and `name` are non-empty strings, and `priority` is an int;
+- `requires_audio` is a bool;
+- declared capabilities are a subset of `ENRICHER_FEATURES`, and every method
+  mapped to a declared capability exists on the enricher class;
+- `enrich(track, audio=...)` returns a `MetadataPatch`, and accepts
+  `audio=None` when `requires_audio` is false;
+- the core selection skips `requires_audio = True` enrichers when no
+  `AudioSource` is available and keeps them when audio is available;
+- the optional `close()` hook is callable and idempotent when called twice.
+
+`--conformance` also runs provider conformance tests; when no enricher is
+installed, the enricher cases are collected as skipped. `--provider <name>`
+filters provider conformance tests only.
+
 ## Author checklist
 
 1. Add an entry point in the `subshim.enrichers` group in your package's

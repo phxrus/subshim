@@ -12,6 +12,9 @@ Surface:
   (``bpm``, ``mood``, ``acoustid_id``, ``acoustid_fingerprint``).
 * :data:`ENRICHER_CAPABILITY_MAP` — maps each enricher feature to ``["enrich"]``.
 * :data:`ENRICHER_FEATURES`` — frozenset of the four enricher features.
+* :func:`select_enrichers_for_audio` — enrichers applicable for the audio
+  available for a track (skips ``requires_audio`` enrichers when audio is
+  unavailable).
 
 The four enricher-only :class:`subshim.core.provider.ProviderFeature` members
 (``ACOUSTID``, ``BPM``, ``MOOD``, ``GENRE``) live in
@@ -23,7 +26,7 @@ one of them still fails its existing load check ("no mapped method").
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable
 from dataclasses import field
 from typing import Any, ClassVar
 
@@ -38,6 +41,7 @@ __all__ = [
     "ENRICHER_FEATURES",
     "EnricherProvider",
     "MetadataPatch",
+    "select_enrichers_for_audio",
 ]
 
 # Enricher-only features (ADR-0025). Declared in ProviderFeature (core/provider.py)
@@ -209,3 +213,21 @@ def check_enricher_capabilities(cls: type[EnricherProvider]) -> None:
                 f"{name}: declared capability {cap.value} requires method(s) "
                 f"{missing!r}, but enricher does not implement them"
             )
+
+
+def select_enrichers_for_audio[E: EnricherProvider](
+    enrichers: Iterable[E], audio: AudioSource | None
+) -> list[E]:
+    """Return the enrichers applicable to the audio available for a track.
+
+    A ``requires_audio = True`` enricher is skipped when ``audio`` is ``None``
+    (the core skips it instead of calling it without audio); when audio is
+    available, every enricher applies.
+    """
+    if audio is not None:
+        return list(enrichers)
+    return [
+        enricher
+        for enricher in enrichers
+        if not getattr(enricher, "requires_audio", False)
+    ]

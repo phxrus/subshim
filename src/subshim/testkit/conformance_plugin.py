@@ -92,7 +92,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "--conformance",
         action="store_true",
         default=False,
-        help="Run conformance tests for providers (skipped otherwise)",
+        help="Run conformance tests for providers and enrichers (skipped otherwise)",
     )
     parser.addoption(
         "--provider",
@@ -128,6 +128,7 @@ def pytest_collection_modifyitems(
                 item
                 for item in items
                 if "conformance" in item.keywords
+                and "enricher" not in str(getattr(item, "name", ""))
                 and any(f"[{name}]" in item.nodeid for name in providers)
             ]
             items[:] = keep
