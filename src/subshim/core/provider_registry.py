@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
+from subshim.core.metrics import get_metrics
 from subshim.core.plugin_discovery import (
     classify_entry_point,
     ensure_plugins_dir_on_sys_path,
@@ -119,6 +120,12 @@ class ProviderCandidateRegistry:
                     declared,
                     PLUGIN_API_VERSION,
                 )
+                try:
+                    metrics = get_metrics()
+                    if metrics.enabled:
+                        metrics.record_plugin_load(group="provider", state="skipped")
+                except Exception:  # pragma: no cover - metrics never affect behavior
+                    logger.debug("plugin_metrics_failed", exc_info=True)
                 continue
 
             try:
@@ -210,6 +217,14 @@ class ProviderCandidateRegistry:
                         upstream_host=normalize_upstream_host(upstream_config.url),
                     )
                     logger.info("provider_loaded provider=%s", entry_point.name)
+                    try:
+                        metrics = get_metrics()
+                        if metrics.enabled:
+                            metrics.record_plugin_load(group="provider", state="loaded")
+                    except (
+                        Exception
+                    ):  # pragma: no cover - metrics never affect behavior
+                        logger.debug("plugin_metrics_failed", exc_info=True)
                     continue
 
                 # If we left through break, a capability is invalid: do not register.
@@ -224,3 +239,9 @@ class ProviderCandidateRegistry:
                     entry_point.name,
                     exc,
                 )
+                try:
+                    metrics = get_metrics()
+                    if metrics.enabled:
+                        metrics.record_plugin_load(group="provider", state="failed")
+                except Exception:  # pragma: no cover - metrics never affect behavior
+                    logger.debug("plugin_metrics_failed", exc_info=True)

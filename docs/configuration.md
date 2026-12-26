@@ -417,6 +417,15 @@ configured metrics path returns HTTP 404.
 | `subshim_downloaded_bytes_total` | counter | `result` | Actual chunk bytes downloaded for terminal outcomes that received data. |
 | `subshim_downloads_active` | gauge | — | Downloads currently in progress. |
 | `subshim_downloads_swept_total` | counter | `kind` | Orphan temp files successfully swept by kind (`.part`, `.tagging`). |
+| `subshim_circuit_breaker_transitions_total` | counter | `provider`, `upstream_host`, `from`, `to` | Circuit breaker state transitions (actual transitions only). |
+| `subshim_circuit_breaker_state` | gauge | `provider`, `upstream_host` | Current breaker state: 0=closed, 1=open, 2=half_open. |
+| `subshim_singleflight_coalesced_total` | counter | `operation` | Singleflight follower calls coalesced onto an in-flight leader. |
+| `subshim_cache_hits_total` | counter | `cache`, `operation` | Negative cache hits by bounded cache kind and operation. |
+| `subshim_cache_misses_total` | counter | `cache`, `operation` | Negative cache misses by bounded cache kind and operation. |
+| `subshim_negative_cache_entries` | gauge | — | Current entries in the bounded negative TTL cache. |
+| `subshim_plugins_loaded` | gauge | `group`, `state` | Discovered plugins currently loaded by group (`provider`/`enricher`) and state (`loaded`/`failed`/`skipped`). |
+| `subshim_plugin_load_total` | counter | `group`, `state` | Plugin load outcomes by group and load state. |
+| `subshim_upstream_state` | gauge | `provider`, `upstream_host` | Upstream availability derived from breaker state: 1=available, 0=unavailable. |
 
 Label values are closed/bounded:
 
@@ -436,6 +445,12 @@ Label values are closed/bounded:
   `validation_content_length_mismatch`, `cancelled`, `circuit_open`, `timeout`,
   `upstream_error`, `io`, `other`.
 - Sweep `kind`: `.part`, `.tagging`.
+- Circuit breaker `from`/`to` states: `closed`, `open`, `half_open`; unknown
+  values map to `unknown`.
+- `cache` is `negative`; `cache` operation is a bounded metadata-read allowlist
+  value or `other`.
+- Plugin `group`: `provider` or `enricher`; plugin `state`: `loaded`, `failed`
+  or `skipped`; unknown values map to `unknown`.
 
 `subshim_downloads_total` and `subshim_downloaded_bytes_total` use the same
 closed result enum; bytes increment only when more than zero chunks were
@@ -451,10 +466,10 @@ Histogram buckets are part of the exposition contract:
 HTTP `0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30` seconds;
 provider `0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60` seconds.
 Labels never carry secrets, tokens, file paths, track/album/artist IDs,
-exception messages or raw request URLs. Cache, singleflight, plugin-load,
-breaker-state and upstream-state families are planned for B9b. Metrics are
+exception messages or raw request URLs. All Subshim families are bounded,
 process-local (single-process only; no `prometheus_client` multiprocess mode
-and no additional dependency).
+and no additional dependency), and metrics failures are logged at debug and
+never change behavior.
 
 ---
 

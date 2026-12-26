@@ -15,7 +15,10 @@ import logging
 import os
 import sys
 
+from subshim.core.metrics import get_metrics
 from subshim.core.provider import PLUGIN_API_VERSION
+
+logger = logging.getLogger("subshim.core.plugin_discovery")
 
 logger = logging.getLogger(__name__)
 
@@ -119,8 +122,20 @@ def discover_entry_points() -> list[importlib.metadata.EntryPoint]:
                 declared,
                 PLUGIN_API_VERSION,
             )
+            try:
+                metrics = get_metrics()
+                if metrics.enabled:
+                    metrics.record_plugin_load(group="provider", state="skipped")
+            except Exception:  # pragma: no cover - metrics never affect behavior
+                logger.debug("plugin_metrics_failed", exc_info=True)
             continue
         discovered.append(entry_point)
+        try:
+            metrics = get_metrics()
+            if metrics.enabled:
+                metrics.record_plugin_load(group="provider", state="loaded")
+        except Exception:  # pragma: no cover - metrics never affect behavior
+            logger.debug("plugin_metrics_failed", exc_info=True)
         logger.info(
             "provider_discovered provider=%s declared=%s",
             entry_point.name,
@@ -149,8 +164,20 @@ def discover_enricher_entry_points() -> list[importlib.metadata.EntryPoint]:
                 declared,
                 PLUGIN_API_VERSION,
             )
+            try:
+                metrics = get_metrics()
+                if metrics.enabled:
+                    metrics.record_plugin_load(group="enricher", state="skipped")
+            except Exception:  # pragma: no cover - metrics never affect behavior
+                logger.debug("plugin_metrics_failed", exc_info=True)
             continue
         discovered.append(entry_point)
+        try:
+            metrics = get_metrics()
+            if metrics.enabled:
+                metrics.record_plugin_load(group="enricher", state="loaded")
+        except Exception:  # pragma: no cover - metrics never affect behavior
+            logger.debug("plugin_metrics_failed", exc_info=True)
         logger.info(
             "enricher_discovered enricher=%s declared=%s",
             entry_point.name,
