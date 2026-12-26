@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any, cast
@@ -145,6 +146,33 @@ async def test_passthrough_values_are_not_normalized(
         "id": "raw-upstream-id",
         "year": "1960",
         "isDir": "true",
+    }
+
+
+async def test_relay_preserves_hires_fields_untouched(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    payload = (
+        b'{"subsonic-response":{"status":"ok","version":"1.16.1",'
+        b'"type":"upstream","serverVersion":"0.65.0","song":{'
+        b'"id":"up-1","bitDepth":24,"samplingRate":96000,'
+        b'"channelCount":2,"bitRate":0}}}'
+    )
+    state = _Stub()
+    state.status = 200
+    state.headers = {"content-type": "application/json"}
+    state.stream = _Stream(_parts(payload))
+    _patch(monkeypatch, state)
+
+    response = await relay_module.relay(_request(query="id=up-1"), "getSong")
+
+    data = json.loads(bytes(response.body))
+    assert data["subsonic-response"]["song"] == {
+        "id": "up-1",
+        "bitDepth": 24,
+        "samplingRate": 96000,
+        "channelCount": 2,
+        "bitRate": 0,
     }
 
 

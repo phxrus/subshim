@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Self
 
@@ -69,6 +70,15 @@ class Track(TrackMetadata):
     content_hash: str | None = None
     file_size: int | None = None
     downloaded_at: str | None = None  # ISO8601
+
+
+@dataclass(frozen=True, slots=True)
+class HiresInfo:
+    """Bit depth, sample rate, and channel count of a local audio file."""
+
+    bit_depth: int | None = None
+    sampling_rate: int | None = None
+    channel_count: int | None = None
 
 
 class Album(BaseModel):

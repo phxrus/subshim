@@ -547,6 +547,14 @@ class LocalProvider(MusicProvider):
             raise ValueError(f"Track id escapes the library folder: {track_id!r}")
         return path
 
+    def resolve_audio_path(self, track_id: str) -> pathlib.Path | None:
+        """Return the local audio file for a track ID, or None if unavailable."""
+        try:
+            path = self._resolve_track(track_id)
+        except (OSError, ValueError):
+            return None
+        return path if path.is_file() else None
+
     @staticmethod
     def _replace_bytes(path: pathlib.Path, data: bytes) -> None:
         """Write a sibling temp file, then swap it in (atomic on one volume)."""

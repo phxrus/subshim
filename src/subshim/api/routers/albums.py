@@ -199,9 +199,12 @@ async def get_random_songs(
         if provider is not None
         else []
     )
+    hires = await routes.get_hires_map(tracks)
     return routes.render_response(
         RandomSongsResponse(
-            randomSongs=RandomSongs(song=[child_entry_from_track(t) for t in tracks])
+            randomSongs=RandomSongs(
+                song=[child_entry_from_track(t, hires=hires.get(t.id)) for t in tracks]
+            )
         ),
         f,
     )
@@ -232,9 +235,12 @@ async def get_songs_by_genre(
         if provider is not None
         else []
     )
+    hires = await routes.get_hires_map(tracks)
     return routes.render_response(
         SongsByGenreResponse(
-            songsByGenre=SongsByGenre(song=[child_entry_from_track(t) for t in tracks])
+            songsByGenre=SongsByGenre(
+                song=[child_entry_from_track(t, hires=hires.get(t.id)) for t in tracks]
+            )
         ),
         f,
     )

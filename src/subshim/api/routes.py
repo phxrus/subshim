@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, Query, Request, Response
@@ -39,7 +40,7 @@ from subshim.api.models import (
     SubsonicResponseBase,
 )
 from subshim.core.config import get_settings
-from subshim.core.models import Track
+from subshim.core.models import HiresInfo, Track
 from subshim.core.provider import ProviderRegistry
 from subshim.core.storage import TrackIndex
 from subshim.services.library import LibraryService
@@ -130,6 +131,14 @@ def get_provider_registry() -> ProviderRegistry:
     return _deps_get_provider_registry()
 
 
+async def get_hires_map(tracks: Iterable[Track]) -> dict[str, HiresInfo]:
+    """Return optional hi-res fields for local/cached tracks."""
+    library = get_library()
+    if not isinstance(library, LibraryService):
+        return {}
+    return await library.get_hires_info(tracks)
+
+
 def get_current_client(request: Request) -> str:
     return _deps_get_current_client(request)
 
@@ -143,6 +152,7 @@ __all__ = [
     "_resolve_track_id",
     "get_current_client",
     "get_format",
+    "get_hires_map",
     "get_library",
     "get_lyrics_miss_cache",
     "get_lyrics_service",

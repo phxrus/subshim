@@ -6,7 +6,7 @@ from enum import Enum
 from pydantic import BaseModel
 
 from subshim import __version__
-from subshim.core.models import Album, Artist, Track, canonical_entity_id
+from subshim.core.models import Album, Artist, HiresInfo, Track, canonical_entity_id
 
 _SONG_COVER_ART_HASH_RE = re.compile(r"^(mf-.+)_[0-9a-f]{16}$")
 
@@ -138,6 +138,9 @@ class ChildEntry(BaseModel):
     contentType: str | None = None
     suffix: str | None = None
     bitRate: int | None = None
+    bitDepth: int | None = None
+    samplingRate: int | None = None
+    channelCount: int | None = None
     path: str | None = None
     isDir: bool = False
     parent: str | None = None
@@ -167,7 +170,11 @@ def normalize_song_cover_art(cover_art: str | None) -> str | None:
 
 
 def child_entry_from_track(
-    track: Track, *, parent: str | None = None, starred: str | None = None
+    track: Track,
+    *,
+    parent: str | None = None,
+    starred: str | None = None,
+    hires: HiresInfo | None = None,
 ) -> ChildEntry:
     """Map an internal track to a Subsonic ``ChildEntry``."""
     return ChildEntry(
@@ -184,6 +191,9 @@ def child_entry_from_track(
         contentType=track.codec,
         suffix=track.codec,
         bitRate=track.bitrate,
+        bitDepth=hires.bit_depth if hires else None,
+        samplingRate=hires.sampling_rate if hires else None,
+        channelCount=hires.channel_count if hires else None,
         path=track.local_path,
         isDir=False,
         parent=parent,

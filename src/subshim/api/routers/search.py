@@ -61,12 +61,16 @@ async def _search_payload(
             f,
         )
 
+    songs = result.tracks[:song_count]
+    hires = await routes.get_hires_map(songs)
     return SearchResult3(
         artist=[
             artist_entry_from_artist(artist) for artist in result.artists[:artist_count]
         ],
         album=[album_entry_from_album(album) for album in result.albums[:album_count]],
-        song=[child_entry_from_track(track) for track in result.tracks[:song_count]],
+        song=[
+            child_entry_from_track(track, hires=hires.get(track.id)) for track in songs
+        ],
     )
 
 

@@ -125,10 +125,14 @@ async def get_starred2(
 ) -> Response:
     """List of starred tracks (OpenSubsonic starred2)."""
     starred = await routes.get_library().get_starred()
+    hires = await routes.get_hires_map(starred.tracks)
     return routes.render_response(
         Starred2Response(
             starred2=Starred2(
-                song=[child_entry_from_track(t) for t in starred.tracks],
+                song=[
+                    child_entry_from_track(t, hires=hires.get(t.id))
+                    for t in starred.tracks
+                ],
                 artist=[artist_entry_from_artist(a) for a in starred.artists],
                 album=[album_entry_from_album(a) for a in starred.albums],
             )
@@ -147,10 +151,14 @@ async def get_starred(
 ) -> Response:
     """List of starred tracks (legacy getStarred)."""
     starred = await routes.get_library().get_starred()
+    hires = await routes.get_hires_map(starred.tracks)
     return routes.render_response(
         StarredResponse(
             starred=Starred(
-                song=[child_entry_from_track(t) for t in starred.tracks],
+                song=[
+                    child_entry_from_track(t, hires=hires.get(t.id))
+                    for t in starred.tracks
+                ],
                 artist=[artist_entry_from_artist(a) for a in starred.artists],
                 album=[album_entry_from_album(a) for a in starred.albums],
             )
