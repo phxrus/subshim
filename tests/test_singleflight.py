@@ -9,6 +9,7 @@ from subshim.core.metadata_allowlist import (
     NEGATIVE_CACHE_OPERATIONS,
     SINGLEFLIGHT_OPERATIONS,
 )
+from subshim.core.metrics import Metrics, use_metrics
 from subshim.core.models import Album, Artist, Quality, StreamHandle, Track
 from subshim.core.provider import MusicProvider, ProviderRegistry
 from subshim.core.singleflight import Singleflight, call_metadata
@@ -454,6 +455,48 @@ async def test_call_metadata_coalesces_through_registry_singleflight() -> None:
     assert first_result == second_result
     assert isinstance(first_result, Album)
     assert first_result.id == "fake:a1"
+
+
+async def test_coalesced_join_records_metric_without_on_join_hook() -> None:
+    """Regression (1.5.1 D-4): a default registry counts coalesced followers."""
+    provider = _FakeMetadataProvider()
+    registry = ProviderRegistry()
+    registry.register(provider)
+    assert registry.singleflight.on_join is None
+    metrics = Metrics(enabled=True)
+    assert metrics.registry is not None
+
+    def coalesced_count() -> float:
+        assert metrics.registry is not None
+        value = metrics.registry.get_sample_value(
+            "subshim_singleflight_coalesced_total", {"operation": "get_album"}
+        )
+        return float(value or 0.0)
+
+    with use_metrics(metrics):
+        first = asyncio.create_task(
+            call_metadata(registry, provider, "get_album", "a1")
+        )
+        await provider.started.wait()
+        second = asyncio.create_task(
+            call_metadata(registry, provider, "get_album", "a1")
+        )
+        # Wait until the second caller has joined the in-flight call before
+        # releasing the leader; the registry has no on_join hook, so the
+        # coalesced metric is the join signal.
+        for _ in range(100):
+            if coalesced_count() == 1.0:
+                break
+            await asyncio.sleep(0)
+        assert coalesced_count() == 1.0
+
+        provider.release.set()
+        first_result, second_result = await asyncio.gather(first, second)
+
+    assert provider.calls == 1
+    assert isinstance(first_result, Album)
+    assert second_result == first_result
+    assert coalesced_count() == 1.0
 
 
 async def test_call_metadata_falls_back_without_real_singleflight() -> None:

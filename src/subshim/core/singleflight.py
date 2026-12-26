@@ -177,9 +177,11 @@ def _resolve_negative_cache() -> NegativeTTLCache | None:
 class Singleflight:
     """In-flight coalescing for allowlisted metadata operations.
 
-    ``on_join`` is an optional hook used by later metrics work: it is called
-    with the operation name whenever a caller joins an existing in-flight call
-    (never for the leading caller or for uncoalesced operations).
+    ``on_join`` is an optional hook: it is called with the operation name
+    whenever a caller joins an existing in-flight call (never for the leading
+    caller or for uncoalesced operations). Coalesced followers also increment
+    ``subshim_singleflight_coalesced_total`` regardless of whether the hook is
+    set, so a default ``ProviderRegistry``-owned group records them too.
     """
 
     def __init__(
@@ -238,8 +240,9 @@ class Singleflight:
             future = asyncio.ensure_future(call())
             self._inflight[key] = future
             future.add_done_callback(partial(self._cleanup, key))
-        elif self.on_join is not None:
-            self.on_join(operation)
+        else:
+            if self.on_join is not None:
+                self.on_join(operation)
             try:
                 metrics = get_metrics()
                 if metrics.enabled:
