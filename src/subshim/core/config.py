@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import os
 import platform
 from collections.abc import Mapping
@@ -46,6 +47,20 @@ class ServerConfig(BaseSettings):
     request_timeout: int = 30
     max_request_size: int = 104857600  # 100 MB
     mode: Literal["standalone", "gateway"] = "standalone"
+    shutdown_timeout_seconds: float = 15.0
+
+    @field_validator("shutdown_timeout_seconds", mode="after")
+    @classmethod
+    def validate_shutdown_timeout_seconds(cls, v: float) -> float:
+        if not math.isfinite(v):
+            raise ValueError(
+                f"server.shutdown_timeout_seconds must be a finite number, got {v!r}"
+            )
+        if v <= 0:
+            raise ValueError(
+                f"server.shutdown_timeout_seconds must be > 0, got {v!r}"
+            )
+        return v
 
 
 class UpstreamConfig(BaseSettings):

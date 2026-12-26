@@ -51,6 +51,7 @@ server:
   request_timeout: 30       # upstream request timeout (seconds)
   max_request_size: 104857600  # 100 MB max body size
   mode: "standalone"        # deployment mode: standalone (default) | gateway
+  shutdown_timeout_seconds: 15.0  # graceful shutdown: max seconds to drain in-flight requests and teardown services (must be > 0)
 
 # upstreams - music sources (providers)
 upstreams:
@@ -778,6 +779,24 @@ a proxy is out of scope: gateway is a deployment option, not a replacement for
 standalone. Relayed successful responses are forwarded from the upstream
 without value normalization; see
 [docs/compatibility.md](compatibility.md#passthrough-response-normalization).
+
+## Graceful shutdown (`server.shutdown_timeout_seconds`)
+
+`server.shutdown_timeout_seconds` (default `15.0`, must be a finite number > 0)
+bounds graceful shutdown. When the server stops (e.g. `docker stop` sends
+SIGTERM and uvicorn runs the lifespan shutdown), shutdown:
+
+1. **Drains in-flight requests**: waits for active HTTP requests to finish,
+   bounded by `shutdown_timeout_seconds`. Requests still running when the bound
+   is reached are left to complete on their own; shutdown does not cancel them.
+2. **Tears down each service** with its own bounded timeout: auto-update loop,
+   cache sweep, orphan sweep, stream service, enrichment service, provider
+   registry, and storage. If a step exceeds the timeout it is logged as a
+   warning and shutdown continues to the next step — no single slow subsystem
+   can block shutdown forever.
+
+Uvicorn handles SIGTERM by default and runs the lifespan shutdown on server
+stop, so no extra signal wiring is required.
 
 ## Guest/no-auth mode (`auth.guest_mode`)
 

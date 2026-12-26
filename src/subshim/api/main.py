@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import importlib.metadata
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
@@ -56,6 +56,11 @@ _stream_service: StreamService | None = None
 _enrichment_service: EnrichmentService | None = None
 _config_path: Path | None = None
 _config_missing: bool = False
+
+# Bounded drain state (B11 graceful shutdown).
+# Tracks in-flight HTTP requests so shutdown can wait for them to finish
+# (bounded by server.shutdown_timeout_seconds) before tearing down services.
+_active_requests: set[asyncio.Task[None]] = set()
 
 
 def get_enrichment_service() -> EnrichmentService:
@@ -345,28 +350,83 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     # Shutdown
     logger.info("shutting_down_subshim")
-    if auto_update_task is not None:
-        if auto_update_stop is not None:
-            auto_update_stop.set()
-        auto_update_task.cancel()
-        with suppress(asyncio.CancelledError):
-            await auto_update_task
-    if cache_sweep_task is not None:
-        cache_sweep_task.cancel()
-        with suppress(asyncio.CancelledError):
-            await cache_sweep_task
-    if orphan_sweep_task is not None:
-        orphan_sweep_task.cancel()
-        with suppress(asyncio.CancelledError):
-            await orphan_sweep_task
+    settings = get_settings()
+    timeout = settings.server.shutdown_timeout_seconds
+
+    # Bounded drain: wait for in-flight HTTP requests to finish, bounded by
+    # shutdown_timeout_seconds. Any requests still running when the bound is
+    # reached are abandoned (their tasks are not cancelled; they simply run to
+    # completion outside the lifespan's control).
+    if _active_requests:
+        logger.info("shutdown_draining_inflight", count=len(_active_requests))
+        try:
+            await asyncio.wait_for(_drain_active_requests(), timeout=timeout)
+        except TimeoutError:
+            logger.warning(
+                "shutdown_drain_timeout",
+                count=len(_active_requests),
+                timeout_seconds=timeout,
+            )
+
+    # Teardown each subsystem with its own bounded timeout so a slow or hung
+    # subsystem cannot block shutdown forever.
+    await _cancel_and_await(
+        auto_update_task, timeout, "auto_update", stop_event=auto_update_stop
+    )
+    await _cancel_and_await(cache_sweep_task, timeout, "cache_sweep")
+    await _cancel_and_await(orphan_sweep_task, timeout, "orphan_sweep")
+
     if _stream_service is not None:
-        await _stream_service.aclose()
+        await _bounded_await(_stream_service.aclose(), timeout, "stream")
     if _enrichment_service is not None:
-        await _enrichment_service.close()
+        await _bounded_await(_enrichment_service.close(), timeout, "enrichment")
     if _provider_registry:
-        await _provider_registry.close_all()
+        await _bounded_await(
+            _provider_registry.close_all(), timeout, "provider_registry"
+        )
     if _storage:
-        await _storage.close()
+        await _bounded_await(_storage.close(), timeout, "storage")
+
+
+async def _drain_active_requests() -> None:
+    """Wait until no in-flight HTTP requests remain."""
+    while _active_requests:
+        await asyncio.sleep(0.05)
+
+
+async def _cancel_and_await(
+    task: asyncio.Task[None] | None,
+    timeout: float,
+    subsystem: str,
+    *,
+    stop_event: asyncio.Event | None = None,
+) -> None:
+    """Signal stop, cancel a background task and await it within ``timeout``."""
+    if task is None:
+        return
+    if stop_event is not None:
+        stop_event.set()
+    task.cancel()
+
+    async def _await() -> None:
+        with suppress(asyncio.CancelledError):
+            await task
+
+    await _bounded_await(_await(), timeout, subsystem)
+
+
+async def _bounded_await(
+    awaitable: Awaitable[None], timeout: float, subsystem: str
+) -> None:
+    """Await an awaitable bounded by ``timeout``; log and continue on timeout."""
+    try:
+        await asyncio.wait_for(awaitable, timeout=timeout)
+    except TimeoutError:
+        logger.warning(
+            "shutdown_subsystem_timeout",
+            subsystem=subsystem,
+            timeout_seconds=timeout,
+        )
 
 
 def _distribution_name(entry: ProviderCandidate) -> str | None:
@@ -491,7 +551,11 @@ class _RequestLoggingMiddleware:
                 emit(response_status)
             await send(message)
 
+        request_task: asyncio.Task[None] | None = None
         try:
+            request_task = asyncio.current_task()
+            if request_task is not None:
+                _active_requests.add(request_task)
             await self.app(scope, receive, send_wrapper)
         except Exception:
             if not logged:
@@ -500,6 +564,8 @@ class _RequestLoggingMiddleware:
         finally:
             if not logged:
                 emit(response_status or 500)
+            if request_task is not None:
+                _active_requests.discard(request_task)
 
 
 class _MetricsMiddleware:
