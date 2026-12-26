@@ -416,24 +416,26 @@ Yandex provider 0.6.2 (phxrus/subshim-provider-yandex):
 - Y3 actual bitrate/codec in provider response: PR #50, `2f6b2e0afbcc1135eeb897913109135a1aacadc1`
 - Y4 release 0.6.2: PR #51 (CHANGELOG), `52686767cf122c3ad51283865df4a4db715398a2`; annotated tag `v0.6.2` on `52686767cf122c3ad51283865df4a4db715398a2`; Release workflow run 51706369206 success; PyPI `subshim-provider-yandex` 0.6.2 published (wheel + sdist); GitHub Release v0.6.2 with CHANGELOG [0.6.2] body: https://github.com/phxrus/subshim-provider-yandex/releases/tag/v0.6.2; yandex main CI run 51706312616 success; clean-venv Python 3.12 conformance gate with `subshim[testkit]==1.4.1` + `subshim-provider-yandex==0.6.2` from PyPI (empty temp dir) -> 19 passed, 11 skipped, exit 0
 
-## Milestone 1.5.0 - Reliability, ops, plugins install from /plugins - PLANNED
+## Milestone 1.5.0 - Reliability, ops, plugins install from /plugins - DONE
 
-Starts after Stage A. Scope from the owner-approved 1.5.0 plan (2026-12-24):
+Tagged as `v1.5.0` on 2026-12-26 (planned; tag to be cut from green `main` after this PR merges).
 
-- B1 startup preflight + `min_free_bytes` (default 0 = off) (#75, #182)
-- B2 download validation + orphan `.part`/`.tagging` cleanup (#9, #17)
-- B6 plugins install from `/plugins`: `SUBSHIM_PLUGINS_DIR`, `subshim plugins sync` CLI (offline no-op, exact PEP 508 pins, core constraints, staging/rollback)
-- B4 singleflight for concurrent identical metadata calls (#23)
-- B5 per-provider/host circuit breaker (#109, ADR-0029)
-- B7 plugins image/compose/docs/ADR-0008 + remove baked `SUBSHIM_DOWNLOAD__*=/cache/*` ENV (D13)
-- B3 general negative-TTL cache (#13, #141, ADR-0010 addendum)
-- B8 `*_FILE` secrets (#240)
-- B9 Prometheus app metrics (#161, #133, ADR-0030)
-- B10 `subshim config validate` / `subshim config dump` (#167, #168)
-- B11 graceful shutdown (#239)
-- B12 config JSON Schema (#217)
-- B13 leftover P2 fixes (cover resize > `cover_max_size`, Feishin lyrics client note)
-- B14 release 1.5.0
+Scope from the owner-approved 1.5.0 plan (2026-12-24), all merged:
+
+- B1 startup preflight + `min_free_bytes` (default 0 = off): PR #408
+- B2 download validation + orphan `.part`/`.tagging` cleanup: PR #412 + PR #414
+- B6 plugins install from `/plugins`: `SUBSHIM_PLUGINS_DIR`, `subshim plugins sync` CLI (offline no-op, exact PEP 508 pins, core constraints, staging/rollback): PR #407 + PR #411
+- B4 singleflight for concurrent identical metadata calls: PR #410
+- B5 per-provider/host circuit breaker (#109, ADR-0029): PR #416
+- B7 plugins image/compose/docs/ADR-0008 + remove baked `SUBSHIM_DOWNLOAD__*=/cache/*` ENV (D13): PR #415 + PR #417
+- B3 general negative-TTL cache (#13, #141, ADR-0010 addendum): PR #419
+- B8 `*_FILE` secrets (#240): PR #418
+- B9 Prometheus app metrics (#161, #133, ADR-0030): PR #421 + PR #422
+- B10 `subshim config validate` / `subshim config dump` (#167, #168): PR #424
+- B11 graceful shutdown (#239): PR #423
+- B12 config JSON Schema (#217): PR #425
+- B13 leftover P2 fixes (cover resize > `cover_max_size`, Feishin lyrics client note): PR #406, deferred B13b by owner decision (no new runtime dependency/image work)
+- B14 release 1.5.0: release-prep docs (CHANGELOG + roadmap) in this milestone; tag/PyPI/GitHub Release not yet cut
 
 Constraints: no new runtime dependencies (`prometheus-client` already core;
 `jsonschema` dev/test only); plugin_api v1.0 and `/rest/*` shapes unchanged
@@ -446,8 +448,32 @@ container starts without `/plugins` and with `./plugins` (yandex, read-only);
 sync idempotent offline, pin change installs, dep conflict clean error; config
 validate/dump; `/metrics` app metrics + disabled 404; graceful docker stop;
 preflight read-only refusal; no broken/`.part` downloads; clean-venv conformance
-with subshim 1.5.0 + yandex 0.6.2 + kion 0.2.0; image <200 MiB, Trivy clean;
-tag v1.5.0, PyPI, GitHub Release, postmortem + PROGRESS.
+with subshim 1.5.0 + yandex 0.6.2 + kion 0.2.0; image <200 MiB, Trivy clean.
+
+Merge SHAs:
+
+- B1 (#408): `01c81dd91bf2b1e2f20c60a3acac76a84592fb07`
+- B2a (#412): `f72151e335a64035d17f7f06ca12c7bf47ae6fe2`
+- B2b (#414): `87be7724d38fe4066c0c057827f8766a460d76aa`
+- B4 (#410): `e3e9ea58c4cb015485f218956bf9575e3a98059d`
+- B5 (#416): `9c1681552cd9a2d586c2fac65cd64ba2d3ae46bf`
+- B6 plugins loader (#407): `88857d527dfd05001b3f3496fb25ed0c4e66dea5`
+- B6 plugins sync (#411): `535eb8bfaf62c0e6deb6603b87d022f7fe193b02`
+- B7a (#415): `20b4698287c45e031233eff2d1e2b7ff33c9855b`
+- B7b (#417): `f3a7b80ffdfbd6405efb268a4a63eafb5421148e`
+- B3 (#419): `0e0cc6c04bf4e54064bb39a3feff05337d8ed902`
+- B8 (#418): `e61d204e121b52912e11afe3328f02c9da4df0e9`
+- B9a (#421): `5cd6c5c0374ad52c8d838b8f08e413c5544e2217`
+- B9b (#422): `d5db2c60daea6e43ab0f065dc641ebe4e294262b`
+- B10 (#424): `fabc6429778e9edb3df052f88c098a61ff87c6c3`
+- B11 (#423): `f139153fd062e73793e4002c1211e6575cf8e68e`
+- B12 (#425): `af024f79827d9268b5755c8e6b3c6c26254ef416`
+- Stage A docs (#405): `9a2eec8a33f330fed9526dacdbb2dbb349d13933`
+- Stage A 1.4.1 roadmap (#404): `55d64b48b84f6c7ed8d7d774234790cbdc937e42`
+- B13a Feishin docs (#406): `c4dfb3b9bc0dc9730406be5218bfe37ef1122efe`
+
+Exit criteria for tagging: tag v1.5.0, PyPI, GitHub Release, postmortem + PROGRESS
+(added in the post-tag release-record PR after tag v1.5.0 is cut and verified).
 
 ## Non-goals (do not do without an ADR)
 
