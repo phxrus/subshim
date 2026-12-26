@@ -1,0 +1,2 @@
+# Keep generated artifacts deterministic across platforms.
+docs/config.schema.json text eol=lf

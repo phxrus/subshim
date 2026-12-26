@@ -171,13 +171,22 @@ def write_schema(schema_path: Path = SCHEMA_PATH) -> bool:
     return True
 
 
+def _normalize_newlines(text: str) -> str:
+    """Normalize line endings to LF for deterministic cross-platform comparison."""
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def check_schema(schema_path: Path = SCHEMA_PATH) -> tuple[bool, str]:
     """Return (in_sync, message) comparing the committed schema with generation."""
-    generated = _generated_bytes()
-    if schema_path.exists() and schema_path.read_bytes() == generated:
-        return True, f"OK: {schema_path} is up to date with the config model"
-    previous = schema_path.read_text(encoding="utf-8").splitlines(keepends=True)
-    generated_lines = generated.decode("utf-8").splitlines(keepends=True)
+    generated = format_schema(build_schema())
+    if schema_path.exists():
+        committed = _normalize_newlines(schema_path.read_text(encoding="utf-8"))
+        if committed == generated:
+            return True, f"OK: {schema_path} is up to date with the config model"
+        previous = committed.splitlines(keepends=True)
+    else:
+        previous = []
+    generated_lines = generated.splitlines(keepends=True)
     diff = difflib.unified_diff(
         previous, generated_lines, f"a/{schema_path}", f"b/{schema_path}", lineterm=""
     )
