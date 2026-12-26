@@ -115,7 +115,14 @@ async def test_shutdown_waits_for_inflight_requests(
     enrichment = MagicMock()
     enrichment.start = AsyncMock()
     enrichment.close = AsyncMock()
-    _patch_lifespan_deps(monkeypatch, storage=storage, enrichment=enrichment)
+    provider_registry = MagicMock()
+    provider_registry.close_all = AsyncMock()
+    _patch_lifespan_deps(
+        monkeypatch,
+        storage=storage,
+        enrichment=enrichment,
+        provider_registry=provider_registry,
+    )
     monkeypatch.setattr(main_module, "_load_providers", AsyncMock())
     monkeypatch.setattr(main_module, "_check_upstreams", AsyncMock())
     monkeypatch.setattr(main_module, "_auto_update_loop", AsyncMock())
@@ -154,7 +161,14 @@ async def test_shutdown_drain_times_out(
     enrichment = MagicMock()
     enrichment.start = AsyncMock()
     enrichment.close = AsyncMock()
-    _patch_lifespan_deps(monkeypatch, storage=storage, enrichment=enrichment)
+    provider_registry = MagicMock()
+    provider_registry.close_all = AsyncMock()
+    _patch_lifespan_deps(
+        monkeypatch,
+        storage=storage,
+        enrichment=enrichment,
+        provider_registry=provider_registry,
+    )
     monkeypatch.setattr(main_module, "_load_providers", AsyncMock())
     monkeypatch.setattr(main_module, "_check_upstreams", AsyncMock())
     monkeypatch.setattr(main_module, "_auto_update_loop", AsyncMock())
