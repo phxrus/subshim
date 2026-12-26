@@ -576,6 +576,11 @@ Lyrics misses (a track for which LRCLIB returned no usable lyrics, including a
 an empty `lyricsList` without another upstream call. Positive results are not
 cached.
 
+Before recording a miss, if the exact title query returns no result, Subshim
+retries LRCLIB once with common non-title suffixes removed (for example
+`[Official Audio]`, `(Official Video)`, or `Remastered 2011`). A fallback hit
+is returned normally and is not cached as a miss.
+
 ### `.lrc` sidecar
 
 When a download runs and LRCLIB returns lyrics, the lyrics are written to an
