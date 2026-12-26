@@ -57,9 +57,7 @@ class ServerConfig(BaseSettings):
                 f"server.shutdown_timeout_seconds must be a finite number, got {v!r}"
             )
         if v <= 0:
-            raise ValueError(
-                f"server.shutdown_timeout_seconds must be > 0, got {v!r}"
-            )
+            raise ValueError(f"server.shutdown_timeout_seconds must be > 0, got {v!r}")
         return v
 
 
