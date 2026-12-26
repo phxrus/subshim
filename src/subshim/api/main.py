@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import importlib.metadata
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
@@ -56,6 +56,21 @@ _stream_service: StreamService | None = None
 _enrichment_service: EnrichmentService | None = None
 _config_path: Path | None = None
 _config_missing: bool = False
+
+# Bounded drain state (B11 graceful shutdown).
+# Tracks in-flight HTTP requests so shutdown can wait for them to finish
+# (bounded by server.shutdown_timeout_seconds) before tearing down services.
+_active_requests: set[asyncio.Task[None]] = set()
+
+# Set once shutdown has begun: shutdown is idempotent, so a second pass is a
+# no-op and no teardown step runs twice.
+_shutdown_started: bool = False
+
+# Shutdown state (B11 graceful shutdown).
+# _shutting_down: once True, the middleware rejects new HTTP requests with 503.
+# _shutdown_started (line 67): guards the shutdown block so it runs at most once
+# (idempotent / double-shutdown safe).
+_shutting_down: bool = False
 
 
 def get_enrichment_service() -> EnrichmentService:
@@ -343,30 +358,153 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     yield
 
-    # Shutdown
-    logger.info("shutting_down_subshim")
-    if auto_update_task is not None:
-        if auto_update_stop is not None:
-            auto_update_stop.set()
-        auto_update_task.cancel()
+    # Shutdown: platform-neutral graceful shutdown orchestration (B11).
+    await _run_shutdown(
+        settings,
+        auto_update_task=auto_update_task,
+        auto_update_stop=auto_update_stop,
+        cache_sweep_task=cache_sweep_task,
+        orphan_sweep_task=orphan_sweep_task,
+    )
+
+
+async def _run_shutdown(
+    settings: Settings,
+    *,
+    auto_update_task: asyncio.Task[None] | None = None,
+    auto_update_stop: asyncio.Event | None = None,
+    cache_sweep_task: asyncio.Task[None] | None = None,
+    orphan_sweep_task: asyncio.Task[None] | None = None,
+) -> None:
+    """Shut the server down gracefully (B11).
+
+    Idempotent: a second call while shutdown is in progress is a no-op.
+    Exception-safe: one failing close hook is logged and never prevents the
+    remaining cleanups. Bounded: every step is awaited within
+    ``server.shutdown_timeout_seconds`` so shutdown cannot hang indefinitely.
+
+    Order matters: request and background work is stopped first (no new work
+    is started after this point), services are closed next, and storage is
+    closed last so everything else can still reach the DB while tearing down.
+
+    The guard flag is reset once teardown finishes so independent shutdown
+    runs (e.g. across tests) are not blocked by a previous run.
+    """
+    global _shutdown_started, _provider_registry
+
+    if _shutdown_started:
+        return
+    _shutdown_started = True
+    try:
+        logger.info("shutting_down_subshim")
+        timeout = settings.server.shutdown_timeout_seconds
+
+        # 1. Stop accepting new HTTP requests: uvicorn closes its listening
+        #    sockets before running the lifespan shutdown, so no new request is
+        #    accepted once we get here. Drain in-flight requests, bounded by the
+        #    timeout; on timeout, force-cancel what remains so shutdown cannot
+        #    hang on a stuck request.
+        if _active_requests:
+            logger.info("shutdown_draining_inflight", count=len(_active_requests))
+            try:
+                await asyncio.wait_for(_drain_active_requests(), timeout=timeout)
+            except TimeoutError:
+                logger.warning(
+                    "shutdown_drain_timeout",
+                    count=len(_active_requests),
+                    timeout_seconds=timeout,
+                )
+                remaining = list(_active_requests)
+                _active_requests.clear()
+                for task in remaining:
+                    task.cancel()
+                if remaining:
+                    # Wait for cancellation to propagate, without hanging on a
+                    # task that ignores it.
+                    await asyncio.gather(*remaining, return_exceptions=True)
+
+        # 2. Stop background work: no new downloads or sweep passes after this.
+        await _cancel_and_await(
+            auto_update_task, timeout, "auto_update", stop_event=auto_update_stop
+        )
+        await _cancel_and_await(cache_sweep_task, timeout, "cache_sweep")
+        await _cancel_and_await(orphan_sweep_task, timeout, "orphan_sweep")
+
+        # 3. Close services and resources, each bounded and isolated from the
+        #    others. Stream (background downloads) first, then enrichment, then
+        #    providers, then storage last.
+        if _stream_service is not None:
+            await _bounded_close(_stream_service.aclose(), timeout, "stream")
+        if _enrichment_service is not None:
+            await _bounded_close(_enrichment_service.close(), timeout, "enrichment")
+        if _provider_registry is not None:
+            await _bounded_close(
+                _provider_registry.close_all(), timeout, "provider_registry"
+            )
+        # The provider registry (and its singleflight) is torn down on
+        # shutdown. Clear the module-global so a subsequent get_provider_registry()
+        # builds a fresh registry with a live singleflight instead of reusing a
+        # shut-down one — this keeps independent server runs (e.g. across tests)
+        # from polluting each other.
+        _provider_registry = None
+        if _storage is not None:
+            await _bounded_close(_storage.close(), timeout, "storage")
+    finally:
+        _shutdown_started = False
+
+
+async def _drain_active_requests() -> None:
+    """Wait until no in-flight HTTP requests remain."""
+    while _active_requests:
+        await asyncio.sleep(0.05)
+
+
+async def _cancel_and_await(
+    task: asyncio.Task[None] | None,
+    timeout: float,
+    subsystem: str,
+    *,
+    stop_event: asyncio.Event | None = None,
+) -> None:
+    """Signal stop, cancel a background task and await it within ``timeout``."""
+    if task is None:
+        return
+    if stop_event is not None:
+        stop_event.set()
+    task.cancel()
+
+    async def _await() -> None:
         with suppress(asyncio.CancelledError):
-            await auto_update_task
-    if cache_sweep_task is not None:
-        cache_sweep_task.cancel()
-        with suppress(asyncio.CancelledError):
-            await cache_sweep_task
-    if orphan_sweep_task is not None:
-        orphan_sweep_task.cancel()
-        with suppress(asyncio.CancelledError):
-            await orphan_sweep_task
-    if _stream_service is not None:
-        await _stream_service.aclose()
-    if _enrichment_service is not None:
-        await _enrichment_service.close()
-    if _provider_registry:
-        await _provider_registry.close_all()
-    if _storage:
-        await _storage.close()
+            await task
+
+    await _bounded_close(_await(), timeout, subsystem)
+
+
+async def _bounded_close(
+    awaitable: Awaitable[None], timeout: float, subsystem: str
+) -> None:
+    """Await one teardown step, bounded by ``timeout``; never raises.
+
+    A timeout or any error from one step is logged and shutdown continues
+    with the next step: a failing resource close must not prevent the
+    remaining cleanups. Log messages never contain secrets.
+    """
+    try:
+        await asyncio.wait_for(awaitable, timeout=timeout)
+    except asyncio.CancelledError:
+        raise
+    except TimeoutError:
+        logger.warning(
+            "shutdown_subsystem_timeout",
+            subsystem=subsystem,
+            timeout_seconds=timeout,
+        )
+    except Exception as exc:  # noqa: BLE001 - shutdown isolation
+        logger.warning(
+            "shutdown_subsystem_failed",
+            subsystem=subsystem,
+            error=str(exc) or type(exc).__name__,
+        )
 
 
 def _distribution_name(entry: ProviderCandidate) -> str | None:
@@ -456,6 +594,19 @@ class _RequestLoggingMiddleware:
             await self.app(scope, receive, send)
             return
 
+        # Reject new HTTP requests once shutdown has begun so the bounded
+        # drain can complete without new work arriving.
+        if _shutting_down:
+            await send(
+                {
+                    "type": "http.response.start",
+                    "status": 503,
+                    "headers": [[b"content-type", b"text/plain"]],
+                }
+            )
+            await send({"type": "http.response.body", "body": b"Service Unavailable"})
+            return
+
         settings = get_settings()
         if not settings.logging.access:
             await self.app(scope, receive, send)
@@ -491,7 +642,11 @@ class _RequestLoggingMiddleware:
                 emit(response_status)
             await send(message)
 
+        request_task: asyncio.Task[None] | None = None
         try:
+            request_task = asyncio.current_task()
+            if request_task is not None:
+                _active_requests.add(request_task)
             await self.app(scope, receive, send_wrapper)
         except Exception:
             if not logged:
@@ -500,6 +655,8 @@ class _RequestLoggingMiddleware:
         finally:
             if not logged:
                 emit(response_status or 500)
+            if request_task is not None:
+                _active_requests.discard(request_task)
 
 
 class _MetricsMiddleware:

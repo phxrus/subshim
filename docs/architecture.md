@@ -661,6 +661,7 @@ services:
     environment:
       - SUBSHIM_UPSTREAM_USER=...
       - SUBSHIM_UPSTREAM_PASS=...
+    stop_grace_period: 20s
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
 ```
