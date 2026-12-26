@@ -556,6 +556,11 @@
           "default": true,
           "title": "Enabled",
           "type": "boolean"
+        },
+        "write_cover_sidecar": {
+          "default": false,
+          "title": "Write Cover Sidecar",
+          "type": "boolean"
         }
       },
       "title": "TaggingConfig",

@@ -12,6 +12,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `requires_audio` skip without audio, and optional idempotent `close()` — with
   `docs/plugin-api/enricher.md` documenting how to run it:
   feat/1.6.0-a1-enricher-conformance (#433)
+- Album cover sidecar files (1.6.0 B2): with the new opt-in
+  `tagging.write_cover_sidecar` setting (env
+  `SUBSHIM_TAGGING__WRITE_COVER_SIDECAR`, default `false`), saving a track
+  into an album folder in `downloads_dir` or `persisted_dir` writes
+  `cover.jpg` (JPEG) or `cover.png` (PNG) detected from magic bytes next to
+  the audio, atomically, skipping unsupported formats and never overwriting
+  an existing sidecar; cover fetch/format/write errors are logged and never
+  fail the download or promotion: PR #434 (feat/1.6.0-b2-cover-sidecar)
 
 ### Changed
 - `star` promotes a cached track to `download.persisted_dir` like

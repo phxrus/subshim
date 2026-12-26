@@ -25,6 +25,7 @@ from subshim.core.path_template import PathTemplate
 from subshim.core.provider import MusicProvider, ProviderRegistry
 from subshim.core.storage import TrackIndex, TrackMapping
 from subshim.core.tagging import apply_tags, read_audio_info
+from subshim.services.cover_sidecar import write_cover_sidecar
 from subshim.services.lyrics import (
     LyricsResult,
     LyricsService,
@@ -664,19 +665,23 @@ class StreamService:
         external_id: str,
         final_path: Path,
         track: Track,
-    ) -> None:
+    ) -> bytes | None:
         """Write tags into the downloaded file; errors do not fail the download.
 
         ``lyrics`` embedding was removed from the download path
         (P2#17): the ``.lrc`` sidecar is written in the background instead.
+        Returns the fetched cover bytes (when a cover was needed for embedding
+        or the cover sidecar) so the caller can reuse them.
         """
         tagging: TaggingConfig = get_settings().tagging
-        if not tagging.enabled:
-            return
+        write_sidecar = tagging.write_cover_sidecar
+        if not tagging.enabled and not write_sidecar:
+            return None
 
         cover_bytes: bytes | None = None
         cover_ref = track.cover_url or external_id
-        if tagging.embed_cover and cover_ref:
+        need_cover = (tagging.enabled and tagging.embed_cover) or write_sidecar
+        if need_cover and cover_ref:
             try:
                 fetched = await self.get_cover(f"{provider.id}:{cover_ref}")
             except Exception as exc:  # noqa: BLE001 - cover art is not critical
@@ -689,22 +694,24 @@ class StreamService:
             else:
                 cover_bytes = fetched
 
-        try:
-            apply_tags(
-                final_path,
-                track,
-                embed_cover=tagging.embed_cover,
-                cover_bytes=cover_bytes,
-                cover_max_size=tagging.cover_max_size,
-            )
-        except Exception as exc:  # noqa: BLE001 - tags must not fail the download
-            logger.warning(
-                "tagging_failed",
-                provider=provider.id,
-                external_id=external_id,
-                path=str(final_path),
-                error=str(exc),
-            )
+        if tagging.enabled:
+            try:
+                apply_tags(
+                    final_path,
+                    track,
+                    embed_cover=tagging.embed_cover,
+                    cover_bytes=cover_bytes,
+                    cover_max_size=tagging.cover_max_size,
+                )
+            except Exception as exc:  # noqa: BLE001 - tags must not fail the download
+                logger.warning(
+                    "tagging_failed",
+                    provider=provider.id,
+                    external_id=external_id,
+                    path=str(final_path),
+                    error=str(exc),
+                )
+        return cover_bytes
 
     async def _resolve_lyrics(
         self, final_path: Path, track: Track
@@ -969,8 +976,9 @@ class StreamService:
         # is never served - it is atomically moved into place only after
         # tagging completes.
         os.replace(part_path, tag_path)
+        cover_bytes: bytes | None = None
         try:
-            await self._tag_downloaded_file(
+            cover_bytes = await self._tag_downloaded_file(
                 provider,
                 external_id,
                 tag_path,
@@ -979,6 +987,15 @@ class StreamService:
             os.replace(tag_path, final_path)
         finally:
             _release_temp_paths()
+        tagging = settings.tagging
+        if tagging.write_cover_sidecar:
+            await write_cover_sidecar(
+                final_path,
+                cover_bytes,
+                cover_max_size=tagging.cover_max_size,
+                provider=provider.id,
+                external_id=external_id,
+            )
 
         # Record the facts of the file that was actually written (after
         # tagging rewrote it), not the provider's nominal quality claim.
