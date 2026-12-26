@@ -104,7 +104,7 @@ logging:
 # observability - monitoring and metrics
 observability:
   health_check_interval: 30       # upstream health check interval (seconds)
-  metrics_enabled: true           # enable GET /metrics (prometheus_client defaults only; see Observability and metrics)
+  metrics_enabled: true           # enable GET /metrics (default runtime + Subshim application metrics; see Observability and metrics)
   metrics_path: "/metrics"        # metrics endpoint path
 
 # circuit_breaker - per-upstream circuit breaker (ADR-0029)
@@ -395,23 +395,66 @@ they cover incoming `/rest/*` requests, provider selection, upstream HTTP
 calls, stream lifecycle and cache hit/miss events. `GET /health` returns the
 service status and installed version.
 
-### Metrics gap
+### Application metrics
 
 `observability.metrics_enabled` (default `true`) registers
 `GET <observability.metrics_path>` (default `/metrics`), which serves the
-`prometheus_client` default collectors only: Python runtime, process and
-garbage-collector series (`python_*`, `process_*`, `gc_*`). No Subshim-specific
-application metrics are registered today:
+default `prometheus_client` Python/process/GC collectors together with the
+bounded Subshim application families from ADR-0030. Subshim owns an explicit
+`CollectorRegistry` (isolated per app/test) and a single metrics facade;
+instrumentation is exception-safe and never changes request or download
+behaviour. When `metrics_enabled` is `false` the facade is a no-op and the
+configured metrics path returns HTTP 404.
 
-- no HTTP request count, status or latency series;
-- no upstream request, error or health series;
-- no stream, download, cache, library or playlist-sync counters.
+| Family | Type | Labels | Meaning |
+|---|---|---|---|
+| `subshim_http_requests_total` | counter | `method`, `route`, `status` | HTTP responses by method, matched route template and status code. |
+| `subshim_http_request_duration_seconds` | histogram | `method`, `route` | HTTP request duration in seconds; the metrics endpoint itself is excluded. |
+| `subshim_provider_requests_total` | counter | `provider`, `operation`, `outcome` | Upstream provider calls by registered provider ID, allowlisted operation and outcome. |
+| `subshim_provider_request_duration_seconds` | histogram | `provider`, `operation` | Upstream provider call duration in seconds. |
+| `subshim_downloads_total` | counter | `result` | Terminal download outcomes. |
+| `subshim_download_failures_total` | counter | `reason` | Download failures by bounded reason. |
+| `subshim_downloaded_bytes_total` | counter | `result` | Actual chunk bytes downloaded for terminal outcomes that received data. |
+| `subshim_downloads_active` | gauge | — | Downloads currently in progress. |
+| `subshim_downloads_swept_total` | counter | `kind` | Orphan temp files successfully swept by kind (`.part`, `.tagging`). |
 
-The decision for 1.0.x is to document this gap rather than add an application
-metrics contract: operators should monitor via structured logs, `/health` and
-the process-level defaults. Adding Subshim-specific metric series (or changing
-the `/metrics` contract) is deferred and would require its own ADR. Set
-`observability.metrics_enabled: false` to remove the endpoint entirely.
+Label values are closed/bounded:
+
+- `route` is the FastAPI route template (for example `/rest/{endpoint}` or
+  `/items/{item_id}`); unmatched requests use `unmatched`. Raw paths, query
+  strings and path parameters are never labels.
+- `method` is an uppercase HTTP method or `OTHER`; `status` is a 3-digit code
+  in 100-599 or `other`.
+- `provider` is the registered provider ID or `unknown`; `operation` is a
+  bounded allowlist value (metadata reads plus star/unstar/rating/playlist,
+  cover, scrobble and stream operations) or `other`.
+- Provider `outcome`: `success`, `error`, `timeout`, `circuit_open`,
+  `cancelled`.
+- Download `result`: `promoted`, `failed`, `refused_space`,
+  `validation_failed`, `cancelled`.
+- Download failure `reason`: `insufficient_space`, `validation_empty`,
+  `validation_content_length_mismatch`, `cancelled`, `circuit_open`, `timeout`,
+  `upstream_error`, `io`, `other`.
+- Sweep `kind`: `.part`, `.tagging`.
+
+`subshim_downloads_total` and `subshim_downloaded_bytes_total` use the same
+closed result enum; bytes increment only when more than zero chunks were
+received (including a validation-failed attempt), and a local cache hit is not
+counted as a download. `subshim_download_failures_total` increments exactly
+once for every non-promoted terminal attempt (`failed`, `refused_space`,
+`validation_failed`, `cancelled`) using the matching bounded reason, so the
+sum of failure reasons equals `downloads_total - promoted`. The active gauge
+increments when a download attempt starts and decrements in its terminal path,
+including cancellation and exceptions.
+
+Histogram buckets are part of the exposition contract:
+HTTP `0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30` seconds;
+provider `0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60` seconds.
+Labels never carry secrets, tokens, file paths, track/album/artist IDs,
+exception messages or raw request URLs. Cache, singleflight, plugin-load,
+breaker-state and upstream-state families are planned for B9b. Metrics are
+process-local (single-process only; no `prometheus_client` multiprocess mode
+and no additional dependency).
 
 ---
 

@@ -9,12 +9,21 @@ from pathlib import Path
 
 import structlog
 
+from subshim.core.metrics import get_metrics
+
 logger = structlog.get_logger()
 
 
 def _is_temp_name(name: str) -> bool:
     """Return whether ``name`` is a download temp file (``.part`` or ``.tagging``)."""
     return name.endswith(".part") or ".tagging." in name or name.endswith(".tagging")
+
+
+def _temp_kind(name: str) -> str:
+    """Return the bounded metric kind for a temp filename."""
+    if name.endswith(".part"):
+        return ".part"
+    return ".tagging"
 
 
 class OrphanSweeper:
@@ -67,6 +76,14 @@ class OrphanSweeper:
                     if age < self._max_age_seconds:
                         continue
                     path.unlink()
+                    try:
+                        get_metrics().download_swept(_temp_kind(name))
+                    except Exception:
+                        logger.warning(
+                            "download_orphan_sweep_metrics_failed",
+                            path=str(path),
+                            exc_info=True,
+                        )
                     removed.append(str(path))
                     logger.info(
                         "download_orphan_swept",

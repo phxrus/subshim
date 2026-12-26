@@ -348,9 +348,14 @@ class PathTemplate:
 - `/metrics`: enabled by  
     `settings.observability.metrics_enabled` (default `true`); path is  
     configured via `settings.observability.metrics_path` (default  
-    `/metrics`). It serves `prometheus_client` default process/Python/GC  
-    collectors only; no Subshim-specific application metrics are registered  
-    (see the metrics gap in `docs/configuration.md`).
+    `/metrics`). An explicit application-owned `prometheus_client` registry  
+    and `Metrics` facade (`core/metrics.py`, ADR-0030) preserve the default  
+    process/Python/GC collectors and expose bounded Subshim families for HTTP  
+    requests/latency, provider calls/latency, download outcomes/bytes/active  
+    gauge and orphan-sweep kinds. Instrumentation is exception-safe; disabled  
+    metrics are a no-op and the route returns 404. Remaining cache,  
+    singleflight, plugin-load, breaker-state and upstream-state families are  
+    the B9b follow-up (see `docs/configuration.md`).
 
 - **No admin UI. No web dashboard.
 

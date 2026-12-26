@@ -16,9 +16,10 @@ from typing import Any, cast
 import aiofiles
 import structlog
 
-from subshim.core.circuit_breaker import call_provider
+from subshim.core.circuit_breaker import CircuitOpenError, call_provider
 from subshim.core.config import Settings, TaggingConfig, get_settings
 from subshim.core.media import guess_image_content_type
+from subshim.core.metrics import get_metrics
 from subshim.core.models import Quality, StreamHandle, Track
 from subshim.core.path_template import PathTemplate
 from subshim.core.provider import MusicProvider, ProviderRegistry
@@ -31,6 +32,14 @@ from subshim.services.lyrics import (
 )
 
 logger = structlog.get_logger()
+
+
+@dataclass
+class _DownloadProgress:
+    """Per-attempt progress passed from the download wrapper to its body."""
+
+    started: bool = False
+    bytes_downloaded: int = 0
 
 
 class RangeNotSatisfiableError(Exception):
@@ -781,6 +790,77 @@ class StreamService:
     async def download_track(
         self, track_id: str, *, quality: Quality | None = None
     ) -> TrackMapping:
+        """Download a track and save it locally, recording B9a metrics.
+
+        Returns:
+            TrackMapping with local_path, state, downloaded_quality, downloaded_at.
+        """
+        progress = _DownloadProgress()
+        result = "failed"
+        failure_reason: str | None = "other"
+        metrics = get_metrics()
+        try:
+            mapping = await self._download_track_inner(
+                track_id, quality=quality, progress=progress
+            )
+            if not progress.started:
+                # A cached file returned before any provider/download work.
+                return mapping
+            result = "promoted"
+            failure_reason = None
+            return mapping
+        except InsufficientSpaceError:
+            result = "refused_space"
+            failure_reason = "insufficient_space"
+            raise
+        except DownloadValidationError as exc:
+            result = "validation_failed"
+            failure_reason = {
+                "empty": "validation_empty",
+                "content_length_mismatch": "validation_content_length_mismatch",
+            }.get(exc.reason, "other")
+            progress.bytes_downloaded = max(
+                progress.bytes_downloaded, exc.actual_bytes or 0
+            )
+            raise
+        except asyncio.CancelledError:
+            result = "cancelled"
+            failure_reason = "cancelled"
+            raise
+        except CircuitOpenError:
+            result = "failed"
+            failure_reason = "circuit_open"
+            raise
+        except TimeoutError:
+            result = "failed"
+            failure_reason = "timeout"
+            raise
+        except OSError:
+            result = "failed"
+            failure_reason = "io"
+            raise
+        except Exception:
+            result = "failed"
+            failure_reason = "upstream_error"
+            raise
+        finally:
+            if progress.started:
+                try:
+                    metrics.download_finished(
+                        result=result,
+                        bytes_downloaded=progress.bytes_downloaded,
+                        failure_reason=failure_reason,
+                    )
+                except Exception:
+                    logger.warning("download_metrics_update_failed", exc_info=True)
+
+    async def _download_track_inner(
+        self,
+        track_id: str,
+        *,
+        quality: Quality | None = None,
+        progress: _DownloadProgress,
+    ) -> TrackMapping:
         """Download a track and save it locally.
 
         Returns:
@@ -795,6 +875,12 @@ class StreamService:
             full_path = await self._resolve_local_file(existing.local_path)
             if full_path is not None:
                 return existing
+
+        progress.started = True
+        try:
+            get_metrics().download_started()
+        except Exception:
+            logger.warning("download_metrics_update_failed", exc_info=True)
 
         # Fetch track metadata
         track = await call_provider(self._registry, provider, "get_track", external_id)
@@ -846,6 +932,7 @@ class StreamService:
             async with aiofiles.open(part_path, "wb") as f:
                 async for chunk in stream_handle:
                     await f.write(chunk)
+                    progress.bytes_downloaded += len(chunk)
             reason, actual_bytes = _download_validation_reason(
                 part_path, expected_bytes
             )

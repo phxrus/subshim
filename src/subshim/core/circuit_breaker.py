@@ -22,6 +22,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from subshim.core.config import get_settings
+from subshim.core.metrics import get_metrics
 
 logger = logging.getLogger("subshim.core.circuit_breaker")
 
@@ -719,26 +720,54 @@ async def call_provider(
     propagates as :class:`CircuitOpenError`; disabled or local-only (empty
     host) providers bypass all state.  The outcome is recorded exactly once.
     """
-    breaker_registry, provider_id, host = _resolve_breaker_call(registry, provider)
-    lease = breaker_registry.admit(provider_id, host)
+    started = time.monotonic()
+    metrics = get_metrics()
+    provider_label = str(getattr(provider, "id", ""))
+    metric_outcome = "error"
     try:
-        operation_callable = getattr(provider, operation)
-        coroutine = operation_callable(*args, **kwargs)
-        if timeout is not None:
-            result = await asyncio.wait_for(coroutine, timeout=timeout)
-        else:
-            result = await coroutine
-    except asyncio.CancelledError:
-        breaker_registry.record(lease, Outcome.NEUTRAL)
-        raise
-    except Exception as exc:
-        breaker_registry.record(lease, classify_exception(exc))
-        raise
-    except BaseException:
-        breaker_registry.record(lease, Outcome.NEUTRAL)
-        raise
-    breaker_registry.record(lease, Outcome.COUNTED_SUCCESS)
-    return result
+        breaker_registry, provider_id, host = _resolve_breaker_call(registry, provider)
+        if provider_id:
+            provider_label = provider_id
+        try:
+            lease = breaker_registry.admit(provider_id, host)
+        except CircuitOpenError:
+            metric_outcome = "circuit_open"
+            raise
+        try:
+            operation_callable = getattr(provider, operation)
+            coroutine = operation_callable(*args, **kwargs)
+            if timeout is not None:
+                result = await asyncio.wait_for(coroutine, timeout=timeout)
+            else:
+                result = await coroutine
+        except asyncio.CancelledError:
+            metric_outcome = "cancelled"
+            breaker_registry.record(lease, Outcome.NEUTRAL)
+            raise
+        except Exception as exc:
+            metric_outcome = "timeout" if _is_timeout_exception(exc) else "error"
+            breaker_registry.record(lease, classify_exception(exc))
+            raise
+        except BaseException:
+            breaker_registry.record(lease, Outcome.NEUTRAL)
+            raise
+        metric_outcome = "success"
+        breaker_registry.record(lease, Outcome.COUNTED_SUCCESS)
+        return result
+    finally:
+        metrics.observe_provider_request(
+            provider=provider_label,
+            operation=operation,
+            outcome=metric_outcome,
+            duration_seconds=time.monotonic() - started,
+        )
+
+
+def _is_timeout_exception(exc: BaseException) -> bool:
+    """Return whether a provider exception represents a timeout."""
+    if isinstance(exc, TimeoutError):
+        return True
+    return any("timeout" in cls.__name__.lower() for cls in type(exc).__mro__)
 
 
 __all__ = [
