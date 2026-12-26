@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.5.1] - 2026-12-26
+
 ### Fixed
 - `subshim_singleflight_coalesced_total` (1.5.1 D-4): coalesced singleflight
   followers now always increment the counter, even when the group has no

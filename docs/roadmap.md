@@ -487,6 +487,20 @@ Release facts:
 
 Exit criteria for tagging: tag v1.5.0, PyPI, GitHub Release — all done 2026-12-26; postmortem + PROGRESS added below.
 
+## Hotfix 1.5.1 - D-4 singleflight metric - DONE
+
+Source: 1.5.1 hotfix scope (2026-12-26). D-4 only: always count singleflight
+coalesced followers in the `subshim_singleflight_coalesced_total` metric.
+D-1 retest on subshim 1.5.0 + subshim-provider-yandex 0.6.2 (no custom
+patches) refuted the report (fixed in 0.6.2; no core/plugin fix needed in
+1.5.1). D-2 (nominal size mismatch before download) and D-3 (legacy
+getLyrics value) deferred; D-5 ops-only env cleanup not part of the code
+release.
+
+Merge SHAs:
+
+- D-4 (#428): `43e396ce701bc7899afb4ac2e2abb7786fbb66f5`
+
 ## Non-goals (do not do without an ADR)
 
 - Pure proxy architecture: standalone remains the primary mode; gateway is a
