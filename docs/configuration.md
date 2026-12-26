@@ -208,6 +208,16 @@ SQLite index; records with state `persisted` are left untouched. With
 `cache_ttl: 0`, cleanup is disabled (behavior is the same as `persist`: files  
 remain). On service shutdown, unfinished background downloads are cancelled.
 
+After each TTL sweep removes expired tmp files, now-empty album/artist
+directories under `download.downloads_dir` are also removed, deepest first.
+Only truly empty directories are removed: any remaining entry (including hidden
+files) keeps the directory, and files are never deleted by this cleanup.
+`download.downloads_dir` itself and `download.persisted_dir` are never removed;
+symlinked directories are left untouched and never traversed. Directories that
+become non-empty concurrently or disappear on their own are left as-is, and
+other errors (such as permission denied) are logged and ignored so the sweep
+still succeeds.
+
 `storage_mode` only governs files produced by the download feature. With
 `download.enabled: false` (the default), `/rest/stream` proxies directly from
 the provider and neither `download.downloads_dir` nor `download.persisted_dir`
