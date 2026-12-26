@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import sys
 from collections.abc import AsyncGenerator, AsyncIterator, Generator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -202,9 +203,8 @@ def test_metrics_endpoint_enabled_has_defaults_and_excludes_scrape(
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/plain")
     body = response.text
-    for name in (
+    expected_names = [
         "python_info",
-        "process_cpu_seconds_total",
         "python_gc_objects_collected_total",
         "subshim_http_requests_total",
         "subshim_http_request_duration_seconds",
@@ -215,7 +215,10 @@ def test_metrics_endpoint_enabled_has_defaults_and_excludes_scrape(
         "subshim_downloaded_bytes_total",
         "subshim_downloads_active",
         "subshim_downloads_swept_total",
-    ):
+    ]
+    if sys.platform != "win32":
+        expected_names.append("process_cpu_seconds_total")
+    for name in expected_names:
         assert name in body
     assert "secret-id" not in body
     assert "supersecret" not in body
