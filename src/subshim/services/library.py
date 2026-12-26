@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable, Iterable
 from pathlib import Path
 from typing import TypeVar, cast
 
+import aiofiles
 import structlog
 
 from subshim.core.circuit_breaker import call_provider
@@ -34,6 +35,7 @@ from subshim.core.storage import (
     TrackIndex,
     TrackMapping,
 )
+from subshim.services.cover_sidecar import COVER_SIDECAR_NAMES, write_cover_sidecar
 from subshim.services.dedupe import dedupe_tracks
 
 logger = structlog.get_logger()
@@ -1151,4 +1153,75 @@ class LibraryService:
 
         record.state = "persisted"
         await self._storage.upsert(record)
+        if settings.tagging.write_cover_sidecar:
+            await self._write_promotion_cover_sidecar(
+                provider, external_id, record.cover_url, src.parent, dst
+            )
         logger.info("promoted", provider=provider, external_id=external_id, to=str(dst))
+
+    async def _write_promotion_cover_sidecar(
+        self,
+        provider_id: str,
+        external_id: str,
+        cover_url: str | None,
+        source_dir: Path,
+        dst: Path,
+    ) -> None:
+        """Write the album cover sidecar next to a promoted file (best-effort)."""
+        try:
+            tagging = get_settings().tagging
+            data = await self._promotion_cover_bytes(
+                provider_id, external_id, cover_url, source_dir
+            )
+            await write_cover_sidecar(
+                dst,
+                data,
+                cover_max_size=tagging.cover_max_size,
+                provider=provider_id,
+                external_id=external_id,
+            )
+        except Exception as exc:  # noqa: BLE001 - cover sidecars never fail promotion
+            logger.warning(
+                "cover_sidecar_write_failed",
+                provider=provider_id,
+                external_id=external_id,
+                path=str(dst),
+                error=str(exc) or type(exc).__name__,
+            )
+
+    async def _promotion_cover_bytes(
+        self,
+        provider_id: str,
+        external_id: str,
+        cover_url: str | None,
+        source_dir: Path,
+    ) -> bytes | None:
+        """Reuse the downloads cover sidecar, or fetch the cover from the provider."""
+        for name in COVER_SIDECAR_NAMES:
+            candidate = source_dir / name
+            if not candidate.is_symlink() and candidate.is_file():
+                async with aiofiles.open(candidate, "rb") as handle:
+                    return await handle.read()
+
+        provider = self._registry.get(provider_id)
+        if provider is None:
+            return None
+        cover_ref = (cover_url or external_id).removeprefix(f"{provider_id}:")
+        kind, sep, raw_id = cover_ref.partition(":")
+        if sep and kind in {"artist", "album", "song", "track"}:
+            raw_id = raw_id.removeprefix(f"{provider_id}:")
+            method = {
+                "artist": "get_artist",
+                "album": "get_album",
+                "song": "get_track",
+                "track": "get_track",
+            }[kind]
+            entity = await call_provider(self._registry, provider, method, raw_id)
+            resolved = cast(str | None, entity.cover_url if entity else None)
+            if not resolved:
+                return None
+            cover_ref = resolved.removeprefix(f"{provider_id}:")
+        return cast(
+            bytes | None,
+            await call_provider(self._registry, provider, "get_cover", cover_ref),
+        )

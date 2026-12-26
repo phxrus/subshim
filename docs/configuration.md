@@ -153,6 +153,7 @@ tagging:
   embed_cover: true               # embed cover (if provider supplies it)
   embed_lyrics: false             # embed LRCLIB lyrics in the lyrics tag
   cover_max_size: 1048576         # max cover size (bytes, 1 MiB); larger covers are skipped
+  write_cover_sidecar: false      # write album cover.jpg/cover.png next to saved audio
 
 # lyrics - LRCLIB client settings
 lyrics:
@@ -649,6 +650,7 @@ variables work without a double underscore.
 |`SUBSHIM_TAGGING__EMBED_COVER`|tagging.embed_cover|embed cover into the file|
 |`SUBSHIM_TAGGING__EMBED_LYRICS`|tagging.embed_lyrics|embed LRCLIB lyrics in the file's lyrics field (requires `tagging.enabled`)|
 |`SUBSHIM_TAGGING__COVER_MAX_SIZE`|tagging.cover_max_size|max cover size for embedding, bytes|
+|`SUBSHIM_TAGGING__WRITE_COVER_SIDECAR`|tagging.write_cover_sidecar|write album cover sidecar next to saved audio (default `false`)|
 |`SUBSHIM_LYRICS__BASE_URL`|lyrics.base_url|LRCLIB API base URL (default `https://lrclib.net/api`)|
 |`SUBSHIM_LYRICS__TIMEOUT_SECONDS`|lyrics.timeout_seconds|LRCLIB request timeout in seconds (default `3.0`, must be greater than 0)|
 |`SUBSHIM_LYRICS__USER_AGENT`|lyrics.user_agent|LRCLIB `User-Agent`; empty = `Subshim/<installed version>`|
@@ -1044,12 +1046,41 @@ overwriting them. The ISRC tag is not written for MP4 (non-standard atom).
 |`tagging.embed_cover`|bool|`true`|embeds the cover into the file|
 |`tagging.embed_lyrics`|bool|`false`|embeds LRCLIB lyrics in the format's lyrics field; requires `tagging.enabled`|
 |`tagging.cover_max_size`|int (bytes)|`1048576`|covers larger than the threshold are skipped (not resized)|
+|`tagging.write_cover_sidecar`|bool|`false`|writes an album cover sidecar file next to saved audio|
 
 Writing is triggered from `StreamService.download_track()` right after the  
 downloaded file is renamed. Without `enabled`, tags are not written. With  
 `embed_cover`, the cover is fetched via `get_cover`; an error in cover  
 fetching or tag writing is logged and the download is not interrupted.  
-On promotion, the file is moved as-is - no re-tagging.
+On promotion, the file is moved as-is - no re-tagging (but the cover sidecar
+is written next to the promoted file when `tagging.write_cover_sidecar` is
+enabled).
+
+### Album cover sidecar (`tagging.write_cover_sidecar`)
+
+When `tagging.write_cover_sidecar` is `true` (default `false`, which preserves
+the previous behavior), saving a track into an album folder also writes the
+album cover next to the audio: in `download.downloads_dir` on download and in
+`download.persisted_dir` on promotion. The file name is chosen from the
+cover's magic bytes, not from the original filename or extension:
+
+|Cover bytes|Sidecar file|
+|---|---|
+|JPEG|`cover.jpg`|
+|PNG|`cover.png`|
+|anything else (GIF, WebP, unknown)|skipped, no file written|
+
+The sidecar is written atomically (a temporary file in the same album folder,
+then `os.replace`) and is never resized. An existing `cover.jpg` or
+`cover.png` in the album folder is left untouched (never replaced or deleted,
+and symlinks are not followed); if either sidecar already exists, nothing is
+written. The existing `tagging.cover_max_size` limit applies to the sidecar
+too: larger covers are skipped, and `0` (or any value `<= 0`) skips all cover
+writes safely without crashing. The sidecar is controlled solely by
+`tagging.write_cover_sidecar` and does not require `tagging.enabled` (tags
+can be off while the sidecar is on). Cover fetching, format detection and
+writing are best-effort: any error is logged (`cover_sidecar_write_failed` or
+`cover_fetch_failed`) and never fails the download or promotion.
 
 With `embed_lyrics`, the plain-text lyrics from the same LRCLIB result used for
 the `.lrc` sidecar are written to the file format's lyrics field: ID3v2.4
@@ -1065,6 +1096,7 @@ tagging:
   embed_cover: true
   embed_lyrics: false
   cover_max_size: 1048576
+  write_cover_sidecar: false
 ```
 
 ---

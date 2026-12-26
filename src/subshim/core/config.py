@@ -187,6 +187,7 @@ class TaggingConfig(BaseSettings):
     embed_cover: bool = True
     embed_lyrics: bool = False
     cover_max_size: int = 1048576  # 1 MB
+    write_cover_sidecar: bool = False
 
 
 class NegativeCacheConfig(BaseSettings):
