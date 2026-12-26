@@ -4,6 +4,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+- `subshim_singleflight_coalesced_total` (1.5.1 D-4): coalesced singleflight
+  followers now always increment the counter, even when the group has no
+  `on_join` hook, so a default `ProviderRegistry`-owned group records
+  coalescing instead of leaving the metric at 0:
+  fix/1.5.1-d4-singleflight-coalesced (#428)
+
 ## [1.5.0] - 2026-12-26
 
 ### Added
