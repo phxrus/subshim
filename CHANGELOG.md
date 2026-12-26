@@ -5,6 +5,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- Configuration CLI (1.5.0 B10): `subshim config validate` validates the
+  effective configuration (built-in defaults + YAML + `SUBSHIM_*` environment
+  overlay, same resolution as `serve`) and reports every error with its key
+  path; `subshim config dump` prints the effective merged configuration as
+  parseable YAML with all secret values masked (`***`) via the B8 masker and
+  no secret-show flag. Both commands are offline and read-only, require an
+  existing config file, and never import providers or contact the network:
+  feat/1.5.0-b10-config-cli
 - Prometheus application metrics (1.5.0 B9a+B9b, ADR-0030): explicit app-owned
   registry and exception-safe `Metrics` facade (`core/metrics.py`) serving the
   default Python/process/GC collectors plus bounded Subshim families for HTTP

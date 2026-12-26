@@ -20,6 +20,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
+from subshim.cli.config import config_app
 from subshim.core.circuit_breaker import CircuitOpenError, call_provider
 from subshim.core.models import Quality
 from subshim.core.provider import ProviderRegistry
@@ -116,6 +117,7 @@ mcp_app = typer.Typer(
     help="MCP server over stdio (requires the optional mcp extra)",
 )
 app.add_typer(mcp_app, name="mcp")
+app.add_typer(config_app, name="config")
 
 
 @app.command()
