@@ -418,7 +418,7 @@ Yandex provider 0.6.2 (phxrus/subshim-provider-yandex):
 
 ## Milestone 1.5.0 - Reliability, ops, plugins install from /plugins - DONE
 
-Tagged as `v1.5.0` on 2026-12-26 (planned; tag to be cut from green `main` after this PR merges).
+Tagged as `v1.5.0` on 2026-12-26.
 
 Scope from the owner-approved 1.5.0 plan (2026-12-24), all merged:
 
@@ -435,7 +435,7 @@ Scope from the owner-approved 1.5.0 plan (2026-12-24), all merged:
 - B11 graceful shutdown (#239): PR #423
 - B12 config JSON Schema (#217): PR #425
 - B13 leftover P2 fixes (cover resize > `cover_max_size`, Feishin lyrics client note): PR #406, deferred B13b by owner decision (no new runtime dependency/image work)
-- B14 release 1.5.0: release-prep docs (CHANGELOG + roadmap) in this milestone; tag/PyPI/GitHub Release not yet cut
+- B14 release 1.5.0: release-prep PR #426 (CHANGELOG + roadmap) merged `8d71670c55718a3ee2982bfd884d5b2b12927083`; annotated tag `v1.5.0` cut and pushed 2026-12-26; PyPI `subshim` 1.5.0 + GitHub Release v1.5.0 published 2026-12-26 (record/deferred details in this record PR).
 
 Constraints: no new runtime dependencies (`prometheus-client` already core;
 `jsonschema` dev/test only); plugin_api v1.0 and `/rest/*` shapes unchanged
@@ -471,9 +471,21 @@ Merge SHAs:
 - Stage A docs (#405): `9a2eec8a33f330fed9526dacdbb2dbb349d13933`
 - Stage A 1.4.1 roadmap (#404): `55d64b48b84f6c7ed8d7d774234790cbdc937e42`
 - B13a Feishin docs (#406): `c4dfb3b9bc0dc9730406be5218bfe37ef1122efe`
+- Release prep (#426): `8d71670c55718a3ee2982bfd884d5b2b12927083`
 
-Exit criteria for tagging: tag v1.5.0, PyPI, GitHub Release, postmortem + PROGRESS
-(added in the post-tag release-record PR after tag v1.5.0 is cut and verified).
+Releases:
+
+- subshim v1.5.0 @ `8d71670` (PyPI + GitHub Releases published 2026-12-26).
+
+Release facts:
+- Annotated tag `v1.5.0` tag object `199edf681b4d56483b7bf1916b9e279d8bf98d83`, target commit `8d71670c55718a3ee2982bfd884d5b2b12927083` (`docs: 1.5.0 release notes and changelog (#426)`), cut/pushed 2026-12-26.
+- GitHub Release v1.5.0 published 2026-12-26T17:40:29Z: https://github.com/phxrus/subshim/releases/tag/v1.5.0 (body = CHANGELOG [1.5.0] section).
+- Release workflow run 51982947351 success (PyPI upload wheel `subshim-1.5.0-py3-none-any.whl` + sdist `subshim-1.5.0.tar.gz`); Release image workflow run 51982947368 success.
+- Main CI on `8d71670c55718a3ee2982bfd884d5b2b12927083` 9/9 green: audit, benchmark, check, conformance, image, smoke, windows, release, release-image.
+- Image gate: image size 61960241 bytes = 59 MiB (<200 MiB); Trivy HIGH/CRITICAL `--ignore-unfixed` clean.
+- Clean-venv conformance gate: fresh Python 3.12.14 venv (uv-managed), `uv pip install subshim[testkit]==1.5.0` + `subshim-provider-yandex==0.6.2` + `subshim-provider-kion==0.2.0` from PyPI, empty temp dir; `pytest --conformance -v -o addopts=''` -> exit 0, 20 passed, 20 skipped; `YandexProvider.capabilities` contains `ProviderFeature.SIMILAR_SONGS` -> True.
+
+Exit criteria for tagging: tag v1.5.0, PyPI, GitHub Release — all done 2026-12-26; postmortem + PROGRESS added below.
 
 ## Non-goals (do not do without an ADR)
 

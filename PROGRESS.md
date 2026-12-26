@@ -3,6 +3,38 @@
 Baseline: 2026-12-12, `main` at `4ddc0ed` — `ruff check`, `ruff format --check`,
 `mypy` and `pytest -q` are green (459 passed).
 
+### 2026-12-26 — core subshim 1.5.0 released
+
+Facts:
+- Milestone 1.5.0 released 2026-12-26. Annotated tag `v1.5.0` tag object
+  `199edf681b4d56483b7bf1916b9e279d8bf98d83` on `8d71670c55718a3ee2982bfd884d5b2b12927083`
+  (`docs: 1.5.0 release notes and changelog (#426)`), cut/pushed 2026-12-26.
+- GitHub Release v1.5.0 published 2026-12-26T17:40:29Z (body = CHANGELOG [1.5.0]
+  section): https://github.com/phxrus/subshim/releases/tag/v1.5.0.
+- Release workflow run 51982947351 success (PyPI upload wheel
+  `subshim-1.5.0-py3-none-any.whl` + sdist `subshim-1.5.0.tar.gz`);
+  Release image workflow run 51982947368 success.
+- PyPI `subshim` 1.5.0 published: info.version 1.5.0 with wheel + sdist
+  (requires_python >=3.12), verified via IPv4.
+- Main CI on `8d71670c55718a3ee2982bfd884d5b2b12927083` 9/9 green: audit,
+  benchmark, check, conformance, image, smoke, windows, release, release-image.
+- Image gate: image size 61960241 bytes = 59 MiB (<200 MiB); Trivy
+  HIGH/CRITICAL `--ignore-unfixed` clean.
+- Clean-venv conformance gate: fresh Python 3.12.14 venv (uv-managed),
+  `uv pip install subshim[testkit]==1.5.0` + `subshim-provider-yandex==0.6.2`
+  + `subshim-provider-kion==0.2.0`, empty temp dir;
+  `pytest --conformance -v -o addopts=''` -> exit 0, 20 passed, 20 skipped;
+  `YandexProvider.capabilities` contains `ProviderFeature.SIMILAR_SONGS` -> True.
+- Postmortem: last per-milestone lookback 2026-12-26 (caught-before-merge B11
+  dead-code `_shutting_down` 503 path fixed + regression test; B12 Windows CRLF
+  schema drift fixed via .gitattributes eol=lf + newline normalization; B12
+  pre-existing Windows playlist file-lock flake rerun green on same head, watch
+  in next periodic lookback; B12 justified scope overage accepted by Reviewer;
+  B14 host PyPI IPv6 / no system Python 3.12 friction worked around via IPv4 +
+  uv-managed Python 3.12.14). No owner-intervention/bypass incidents observed.
+  Open action items: 2 (release-verification fallback proposal [owner
+  Orchestrator]; Windows playlist flake watch [owner Assistant]).
+
 ### 2026-12-25 — Stage A closed (core 1.4.1 + yandex 0.6.2)
 
 Facts:
