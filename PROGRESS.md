@@ -3,6 +3,41 @@
 Baseline: 2026-12-12, `main` at `4ddc0ed` — `ruff check`, `ruff format --check`,
 `mypy` and `pytest -q` are green (459 passed).
 
+### 2026-12-26 — core subshim 1.5.1 hotfix released
+
+Facts:
+- Hotfix 1.5.1 released 2026-12-26 (D-4 singleflight metric only; D-1 refuted
+  on yandex 0.6.2, D-2/D-3 deferred, D-5 ops-only). Annotated tag `v1.5.1` tag
+  object `33007a64e0aed2077bd24da4b384d496d59e557e` on
+  `b693d92c56962872e6ba8b2dfeeb0a1435cadce4`
+  (`docs: 1.5.1 release prep (CHANGELOG + roadmap hotfix section) (#430)`),
+  pushed once 2026-12-26.
+- GitHub Release v1.5.1 published 2026-12-26T21:10:50Z (body = CHANGELOG
+  [1.5.1] ### Fixed section; draft=false, prerelease=false):
+  https://github.com/phxrus/subshim/releases/tag/v1.5.1.
+- Release workflow run 52008176350 success; Release image workflow run
+  52008176353 success.
+- Main CI on `b693d92c56962872e6ba8b2dfeeb0a1435cadce4` 9/9 green: audit,
+  benchmark, check, conformance, image, smoke, windows, release, release-image
+  (CI run 52008116769 success; Benchmarks run 52008116743 success).
+- PyPI `subshim` 1.5.1 published: wheel `subshim-1.5.1-py3-none-any.whl`
+  sha256 `89ade256738ea595401a48902b4f980b098745182871e870bb15936d621ce156`
+  (280408 bytes) + sdist `subshim-1.5.1.tar.gz` sha256
+  `eac11682bc79b1f225cbb23cfdb6d96c6ab384bd5ff1ecbe5de00e0d6a59314b`
+  (1273235 bytes); wheel METADATA Name `subshim`, Version `1.5.1`,
+  Requires-Python `>=3.12`. Verified via Tsinghua PyPI mirror simple index +
+  downloaded artifacts + hashes (direct pypi.org blocked on host).
+- Clean-venv conformance gate: fresh CPython 3.12.14 venv,
+  `subshim[testkit]==1.5.1` + `subshim-provider-yandex==0.6.2` +
+  `subshim-provider-kion==0.2.0` installed from mirror, empty temp dir;
+  `pytest --conformance -v -o addopts=''` -> exit 0, 20 passed, 20 skipped;
+  D-4 runtime check with installed package: 3 concurrent identical `get_track`
+  -> `provider_calls=1`, 3 ok,
+  `subshim_singleflight_coalesced_total{operation="get_track"} 2.0`.
+- Image gate: main image job + Release image workflow success (size gate
+  <200 MiB and Trivy HIGH/CRITICAL `--ignore-unfixed` clean per job).
+- Merge SHA: D-4 (#428) `43e396ce701bc7899afb4ac2e2abb7786fbb66f5`.
+
 ### 2026-12-26 — core subshim 1.5.0 released
 
 Facts:
