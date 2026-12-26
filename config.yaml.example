@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=./docs/config.schema.json
 # Subshim Configuration Example
 # Copy to config.yaml and adjust values.
 #
