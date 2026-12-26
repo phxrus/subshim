@@ -173,6 +173,20 @@ The full guide is [docs/provider-template.md](provider-template.md); the
 frozen contract is recorded in
 [docs/plugin-api/CHANGELOG.md](plugin-api/CHANGELOG.md).
 
+## Deployment
+
+### Can I run Subshim behind a reverse proxy?
+
+Yes. Subshim runs behind Caddy, Nginx or Traefik for TLS termination; see
+[docs/deployment.md](deployment.md) for ready-to-use configs with the
+streaming-critical settings (no response buffering that breaks audio
+streaming/download, range headers passed through for seeking).
+
+Rate limiting is an edge concern: enforce it at the reverse proxy / ingress /
+CDN in front of the service (for example nginx `limit_req`, a cloud WAF, or
+the platform's ingress controller). See [docs/security.md](security.md)
+("Rate limiting on auth").
+
 ## Miscellaneous
 
 ### Does Subshim have a web UI?

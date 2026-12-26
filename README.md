@@ -297,6 +297,9 @@ or by email to the repository owner. Do not open a public issue.
 - [Subsonic API](docs/subsonic-api.md) — endpoints and supported parameters
 - [FAQ](docs/faq.md) — providers, config/secrets, rate limiting, lyrics/`.lrc`,
   playlist sync, performance, writing a provider
+- [Deployment examples](docs/deployment.md) — docker-compose (subshim + Navidrome,
+  subshim + Yandex) and reverse-proxy configs (Caddy, Nginx, Traefik) with
+  streaming-critical settings
 - [Provider catalog](docs/providers.md) — built-in and community providers,
   capabilities, install steps, `plugin_api v1.0` handshake
 - [Coming from octo-fiesta](docs/migration-from-octo-fiesta.md) — concept

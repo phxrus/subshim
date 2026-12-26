@@ -1,0 +1,57 @@
+# traefik dynamic.yml
+# Dynamic routes for the Subshim reverse proxy (file provider).
+#
+# See traefik.yml for the static config that references this file.
+#
+# Streaming behaviour: Traefik streams responses by default — it does not
+# buffer the whole upstream body before forwarding — so chunked audio
+# streaming (/rest/stream) and range requests (/rest/download with Range)
+# reach the client unbuffered. No `maxBodyBytes`/`buffering` settings that
+# would break streaming are configured. Range / content headers pass through
+# untouched so clients can seek within a track.
+
+http:
+  routers:
+    subshim-https:
+      rule: "Host(`music.example.com`)"
+      entryPoints:
+        - websecure
+      tls:
+        certResolver: le
+      service: subshim
+      middlewares:
+        - subshim-stream
+
+  middlewares:
+    # Preserve client IP / scheme for logging and access control.
+    subshim-forwarded-headers:
+      headers:
+        customRequestHeaders:
+          X-Forwarded-Proto: https
+          X-Forwarded-Host: music.example.com
+    # No buffering middleware: Traefik streams by default, which is what
+    # audio streaming and range seeks require. Nothing here adds buffering.
+    subshim-stream:
+      headers:
+        customResponseHeaders:
+          Access-Control-Allow-Origin: "*"
+
+  services:
+    subshim:
+      loadBalancer:
+        servers:
+          - url: "http://subshim:8080/"
+        # Pass range / content headers through untouched (default Traefik
+        # behaviour; nothing strips Accept-Ranges / Content-Range).
+        sticky:
+          cookie:
+            httpOnly: true
+            secure: true
+            name: subshim_session
+        # Timeouts generous enough for long downloads/streams.
+        responseForwarding:
+          flushInterval: 100ms
+        healthCheck:
+          path: /health
+          interval: 30s
+          timeout: 5s

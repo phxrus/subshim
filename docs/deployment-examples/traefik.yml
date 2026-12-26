@@ -1,0 +1,70 @@
+# traefik.yml
+# Traefik static configuration: reverse proxy for Subshim with
+# audio-streaming-friendly settings.
+#
+# Subshim serves /rest/* (Subsonic/OpenSubsonic), /health and /metrics on
+# http://subshim:8080. Traefik terminates TLS and forwards to it.
+#
+# Streaming-critical settings:
+#   - Traefik streams responses by default (no full-body buffering), so
+#     chunked audio streaming and range requests reach the client unbuffered.
+#   - No `buffering` or `maxBodyBytes` that would break streaming is set.
+#   - Range / content headers (`Accept-Ranges`, `Content-Range`) pass through
+#     untouched so clients can seek within a track.
+#
+# Usage:
+#   traefik --configFile=docs/deployment-examples/traefik.yml
+#   # or with Docker: mount this file at /etc/traefik/traefik.yml
+#
+# Platform: file paths are Linux-style (/etc/traefik, /var/log/traefik, …). On
+# Windows use the host path syntax for bind mounts; the keys themselves are
+# platform-neutral.
+
+api:
+  dashboard: false
+  insecure: false
+
+entryPoints:
+  web:
+    address: ":80"
+    # Redirect HTTP to HTTPS (terminate TLS at the edge).
+    http:
+      redirections:
+        entryPoint:
+          to: websecure
+          scheme: https
+
+  websecure:
+    address: ":443"
+
+providers:
+  # Docker provider: route by container labels (see the labels section below).
+  docker:
+    endpoint: "unix:///var/run/docker.sock"
+    exposedByDefault: false
+  # File provider: static routes for health/metrics when not using labels.
+  file:
+    filename: /etc/traefik/dynamic.yml
+    watch: true
+
+certificatesResolvers:
+  le:
+    acme:
+      email: you@example.com
+      storage: /etc/traefik/acme.json
+      httpChallenge:
+        entryPoint: web
+
+log:
+  level: INFO
+  filePath: /var/log/traefik/traefik.log
+  # On Windows, drop `filePath` (write to stdout) or use a Windows path.
+
+accessLog:
+  filePath: /var/log/traefik/access.log
+  # On Windows, drop `filePath` (write to stdout) or use a Windows path.
+
+# --- Dynamic routes (file provider) ---------------------------------------
+# These routes forward music.example.com to the subshim container.
+# With the Docker provider you can express the same as container labels
+# instead (see docs/deployment-examples/docker-compose.traefik.yml labels).
