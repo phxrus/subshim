@@ -390,13 +390,16 @@ async def _run_shutdown(
     The guard flag is reset once teardown finishes so independent shutdown
     runs (e.g. across tests) are not blocked by a previous run.
     """
-    global _shutdown_started, _provider_registry
+    global _shutdown_started, _shutting_down, _provider_registry
 
     if _shutdown_started:
         return
     _shutdown_started = True
     try:
         logger.info("shutting_down_subshim")
+        # Reject new HTTP requests once shutdown has begun so the bounded drain
+        # can complete without new work arriving (engages the middleware 503).
+        _shutting_down = True
         timeout = settings.server.shutdown_timeout_seconds
 
         # 1. Stop accepting new HTTP requests: uvicorn closes its listening
@@ -451,6 +454,7 @@ async def _run_shutdown(
             await _bounded_close(_storage.close(), timeout, "storage")
     finally:
         _shutdown_started = False
+        _shutting_down = False
 
 
 async def _drain_active_requests() -> None:

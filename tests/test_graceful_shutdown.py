@@ -252,9 +252,11 @@ def test_shutdown_timeout_setting_is_validated(tmp_path: Path) -> None:
 def _reset_shutdown_state() -> Iterator[None]:
     """Reset module-global shutdown state so shutdown tests stay isolated."""
     main_module._shutdown_started = False
+    main_module._shutting_down = False
     main_module._active_requests.clear()
     yield
     main_module._shutdown_started = False
+    main_module._shutting_down = False
     main_module._active_requests.clear()
 
 
@@ -426,3 +428,34 @@ async def test_shutdown_drain_timeout_force_cancels_inflight(
     storage.close.assert_awaited_once()
     enrichment.close.assert_awaited_once()
     assert elapsed < 1.0, f"shutdown hung for {elapsed:.2f}s"
+
+
+def test_shutdown_rejects_new_requests_with_503(tmp_path: Path) -> None:
+    """The middleware rejects new HTTP requests with 503 once shutdown has begun."""
+    config_module.load_config(_write_config(tmp_path, 5.0))
+    from fastapi.testclient import TestClient
+
+    app = FastAPI()
+
+    @app.get("/ping")
+    async def ping() -> dict[str, str]:
+        return {"status": "ok"}
+
+    app.add_middleware(main_module._RequestLoggingMiddleware)
+
+    client = TestClient(app)
+
+    # Before shutdown: requests are served normally.
+    assert client.get("/ping").status_code == 200
+
+    # Shutdown has begun: new requests are rejected with 503.
+    main_module._shutting_down = True
+    try:
+        response = client.get("/ping")
+        assert response.status_code == 503
+        assert response.text == "Service Unavailable"
+    finally:
+        main_module._shutting_down = False
+
+    # Flag cleared: requests are served again.
+    assert client.get("/ping").status_code == 200
