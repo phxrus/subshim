@@ -390,7 +390,7 @@ async def _run_shutdown(
     The guard flag is reset once teardown finishes so independent shutdown
     runs (e.g. across tests) are not blocked by a previous run.
     """
-    global _shutdown_started
+    global _shutdown_started, _provider_registry
 
     if _shutdown_started:
         return
@@ -441,6 +441,12 @@ async def _run_shutdown(
             await _bounded_close(
                 _provider_registry.close_all(), timeout, "provider_registry"
             )
+        # The provider registry (and its singleflight) is torn down on
+        # shutdown. Clear the module-global so a subsequent get_provider_registry()
+        # builds a fresh registry with a live singleflight instead of reusing a
+        # shut-down one — this keeps independent server runs (e.g. across tests)
+        # from polluting each other.
+        _provider_registry = None
         if _storage is not None:
             await _bounded_close(_storage.close(), timeout, "storage")
     finally:
