@@ -273,6 +273,8 @@ Full reference: [docs/configuration.md](docs/configuration.md).
 
 | Command | What it does |
 |---|---|
+| `subshim config validate [--config <path>]` | Validates the effective configuration (YAML plus `SUBSHIM_*` environment overlay) offline and read-only; exits non-zero and prints every error with its key path. |
+| `subshim config dump [--config <path>]` | Prints the effective merged configuration as YAML with secret values masked (`***`); never writes a file and has no secret-show flag. |
 | `subshim status [--db <path>] [--format json\|table]` | Counts library files per root (`downloads` / `persisted`), last scan id, trash entries per root, and every provider candidate's status plus declared capabilities. Read-only; never writes to the index. |
 | `subshim diagnose [<track_id>] [--db <path>] [--local <path>]` | Without an argument: self-check of config importability, `subshim.testkit` importability, conformance command name, and provider entry points. With a track id: ordered checks against the fixture DB plus a local file. Skip never fails; exit code is non-zero only on a hard fail. |
 

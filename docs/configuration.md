@@ -14,8 +14,9 @@ sections: for example `SUBSHIM_LOGGING__LEVEL=debug` overrides
 For `subshim serve`, a missing or empty `--config` file is not fatal: `serve`
 logs a warning naming the path and starts with the built-in defaults and any
 `SUBSHIM_*` environment variables. It never creates the file. Other commands
-that take `--config` (`library scan`, `library upgrade`, `library trash purge`)
-still require an existing file and exit with an error if it is missing.
+that take `--config` (`library scan`, `library upgrade`, `library trash purge`,
+`config validate`, `config dump`) still require an existing file and exit
+with an error if it is missing.
 Secrets come **only** from environment variables. `${VAR}` substitution
 inside `config.yaml` is not performed: pydantic does not expand it and
 reads the value literally. In YAML, write real values or nothing.
@@ -696,6 +697,56 @@ naming the offending path. Mounted volumes/directories must be writable by
 uid 1000, because the container runs as uid 1000. Other CLI commands (`plugins
 list`, `library index`, …) do not run this preflight and still work with
 read-only data directories.
+
+## Configuration CLI (`subshim config validate` / `dump`)
+
+Two commands inspect the effective configuration without starting the server:
+
+```bash
+subshim config validate --config ./config.yaml
+subshim config dump --config ./config.yaml
+```
+
+Both commands take `--config` / `-c` (default `./config.yaml`; the file must
+exist) and use the **same effective-config resolution as `subshim serve`**:
+built-in defaults < YAML file < `SUBSHIM_*` environment variables (and
+`.env`). Environment variables override YAML fields one by one, including
+nested sections (`SUBSHIM_LOGGING__LEVEL` overrides `logging.level`), and flat
+environment shortcuts (for example `SUBSHIM_UPSTREAM_*`,
+`SUBSHIM_CLIENT_*`) are folded into `upstreams` / `clients` before
+validation. `*_FILE` secrets follow the same rules as startup: the resolved
+file value wins over the matching plain environment variable. The `--host` /
+`--port` flags belong to `serve` only and are not part of these commands.
+
+### `config validate`
+
+- Exits `0` and prints `Configuration is valid: <path>` when the effective
+  configuration passes full schema and cross-field validation.
+- Exits non-zero and prints **every** validation error, each with its
+  configuration key path (for example `server.port: Input should be a valid
+  integer`, `upstreams.0.ca_bundle: ...`, or `config: Value error, ...` for a
+  whole-configuration rule).
+- Does not contact the network, does not import providers, does not write or
+  create any file, and does not run startup directory preflight or create
+  directories.
+- Invalid YAML and unreadable or missing secret files also exit non-zero with
+  an error that never includes secret content.
+
+### `config dump`
+
+- Prints the effective merged configuration (all canonical sections and their
+  defaults, after YAML and environment overlay) to stdout as parseable YAML;
+  flat environment shortcut fields are resolved into their canonical
+  sections and are not repeated as top-level keys.
+- All secret values are masked with `***` using the B8 masker
+  (`core/config_secrets.py`): `upstreams[].password`,
+  `clients[].password`, `upstreams[].extra.token`, and secret values loaded
+  via `*_FILE`. There is deliberately no flag to reveal secrets.
+- Exits non-zero with the same key-path error report as `config validate`
+  when the effective configuration is invalid; nothing is written to disk.
+- Output is host-neutral YAML; path strings from the file or environment are
+  emitted verbatim (POSIX-style and Windows-style paths alike) and are never
+  parsed with a host-specific path flavour.
 
 ## Plugins (`plugins.yaml` and `subshim plugins sync`)
 
