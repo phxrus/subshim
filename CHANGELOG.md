@@ -4,6 +4,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+- `star` promotes a cached track to `download.persisted_dir` like
+  `setRating >= promote_min_rating` (owner decision 2026-12-26); starring an
+  already-persisted track is a no-op, starring an uncached track downloads
+  nothing, and `unstar` or a rating decrease never demotes:
+  feat/1.6.0-d-star-promotes (#431)
+
 ### Documentation
 - Deployment examples: `docs/deployment.md` with docker-compose stacks
   (subshim + Navidrome, subshim + Yandex Music) and reverse-proxy configs

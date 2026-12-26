@@ -912,6 +912,7 @@ class LibraryService:
         ):
             await call_provider(self._registry, provider, "star", external_id)
         await self._storage.star_track(provider_id, external_id)
+        await self.promote_if_needed(provider_id, external_id)
 
     async def unstar_track(self, track_id: str) -> None:
         """Unstar a track upstream when supported, then locally."""
