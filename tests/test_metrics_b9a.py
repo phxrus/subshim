@@ -346,6 +346,42 @@ def test_http_metrics_failure_does_not_break_requests(
     assert client.get("/health").status_code == 200
 
 
+def test_http_exception_is_counted_once_as_500(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    settings = _settings(tmp_path)
+    monkeypatch.setattr(config_module, "settings", settings)
+    from subshim.api.main import create_app
+
+    app = create_app()
+    app_metrics = app.state.metrics
+
+    @app.get("/boom/{secret}")
+    async def _boom(secret: str) -> dict[str, str]:
+        raise RuntimeError(f"failed for {secret}")
+
+    client = TestClient(app, raise_server_exceptions=False)
+    assert client.get("/boom/top-secret").status_code == 500
+
+    registry = app_metrics.registry
+    assert registry is not None
+    assert (
+        registry.get_sample_value(
+            "subshim_http_requests_total",
+            {"method": "GET", "route": "/boom/{secret}", "status": "500"},
+        )
+        == 1.0
+    )
+    assert (
+        registry.get_sample_value(
+            "subshim_http_request_duration_seconds_count",
+            {"method": "GET", "route": "/boom/{secret}"},
+        )
+        == 1.0
+    )
+    assert "top-secret" not in app_metrics.render().decode()
+
+
 def test_metrics_endpoint_failure_does_not_raise(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -600,13 +636,46 @@ async def test_download_validation_failure_metrics(
     )
     assert (
         metrics.registry.get_sample_value(
-            "subshim_download_failures_total", {"reason": "validation"}
+            "subshim_download_failures_total",
+            {"reason": "validation_content_length_mismatch"},
         )
         == 1.0
     )
     assert metrics.registry.get_sample_value(
         "subshim_downloaded_bytes_total", {"result": "validation_failed"}
     ) == float(len(AUDIO))
+    assert metrics.registry.get_sample_value("subshim_downloads_active", {}) == 0.0
+
+
+async def test_download_empty_validation_failure_metrics(
+    download_env: tuple[Settings, SQLiteTrackIndex, MagicMock, StreamService],
+) -> None:
+    _settings, _storage, provider, service = download_env
+    provider.open_stream.return_value = _handle(b"", 0)
+
+    with pytest.raises(DownloadValidationError):
+        await service.download_track("mock:1")
+
+    metrics = get_metrics()
+    assert metrics.registry is not None
+    assert (
+        metrics.registry.get_sample_value(
+            "subshim_downloads_total", {"result": "validation_failed"}
+        )
+        == 1.0
+    )
+    assert (
+        metrics.registry.get_sample_value(
+            "subshim_download_failures_total", {"reason": "validation_empty"}
+        )
+        == 1.0
+    )
+    assert (
+        metrics.registry.get_sample_value(
+            "subshim_downloaded_bytes_total", {"result": "validation_failed"}
+        )
+        is None
+    )
     assert metrics.registry.get_sample_value("subshim_downloads_active", {}) == 0.0
 
 
@@ -649,7 +718,12 @@ async def test_download_refused_space_metrics(
         (lambda: CircuitOpenError("open"), CircuitOpenError, "failed", "circuit_open"),
         (lambda: TimeoutError("slow"), TimeoutError, "failed", "timeout"),
         (lambda: OSError("disk"), OSError, "failed", "io"),
-        (lambda: RuntimeError("boom"), RuntimeError, "failed", "other"),
+        (
+            lambda: RuntimeError("boom"),
+            RuntimeError,
+            "failed",
+            "upstream_error",
+        ),
         (
             lambda: asyncio.CancelledError(),
             asyncio.CancelledError,

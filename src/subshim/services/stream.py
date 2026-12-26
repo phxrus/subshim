@@ -815,7 +815,10 @@ class StreamService:
             raise
         except DownloadValidationError as exc:
             result = "validation_failed"
-            failure_reason = "validation"
+            failure_reason = {
+                "empty": "validation_empty",
+                "content_length_mismatch": "validation_content_length_mismatch",
+            }.get(exc.reason, "other")
             progress.bytes_downloaded = max(
                 progress.bytes_downloaded, exc.actual_bytes or 0
             )
@@ -838,7 +841,7 @@ class StreamService:
             raise
         except Exception:
             result = "failed"
-            failure_reason = "other"
+            failure_reason = "upstream_error"
             raise
         finally:
             if progress.started:

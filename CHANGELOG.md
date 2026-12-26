@@ -11,7 +11,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   requests/latency (matched route templates only, metrics scrape excluded),
   provider calls/latency (allowlisted operations and closed outcomes),
   download terminal results/failure reasons/bytes/active gauge and orphan
-  sweep kinds; disabled metrics return 404 and instrumentation never changes
+  sweep kinds (reasons distinguish validation empty vs content-length
+  mismatch, upstream error, timeout, circuit open, space, cancellation and IO);
+  disabled metrics return 404 and instrumentation never changes
   request/download behavior or exposes secrets/raw paths/IDs; B9b adds cache,
   singleflight, plugin-load, breaker and upstream-state families: feat/1.5.0-b9a-application-metrics
 - File secrets (`*_FILE`, 1.5.0 B8): `SUBSHIM_UPSTREAM_PASS_FILE`,

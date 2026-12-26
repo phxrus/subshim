@@ -62,10 +62,12 @@ DOWNLOAD_RESULTS: frozenset[str] = frozenset(
 DOWNLOAD_FAILURE_REASONS: frozenset[str] = frozenset(
     {
         "insufficient_space",
-        "validation",
+        "validation_empty",
+        "validation_content_length_mismatch",
         "cancelled",
         "circuit_open",
         "timeout",
+        "upstream_error",
         "io",
         "other",
     }

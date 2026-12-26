@@ -432,16 +432,29 @@ Label values are closed/bounded:
   `cancelled`.
 - Download `result`: `promoted`, `failed`, `refused_space`,
   `validation_failed`, `cancelled`.
-- Download failure `reason`: `insufficient_space`, `validation`, `cancelled`,
-  `circuit_open`, `timeout`, `io`, `other`.
+- Download failure `reason`: `insufficient_space`, `validation_empty`,
+  `validation_content_length_mismatch`, `cancelled`, `circuit_open`, `timeout`,
+  `upstream_error`, `io`, `other`.
 - Sweep `kind`: `.part`, `.tagging`.
+
+`subshim_downloads_total` and `subshim_downloaded_bytes_total` use the same
+closed result enum; bytes increment only when more than zero chunks were
+received (including a validation-failed attempt), and a local cache hit is not
+counted as a download. `subshim_download_failures_total` increments exactly
+once for every non-promoted terminal attempt (`failed`, `refused_space`,
+`validation_failed`, `cancelled`) using the matching bounded reason, so the
+sum of failure reasons equals `downloads_total - promoted`. The active gauge
+increments when a download attempt starts and decrements in its terminal path,
+including cancellation and exceptions.
 
 Histogram buckets are part of the exposition contract:
 HTTP `0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30` seconds;
 provider `0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60` seconds.
 Labels never carry secrets, tokens, file paths, track/album/artist IDs,
 exception messages or raw request URLs. Cache, singleflight, plugin-load,
-breaker-state and upstream-state families are planned for B9b.
+breaker-state and upstream-state families are planned for B9b. Metrics are
+process-local (single-process only; no `prometheus_client` multiprocess mode
+and no additional dependency).
 
 ---
 
