@@ -10,6 +10,7 @@ import pytest
 import yaml
 from typer.testing import CliRunner
 
+import subshim.cli.config as cli_config
 from subshim.cli.main import app
 
 runner = CliRunner()
@@ -120,6 +121,144 @@ def test_config_rejects_file_downloads_dir_with_key_path(
     assert "download.downloads_dir" in result.output
     assert "not a directory" in result.output
     assert "Traceback" not in result.output
+
+
+def test_config_accepts_existing_writable_paths(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    sqlite_path = data_dir / "library.db"
+    sqlite_path.write_text("", encoding="utf-8")
+    downloads_dir = data_dir / "downloads"
+    downloads_dir.mkdir()
+    persisted_dir = data_dir / "persisted"
+    persisted_dir.mkdir()
+    data = _minimal_config()
+    data["data_dir"] = str(data_dir)
+    data["storage"] = {
+        "sqlite_path": str(sqlite_path),
+        "cover_cache_dir": str(data_dir),
+    }
+    data["download"] = {
+        "downloads_dir": str(downloads_dir),
+        "persisted_dir": str(persisted_dir),
+    }
+    config = _write_config(tmp_path, data)
+
+    result = _invoke(["config", "validate", "--config", str(config)])
+
+    assert result.exit_code == 0
+    assert "Configuration is valid" in result.output
+
+
+def test_config_rejects_explicit_data_dir_file_with_key_path(tmp_path: Path) -> None:
+    blocked = tmp_path / "not-a-dir"
+    blocked.write_text("file", encoding="utf-8")
+    data = _minimal_config()
+    data["data_dir"] = str(blocked)
+    config = _write_config(tmp_path, data)
+
+    result = _invoke(["config", "validate", "--config", str(config)])
+
+    assert result.exit_code != 0
+    assert "data_dir" in result.output
+    assert "not a directory" in result.output
+
+
+def test_config_rejects_explicit_storage_paths_with_key_paths(tmp_path: Path) -> None:
+    blocked = tmp_path / "not-a-dir"
+    blocked.write_text("file", encoding="utf-8")
+    data = _minimal_config()
+    data["storage"] = {
+        "sqlite_path": str(tmp_path),
+        "cover_cache_dir": str(blocked),
+    }
+    config = _write_config(tmp_path, data)
+
+    result = _invoke(["config", "validate", "--config", str(config)])
+
+    assert result.exit_code != 0
+    assert "storage.sqlite_path" in result.output
+    assert "is a directory, expected a file" in result.output
+    assert "storage.cover_cache_dir" in result.output
+    assert "not a directory" in result.output
+
+
+def test_config_rejects_explicit_persisted_dir_with_key_path(tmp_path: Path) -> None:
+    blocked = tmp_path / "not-a-dir"
+    blocked.write_text("file", encoding="utf-8")
+    data = _minimal_config()
+    data["download"] = {"persisted_dir": str(blocked)}
+    config = _write_config(tmp_path, data)
+
+    result = _invoke(["config", "validate", "--config", str(config)])
+
+    assert result.exit_code != 0
+    assert "download.persisted_dir" in result.output
+    assert "not a directory" in result.output
+
+
+def test_config_rejects_path_under_file_ancestor(tmp_path: Path) -> None:
+    blocked = tmp_path / "not-a-dir"
+    blocked.write_text("file", encoding="utf-8")
+    data = _minimal_config()
+    data["download"] = {"downloads_dir": str(blocked / "nested")}
+    config = _write_config(tmp_path, data)
+
+    result = _invoke(["config", "validate", "--config", str(config)])
+
+    assert result.exit_code != 0
+    assert "download.downloads_dir" in result.output
+    assert "exists and is not a directory" in result.output
+
+
+def test_config_rejects_path_under_read_only_ancestor(tmp_path: Path) -> None:
+    if os.name == "nt" or not hasattr(os, "geteuid") or os.geteuid() == 0:
+        pytest.skip("root bypasses directory permission bits")
+    ancestor = tmp_path / "read-only"
+    ancestor.mkdir()
+    ancestor.chmod(0o500)
+    data = _minimal_config()
+    data["download"] = {"downloads_dir": str(ancestor / "nested")}
+    config = _write_config(tmp_path, data)
+    try:
+        result = _invoke(["config", "validate", "--config", str(config)])
+    finally:
+        ancestor.chmod(0o700)
+
+    assert result.exit_code != 0
+    assert "download.downloads_dir" in result.output
+    assert "is not writable" in result.output
+
+
+def test_config_rejects_read_only_sqlite_file(tmp_path: Path) -> None:
+    if os.name == "nt" or not hasattr(os, "geteuid") or os.geteuid() == 0:
+        pytest.skip("root bypasses directory permission bits")
+    sqlite_path = tmp_path / "library.db"
+    sqlite_path.write_text("", encoding="utf-8")
+    sqlite_path.chmod(0o400)
+    data = _minimal_config()
+    data["storage"] = {"sqlite_path": str(sqlite_path)}
+    config = _write_config(tmp_path, data)
+    try:
+        result = _invoke(["config", "validate", "--config", str(config)])
+    finally:
+        sqlite_path.chmod(0o600)
+
+    assert result.exit_code != 0
+    assert "storage.sqlite_path" in result.output
+    assert "is not writable" in result.output
+
+
+def test_directory_path_error_without_existing_ancestor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(cli_config.Path, "exists", lambda _self: False)
+
+    assert cli_config._nearest_existing_ancestor(Path("/a/b")) == Path("/")
+    assert (
+        cli_config._directory_path_error("/a/b")
+        == "no existing parent directory for /a/b"
+    )
 
 
 @pytest.mark.parametrize("command", ["validate", "dump"])

@@ -316,6 +316,26 @@ def test_preflight_min_free_bytes_sufficient_passes(
     assert Path(settings.download.downloads_dir).is_dir()
 
 
+def test_preflight_min_free_bytes_reports_disk_usage_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings(tmp_path)
+    settings.download.min_free_bytes = 100
+
+    def fail_disk_usage(_path: object) -> SimpleNamespace:
+        raise OSError(13, "Permission denied")
+
+    monkeypatch.setattr("subshim.core.preflight.shutil.disk_usage", fail_disk_usage)
+
+    with pytest.raises(PreflightError) as excinfo:
+        preflight_runtime_dirs(settings, env={})
+
+    message = str(excinfo.value)
+    assert "cannot check free space" in message
+    assert "errno=13" in message
+    assert "uid 1000" in message
+
+
 def test_preflight_skips_min_free_check_for_read_only_plugins(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

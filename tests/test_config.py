@@ -233,6 +233,17 @@ def test_effective_cache_dir_uses_writable_cache_mount(
     assert settings.download.persisted_dir == "/cache/persisted"
 
 
+def test_cache_dir_is_writable_returns_false_on_oserror(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail_is_dir(_self: Path) -> bool:
+        raise OSError("stat failed")
+
+    monkeypatch.setattr(config_module.Path, "is_dir", fail_is_dir)
+
+    assert config_module._cache_dir_is_writable(Path("/cache")) is False
+
+
 def test_cache_dir_fallback_uses_data_dir(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
