@@ -122,6 +122,15 @@ distribution found" for published packages. Example:
 `curl -s https://pypi.org/pypi/subshim/json` (and
 `https://pypi.org/pypi/subshim-provider-yandex/json`); read `info.version`.
 
+Environment-adaptation fallback: if direct PyPI JSON is unavailable on the
+host, retry over IPv4 (for example, `curl -4 -s
+https://pypi.org/pypi/subshim/json`) when the host's default route is
+IPv6-broken, and/or cite the GitHub Release workflow upload log plus the
+downloaded artifacts and their sha256 hashes. The release verification record
+must say which method worked on the host it ran on. When the host's system
+Python is older than 3.12, run the clean-venv conformance gate with a
+uv-managed CPython 3.12 interpreter.
+
 Production-found fixes must land in the repository before they are shipped in an image. A fix that exists only as a handover patch or image overlay is not a fix: the next release or rebuild silently reverts it. Delivering fixes as "patches in the image" is prohibited — every production fix gets a PR into the repo first (for plugin providers: a PR plus a release).
 
 ## When to open this file
