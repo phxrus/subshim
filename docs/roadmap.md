@@ -717,6 +717,55 @@ Release facts:
 - PyPI `subshim` 1.6.3 published: wheel `subshim-1.6.3-py3-none-any.whl` sha256 `7cf39090ac909bc91bc339d9d42153c33d3c500d58bdaa58e9ed387024498e48` (295750 bytes) + sdist `subshim-1.6.3.tar.gz` sha256 `6da856b2e4bcc4bab3cd84d9ee60bed073c05979c1cb0c3e8194f06eaa77cfc1` (1348934 bytes); wheel METADATA Name `subshim`, Version `1.6.3`, Requires-Python `>=3.12`.
 - Clean-venv conformance gate: fresh CPython 3.12.14 venv (uv), `subshim[testkit]==1.6.3` + `subshim-provider-yandex==0.6.3` from PyPI, empty temp dir; `pytest --conformance -v -o addopts=''` -> exit 0, 19 passed, 15 skipped (enricher conformance cases skipped: no enricher installed; provider-only gate).
 
+## Release 1.6.4 - plugin cleanup - DONE
+
+Tagged as `v1.6.4` on 2026-12-28.
+
+Scope from the owner-approved 1.6.4 plugin cleanup plan (items 164-168), all
+merged:
+
+- Item 164: plugin docs truth — legacy `MusicBrainzEnricher` documented as
+  unwired (not an `EnricherProvider`, migration deferred per ADR-0025),
+  ADR-0011/ADR-0025 and compatibility/configuration tables match actual
+  plugin CLI columns, false Russian-headers claim removed from the provider
+  template guide, and `subshim plugins --help` says Providers + Enrichers:
+  PR #460
+- Item 165: persisted enrichment cache reloads from
+  `TrackMapping.extra["enrichment"]` on startup (paginated scan) and on
+  cache-miss lookup so `refresh_after`/stale-while-revalidate freshness
+  survives restart; invalid or corrupt payloads are ignored safely: PR #461
+- Item 166: enricher instantiation failures mark the candidate FAILED with
+  reason `load_failed` and the error text instead of LOADED; the enrichment
+  service adopts registry instances, and `plugins list`/startup banner report
+  the failure while healthy siblings load (T4): PR #462
+- Item 167: enricher plugin API v1.0 frozen in `scripts/check_plugin_api.py`
+  (`EnricherProvider`, `MetadataPatch`, `AudioSource`); enricher testkit gaps
+  closed (bool `rate_limited`, positive `refresh_interval_seconds`, enrich
+  non-mutation/declared patch keys, `--enricher` selector) and
+  `ENRICHER_PATCH_KEYS` shared from `core.enricher` per ADR-0025: PR #463
+- Item 168: yandex provider pin unified to 0.6.3 in CI/docs, deployment docs
+  refreshed for the post-ADR-0032 state/cache layout, enricher template
+  floors raised to subshim 1.6.3 with refreshed `uv.lock`/README:
+  PR #464, phxrus/subshim-enricher-template #2
+
+Constraints: plugin API v1.0 unchanged major (`PLUGIN_API_VERSION` stays
+`"1"`), no new runtime dependencies, no new providers or non-goals; 7/7 CI
+green on the reviewed heads.
+
+Merge SHAs:
+
+- Plugin docs truth (#460): `0df9a5e408d134e350dc0a34693c2015a7e143a3`
+- Persisted enrichment reload (#461): `6f78291a9dced1a1c539adc846bf0116aab6f7f5`
+- Enricher instantiation FAILED (#462): `fcdc8c0d3553fee6c19cb9a4073f78246af0fd09`
+- Enricher plugin API freeze + testkit (#463): `994af8792d5cce54d066072eab079cc818842c7a`
+- Yandex pin unification (#464): `1dafa808e634ce2f6cd79cdf5cdb67105e7c9ce0`
+- Enricher template refresh (phxrus/subshim-enricher-template #2): `f6fe2ccb7fc73d0332af03c6dde8c438cc4c5309`
+
+Deferred / out of scope 1.6.4:
+- No new providers, no transcoding/non-goals.
+- Legacy `MusicBrainzEnricher` migration to the plugin API stays deferred
+  (ADR-0025).
+
 ## Non-goals (do not do without an ADR)
 
 - Pure proxy architecture: standalone remains the primary mode; gateway is a

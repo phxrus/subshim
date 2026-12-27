@@ -4,11 +4,42 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.6.4] - 2026-12-28
+
 ### Fixed
-- Enricher instantiation failures now mark the candidate `failed` with the
-  error text instead of leaving it `loaded`; `subshim plugins list` and the
-  startup banner report the failure while healthy enrichers still load
-  (T4, item 166): PR #462 (fix/1.6.4-enricher-instantiation-failed)
+- Enricher instantiation failures now mark the candidate `failed` (reason
+  `load_failed`, error text on the candidate) instead of leaving it `loaded`;
+  `EnrichmentService` adopts loaded registry instances, and `subshim plugins
+  list` and the startup banner report the failure while healthy enrichers
+  still load (T4, item 166): PR #462
+  (fix/1.6.4-enricher-instantiation-failed)
+- Persisted enrichment cache now reloads from
+  `TrackMapping.extra["enrichment"]` on startup (paginated storage scan) and
+  on cache-miss mapping lookup, so persisted `refresh_after` and
+  stale-while-revalidate freshness survive restarts; invalid or corrupt
+  payloads are ignored safely, and persistence replaces non-object `extra`
+  values instead of failing (item 165): PR #461
+
+### Changed
+- Plugin docs now match runtime truth (item 164): legacy
+  `MusicBrainzEnricher` is documented as unwired (not an `EnricherProvider`,
+  migration deferred per ADR-0025), ADR-0011/ADR-0025 and
+  compatibility/configuration tables match actual plugin CLI columns, the
+  false Russian-headers claim in the provider template guide is removed, and
+  `subshim plugins --help` says "Providers + Enrichers": PR #460
+- Enricher plugin API v1.0 is frozen by `scripts/check_plugin_api.py`
+  (`EnricherProvider`, `MetadataPatch`, `AudioSource` attributes, signatures,
+  fields and defaults; drift fails CI) and the enricher testkit gaps are
+  closed: bool `rate_limited`, positive numeric
+  `refresh_interval_seconds`, non-mutation of `Track`/`AudioSource` during
+  `enrich`, `MetadataPatch` keys limited to declared capabilities, and
+  `--enricher <name>` filtering; `ENRICHER_PATCH_KEYS` is shared from
+  `core.enricher` per ADR-0025 (item 167): PR #463
+- Yandex provider pin unified to `0.6.3` across CI conformance and current
+  docs; deployment docs refreshed against the post-ADR-0032 state/cache
+  layout (stale version wording and yandex pin); enricher template floors
+  raised to subshim 1.6.3 with refreshed `uv.lock`/README (item 168):
+  PR #464; phxrus/subshim-enricher-template #2
 
 ## [1.6.3] - 2026-12-28
 
