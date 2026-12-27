@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from enum import Enum
+from typing import Any
 
 from pydantic import BaseModel
 
@@ -28,6 +29,10 @@ class SubsonicResponseBase(BaseModel):
     type: str = "subshim"
     serverVersion: str = __version__
     error: SubsonicError | None = None
+
+    def xml_content(self) -> dict[str, Any]:
+        """Return the mapping rendered into XML (default: JSON model dump)."""
+        return self.model_dump(mode="json", by_alias=True, exclude_none=True)
 
 
 class OpenSubsonicExtension(BaseModel):

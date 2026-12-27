@@ -198,12 +198,14 @@ handler.
 |Method|Parameters|Description|
 |---|---|---|
 |`GET /rest/getLyricsBySongId`|`id` (required)|Returns OpenSubsonic `lyricsList.structuredLyrics` for a track. Synced lyrics carry millisecond start stamps; plain (unsynced) lyrics are returned without stamps. When LRCLIB has nothing for the track or is unreachable, the response is an empty `lyricsList` with HTTP 200.|
-|`GET /rest/getLyrics`|`artist`, `title` (both optional)|Legacy stub: always HTTP 200 with an empty `lyrics` element.|
+|`GET /rest/getLyrics`|`artist`, `title` (both optional)|Legacy lyrics by artist/title. Looks up a matching library track's `.lrc` sidecar first, then LRCLIB `/get`. On a hit, `lyrics.value` is the plain lyrics text (parsed line values joined with `\n`, timestamps stripped), and `lyrics.artist`/`lyrics.title` come from track metadata (the matched library track for a sidecar hit; the request parameters for an LRCLIB hit, never the first lyric line). JSON returns `{"artist":"...","title":"...","value":"..."}`; XML returns `<lyrics artist="..." title="...">value</lyrics>` with escaped text/attributes. On a miss, HTTP 200 success envelope with an empty-value lyrics object: `{"artist":"","title":"","value":""}` in JSON and `<lyrics artist="" title=""></lyrics>` in XML.|
 
-Lyrics come from [LRCLIB](https://lrclib.net) natively: Subshim queries LRCLIB
-directly instead of relaying the request to an upstream. The LRCLIB client is
-configured under `lyrics` in `config.yaml` (`base_url`, `timeout_seconds`,
-`user_agent`) — see [docs/configuration.md](configuration.md).
+Lyrics come from [LRCLIB](https://lrclib.net) and `.lrc` sidecars natively:
+Subshim queries LRCLIB directly instead of relaying the request to an
+upstream, and legacy `getLyrics` checks a matching library track's `.lrc`
+sidecar before LRCLIB. The LRCLIB client is configured under `lyrics` in
+`config.yaml` (`base_url`, `timeout_seconds`, `user_agent`) — see
+[docs/configuration.md](configuration.md).
 
 Every method also accepts the `.view` suffix (for example,
 `getLyricsBySongId.view`), handled by the same handler.

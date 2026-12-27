@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel
@@ -48,6 +49,7 @@ from subshim.services.lyrics import (
     LyricsResult,
     LyricsService,
     lyrics_from_text,
+    lyrics_plain_text,
 )
 from subshim.services.negative_cache import NegativeTTLCache
 from subshim.services.stream import StreamService
@@ -76,12 +78,22 @@ class LyricsBySongIdResponse(SubsonicResponseBase):
 
 
 class Lyrics(BaseModel):
-    artist: str | None = None
-    title: str | None = None
+    artist: str = ""
+    title: str = ""
+    value: str = ""
 
 
 class LyricsResponse(SubsonicResponseBase):
     lyrics: Lyrics
+
+    def xml_content(self) -> dict[str, Any]:
+        content = super().xml_content()
+        content["lyrics"] = {
+            "@artist": self.lyrics.artist,
+            "@title": self.lyrics.title,
+            "#text": self.lyrics.value,
+        }
+        return content
 
 
 # Wrapper functions for backward compatibility with tests
@@ -237,6 +249,24 @@ def _structured_from_result(
     ]
 
 
+def _legacy_lyrics(
+    result: LyricsResult | None,
+    *,
+    artist: str,
+    title: str,
+) -> Lyrics:
+    """Build legacy ``lyrics`` from a result and track metadata.
+
+    A hit carries plain lyrics text (line values joined with newlines) and the
+    supplied artist/title metadata. A miss returns an empty-value lyrics object.
+    """
+    if result is not None:
+        value = lyrics_plain_text(result)
+        if value is not None:
+            return Lyrics(artist=artist, title=title, value=value)
+    return Lyrics()
+
+
 async def _track_in_library(
     library: LibraryService, artist: str, title: str
 ) -> Track | None:
@@ -313,10 +343,11 @@ async def get_lyrics(
     """Legacy ``getLyrics`` by artist/title.
 
     First look up a matching library track (by artist/title) that has a
-    ``.lrc`` sidecar and return its lyrics (synced/plain rules). Otherwise
-    query LRCLIB ``/get`` via the existing lyrics service with the same rules.
-    Never calls ``/api/search``. Returns an empty ``lyrics`` element when no
-    match is found (never the ``{}`` stub).
+    ``.lrc`` sidecar and return its plain lyrics text in ``value`` with the
+    track metadata ``artist``/``title``. Otherwise query LRCLIB ``/get`` via
+    the existing lyrics service with the same rules, using the request's
+    artist/title metadata. Never calls ``/api/search``. Returns HTTP 200 with
+    an empty-value ``lyrics`` object when no match is found.
     """
     sidecar_track = await _track_in_library(get_library(), artist or "", title or "")
     if sidecar_track is not None:
@@ -324,9 +355,10 @@ async def get_lyrics(
         if result is not None:
             return render_response(
                 LyricsResponse(
-                    lyrics=Lyrics(
-                        artist=result.artist or artist,
-                        title=result.lines[0].value if result.lines else (title or ""),
+                    lyrics=_legacy_lyrics(
+                        result,
+                        artist=sidecar_track.artist,
+                        title=sidecar_track.title,
                     )
                 ),
                 f,
@@ -336,8 +368,8 @@ async def get_lyrics(
     try:
         result = await service.fetch(
             Track(
-                id="",
-                provider="",
+                id=f"{artist or ''}:{title or ''}",
+                provider="legacy",
                 artist=artist or "",
                 title=title or "",
             )
@@ -345,13 +377,12 @@ async def get_lyrics(
     finally:
         await service.aclose()
 
-    if result is None:
-        return render_response(LyricsResponse(lyrics=Lyrics()), f)
-
+    metadata_artist = artist or (result.artist if result is not None else None) or ""
     return render_response(
         LyricsResponse(
-            lyrics=Lyrics(
-                artist=result.artist or artist,
+            lyrics=_legacy_lyrics(
+                result,
+                artist=metadata_artist,
                 title=title or "",
             )
         ),

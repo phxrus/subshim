@@ -15,6 +15,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   non-optional endpoints keep the failed envelope, and existing
   `getArtistInfo2`/`getTopSongs` behavior is unchanged:
   PR #446 (fix/1.6.0-d6a-relay-empty-envelopes)
+- Legacy `getLyrics` now returns real plain lyrics text in `lyrics.value` and
+  correct `lyrics.artist`/`lyrics.title` from track metadata instead of the
+  first lyric line; misses return an HTTP 200 success envelope with an
+  empty-value lyrics object, and XML renders `artist`/`title` attributes plus
+  escaped text content (ADR-0031): PR #447 (fix/1.6.0-d3-legacy-lyrics)
 
 ## [1.6.0] - 2026-12-27
 
