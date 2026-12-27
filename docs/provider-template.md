@@ -100,7 +100,7 @@ metadata, which core reads without importing the provider's code.
 | A version other than `1` (`version_mismatch`) | Skipped with a warning, as above. |
 
 The reason strings in brackets are what `subshim plugins list` shows in its
-skip-reason column (the CLI's table headers are Russian).
+`Skip reason` column.
 
 Built-in providers (`local`, `subsonic_upstream`) ship in the `subshim`
 package and are compatible by definition. They do not declare a version

@@ -13,16 +13,15 @@ returns a metadata patch for a track. Enriched values are stored in
 
 ## Built-in MusicBrainz enricher (legacy)
 
-`subshim.services.enrichment.MusicBrainzEnricher` is an internal, pre-plugin
-component that fills track metadata from the MusicBrainz API. It is enabled by
-`enrichment.enabled` (default `false`); when enabled it fills `isrc`,
-`artist_genres`, `year`, and the MusicBrainz id fields listed in
-[docs/configuration.md](configuration.md#metadata-enrichment-enrichment).
+`subshim.services.enrichment.MusicBrainzEnricher` is a legacy, pre-plugin
+component and is currently unwired: core does not instantiate or call it, and
+enabling `enrichment.enabled` does not run it or fill metadata fields. Runtime
+metadata enrichment comes from `EnricherProvider` plugins.
 
 Per ADR-0025 it is legacy core code, not a plugin: it is not an
 `EnricherProvider`, registers no `subshim.enrichers` entry point, and is not
-validated by enricher conformance. Migrating it to the plugin API is a separate
-follow-up.
+validated by enricher conformance. Migrating it to the plugin API is deferred to
+1.8.0 (backlog item 175).
 
 ## External enrichers
 
