@@ -13,7 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   is renamed `persisted`, `tracks.local_path` stays relative, and deleting
   `/cache` preserves metadata with missing files returning HTTP 404 Subsonic
   code 70 and background re-download when downloads are enabled (ADR-0032;
-  item 162)
+  item 162): PR #451 (feat/1.6.0-state-cache-split)
 
 ## [1.6.1] - 2026-12-27
 
