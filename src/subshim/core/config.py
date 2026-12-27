@@ -831,7 +831,7 @@ def default_cache_dir(data_dir: str) -> str:
     """
     cache_path = Path(DEFAULT_CACHE_DIR)
     if _cache_dir_is_writable(cache_path):
-        return _normalize_dir(str(cache_path))
+        return _normalize_dir(DEFAULT_CACHE_DIR)
     return _normalize_dir(data_dir)
 
 

@@ -223,6 +223,7 @@ def test_effective_cache_dir_uses_writable_cache_mount(
     monkeypatch.setattr(config_module, "_cache_dir_is_writable", lambda _path: True)
     monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
     monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
+    monkeypatch.setenv("SUBSHIM_DATA_DIR", "/data")
 
     settings = Settings(_env_file=None)  # type: ignore[call-arg]
 

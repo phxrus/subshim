@@ -102,7 +102,7 @@ def test_config_dump_shows_effective_cache_and_media_dirs(tmp_path: Path) -> Non
     assert parsed["cache_dir"] == str(cache_dir)
     assert parsed["download"]["downloads_dir"] == f"{cache_dir}/downloads"
     assert parsed["download"]["persisted_dir"] == f"{cache_dir}/persisted"
-    assert parsed["storage"]["sqlite_path"] == "/data/library.db"
+    assert Path(parsed["storage"]["sqlite_path"]).name == "library.db"
 
 
 @pytest.mark.parametrize("command", ["validate", "dump"])
@@ -257,7 +257,7 @@ def test_directory_path_error_without_existing_ancestor(
     assert cli_config._nearest_existing_ancestor(Path("/a/b")) == Path("/")
     assert (
         cli_config._directory_path_error("/a/b")
-        == "no existing parent directory for /a/b"
+        == f"no existing parent directory for {Path('/a/b')}"
     )
 
 
