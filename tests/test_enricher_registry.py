@@ -99,6 +99,18 @@ class _DuplicateEnricher:
         return MetadataPatch()
 
 
+class _BadInitEnricher:
+    id = "bad_init"
+    name = "Bad Init"
+    capabilities = frozenset({ProviderFeature.BPM})
+
+    def __init__(self) -> None:
+        raise RuntimeError("cannot construct")
+
+    async def enrich(self, track: Track, *, audio: object = None) -> MetadataPatch:
+        return MetadataPatch()
+
+
 class TestEnricherCandidate:
     """Fields of EnricherCandidate."""
 
@@ -168,6 +180,7 @@ class TestEnricherCandidateRegistry:
         assert set(c.declared_capabilities or []) == {ProviderFeature.ACOUSTID}
         assert c.priority == 50
         assert c.error is None
+        assert isinstance(registry.instance_for("acoustid"), _GoodEnricher)
 
     async def test_load_discovered_import_failure_isolated(self, mocker: Any) -> None:
         """Import failure -> FAILED with the error text, startup does not crash."""
@@ -191,6 +204,43 @@ class TestEnricherCandidateRegistry:
         assert c.reason == "load_failed"
         assert c.error is not None
         assert "No module named 'fpcalc'" in c.error
+
+    async def test_load_discovered_instantiation_failure_isolated(
+        self, mocker: Any
+    ) -> None:
+        """Instantiation failure -> FAILED, no instance, siblings unaffected."""
+        ep_bad = _make_entry_point(
+            "bad_init",
+            dist_name="subshim-enricher-bad-init",
+            provides_extra=["subshim-plugin-api-1"],
+            load_return=_BadInitEnricher,
+        )
+        ep_good = _make_entry_point(
+            "acoustid",
+            dist_name="subshim-enricher-acoustid",
+            provides_extra=["subshim-plugin-api-1"],
+            load_return=_GoodEnricher,
+        )
+        mocker.patch(
+            "subshim.core.enricher_registry.importlib.metadata.entry_points",
+            return_value=[ep_bad, ep_good],
+        )
+
+        registry = EnricherCandidateRegistry()
+        await registry.load_discovered()  # does not crash
+
+        c_bad = registry.get("bad_init")
+        assert c_bad is not None
+        assert c_bad.status == EnricherCandidateStatus.FAILED
+        assert c_bad.reason == "load_failed"
+        assert c_bad.error is not None
+        assert "cannot construct" in c_bad.error
+        assert registry.instance_for("bad_init") is None
+
+        c_good = registry.get("acoustid")
+        assert c_good is not None
+        assert c_good.status == EnricherCandidateStatus.LOADED
+        assert isinstance(registry.instance_for("acoustid"), _GoodEnricher)
 
     async def test_load_discovered_invalid_capabilities_fails(
         self, mocker: Any
