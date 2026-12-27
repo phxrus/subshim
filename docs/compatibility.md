@@ -52,7 +52,9 @@ extension are recorded in
 | Playlists | `GET/POST /rest/getPlaylists`, `GET /rest/getPlaylist`, `GET/POST /rest/createPlaylist`, `GET/POST /rest/updatePlaylist`, `GET /rest/deletePlaylist` | native | supported | unknown | unknown | unknown | unknown |
 | Starred / ratings | `GET /rest/star`, `GET /rest/unstar`, `GET /rest/setRating`, `GET /rest/getStarred2`, `GET /rest/getStarred` | native | supported | unknown | unknown | unknown | unknown |
 | Scrobble | `GET /rest/scrobble` | native | supported | unknown | unknown | unknown | unknown |
+| getAlbumInfo | `GET /rest/getAlbumInfo` | relayed | — | unknown | unknown | unknown | unknown |
 | getAlbumInfo2 | `GET /rest/getAlbumInfo2` | relayed | — | unknown | unknown | unknown | unknown |
+| getArtistInfo | `GET /rest/getArtistInfo` | relayed | — | unknown | unknown | unknown | unknown |
 | getArtistInfo2 | `GET /rest/getArtistInfo2` | relayed | — | unknown | unknown | unknown | unknown |
 | getTopSongs | `GET /rest/getTopSongs` | relayed | — | unknown | unknown | unknown | unknown |
 | getSimilarSongs2 | `GET /rest/getSimilarSongs2` | native | — | unknown | unknown | unknown | unknown |
@@ -142,7 +144,9 @@ envelope identity fields, which are normalized to subshim:
   relayed endpoints;
 - IDs stay the upstream's raw IDs (they are not rewritten to Subshim canonical
   IDs), except `getArtistInfo2`/`getAlbumInfo2` which translate canonical IDs
-  to raw upstream IDs for the call and back in `similarArtist[]` (see
+  to raw upstream IDs for the call and back in `similarArtist[]`, and legacy
+  `getArtistInfo`/`getAlbumInfo` which are synthesized from Info2 with legacy
+  wrapper keys and raw upstream `similarArtist[]` IDs (see
   [ADR-0027](adr/0027-subsonic-compatibility-fixes.md));
 - an upstream HTTP 200 carrying a `subsonic-response` with `status: failed`
   is forwarded unchanged (its `type`/`serverVersion` are already subshim's own

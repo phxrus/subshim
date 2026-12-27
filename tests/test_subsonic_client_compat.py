@@ -858,6 +858,81 @@ def test_get_info2_unknown_canonical_id_keeps_code_70(
     assert body["error"]["message"] == "data not found"
 
 
+def test_get_artist_info_synthesizes_legacy_response_from_info2(
+    client: TestClient,
+    upstream: tuple[SubsonicUpstreamProvider, dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, state = upstream
+    _patch_relay(monkeypatch, state)
+    for artist_id in (ARTIST_ID, "ar-1"):
+        response = client.get("/rest/getArtistInfo", params={"id": artist_id})
+
+        assert response.status_code == 200
+        body = response.json()["subsonic-response"]
+        assert body["status"] == "ok"
+        assert body["type"] == "subshim"
+        assert body["serverVersion"] == subshim.__version__
+        assert "artistInfo2" not in body
+        info = body["artistInfo"]
+        assert info["biography"] == "John Coltrane biography"
+        similar = info["similarArtist"]
+        assert [entry["id"] for entry in similar] == ["ar-2", "-1", "ar-3"]
+        assert all(
+            not entry["id"].startswith("subsonic_upstream:") for entry in similar
+        )
+        assert similar[0]["coverArt"] == "ar-2"
+        assert similar[0]["name"] == "Miles Davis"
+        assert "coverArt" not in similar[1]
+
+
+def test_get_album_info_synthesizes_legacy_response_from_info2(
+    client: TestClient,
+    upstream: tuple[SubsonicUpstreamProvider, dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, state = upstream
+    _patch_relay(monkeypatch, state)
+    for album_id in (ALBUM_ID, "al-1"):
+        response = client.get("/rest/getAlbumInfo", params={"id": album_id})
+
+        assert response.status_code == 200
+        body = response.json()["subsonic-response"]
+        assert body["status"] == "ok"
+        assert body["type"] == "subshim"
+        info = body["albumInfo"]
+        assert info["notes"] == "Giant Steps notes"
+        assert info["musicBrainzId"] == "mb-album-1"
+        assert info["smallImageUrl"] == "http://img/small"
+        assert info["mediumImageUrl"] == "http://img/medium"
+        assert info["largeImageUrl"] == "http://img/large"
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "canonical_id"),
+    [
+        ("getArtistInfo", "subsonic_upstream:artist:missing"),
+        ("getAlbumInfo", "subsonic_upstream:album:missing"),
+    ],
+)
+def test_get_legacy_info_unknown_canonical_id_keeps_code_70(
+    client: TestClient,
+    upstream: tuple[SubsonicUpstreamProvider, dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    endpoint: str,
+    canonical_id: str,
+) -> None:
+    _, state = upstream
+    _patch_relay(monkeypatch, state)
+    response = client.get(f"/rest/{endpoint}", params={"id": canonical_id})
+
+    assert response.status_code == 200
+    body = response.json()["subsonic-response"]
+    assert body["status"] == "failed"
+    assert body["error"]["code"] == 70
+    assert body["error"]["message"] == "data not found"
+
+
 @pytest.mark.parametrize(
     ("path", "container"),
     [("getIndexes", "indexes"), ("getArtists", "artists")],

@@ -43,7 +43,7 @@ deviations. 34 endpoints are mounted (each also with the `.view` suffix).
 
 `type` is `subshim` (or `navidrome` if you are emulating one for compatibility with clients that refuse unknown server types).
 
-Relayed responses (`getScanStatus`, `getArtistInfo2`, `getAlbumInfo2`, and any unknown `/rest/*` forwarded to the configured upstream) are normalized so that `type` is `subshim` and `serverVersion` matches the installed subshim version; all other envelope fields and the upstream payload pass through unchanged. Error envelopes returned by subshim itself already carry `type: subshim` and are left unchanged.
+Relayed responses (`getScanStatus`, `getArtistInfo2`, `getAlbumInfo2`, legacy `getArtistInfo`, `getAlbumInfo`, and any unknown `/rest/*` forwarded to the configured upstream) are normalized so that `type` is `subshim` and `serverVersion` matches the installed subshim version; all other envelope fields and the upstream payload pass through unchanged, except for the Info2/legacy info synthesis described below. Error envelopes returned by subshim itself already carry `type: subshim` and are unchanged.
 
 **Error:**
 ```json
@@ -515,11 +515,16 @@ Examples:
 Clients must not parse them — they just pass them back in subsequent  
 requests.
 
-Relayed `getArtistInfo2` and `getAlbumInfo2` accept canonical
-`subsonic_upstream` IDs as well as raw upstream IDs. Before relaying, a
-canonical `id` (`subsonic_upstream:artist:<id>`,
+Relayed `getArtistInfo2`/`getAlbumInfo2` and legacy `getArtistInfo`/
+`getAlbumInfo` accept canonical `subsonic_upstream` IDs as well as raw
+upstream IDs. Before relaying, a canonical `id` (`subsonic_upstream:artist:<id>`,
 `subsonic_upstream:album:<id>`, song/track forms, or the untyped
-`subsonic_upstream:<id>`) is mapped to the raw upstream ID. In a successful
+`subsonic_upstream:<id>`) is mapped to the raw upstream ID. Legacy requests
+are sent to the upstream Info2 endpoint (`.view` suffix preserved); successful
+legacy responses are synthesized from the Info2 payload with the legacy
+`artistInfo`/`albumInfo` key and raw upstream IDs in
+`artistInfo.similarArtist[]` (provider-prefixed IDs are not leaked), while
+preserving info fields and omitting empty `coverArt`. In a successful
 `getArtistInfo2` response, raw upstream IDs in `artistInfo2.similarArtist[]`
 are mapped back to canonical `subsonic_upstream:artist:<id>` IDs; `coverArt`
 is preserved when the upstream supplies it and omitted when empty so clients

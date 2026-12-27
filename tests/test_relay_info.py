@@ -765,3 +765,423 @@ def test_normalize_envelope_xml_type_child_correct_server_version_attr_wrong() -
     assert result is not None
     assert b"<type>subshim</type>" in result
     assert b'serverVersion="' + subshim.__version__.encode() + b'"' in result
+
+
+# --- Legacy getArtistInfo / getAlbumInfo synthesis ---
+
+
+def test_upstream_info_path_maps_legacy_endpoints_to_info2() -> None:
+    assert relay_info.upstream_info_path("getArtistInfo") == "getArtistInfo2"
+    assert relay_info.upstream_info_path("getArtistInfo.view") == "getArtistInfo2.view"
+    assert relay_info.upstream_info_path("getAlbumInfo") == "getAlbumInfo2"
+    assert relay_info.upstream_info_path("/getAlbumInfo.view/") == "getAlbumInfo2.view"
+    assert relay_info.upstream_info_path("getArtistInfo2.view") == "getArtistInfo2.view"
+    assert relay_info.upstream_info_path("getSong") == "getSong"
+
+
+@pytest.mark.parametrize(
+    ("path", "query", "expected"),
+    [
+        (
+            "getArtistInfo",
+            "id=subsonic_upstream%3Aartist%3Aar-1&f=json",
+            "id=ar-1&f=json",
+        ),
+        (
+            "getArtistInfo.view",
+            "f=xml&id=subsonic_upstream%3Aartist%3Aar-1",
+            "f=xml&id=ar-1",
+        ),
+        (
+            "getAlbumInfo",
+            "id=subsonic_upstream%3Aalbum%3Aal-1&f=json",
+            "id=al-1&f=json",
+        ),
+        (
+            "getAlbumInfo.view",
+            "id=al-1",
+            "id=al-1",
+        ),
+    ],
+)
+def test_translate_info_query_legacy_endpoints(
+    path: str, query: str, expected: str
+) -> None:
+    assert relay_info.translate_info_query(path, query) == expected
+
+
+def test_legacy_artist_json_synthesizes_legacy_shape_from_info2() -> None:
+    body = json.dumps(ARTIST_INFO_ENVELOPE).encode("utf-8")
+    translated = relay_info.translate_legacy_artist_info_response("json", body)
+    assert translated is not None
+    envelope = json.loads(translated)["subsonic-response"]
+    assert "artistInfo2" not in envelope
+    info = envelope["artistInfo"]
+    assert info["biography"] == "Bio"
+    assert info["lastFmUrl"] == "https://last.fm/artist"
+
+    first, unknown, canonical, no_id = info["similarArtist"]
+    assert first["id"] == "ar-2"
+    assert first["name"] == "Miles Davis"
+    assert first["coverArt"] == "ar-2"
+    assert first["albumCount"] == 4
+    assert first["roles"] == ["maincredit"]
+    assert first["sortName"] == "Miles Davis"
+    assert first["musicBrainzId"] == "mb-2"
+    assert first["artistImageUrl"] == "http://img/2"
+    assert first["extraField"] == "keep"
+    assert unknown == {"id": "-1", "name": "Unknown"}
+    assert canonical == {"id": "ar-3", "name": "Canonical"}
+    assert no_id == {"id": "", "name": "No ID"}
+
+
+def test_legacy_artist_json_handles_existing_wrapper_and_single_similar() -> None:
+    payload = {
+        "subsonic-response": {
+            "status": "ok",
+            "artistInfo": {
+                "biography": "Bio",
+                "similarArtist": {
+                    "id": "subsonic_upstream:artist:ar-2",
+                    "name": "Miles",
+                    "coverArt": "",
+                },
+            },
+        }
+    }
+    translated = relay_info.translate_legacy_artist_info_response(
+        "json", json.dumps(payload).encode("utf-8")
+    )
+    assert translated is not None
+    info = json.loads(translated)["subsonic-response"]["artistInfo"]
+    assert info["similarArtist"] == {"id": "ar-2", "name": "Miles"}
+
+
+def test_legacy_artist_json_renames_even_without_similar_artist() -> None:
+    body = json.dumps(
+        {
+            "subsonic-response": {
+                "status": "ok",
+                "artistInfo2": {"biography": "Bio", "musicBrainzId": "mb-1"},
+            }
+        }
+    ).encode("utf-8")
+    translated = relay_info.translate_legacy_artist_info_response("json", body)
+    assert translated is not None
+    envelope = json.loads(translated)["subsonic-response"]
+    assert "artistInfo2" not in envelope
+    assert envelope["artistInfo"] == {"biography": "Bio", "musicBrainzId": "mb-1"}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"not json",
+        b"[]",
+        b'{"subsonic-response": []}',
+        b'{"subsonic-response": {"status": "ok"}}',
+        b'{"subsonic-response": {"status": "ok", "artistInfo": {}}}',
+        b'{"subsonic-response": {"status": "ok", "artistInfo": {"similarArtist": 3}}}',
+        b'{"subsonic-response": {"status": "ok", "artistInfo": {"similarArtist": ['
+        b'{"id": "ar-2", "name": "Miles"}]}}}',
+    ],
+)
+def test_legacy_artist_json_returns_none_when_unchanged_or_unparseable(
+    body: bytes,
+) -> None:
+    assert relay_info.translate_legacy_artist_info_response("json", body) is None
+
+
+def test_legacy_artist_xml_synthesizes_legacy_shape_from_info2() -> None:
+    translated = relay_info.translate_legacy_artist_info_response(
+        "xml", XML_ARTIST_INFO
+    )
+    assert translated is not None
+    assert b'xmlns="http://subsonic.org/restapi"' in translated
+    root = ET.fromstring(translated)  # noqa: S314 - test parses server XML
+    ns = "{http://subsonic.org/restapi}"
+    assert root.get("type") == "navidrome"
+    assert root.find(f"{ns}artistInfo2") is None
+    assert root.findtext(f"{ns}artistInfo/{ns}biography") == "Bio"
+    entries = root.findall(f"{ns}artistInfo/{ns}similarArtist")
+    assert entries[0].get("id") == "ar-2"
+    assert entries[0].get("coverArt") == "ar-2"
+    assert entries[0].get("albumCount") == "4"
+    assert entries[0].get("extra") == "keep"
+    assert entries[1].get("id") == "-1"
+    assert entries[1].get("coverArt") is None
+    assert entries[2].get("id") == "ar-3"
+    assert entries[3].findtext(f"{ns}id") == "ar-4"
+    assert entries[3].find(f"{ns}coverArt") is None
+    assert entries[4].findtext(f"{ns}id") == "ar-5"
+    assert entries[4].findtext(f"{ns}coverArt") == "ar-5"
+
+
+def test_legacy_artist_xml_handles_existing_wrapper_and_replaces_duplicate() -> None:
+    body = (
+        b"<subsonic-response>"
+        b"<artistInfo><biography>Old</biography></artistInfo>"
+        b"<artistInfo2>"
+        b'<similarArtist id="subsonic_upstream:artist:ar-2" coverArt="ar-2"/>'
+        b"<similarArtist><id>ar-3</id><name>Child</name><coverArt/></similarArtist>"
+        b"</artistInfo2></subsonic-response>"
+    )
+    translated = relay_info.translate_legacy_artist_info_response("xml", body)
+    assert translated is not None
+    root = ET.fromstring(translated)  # noqa: S314 - test parses server XML
+    assert len(root.findall("artistInfo")) == 1
+    assert root.find("artistInfo2") is None
+    entries = root.findall("artistInfo/similarArtist")
+    assert entries[0].get("id") == "ar-2"
+    assert entries[1].findtext("id") == "ar-3"
+    assert entries[1].find("coverArt") is None
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"not xml",
+        b"<other/>",
+        b"<subsonic-response><status>ok</status></subsonic-response>",
+        b"<subsonic-response><artistInfo>"
+        b'<similarArtist id="ar-2" coverArt="ar-2"/>'
+        b"</artistInfo></subsonic-response>",
+    ],
+)
+def test_legacy_artist_xml_returns_none_when_unchanged_or_unparseable(
+    body: bytes,
+) -> None:
+    assert relay_info.translate_legacy_artist_info_response("xml", body) is None
+
+
+def test_legacy_album_json_renames_album_info2_and_preserves_fields() -> None:
+    body = json.dumps(
+        {
+            "subsonic-response": {
+                "status": "ok",
+                "albumInfo2": {
+                    "notes": "Notes",
+                    "musicBrainzId": "mb-album",
+                    "lastFmUrl": "https://last.fm/album",
+                    "smallImageUrl": "http://img/s",
+                },
+            }
+        }
+    ).encode("utf-8")
+    translated = relay_info.translate_legacy_album_info_response("json", body)
+    assert translated is not None
+    envelope = json.loads(translated)["subsonic-response"]
+    assert "albumInfo2" not in envelope
+    assert envelope["albumInfo"] == {
+        "notes": "Notes",
+        "musicBrainzId": "mb-album",
+        "lastFmUrl": "https://last.fm/album",
+        "smallImageUrl": "http://img/s",
+    }
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"not json",
+        b"[]",
+        b'{"subsonic-response": []}',
+        b'{"subsonic-response": {"status": "ok"}}',
+        b'{"subsonic-response": {"status": "ok", "albumInfo": {"notes": "N"}}}',
+    ],
+)
+def test_legacy_album_json_returns_none_when_unchanged_or_unparseable(
+    body: bytes,
+) -> None:
+    assert relay_info.translate_legacy_album_info_response("json", body) is None
+
+
+def test_legacy_album_xml_renames_album_info2() -> None:
+    body = (
+        b'<subsonic-response xmlns="http://subsonic.org/restapi">'
+        b"<albumInfo2><notes>Notes</notes>"
+        b"<smallImageUrl>http://img/s</smallImageUrl></albumInfo2>"
+        b"</subsonic-response>"
+    )
+    translated = relay_info.translate_legacy_album_info_response("xml", body)
+    assert translated is not None
+    assert b'xmlns="http://subsonic.org/restapi"' in translated
+    root = ET.fromstring(translated)  # noqa: S314 - test parses server XML
+    ns = "{http://subsonic.org/restapi}"
+    assert root.find(f"{ns}albumInfo2") is None
+    assert root.findtext(f"{ns}albumInfo/{ns}notes") == "Notes"
+    assert root.findtext(f"{ns}albumInfo/{ns}smallImageUrl") == "http://img/s"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"not xml",
+        b"<other/>",
+        b"<subsonic-response><albumInfo><notes>N</notes></albumInfo></subsonic-response>",
+    ],
+)
+def test_legacy_album_xml_returns_none_when_unchanged_or_unparseable(
+    body: bytes,
+) -> None:
+    assert relay_info.translate_legacy_album_info_response("xml", body) is None
+
+
+def test_translate_info_response_dispatch_and_unknown_kind() -> None:
+    body = json.dumps(ARTIST_INFO_ENVELOPE).encode("utf-8")
+    assert relay_info.translate_info_response("getArtistInfo2", "json", body)
+    assert relay_info.translate_info_response("getArtistInfo", "json", body)
+    assert relay_info.translate_info_response("getSong", "json", body) is None
+    assert relay_info.translate_legacy_artist_info_response("text", b"whatever") is None
+    assert relay_info.translate_legacy_album_info_response("text", b"whatever") is None
+
+
+async def test_relay_legacy_get_artist_info_json_uses_info2_upstream(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    state = _Stub(json.dumps(ARTIST_INFO_ENVELOPE).encode("utf-8"))
+    _patch(monkeypatch, state)
+
+    response = await relay_module.relay(
+        _request("getArtistInfo", "id=subsonic_upstream%3Aartist%3Aar-1&f=json"),
+        "getArtistInfo",
+    )
+
+    assert isinstance(response, Response)
+    assert state.requests[0].url.path == "/rest/getArtistInfo2"
+    assert state.requests[0].url.params["id"] == "ar-1"
+    envelope = json.loads(await _body(response))["subsonic-response"]
+    assert envelope["type"] == "subshim"
+    assert envelope["serverVersion"] == subshim.__version__
+    assert "artistInfo2" not in envelope
+    info = envelope["artistInfo"]
+    assert info["biography"] == "Bio"
+    assert [entry["id"] for entry in info["similarArtist"]] == [
+        "ar-2",
+        "-1",
+        "ar-3",
+        "",
+    ]
+    assert info["similarArtist"][0]["coverArt"] == "ar-2"
+    assert info["similarArtist"][1] == {"id": "-1", "name": "Unknown"}
+
+
+async def test_relay_legacy_get_artist_info_xml_uses_info2_upstream(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    state = _Stub(XML_ARTIST_INFO, headers={"content-type": "application/xml"})
+    _patch(monkeypatch, state)
+
+    response = await relay_module.relay(
+        _request(
+            "getArtistInfo.view",
+            "id=subsonic_upstream%3Aartist%3Aar-1&f=xml",
+        ),
+        "getArtistInfo.view",
+    )
+
+    assert isinstance(response, Response)
+    assert state.requests[0].url.path == "/rest/getArtistInfo2.view"
+    assert state.requests[0].url.params["id"] == "ar-1"
+    root = ET.fromstring(await _body(response))  # noqa: S314 - test parses server XML
+    ns = "{http://subsonic.org/restapi}"
+    assert root.get("type") == "subshim"
+    assert root.get("serverVersion") == subshim.__version__
+    assert root.find(f"{ns}artistInfo2") is None
+    assert root.findtext(f"{ns}artistInfo/{ns}biography") == "Bio"
+    entries = root.findall(f"{ns}artistInfo/{ns}similarArtist")
+    assert entries[0].get("id") == "ar-2"
+    assert entries[2].get("id") == "ar-3"
+
+
+async def test_relay_legacy_get_album_info_json_uses_info2_upstream(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    payload = json.dumps(
+        {
+            "subsonic-response": {
+                "status": "ok",
+                "version": "1.16.1",
+                "type": "navidrome",
+                "serverVersion": "0.65.0",
+                "albumInfo": {
+                    "notes": "Notes",
+                    "musicBrainzId": "mb-album",
+                    "lastFmUrl": "https://last.fm/album",
+                    "smallImageUrl": "http://img/s",
+                    "mediumImageUrl": "http://img/m",
+                    "largeImageUrl": "http://img/l",
+                },
+            }
+        }
+    ).encode("utf-8")
+    state = _Stub(payload)
+    _patch(monkeypatch, state)
+
+    response = await relay_module.relay(
+        _request("getAlbumInfo", "id=subsonic_upstream%3Aalbum%3Aal-1&f=json"),
+        "getAlbumInfo",
+    )
+
+    assert isinstance(response, Response)
+    assert state.requests[0].url.path == "/rest/getAlbumInfo2"
+    assert state.requests[0].url.params["id"] == "al-1"
+    envelope = json.loads(await _body(response))["subsonic-response"]
+    assert envelope["type"] == "subshim"
+    assert envelope["serverVersion"] == subshim.__version__
+    assert envelope["albumInfo"] == {
+        "notes": "Notes",
+        "musicBrainzId": "mb-album",
+        "lastFmUrl": "https://last.fm/album",
+        "smallImageUrl": "http://img/s",
+        "mediumImageUrl": "http://img/m",
+        "largeImageUrl": "http://img/l",
+    }
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "canonical_id", "upstream_id", "upstream_path"),
+    [
+        (
+            "getArtistInfo",
+            "subsonic_upstream:artist:missing",
+            "missing",
+            "getArtistInfo2",
+        ),
+        (
+            "getAlbumInfo",
+            "subsonic_upstream:album:missing",
+            "missing",
+            "getAlbumInfo2",
+        ),
+    ],
+)
+async def test_relay_legacy_info_unknown_id_keeps_code_70(
+    monkeypatch: pytest.MonkeyPatch,
+    endpoint: str,
+    canonical_id: str,
+    upstream_id: str,
+    upstream_path: str,
+) -> None:
+    body = (
+        b'{"subsonic-response":{"status":"failed","version":"1.16.1",'
+        b'"type":"subshim","serverVersion":"'
+        + subshim.__version__.encode()
+        + b'","error":{"code":70,"message":"data not found"}}}'
+    )
+    state = _Stub(body)
+    _patch(monkeypatch, state)
+
+    response = await relay_module.relay(
+        _request(endpoint, f"id={canonical_id}"),
+        endpoint,
+    )
+
+    assert state.requests[0].url.path == f"/rest/{upstream_path}"
+    assert state.requests[0].url.params["id"] == upstream_id
+    assert response.status_code == 200
+    response_body = await _body(response)
+    assert response_body == body
+    envelope = json.loads(response_body)["subsonic-response"]
+    assert envelope["status"] == "failed"
+    assert envelope["error"]["code"] == 70

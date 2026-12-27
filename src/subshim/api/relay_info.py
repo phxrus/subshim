@@ -1,15 +1,18 @@
-"""ID translation for relayed ``getArtistInfo2`` / ``getAlbumInfo2`` (ADR-0027).
+"""ID translation for relayed artist/album info endpoints (ADR-0027).
 
 The relay forwards these endpoints to the configured Subsonic upstream. Native
 endpoints hand out canonical subshim IDs (``subsonic_upstream:artist:<up>``,
 ``subsonic_upstream:album:<up>``), while the upstream only understands its raw
 IDs. Request IDs are rewritten before the call and the canonical form is
-restored on ``artistInfo2.similarArtist[]`` entries in the response.
+restored on ``artistInfo2.similarArtist[]`` entries in the response. Legacy
+``getArtistInfo`` / ``getAlbumInfo`` calls use the upstream Info2 endpoints and
+synthesize legacy response keys/fields with raw upstream IDs.
 """
 
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from typing import Any
 from urllib.parse import quote_plus, unquote_plus
 from xml.dom import Node, minidom
@@ -25,7 +28,13 @@ logger = structlog.get_logger()
 RELAYED_PROVIDER_ID = "subsonic_upstream"
 _SUBSHIM_TYPE = "subshim"
 _SERVER_VERSION = __version__
-_INFO_ENDPOINTS = frozenset({"getArtistInfo2", "getAlbumInfo2"})
+_INFO_ENDPOINTS = frozenset(
+    {"getArtistInfo", "getArtistInfo2", "getAlbumInfo", "getAlbumInfo2"}
+)
+_LEGACY_INFO2_ENDPOINTS = {
+    "getArtistInfo": "getArtistInfo2",
+    "getAlbumInfo": "getAlbumInfo2",
+}
 _ARTIST_INFO_ENDPOINT = "getArtistInfo2"
 _CANONICAL_ID_KINDS = ("artist", "album", "song", "track")
 
@@ -94,6 +103,16 @@ def translate_info_query(path: str, query: str) -> str:
     return "&".join(parts) if changed else query
 
 
+def upstream_info_path(path: str) -> str:
+    """Map a legacy info endpoint path to its upstream Info2 endpoint."""
+    target = _LEGACY_INFO2_ENDPOINTS.get(endpoint_name(path))
+    if target is None:
+        return path
+    if path.rstrip("/").endswith(".view"):
+        return f"{target}.view"
+    return target
+
+
 def response_kind(content_type: str | None) -> str | None:
     """Classify a Subsonic response content type as ``json`` or ``xml``."""
     if not content_type:
@@ -111,6 +130,23 @@ def is_artist_info_endpoint(path: str) -> bool:
     return endpoint_name(path) == _ARTIST_INFO_ENDPOINT
 
 
+def translate_info_response(path: str, kind: str, body: bytes) -> bytes | None:
+    """Apply the response rewrite for a relayed info endpoint.
+
+    ``getArtistInfo2`` canonicalizes ``similarArtist[]`` IDs; legacy
+    ``getArtistInfo``/``getAlbumInfo`` synthesize the legacy wrapper key and
+    field shape from the Info2 payload while keeping raw upstream IDs.
+    """
+    endpoint = endpoint_name(path)
+    if endpoint == _ARTIST_INFO_ENDPOINT:
+        return translate_artist_info_response(kind, body)
+    if endpoint == "getArtistInfo":
+        return translate_legacy_artist_info_response(kind, body)
+    if endpoint == "getAlbumInfo":
+        return translate_legacy_album_info_response(kind, body)
+    return None
+
+
 def translate_artist_info_response(kind: str, body: bytes) -> bytes | None:
     """Rewrite ``similarArtist[]`` in a successful ``getArtistInfo2`` envelope.
 
@@ -125,13 +161,16 @@ def translate_artist_info_response(kind: str, body: bytes) -> bytes | None:
     return None
 
 
-def _translate_similar_artist_json(entry: dict[str, Any]) -> bool:
+def _translate_similar_artist_json(
+    entry: dict[str, Any],
+    map_id: Callable[[str], str] = upstream_to_canonical_artist_id,
+) -> bool:
     changed = False
     raw_id = entry.get("id")
     if isinstance(raw_id, str):
-        canonical = upstream_to_canonical_artist_id(raw_id)
-        if canonical != raw_id:
-            entry["id"] = canonical
+        translated = map_id(raw_id)
+        if translated != raw_id:
+            entry["id"] = translated
             changed = True
     if "coverArt" in entry and entry["coverArt"] in ("", None):
         del entry["coverArt"]
@@ -210,21 +249,24 @@ def _set_element_text(element: Element, value: str) -> None:
         element.appendChild(owner.createTextNode(value))
 
 
-def _translate_similar_artist_element(entry: Element) -> bool:
+def _translate_similar_artist_element(
+    entry: Element,
+    map_id: Callable[[str], str] = upstream_to_canonical_artist_id,
+) -> bool:
     changed = False
     if entry.hasAttribute("id"):
         raw_id = entry.getAttribute("id")
-        canonical = upstream_to_canonical_artist_id(raw_id)
-        if canonical != raw_id:
-            entry.setAttribute("id", canonical)
+        translated = map_id(raw_id)
+        if translated != raw_id:
+            entry.setAttribute("id", translated)
             changed = True
     else:
         id_element = _first_child(entry, "id")
         if id_element is not None:
             raw_id = _element_text(id_element)
-            canonical = upstream_to_canonical_artist_id(raw_id)
-            if canonical != raw_id:
-                _set_element_text(id_element, canonical)
+            translated = map_id(raw_id)
+            if translated != raw_id:
+                _set_element_text(id_element, translated)
                 changed = True
 
     if entry.hasAttribute("coverArt"):
@@ -262,6 +304,155 @@ def _translate_artist_info_xml(body: bytes) -> bytes | None:
     if isinstance(serialized, bytes):
         return serialized
     return serialized.encode("utf-8")
+
+
+def _parse_json_envelope(body: bytes) -> dict[str, Any] | None:
+    try:
+        payload = json.loads(body)
+    except ValueError as exc:
+        logger.warning("relay_info_parse_failed", format="json", error=str(exc))
+        return None
+    if not isinstance(payload, dict):
+        return None
+    if not isinstance(payload.get("subsonic-response"), dict):
+        return None
+    return payload
+
+
+def _parse_xml_document(body: bytes) -> minidom.Document | None:
+    try:
+        # Subsonic XML metadata, parsed without entity expansion.
+        document = minidom.parseString(body)  # noqa: S318
+    except (ExpatError, ValueError, LookupError) as exc:
+        logger.warning("relay_info_parse_failed", format="xml", error=str(exc))
+        return None
+    root = document.documentElement
+    if root is None or _local_name(root) != "subsonic-response":
+        return None
+    return document
+
+
+def _serialize_xml(document: minidom.Document) -> bytes:
+    serialized = document.toxml(encoding="utf-8")
+    if isinstance(serialized, bytes):
+        return serialized
+    return serialized.encode("utf-8")
+
+
+def _rename_element(element: Element, local_name: str) -> None:
+    tag = element.tagName
+    if ":" in tag:
+        prefix = tag.rsplit(":", 1)[0]
+        element.tagName = f"{prefix}:{local_name}"
+    else:
+        element.tagName = local_name
+
+
+def _legacy_similar_artist_entries(
+    artist_info: dict[str, Any],
+) -> list[Any] | None:
+    similar = artist_info.get("similarArtist")
+    if similar is None:
+        return []
+    if isinstance(similar, dict):
+        return [similar]
+    if isinstance(similar, list):
+        return similar
+    return None
+
+
+def translate_legacy_artist_info_response(kind: str, body: bytes) -> bytes | None:
+    """Synthesize a legacy ``artistInfo`` response from an Info2 payload."""
+    if kind == "json":
+        payload = _parse_json_envelope(body)
+        if payload is None:
+            return None
+        envelope = payload["subsonic-response"]
+        artist_info = envelope.get("artistInfo2")
+        if isinstance(artist_info, dict):
+            envelope.pop("artistInfo2")
+            envelope["artistInfo"] = artist_info
+            changed = True
+        else:
+            artist_info = envelope.get("artistInfo")
+            if not isinstance(artist_info, dict):
+                return None
+            changed = False
+        entries = _legacy_similar_artist_entries(artist_info)
+        if entries is None:
+            return None
+        for entry in entries:
+            if isinstance(entry, dict) and _translate_similar_artist_json(
+                entry, canonical_to_upstream_id
+            ):
+                changed = True
+        if not changed:
+            return None
+        return json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode(
+            "utf-8"
+        )
+    if kind == "xml":
+        document = _parse_xml_document(body)
+        if document is None:
+            return None
+        root = document.documentElement
+        if root is None:
+            return None
+        artist_info = _first_child(root, "artistInfo2")
+        changed = False
+        if artist_info is not None:
+            existing = _first_child(root, "artistInfo")
+            if existing is not None:
+                root.removeChild(existing)
+            _rename_element(artist_info, "artistInfo")
+            changed = True
+        else:
+            artist_info = _first_child(root, "artistInfo")
+            if artist_info is None:
+                return None
+        for entry in _child_elements(artist_info, "similarArtist"):
+            if _translate_similar_artist_element(entry, canonical_to_upstream_id):
+                changed = True
+        if not changed:
+            return None
+        return _serialize_xml(document)
+    return None
+
+
+def translate_legacy_album_info_response(kind: str, body: bytes) -> bytes | None:
+    """Ensure a legacy ``getAlbumInfo`` response uses the ``albumInfo`` key."""
+    if kind == "json":
+        payload = _parse_json_envelope(body)
+        if payload is None:
+            return None
+        envelope = payload["subsonic-response"]
+        if isinstance(envelope.get("albumInfo"), dict):
+            return None
+        album_info = envelope.get("albumInfo2")
+        if not isinstance(album_info, dict):
+            return None
+        renamed: dict[str, Any] = {}
+        for key, value in envelope.items():
+            renamed["albumInfo" if key == "albumInfo2" else key] = value
+        payload["subsonic-response"] = renamed
+        return json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode(
+            "utf-8"
+        )
+    if kind == "xml":
+        document = _parse_xml_document(body)
+        if document is None:
+            return None
+        root = document.documentElement
+        if root is None:
+            return None
+        if _first_child(root, "albumInfo") is not None:
+            return None
+        album_info = _first_child(root, "albumInfo2")
+        if album_info is None:
+            return None
+        _rename_element(album_info, "albumInfo")
+        return _serialize_xml(document)
+    return None
 
 
 def normalize_envelope(kind: str, body: bytes) -> bytes | None:
