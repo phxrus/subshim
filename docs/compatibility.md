@@ -62,7 +62,7 @@ extension are recorded in
 | getShares | `GET /rest/getShares` | relayed | — | unknown | unknown | unknown | unknown |
 | getBookmarks | `GET /rest/getBookmarks` | relayed | — | unknown | unknown | unknown | unknown |
 | getPlayQueue | `GET /rest/getPlayQueue` | relayed | — | unknown | unknown | unknown | unknown |
-| getLyrics | `GET /rest/getLyrics` | native | — | unknown | unknown | unknown | unknown |
+| getLyrics | `GET /rest/getLyrics` | native | supported | unknown | unknown | unknown | unknown |
 | getLyricsBySongId | `GET /rest/getLyricsBySongId` | native | supported | unknown | unknown | unknown | unknown |
 | .lrc sidecar | `.lrc` written next to a downloaded track | native | supported | unknown | unknown | unknown | unknown |
 

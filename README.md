@@ -231,13 +231,13 @@ Full reference: [docs/configuration.md](docs/configuration.md).
 
 ## Lyrics
 
-Subshim fetches lyrics from [LRCLIB](https://lrclib.net) directly instead of
-relaying the request to an upstream.
+Subshim fetches lyrics from [LRCLIB](https://lrclib.net) and `.lrc` sidecars
+directly instead of relaying the request to an upstream.
 
 | Endpoint | Behaviour |
 |---|---|
 | `GET /rest/getLyricsBySongId` | Returns OpenSubsonic `lyricsList.structuredLyrics` from LRCLIB. Synced lyrics carry millisecond start stamps; plain lyrics are returned without stamps. When LRCLIB has nothing for the track or is unreachable, the response is an empty `lyricsList` with HTTP 200. |
-| `GET /rest/getLyrics` | Legacy stub: always HTTP 200 with an empty `lyrics` element. |
+| `GET /rest/getLyrics` | Legacy lyrics by artist/title: matching library `.lrc` sidecar first, then LRCLIB `/get`. Returns `lyrics.value` (plain text, lines joined with `\n`), `lyrics.artist` and `lyrics.title` from track metadata; XML renders `<lyrics artist="..." title="...">value</lyrics>`. On a miss returns HTTP 200 with an empty-value lyrics object (`{"artist":"","title":"","value":""}` in JSON). |
 
 `.lrc` sidecar on download: when a download runs and LRCLIB returns lyrics,
 Subshim writes an `.lrc` file next to the audio file with the same stem

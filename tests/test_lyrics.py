@@ -204,11 +204,46 @@ def test_xml_has_single_wrapped_elements(
     ]
 
 
-def test_legacy_get_lyrics_returns_empty_element(client: TestClient) -> None:
+def _install_legacy_lrclib(monkeypatch: pytest.MonkeyPatch, handler: Handler) -> None:
+    import subshim.api.routes as routes_module
+
+    library = MagicMock()
+    library.find_track_by_artist_title = AsyncMock(return_value=None)
+    monkeypatch.setattr(routes_module, "get_library", lambda: library)
+    monkeypatch.setattr(
+        routes_module,
+        "get_lyrics_service",
+        lambda: LyricsService(
+            LrclibClient(
+                httpx.AsyncClient(
+                    transport=httpx.MockTransport(handler), base_url=BASE_URL
+                )
+            )
+        ),
+    )
+
+
+def test_legacy_get_lyrics_miss_returns_empty_value_object(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _install_legacy_lrclib(monkeypatch, _handler({"message": "not found"}, status=404))
+
     response = client.get("/rest/getLyrics?artist=Test+Artist&title=Test+Track")
 
     assert response.status_code == 200
-    assert response.json()["subsonic-response"]["lyrics"] == {}
+    data = response.json()["subsonic-response"]
+    assert data["status"] == "ok"
+    assert data["lyrics"] == {"artist": "", "title": "", "value": ""}
+
+    xml_response = client.get(
+        "/rest/getLyrics?artist=Test+Artist&title=Test+Track&f=xml"
+    )
+    assert xml_response.status_code == 200
+    root = ET.fromstring(xml_response.content)  # noqa: S314 - server-generated XML
+    lyrics = root.find("lyrics")
+    assert lyrics is not None
+    assert lyrics.attrib == {"artist": "", "title": ""}
+    assert lyrics.text is None
 
 
 def test_unknown_song_id_returns_not_found(
@@ -641,7 +676,26 @@ def test_legacy_get_lyrics_sidecar_in_library(
         assert response.status_code == 200
         data = response.json()["subsonic-response"]
         assert data["lyrics"]["artist"] == "Artist"
-        assert data["lyrics"]["title"] == "Legacy line"
+        assert data["lyrics"]["title"] == "Track"
+        assert data["lyrics"]["value"] == "Legacy line"
+
+        xml_response = client.get("/rest/getLyrics?artist=Artist&title=Track&f=xml")
+        assert xml_response.status_code == 200
+        root = ET.fromstring(xml_response.content)  # noqa: S314 - server-generated XML
+        lyrics = root.find("lyrics")
+        assert lyrics is not None
+        assert lyrics.attrib == {"artist": "Artist", "title": "Track"}
+        assert lyrics.text == "Legacy line"
+
+        _write_sidecar(
+            str(downloads_dir),
+            "Artist/Album/01 - Track.flac",
+            "Plain line\nSecond plain line\n",
+        )
+        plain_response = client.get("/rest/getLyrics?artist=Artist&title=Track")
+        assert plain_response.status_code == 200
+        plain_data = plain_response.json()["subsonic-response"]
+        assert plain_data["lyrics"]["value"] == "Plain line\nSecond plain line"
     finally:
         asyncio.run(index.close())
 
@@ -675,8 +729,92 @@ def test_legacy_get_lyrics_not_in_library_calls_lrclib(
 
     assert response.status_code == 200
     data = response.json()["subsonic-response"]
-    assert data["lyrics"] == {}
+    assert data["lyrics"] == {"artist": "", "title": "", "value": ""}
     assert seen == [{"artist": "Unknown Artist", "title": "Unknown Track"}]
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected_value"),
+    [
+        (
+            {
+                "syncedLyrics": "[00:01.00]First line\n[00:02.50]Second line\n",
+                "plainLyrics": None,
+                "artistName": "LRCLIB Artist",
+            },
+            "First line\nSecond line",
+        ),
+        (
+            {
+                "syncedLyrics": None,
+                "plainLyrics": "Plain line\nAnother plain line\n",
+                "artistName": "LRCLIB Artist",
+            },
+            "Plain line\nAnother plain line",
+        ),
+        (
+            {
+                "syncedLyrics": "[00:01.00]First line\n[00:02.50]Second line\n",
+                "plainLyrics": "Plain line\nAnother plain line\n",
+                "artistName": "LRCLIB Artist",
+            },
+            "First line\nSecond line",
+        ),
+    ],
+)
+def test_legacy_get_lyrics_lrclib_hit_json(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    payload: dict[str, object],
+    expected_value: str,
+) -> None:
+    _install_legacy_lrclib(monkeypatch, _handler(payload))
+
+    response = client.get("/rest/getLyrics?artist=Req+Artist&title=Req+Track")
+
+    assert response.status_code == 200
+    data = response.json()["subsonic-response"]
+    assert data["status"] == "ok"
+    assert data["lyrics"] == {
+        "artist": "Req Artist",
+        "title": "Req Track",
+        "value": expected_value,
+    }
+
+
+def test_legacy_get_lyrics_lrclib_hit_xml_escapes_text_and_attributes(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload = {
+        "syncedLyrics": None,
+        "plainLyrics": 'Line <1> & "two"\nSecond line\n',
+        "artistName": "LRCLIB Artist",
+    }
+    _install_legacy_lrclib(monkeypatch, _handler(payload))
+
+    response = client.get(
+        "/rest/getLyrics",
+        params={
+            "artist": 'Artist & <One> "A"',
+            "title": "Track <Two> & 'B'",
+            "f": "xml",
+        },
+    )
+
+    assert response.status_code == 200
+    raw = response.content.decode("utf-8")
+    assert "&amp;" in raw
+    assert "&lt;" in raw
+    assert "&gt;" in raw
+    assert "&quot;" in raw
+    root = ET.fromstring(response.content)  # noqa: S314 - server-generated XML
+    lyrics = root.find("lyrics")
+    assert lyrics is not None
+    assert lyrics.attrib == {
+        "artist": 'Artist & <One> "A"',
+        "title": "Track <Two> & 'B'",
+    }
+    assert lyrics.text == 'Line <1> & "two"\nSecond line'
 
 
 # --- Serialization: openSubsonic flag ---

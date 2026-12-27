@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from subshim.api.auth import get_current_client
-from subshim.api.models import SubsonicErrorResponse
+from subshim.api.models import SubsonicErrorResponse, SubsonicResponseBase
 from subshim.core.provider import ProviderRegistry
 from subshim.core.storage import TrackIndex
 from subshim.services.library import LibraryService
@@ -50,7 +50,10 @@ def render_response(data: BaseModel, response_format: str) -> Response:
     if response_format == "xml":
         # Plain XML (could be improved with dicttoxml)
         root = ET.Element("subsonic-response")
-        _dict_to_xml(root, content)
+        xml_content = (
+            data.xml_content() if isinstance(data, SubsonicResponseBase) else content
+        )
+        _dict_to_xml(root, xml_content)
         xml_bytes = ET.tostring(root, encoding="utf-8", xml_declaration=True)
         return Response(content=xml_bytes, media_type="application/xml")
     # JSON - wrap in subsonic-response, JSONResponse does the encoding
@@ -76,7 +79,9 @@ def _dict_to_xml(parent: ET.Element, data: Any, key: str | None = None) -> None:
 
     if isinstance(data, dict):
         for k, v in data.items():
-            if k.startswith("@"):
+            if k == "#text":
+                parent.text = _xml_scalar(v)
+            elif k.startswith("@"):
                 parent.set(k[1:], _xml_scalar(v))
             elif isinstance(v, list):
                 _dict_to_xml(parent, v, k)

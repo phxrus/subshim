@@ -15,8 +15,12 @@ and `MusicProvider.get_lyrics`) is defined separately in
   `lyricsList.structuredLyrics` from LRCLIB with millisecond start stamps for
   synced lyrics and no stamps for plain lyrics. If LRCLIB has nothing for the
   track or is unreachable, the response is an empty `lyricsList` with HTTP 200.
-  The legacy `getLyrics` endpoint is a native stub that returns HTTP 200 with an
-  empty `lyrics` element.
+  The legacy `getLyrics` endpoint looks up a matching library track's `.lrc`
+  sidecar first, then LRCLIB `/get`; on a hit it returns the plain lyrics text
+  in `lyrics.value` (lines joined with `\n`) with `lyrics.artist`/`lyrics.title`
+  from track metadata, rendered as `{"artist":"...","title":"...","value":"..."}`
+  in JSON and `<lyrics artist="..." title="...">value</lyrics>` in XML. On a
+  miss it returns HTTP 200 with an empty-value lyrics object.
 - **`.lrc` sidecar on download:** when a track download runs and LRCLIB returns
   lyrics, Subshim writes an `.lrc` file next to the audio file with the same
   stem and parent directory (for example `song.mp3` and `song.lrc`). Synced
