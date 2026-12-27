@@ -37,7 +37,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   after each saved download, deleting the oldest files by mtime first; active
   and just-written downloads are protected, symlinks and `persisted_dir` are
   never touched, cleanup errors are logged without failing the download, and
-  `min_free_bytes` and the TTL sweep remain independent
+  `min_free_bytes` and the TTL sweep remain independent:
+  PR #442 (feat/1.6.0-b5-download-quota)
 
 ### Fixed
 - LRCLIB lyrics lookup now falls back to a cleaned title when the exact query
