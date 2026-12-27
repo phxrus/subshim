@@ -252,7 +252,7 @@ def test_config_rejects_read_only_sqlite_file(tmp_path: Path) -> None:
 def test_directory_path_error_without_existing_ancestor(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(cli_config.Path, "exists", lambda _self: False)
+    monkeypatch.setattr(Path, "exists", lambda _self: False)
 
     assert cli_config._nearest_existing_ancestor(Path("/a/b")) == Path("/")
     assert (

@@ -239,7 +239,7 @@ def test_cache_dir_is_writable_returns_false_on_oserror(
     def fail_is_dir(_self: Path) -> bool:
         raise OSError("stat failed")
 
-    monkeypatch.setattr(config_module.Path, "is_dir", fail_is_dir)
+    monkeypatch.setattr(Path, "is_dir", fail_is_dir)
 
     assert config_module._cache_dir_is_writable(Path("/cache")) is False
 
