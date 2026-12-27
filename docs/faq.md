@@ -43,7 +43,7 @@ Search stays usable: a provider that fails with a transient connection/DNS
 error is retried once and then skipped while the remaining search-target
 providers return results.
 
-If logs show `relay_failed` with `Name or service not known` and Subshim and
+If logs show `upstream unreachable` with `Name or service not known` and Subshim and
 Navidrome run as separate Docker Compose services, put both services on the
 same Docker network (or use a hostname that resolves from the Subshim
 container, such as the service or container alias). If no upstream is used

@@ -856,7 +856,9 @@ async def test_relay_logs_upstream_unreachable_once_then_suppresses(
         if kwargs.get("state_event") == "upstream_unreachable"
     ]
     assert len(unreachable) == 1
-    assert unreachable[0][0] == "relay_failed"
+    assert unreachable[0][0] == "upstream unreachable"
+    assert unreachable[0][1]["host"] == "upstream.example:4533"
+    assert unreachable[0][1]["suppressing_repeats"] == 1
     assert unreachable[0][1]["suppressed_repeats"] == 0
 
 
@@ -924,7 +926,9 @@ async def test_relay_logs_still_down_after_interval(
     assert len(unreachable) == 1
     assert unreachable[0][1]["suppressed_repeats"] == 0
     assert len(still_down) == 1
+    assert still_down[0][0] == "upstream still down"
     assert still_down[0][1]["suppressed_repeats"] == 1
+    assert still_down[0][1]["down_s"] == 120.0
 
 
 async def test_relay_logs_upstream_recovered_after_failures(
@@ -996,8 +1000,9 @@ async def test_relay_logs_upstream_recovered_after_failures(
         if kwargs.get("state_event") == "upstream_recovered"
     ]
     assert len(recovered) == 1
-    assert recovered[0][0] == "upstream_recovered"
+    assert recovered[0][0] == "upstream recovered"
     assert recovered[0][1]["suppressed_repeats"] == 1
+    assert recovered[0][1]["down_s"] == 120.0
 
 
 async def test_artist_info_and_top_songs_degrade_when_relay_disabled(

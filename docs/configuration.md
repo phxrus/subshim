@@ -445,7 +445,7 @@ upstream client):
 |`logging.extra_fields`|object|`{"service": "subshim"}`|fields added to every log line; event fields win on a name collision|
 |`logging.suppress`|list|`["httpx", "httpcore", "httpx2", "httpcore2"]`|logger names (and their children) dropped from output at every level; the `httpx2`/`httpcore2` names cover the HTTP stack used by the optional MCP SDK and Starlette test client|
 |`logging.component_levels`|object|`{}`|per-component minimum level overrides, e.g. `{"relay": "debug"}`; keys are component names (last logger segment), values are any valid `logging.level`; case-insensitive. Env alias: `LOG_LEVEL_<COMPONENT>=debug`|
-|`logging.upstream_interval`|int|`60`|seconds between `upstream_still_down` log repeats while an upstream stays down; `0` disables still-down periodic logging (R5). `upstream_unreachable`/`upstream_recovered` are unaffected and always logged once|
+|`logging.upstream_interval`|int|`60`|seconds between `upstream still down` WARN repeats while an upstream stays down; `0` disables still-down periodic logging (R5). First failure (`upstream unreachable`) and recovery (`upstream recovered`) are logged once per state change; JSON `state_event` keeps `upstream_unreachable`/`upstream_still_down`/`upstream_recovered`|
 |`logging.access`|bool|`true`|when `true`, emits one INFO access line per HTTP request (`method`, `path` with masked query params, `status`, `dur` ms); when `false`, no per-request access lines are emitted (errors still logged via error handlers)|
 
 All logs go to stdout, except the MCP stdio server (`subshim mcp serve`),
@@ -506,6 +506,25 @@ Layout is `<timestamp> <LEVEL> <component> <message>  <key=value ...>`:
   JSON keeps the masked full URL).
 * ANSI color codes are always emitted, including non-TTY `docker logs` /
   Portainer / filters; they are disabled only when `NO_COLOR` is set.
+
+Errors and upstream failures follow the same line rules:
+
+* One failure produces one line, logged by the layer that handled it (the
+  relay WARN; inner layers do not repeat it) and a client 503 gets its own
+  access INFO line instead of a WARN.
+* A traceback follows its `ERROR` line as raw lines (no `key=value` wrapper,
+  timestamp/level only on the first line); in JSON the exception stays
+  embedded in the single JSON object for that line.
+* Upstream reachability is tracked per `(provider, upstream)`: the first
+  failure logs `WARN ... upstream unreachable  host=navidrome:4533 provider=main suppressing_repeats=1`,
+  repeats are suppressed, while down a periodic `WARN ... upstream still down`
+  is emitted at most every `logging.upstream_interval` seconds, and recovery
+  logs `INFO ... upstream recovered  after=45s failed=18 failures=19`.
+  Console labels: `failed=` is the suppressed-repeat count (`suppressed_repeats`
+  in JSON), `failures=` is the total failed-observation count (`failed` in
+  JSON) and `after=` is downtime in seconds (`down_s` in JSON). JSON field
+  names and `state_event` values (`upstream_unreachable`,
+  `upstream_still_down`, `upstream_recovered`) are unchanged.
 
 JSON lines contain at least `timestamp`, `level`, `event` and `logger`, plus
 `extra_fields` and the event's own fields.
@@ -783,7 +802,7 @@ variables work without a double underscore.
 |`SUBSHIM_LOGGING__FORMAT`|logging.format|log format: `console` (default) or `json` (alias: `LOG_FORMAT`)|
 |`SUBSHIM_LOGGING__EXTRA_FIELDS`|logging.extra_fields|JSON object of fields added to every log line|
 |`SUBSHIM_LOGGING__SUPPRESS`|logging.suppress|JSON array of logger names to drop (default `["httpx","httpcore","httpx2","httpcore2"]`)|
-|`SUBSHIM_LOGGING__UPSTREAM_INTERVAL`|logging.upstream_interval|seconds between `upstream_still_down` log repeats while an upstream stays down; `0` disables still-down periodic logging (R5)|
+|`SUBSHIM_LOGGING__UPSTREAM_INTERVAL`|logging.upstream_interval|seconds between `upstream still down` WARN repeats while an upstream stays down; `0` disables still-down periodic logging (R5)|
 |`SUBSHIM_LOGGING__ACCESS`|logging.access|`true` enables INFO access lines per HTTP request; `false` disables them (alias: `LOG_ACCESS=0`)|
 |`SUBSHIM_LOGGING__COMPONENT_LEVELS`|logging.component_levels|per-component level overrides as a JSON object (alias per component: `LOG_LEVEL_<COMPONENT>=debug`)|
 |`SUBSHIM_OBSERVABILITY__METRICS_ENABLED`|observability.metrics_enabled|enable `/metrics`|

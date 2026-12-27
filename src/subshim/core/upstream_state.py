@@ -127,6 +127,9 @@ class UpstreamState:
                     state["logged_at"] = now
                     suppressed = state["suppressed"]
                     state["suppressed"] = 0
+                    down_since = state["down_since"]
+                    if down_since is not None:
+                        state["down_time"] = now - down_since
                     return (UPSTREAM_STILL_DOWN, suppressed)
                 state["suppressed"] = state["suppressed"] + 1
                 return None

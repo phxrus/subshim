@@ -37,9 +37,16 @@ def get_format(request: Request, f: str | None = Query(None, alias="f")) -> str:
     return (f or request.query_params.get("format") or "json").lower()
 
 
-def render_response(data: BaseModel, response_format: str) -> Response:
-    """Render the response as JSON or XML."""
-    if isinstance(data, SubsonicErrorResponse):
+def render_response(
+    data: BaseModel, response_format: str, *, log_error: bool = True
+) -> Response:
+    """Render the response as JSON or XML.
+
+    ``log_error=False`` is for callers that already logged the failure
+    themselves (for example the relay logs one WARN per upstream state
+    change), so one failure produces exactly one WARN line (R4).
+    """
+    if log_error and isinstance(data, SubsonicErrorResponse):
         log = logger.debug if data.error.code == 70 else logger.warning
         log(
             "client_error",
