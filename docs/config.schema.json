@@ -101,6 +101,12 @@
           "title": "Enabled",
           "type": "boolean"
         },
+        "max_total_bytes": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Max Total Bytes",
+          "type": "integer"
+        },
         "min_free_bytes": {
           "default": 0,
           "minimum": 0,

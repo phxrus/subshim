@@ -25,6 +25,7 @@ from subshim.core.path_template import PathTemplate
 from subshim.core.provider import MusicProvider, ProviderRegistry
 from subshim.core.storage import TrackIndex, TrackMapping
 from subshim.core.tagging import apply_tags, read_audio_info
+from subshim.services.cache import DownloadQuotaSweeper
 from subshim.services.cover_sidecar import write_cover_sidecar
 from subshim.services.lyrics import (
     LyricsResult,
@@ -256,6 +257,7 @@ class StreamService:
         self._downloads_in_flight: set[str] = set()
         self._download_tasks: dict[str, asyncio.Task[TrackMapping | None]] = {}
         self._active_temp_paths: set[Path] = set()
+        self._active_download_paths: set[Path] = set()
 
     def _resolve_provider(self, track_id: str) -> tuple[MusicProvider, str]:
         if ":" not in track_id:
@@ -468,12 +470,37 @@ class StreamService:
         self._download_tasks.clear()
         self._downloads_in_flight.clear()
         self._active_temp_paths.clear()
+        self._active_download_paths.clear()
         if self._lyrics_service is not None:
             await self._lyrics_service.aclose()
 
     def is_active_temp(self, path: Path) -> bool:
         """Return whether ``path`` is a temp file of an in-flight download."""
         return path in self._active_temp_paths
+
+    def is_active_download(self, path: Path) -> bool:
+        """Return whether ``path`` belongs to an in-flight download."""
+        return path in self._active_temp_paths or path in self._active_download_paths
+
+    def _enforce_download_quota(self, downloads_dir: Path) -> None:
+        """Enforce ``download.max_total_bytes`` without ever failing a download."""
+        try:
+            settings = get_settings()
+            max_total_bytes = settings.download.max_total_bytes
+            if max_total_bytes <= 0:
+                return
+            DownloadQuotaSweeper(
+                downloads_dir,
+                max_total_bytes,
+                is_protected=self.is_active_download,
+                exclude_dir=Path(settings.download.persisted_dir),
+            ).enforce()
+        except Exception as exc:  # noqa: BLE001 - quota cleanup must not fail a download
+            logger.warning(
+                "download_quota_failed",
+                path=str(downloads_dir),
+                error=str(exc),
+            )
 
     async def _resolve_local_file(self, local_path: str) -> Path | None:
         """Resolve local file path checking persisted_dir first, then downloads_dir."""
@@ -977,78 +1004,83 @@ class StreamService:
         # tagging completes.
         os.replace(part_path, tag_path)
         cover_bytes: bytes | None = None
+        self._active_download_paths.add(final_path)
         try:
-            cover_bytes = await self._tag_downloaded_file(
-                provider,
-                external_id,
-                tag_path,
-                track,
+            try:
+                cover_bytes = await self._tag_downloaded_file(
+                    provider,
+                    external_id,
+                    tag_path,
+                    track,
+                )
+                os.replace(tag_path, final_path)
+            finally:
+                _release_temp_paths()
+            tagging = settings.tagging
+            if tagging.write_cover_sidecar:
+                await write_cover_sidecar(
+                    final_path,
+                    cover_bytes,
+                    cover_max_size=tagging.cover_max_size,
+                    provider=provider.id,
+                    external_id=external_id,
+                )
+
+            # Record the facts of the file that was actually written (after
+            # tagging rewrote it), not the provider's nominal quality claim.
+            try:
+                file_size: int | None = final_path.stat().st_size
+            except OSError:
+                file_size = None
+            audio_info = read_audio_info(final_path)
+            bitrate = (
+                audio_info.bitrate
+                if audio_info is not None and audio_info.bitrate is not None
+                else track.bitrate
             )
-            os.replace(tag_path, final_path)
-        finally:
-            _release_temp_paths()
-        tagging = settings.tagging
-        if tagging.write_cover_sidecar:
-            await write_cover_sidecar(
-                final_path,
-                cover_bytes,
-                cover_max_size=tagging.cover_max_size,
+            codec = (
+                audio_info.codec
+                if audio_info is not None and audio_info.codec
+                else track.codec
+            )
+
+            # Save to the index
+            state = "persisted" if settings.storage_mode == "persist" else "tmp"
+            now = datetime.now(UTC).isoformat()
+
+            mapping = TrackMapping(
                 provider=provider.id,
                 external_id=external_id,
+                local_path=rel_path,
+                title=track.title,
+                artist=track.artist,
+                album=track.album,
+                album_artist=track.album_artist,
+                album_id=track.album_id,
+                artist_id=track.artist_id,
+                duration_seconds=track.duration_seconds,
+                track_number=track.track_number,
+                disc_number=track.disc_number,
+                year=track.year,
+                genre=track.genre,
+                artist_genres=(
+                    ",".join(track.artist_genres) if track.artist_genres else None
+                ),
+                isrc=track.isrc,
+                explicit=track.explicit,
+                cover_url=track.cover_url,
+                downloaded_quality=quality or Quality.UNKNOWN,
+                file_size=file_size,
+                bitrate=bitrate,
+                codec=codec,
+                downloaded_at=now,
+                state=state,
+                extra=track.extra,
             )
-
-        # Record the facts of the file that was actually written (after
-        # tagging rewrote it), not the provider's nominal quality claim.
-        try:
-            file_size: int | None = final_path.stat().st_size
-        except OSError:
-            file_size = None
-        audio_info = read_audio_info(final_path)
-        bitrate = (
-            audio_info.bitrate
-            if audio_info is not None and audio_info.bitrate is not None
-            else track.bitrate
-        )
-        codec = (
-            audio_info.codec
-            if audio_info is not None and audio_info.codec
-            else track.codec
-        )
-
-        # Save to the index
-        state = "persisted" if settings.storage_mode == "persist" else "tmp"
-        now = datetime.now(UTC).isoformat()
-
-        mapping = TrackMapping(
-            provider=provider.id,
-            external_id=external_id,
-            local_path=rel_path,
-            title=track.title,
-            artist=track.artist,
-            album=track.album,
-            album_artist=track.album_artist,
-            album_id=track.album_id,
-            artist_id=track.artist_id,
-            duration_seconds=track.duration_seconds,
-            track_number=track.track_number,
-            disc_number=track.disc_number,
-            year=track.year,
-            genre=track.genre,
-            artist_genres=(
-                ",".join(track.artist_genres) if track.artist_genres else None
-            ),
-            isrc=track.isrc,
-            explicit=track.explicit,
-            cover_url=track.cover_url,
-            downloaded_quality=quality or Quality.UNKNOWN,
-            file_size=file_size,
-            bitrate=bitrate,
-            codec=codec,
-            downloaded_at=now,
-            state=state,
-            extra=track.extra,
-        )
-        await self._storage.upsert(mapping)
+            await self._storage.upsert(mapping)
+            self._enforce_download_quota(downloads_dir)
+        finally:
+            self._active_download_paths.discard(final_path)
 
         # Lyrics must not sit on the playback path: the .lrc sidecar is
         # written in the background, after the file is published and indexed.
