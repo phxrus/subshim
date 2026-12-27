@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.6.2] - 2026-12-27
+
 ### Changed
 - State/cache split: `/data` keeps state only (`library.db*`, covers) while
   `/cache` holds media (`/cache/downloads`, `/cache/persisted`). New top-level
