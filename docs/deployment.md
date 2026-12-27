@@ -6,7 +6,7 @@ modified: 2026-12-27T00:00:00+05:00
 
 Deployment examples for Subshim: Docker Compose stacks and reverse-proxy
 configs. All examples are platform-neutral (Linux-style container paths;
-Windows bind mounts use host path syntax) and use the actual 1.5.0
+Windows bind mounts use host path syntax) and use the actual current
 environment/config names (`SUBSHIM_*`, `/data`, `/cache/downloads`,
 `/cache/persisted`, `/plugins`, `/metrics`, `*_FILE` secrets).
 
@@ -73,7 +73,7 @@ The `yandex` provider is installed offline from `/config/plugins.yaml` into
 ```yaml
 # /config/plugins.yaml
 plugins:
-  - subshim-provider-yandex==0.3.0
+  - subshim-provider-yandex==0.6.3
 ```
 
 Run the sync once:
