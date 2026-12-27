@@ -43,6 +43,7 @@ from subshim.core.circuit_breaker import (
 )
 from subshim.core.config import UpstreamConfig, get_settings
 from subshim.core.config_secrets import SECRET_ENV_VARS
+from subshim.core.upstream_state import UPSTREAM_STILL_DOWN
 from subshim.logging_setup import sanitize_url
 
 logger = structlog.get_logger()
@@ -397,6 +398,7 @@ def _breaker_open_response(path: str, request: Request) -> Response:
             error=SubsonicError(code=0, message=DEFAULT_RELAY_OPEN_MESSAGE)
         ),
         response_format,
+        log_error=False,
     )
 
 
@@ -473,6 +475,7 @@ async def relay(request: Request, path: str) -> Response:
         await client.aclose()
         raise
     safe_url = sanitize_url(str(outbound.url))
+    upstream_host = _upstream_host(upstream.url)
     sent_at = time.perf_counter()
     try:
         upstream_response = await client.send(outbound, stream=True)
@@ -481,7 +484,7 @@ async def relay(request: Request, path: str) -> Response:
         )
         result = request.app.state.upstream_state.record(
             upstream.name,
-            _upstream_host(upstream.url),
+            upstream_host,
             True,
             interval=float(
                 getattr(
@@ -494,12 +497,13 @@ async def relay(request: Request, path: str) -> Response:
         if result is not None:
             event, suppressed = result
             state = request.app.state.upstream_state.snapshot().get(
-                (upstream.name, _upstream_host(upstream.url) or ""),
+                (upstream.name, upstream_host or ""),
                 {},
             )
             logger.info(
-                "upstream_recovered",
+                "upstream recovered",
                 provider=upstream.name,
+                host=upstream_host,
                 method=request.method,
                 url=safe_url,
                 state_event=event,
@@ -521,7 +525,7 @@ async def relay(request: Request, path: str) -> Response:
         await client.aclose()
         result = request.app.state.upstream_state.record(
             upstream.name,
-            _upstream_host(upstream.url),
+            upstream_host,
             False,
             interval=float(
                 getattr(
@@ -531,17 +535,39 @@ async def relay(request: Request, path: str) -> Response:
         )
         if result is not None:
             event, suppressed = result
-            logger.warning(
-                "relay_failed",
-                provider=upstream.name,
-                method=request.method,
-                url=safe_url,
-                path=_redact(request.url.path),
-                error=_redact(str(exc)),
-                state_event=event,
-                suppressed_repeats=suppressed,
-                duration_ms=round((time.perf_counter() - started) * 1000, 1),
+            state = request.app.state.upstream_state.snapshot().get(
+                (upstream.name, upstream_host or ""),
+                {},
             )
+            if event == UPSTREAM_STILL_DOWN:
+                logger.warning(
+                    "upstream still down",
+                    provider=upstream.name,
+                    host=upstream_host,
+                    method=request.method,
+                    url=safe_url,
+                    path=_redact(request.url.path),
+                    error=_redact(str(exc)),
+                    state_event=event,
+                    suppressed_repeats=suppressed,
+                    failed=state.get("failure_count", 0),
+                    down_s=round(float(state.get("down_time") or 0.0), 1),
+                    duration_ms=round((time.perf_counter() - started) * 1000, 1),
+                )
+            else:
+                logger.warning(
+                    "upstream unreachable",
+                    provider=upstream.name,
+                    host=upstream_host,
+                    method=request.method,
+                    url=safe_url,
+                    path=_redact(request.url.path),
+                    error=_redact(str(exc)),
+                    state_event=event,
+                    suppressing_repeats=1,
+                    suppressed_repeats=suppressed,
+                    duration_ms=round((time.perf_counter() - started) * 1000, 1),
+                )
         response_format = get_format(request, request.query_params.get("f"))
         degraded = _degraded_empty_response(path, request)
         if degraded is not None:
@@ -554,6 +580,7 @@ async def relay(request: Request, path: str) -> Response:
                 )
             ),
             response_format,
+            log_error=False,
         )
 
     if upstream_response.status_code >= 400:
@@ -583,6 +610,7 @@ async def relay(request: Request, path: str) -> Response:
         return render_response(
             SubsonicErrorResponse(error=SubsonicError(code=code, message=message)),
             response_format,
+            log_error=False,
         )
 
     kind = response_kind(upstream_response.headers.get("content-type"))

@@ -522,6 +522,62 @@ def test_console_format_renders_r3_line(
     assert "\x1b[" in output
 
 
+def test_console_renders_r5_upstream_state_lines(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("NO_COLOR", "1")
+    configure_logging(LoggingConfig(level="debug", format="console", suppress=[]))
+    log = structlog.get_logger("subshim.api.routers.relay")
+
+    log.warning(
+        "upstream unreachable",
+        provider="main",
+        host="navidrome:4533",
+        state_event="upstream_unreachable",
+        suppressing_repeats=1,
+        suppressed_repeats=0,
+        duration_ms=12.0,
+    )
+    log.warning(
+        "upstream still down",
+        provider="main",
+        host="navidrome:4533",
+        state_event="upstream_still_down",
+        suppressed_repeats=2,
+        failed=3,
+        down_s=120.0,
+        duration_ms=8.5,
+    )
+    log.info(
+        "upstream recovered",
+        provider="main",
+        host="navidrome:4533",
+        state_event="upstream_recovered",
+        suppressed_repeats=18,
+        failed=19,
+        down_s=45.0,
+        duration_ms=3.5,
+    )
+
+    lines = [line for line in capsys.readouterr().out.splitlines() if line]
+    first, still, recovered = lines[-3:]
+    # First failure: suppressing_repeats=1 flag, no failed/failures counter.
+    assert "upstream unreachable" in first
+    assert "provider=main" in first and "host=navidrome:4533" in first
+    assert "suppressing_repeats=1" in first
+    assert "failed=" not in first and "failures=" not in first
+    assert "suppressed_repeats" not in first
+    # Still down: after=<elapsed>s, failed=<suppressed>, failures=<total>.
+    assert "upstream still down" in still
+    assert "after=120s" in still
+    assert "failed=2" in still and "failures=3" in still
+    # Recovery: after=<downtime>s, failed=<suppressed>, failures=<total>.
+    assert "upstream recovered" in recovered
+    assert "after=45s" in recovered
+    assert "failed=18" in recovered and "failures=19" in recovered
+    assert "suppressed_repeats" not in recovered
+
+
 def test_console_level_names_are_four_char_padded(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -586,7 +642,14 @@ def test_console_keeps_colors_when_stdout_not_tty(
     line = _console_line(output, "console_event")
     assert not line.lstrip().startswith("{")
     assert "provider=p" in line
-    assert "\x1b[" in output
+    assert line.startswith("\x1b[32m")
+    assert output.count("\x1b[") >= 2
+
+    structlog.get_logger("subshim.tests").error("error_event", provider="p")
+    output = capsys.readouterr().out
+    error_line = _console_line(output, "error_event")
+    assert error_line.startswith("\x1b[31m")
+    assert error_line.endswith("\x1b[0m")
 
     monkeypatch.setenv("NO_COLOR", "1")
     configure_logging(LoggingConfig(level="debug", format="console", suppress=[]))
@@ -1020,6 +1083,11 @@ def test_console_renderer_exception_and_colorize() -> None:
     }
     line = renderer("logger", "debug", event)
     assert "ValueError: bad" in line
+    lines = line.splitlines()
+    # The ERROR line is colored; the raw traceback lines are left uncolored.
+    assert lines[0].startswith("\x1b[31m") and lines[0].endswith("\x1b[0m")
+    assert lines[1] == "Traceback..."
+    assert lines[2] == "ValueError: bad"
     # colorize directly: error -> red
     colored = _colorize("error", "hi there")
     assert colored.startswith("\x1b[31m") and colored.endswith("\x1b[0m")
@@ -1126,9 +1194,100 @@ def test_console_renderer_error_line_then_raw_traceback_lines(
     output = capsys.readouterr().out
     lines = output.splitlines()
     assert "boom" in lines[0] and "provider=p" in lines[0]
-    # Console renderer emits ONE line: exception appended inline, no split line.
-    assert len(lines) == 1
-    assert "ValueError: boom value" in lines[0]
+    # R4: one ERROR line with message and fields, then the raw traceback lines
+    # directly after it (no key=value wrapper, same timestamp only on line 0).
+    assert "Traceback (most recent call last):" not in lines[0]
+    assert len(lines) > 1
+    assert "Traceback (most recent call last):" in lines
+    assert "ValueError: boom value" in lines[-1]
+    tb_lines = lines[lines.index("Traceback (most recent call last):") :]
+    assert all("provider=" not in line for line in tb_lines)
+    assert all(not line.startswith("2026-") for line in tb_lines)
+
+
+def test_console_renderer_traceback_keeps_posix_and_windows_paths_verbatim() -> None:
+    """AGENTS.md §11: raw traceback lines keep both POSIX- and Windows-style
+    paths exactly as raised (no separator or encoding normalization)."""
+    renderer = _ConsoleRenderer(colors=False)
+    exc = (
+        "Traceback (most recent call last):\n"
+        '  File "/app/src/subshim/api/main.py", line 12, in <module>\n'
+        "    run()\n"
+        '  File "C:\\app\\src\\subshim\\api\\main.py", line 7, in run\n'
+        "    raise RuntimeError('x')\n"
+        "RuntimeError: x"
+    )
+    event = {
+        "timestamp": "2026-12-23 09:37:46.312",
+        "level": "error",
+        "logger": "subshim.x",
+        "event": "boom",
+        "exception": exc,
+    }
+    lines = renderer("logger", "error", event).splitlines()
+    assert lines[0].endswith("boom")
+    assert '  File "/app/src/subshim/api/main.py", line 12, in <module>' in lines
+    assert '  File "C:\\app\\src\\subshim\\api\\main.py", line 7, in run' in lines
+
+
+def test_render_response_log_error_false_skips_client_error(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from subshim.api.deps import render_response
+    from subshim.api.models import SubsonicError, SubsonicErrorResponse
+
+    configure_logging(LoggingConfig(level="debug", format="json", suppress=[]))
+    envelope = SubsonicErrorResponse(
+        error=SubsonicError(code=0, message="Upstream service unavailable")
+    )
+
+    response = render_response(envelope, "json", log_error=False)
+
+    assert response.status_code == 200
+    events = _json_events(capsys.readouterr().out)
+    assert not any(e["event"] == "client_error" for e in events)
+
+
+def test_relay_failure_logs_one_warn_and_no_client_error_duplicate(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(config_module, "settings", _test_settings())
+    upstream = UpstreamConfig(
+        name="up",
+        type="subsonic",
+        url="http://up.example:4533",
+        username="up-user",
+        password="up-pass",
+    )
+    monkeypatch.setattr(relay_module, "_select_upstream", lambda: upstream)
+    configure_logging(LoggingConfig(level="debug", format="json", suppress=[]))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("connection refused")
+
+    monkeypatch.setattr(
+        relay_module,
+        "create_relay_client",
+        lambda timeout: httpx.AsyncClient(
+            transport=httpx.MockTransport(handler), timeout=httpx.Timeout(timeout)
+        ),
+    )
+    monkeypatch.setattr(main_module, "_provider_registry", None)
+    client = TestClient(main_module.create_app())
+
+    response = client.get(
+        "/rest/getAlbumInfo2", params={"u": "testuser", "p": "testpass"}
+    )
+
+    assert response.status_code == 200
+    output = capsys.readouterr().out
+    events = _json_events(output)
+    warnings = [e for e in events if e.get("level") == "warning"]
+    assert len(warnings) == 1
+    assert not any(e["event"] == "client_error" for e in events)
+    access = [e for e in events if e["event"] == "access"]
+    assert len(access) == 1
 
 
 def test_traceback_renderer_json_pops_exception(

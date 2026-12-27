@@ -240,6 +240,14 @@ _STANDARD_RECORD_ATTRS = frozenset(
 #: lines only, never in a console key=value tail (R3).
 _CONSOLE_FIXED_FIELDS = frozenset({"event", "timestamp", "level", "logger", "service"})
 
+#: Console-only labels for structured fields (R3/R5); JSON keeps the field
+#: names unchanged.
+_CONSOLE_FIELD_LABELS = {
+    "duration_ms": "dur",
+    "suppressed_repeats": "failed",
+    "down_s": "after",
+}
+
 
 def _is_secret_key(key: str) -> bool:
     lower = key.lower().replace("-", "_")
@@ -428,22 +436,30 @@ class _ConsoleRenderer:
         for key in sorted(event_dict):
             if key in _CONSOLE_FIXED_FIELDS:
                 continue
+            if key == "suppressed_repeats" and "suppressing_repeats" in event_dict:
+                # First-failure line: the suppressing_repeats=1 flag replaces
+                # the JSON-compat suppressed_repeats=0 counter in console.
+                continue
             value = event_dict[key]
-            out_key = key
-            if key == "duration_ms":
-                out_key = "dur"
+            out_key = _CONSOLE_FIELD_LABELS.get(key, key)
+            if key == "failed" and "suppressed_repeats" in event_dict:
+                # R5: the JSON ``failed`` field is the total failed-observation
+                # count; console renders it as ``failures`` so ``failed=`` can
+                # carry the suppressed-repeat count.
+                out_key = "failures"
             parts.append(f"{out_key}={_format_console_value(key, value)}")
 
         line = f"{timestamp} {level} {component} {message}"
         if parts:
             line += f"  {' '.join(parts)}"
 
-        if exc:
-            exc = exc.rstrip("\n")
-            line += " " + exc.replace("\n", " ")
-
         if self._colors:
-            line = _colorize(level, line)
+            line = _colorize(level_name, line)
+        if exc:
+            # R4: the ERROR line carries the message and fields; the traceback
+            # follows as raw lines (no key=value wrapper, not colored) so it
+            # stays readable in console mode.
+            line += "\n" + exc.rstrip("\n")
         return line
 
 
@@ -480,6 +496,12 @@ def _format_console_value(key: str, value: Any) -> str:
         key == "dur" and isinstance(value, (int, float)) and not isinstance(value, bool)
     ):
         text = f"{float(value):.1f}ms"
+    elif (
+        key == "down_s"
+        and isinstance(value, (int, float))
+        and not isinstance(value, bool)
+    ):
+        text = f"{float(value):g}s"
     elif key == "url" and isinstance(value, str):
         text = _console_url(value)
     elif isinstance(value, bool):
@@ -510,13 +532,16 @@ def _no_color() -> bool:
 
 
 def _colorize(level: str, line: str) -> str:
-    """Wrap the level token in an ANSI color escape (TTY only)."""
+    """Wrap the line in the level's ANSI color escape (on unless NO_COLOR)."""
     codes = {
         "debug": "\x1b[36m",
+        "dbg": "\x1b[36m",
         "info": "\x1b[32m",
         "warn": "\x1b[33m",
         "warning": "\x1b[33m",
+        "err": "\x1b[31m",
         "error": "\x1b[31m",
+        "crit": "\x1b[31m",
         "critical": "\x1b[31m",
     }
     code = codes.get(level.strip().lower(), "\x1b[0m")
