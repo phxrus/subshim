@@ -766,6 +766,17 @@ Deferred / out of scope 1.6.4:
 - Legacy `MusicBrainzEnricher` migration to the plugin API stays deferred
   (ADR-0025).
 
+Releases:
+
+- subshim v1.6.4 @ `4976263` (PyPI + GitHub Releases published 2026-12-28 local).
+
+Release facts:
+- Annotated tag `v1.6.4` tag object `85b1fc7abd8ca935225715f0f3838fa5a10683ee`, target commit `4976263fac71430a84bdaa5330de46fcc2548a47` (`docs: 1.6.4 release prep (CHANGELOG + roadmap) (#465)`), pushed once 2026-12-28 local.
+- GitHub Release v1.6.4 published 2026-12-28 local: https://github.com/phxrus/subshim/releases/tag/v1.6.4 (body = CHANGELOG [1.6.4] section; draft=false, prerelease=false).
+- Release workflow run 52186326789 success (PyPI upload wheel `subshim-1.6.4-py3-none-any.whl` + sdist `subshim-1.6.4.tar.gz`); Release image workflow run 52186326802 success; both on commit `4976263`.
+- PyPI `subshim` 1.6.4 published: wheel `subshim-1.6.4-py3-none-any.whl` sha256 `ff65d516f9cad4e293837e6eb4626197cf4e6fac57535a6fca0697ba26a2c833` (297344 bytes) + sdist `subshim-1.6.4.tar.gz` sha256 `47f173ee45374e227235727009fb799ac300de24e9102e007aaa478e53e537d1` (1358051 bytes); wheel METADATA Name `subshim`, Version `1.6.4`, Requires-Python `>=3.12`.
+- Clean-venv conformance gate: fresh CPython 3.12.14 venv (uv), `subshim[testkit]==1.6.4` + `subshim-provider-yandex==0.6.3` from PyPI, empty temp dir; `pytest --conformance -v -o addopts=''` -> exit 0, 19 passed, 15 skipped (enricher conformance cases skipped: no enricher installed; provider-only gate).
+
 ## Non-goals (do not do without an ADR)
 
 - Pure proxy architecture: standalone remains the primary mode; gateway is a
