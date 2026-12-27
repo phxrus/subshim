@@ -517,6 +517,51 @@ Release facts:
 - D-4 runtime check with the installed package: 3 concurrent identical `get_track` -> `provider_calls=1`, 3 ok, `subshim_singleflight_coalesced_total{operation="get_track"} 2.0`.
 - Image gate: main image job + Release image workflow success (size gate <200 MiB and Trivy HIGH/CRITICAL `--ignore-unfixed` clean per job).
 
+## Milestone 1.6.0 - Enricher platform polish + library improvements - DONE
+
+Scope from the owner-approved 1.6.0 plan (2026-12-26), all merged:
+
+- A1 enricher conformance in `subshim[testkit]`: `pytest --conformance` covers installed `subshim.enrichers` entry points (`EnricherProvider` checks, `requires_audio` skip, idempotent `close()`), docs updated: PR #433
+- A2 public enricher template repository `phxrus/subshim-enricher-template` (scaffold to copy/rename, not published on PyPI), linked from `docs/plugin-api/enricher.md`: PR #437
+- A3 enricher catalog docs `docs/enrichers.md`: PR #441
+- B1 optional Hi-Res song fields `bitDepth`/`samplingRate`/`channelCount` from the actual local or cached audio file (omitted when unknown; MP3 `bitDepth` omitted where mutagen lacks `bits_per_sample`, documented; relay untouched): PR #438
+- B2 opt-in album cover sidecar `tagging.write_cover_sidecar` (default false): PR #434
+- B3 LRCLIB cleaned-title fallback on exact miss (fallback hits not negative-cached; genuine double misses keep existing cache behavior): PR #439
+- B4 empty download directories removed after the TTL sweep (downloads root/persisted/symlinks/hidden entries untouched): PR #440
+- B5 opt-in download size quota `download.max_total_bytes` (default 0 off), LRU-by-mtime cleanup under `downloads_dir`, protected active downloads, `persisted_dir` untouched: PR #442
+- B6 deployment docs examples `docs/deployment.md`: PR #429
+- D `star` promotes a cached track to `persisted_dir` (owner decision 2026-12-26): PR #431
+
+Constraints: no new runtime dependencies; plugin API v1.0 additive only; `/rest/*` additive fields only; defaults keep current behavior unless documented; per PR Reviewer APPROVE exact head, 7/7 checks, diff-cover >=90%, CHANGELOG bullet under `[Unreleased]`.
+
+Decisions / adjustments:
+- Owner decision: star also promotes a cached track to `persisted_dir`; `unstar` or rating decrease never demotes.
+- Owner decision: first external enricher scope is only testkit + template; no first-party external enricher added to core in 1.6.0.
+- A1 acceptance adjusted: legacy `MusicBrainzEnricher` is pre-plugin per ADR-0025, not an `EnricherProvider`, not claimed conformance-passing; migration is a separate follow-up.
+- A2 template repository initial commit `4847b30ee3f6977ebe9ace516f312c8a9d6c4425` (bootstrap exception: empty repo, no base branch); enricher conformance against PyPI `subshim[testkit]` 1.6.0 is verified in the post-release record.
+- B5 quota deletes files under `downloads_dir` without mutating SQLite index rows; existing file-missing cache behavior handles them and the TTL sweep removes records.
+
+Merge SHAs:
+
+- A1 (#433): `569032656079290b5618b7af4fbc9f7b7a16169b`
+- A2 (#437): `a912fda954c36ab2cf2df6c549d53f25412a0a49`
+- A3 (#441): `e4a92856ed7133263a31ff968146bf1a093bb0ce`
+- B1 (#438): `507c630e3cf2bb80201c1a1b1bcb15c6d444d0d3`
+- B2 (#434): `c983c0ace3caaf9af3563f37e1369853ccb6d4f0`
+- B3 (#439): `4aaf7aaa3395d15afa9415dfd33f323968121dae`
+- B4 (#440): `dca8f81e476045c5dc26e7a9c2799d4219fd1c46`
+- B5 (#442): `06dc515beba9378fe2f32be3404a881211e757da`
+- B6 (#429): `d8c3caf5e51b6cdac79b224ded496c5cde57a704`
+- D (#431): `54e91fb44805f3ef9a84a0b8802f6c520c0f1fac`
+
+Deferred / out of scope 1.6.0:
+- Legacy `MusicBrainzEnricher` migration to the plugin API (ADR-0025) is a separate follow-up; it is not an `EnricherProvider` in 1.6.0.
+- Template repository README pin snippet accuracy and post-release CI verification against PyPI 1.6.0 are tracked as follow-ups; template is a scaffold and not published on PyPI.
+- Open dependabot PRs #435 and #436 are not part of the 1.6.0 milestone.
+- No new providers, no first-party external enricher, no demotion on unstar/rating decrease, no cover resize (Pillow), no transcoding/non-goals; deferred postmortem/roadmap items (136/137, 139/140/142, D-2/D-3) remain outside 1.6.0.
+
+Exit criteria: all scope merged; 7/7 CI green; docs/roadmap/CHANGELOG done; enricher conformance in testkit; Hi-Res fields additive; cover sidecar opt-in; LRCLIB cleaned fallback; empty dir cleanup + quota; deployment examples; clean-venv conformance with subshim 1.6.0 + yandex 0.6.2 + kion 0.2.0; image <200 MiB, Trivy clean.
+
 ## Non-goals (do not do without an ADR)
 
 - Pure proxy architecture: standalone remains the primary mode; gateway is a
