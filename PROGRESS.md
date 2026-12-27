@@ -3,6 +3,60 @@
 Baseline: 2026-12-12, `main` at `4ddc0ed` — `ruff check`, `ruff format --check`,
 `mypy` and `pytest -q` are green (459 passed).
 
+### 2026-12-27 — core subshim 1.6.0 released
+
+Facts:
+- Milestone 1.6.0 released 2026-12-27. Annotated tag `v1.6.0` tag object
+  `a9cb3ce7916fb6f7d38c0299d9f9ea690b8a4976` on
+  `d5da14e16ec1a783ca56d77ffe3c33fa960df3a1`
+  (`docs: 1.6.0 release prep (CHANGELOG + roadmap) (#443)`), pushed once
+  2026-12-27.
+- GitHub Release v1.6.0 published 2026-12-27T02:02:32Z (body = CHANGELOG
+  [1.6.0] section; draft=false, prerelease=false):
+  https://github.com/phxrus/subshim/releases/tag/v1.6.0.
+- Release workflow run 52041340911 success (PyPI upload
+  `subshim-1.6.0-py3-none-any.whl` + `subshim-1.6.0.tar.gz`); Release image
+  workflow run 52041340899 success.
+- Main CI run 52041314505 success (6/6 jobs: audit, windows, conformance,
+  check, image, smoke); Benchmarks run 52041314554 success.
+- PyPI `subshim` 1.6.0 published: wheel sha256
+  `78510d6b8a97b4577e11ad5af696b746d00f46b0edd3c5707ec9cbe13a05ec9c`
+  (289230 bytes) + sdist sha256
+  `3bd053bff2f055ce200c378da8cb8c3c14362a0385149b87b59e64fa4316eb7d`
+  (1314056 bytes); wheel METADATA Name subshim, Version 1.6.0,
+  Requires-Python >=3.12; verified via PyPI JSON + downloaded artifacts +
+  sha256.
+- Clean-venv conformance gate: fresh CPython 3.12.14 venv (uv-managed),
+  `subshim[testkit]==1.6.0` + `subshim-provider-yandex==0.6.2` +
+  `subshim-provider-kion==0.2.0` from PyPI, empty temp dir;
+  `pytest --conformance -v -o addopts=''` -> exit 0, 44 collected, 20
+  passed, 24 skipped (4 enricher cases skipped without installed enricher).
+- Template repo post-release: `phxrus/subshim-enricher-template` PR #1 merged
+  `4c8f93c894026f93deba8f64a8f2e532e48ce583` (README pin example fixed,
+  uv.lock subshim 1.5.1 -> 1.6.0); CI run 52043137984 success on head
+  `b26e1e903e9bb7ab3fc8e62fd8f4e4e4267221b7`: repo uv conformance 31
+  passed/2 skipped and clean-venv conformance 22 passed/2 skipped, both
+  installing subshim==1.6.0 with all four
+  `test_conformance_enricher_*[example]` PASSED.
+- Image gate: main image job + Release image workflow success.
+- Merge SHAs: A1 (#433) `569032656079290b5618b7af4fbc9f7b7a16169b`; A2
+  (#437) `a912fda954c36ab2cf2df6c549d53f25412a0a49` + template PR #1
+  `4c8f93c894026f93deba8f64a8f2e532e48ce583`; A3 (#441)
+  `e4a92856ed7133263a31ff968146bf1a093bb0ce`; B1 (#438)
+  `507c630e3cf2bb80201c1a1b1bcb15c6d444d0d3`; B2 (#434)
+  `c983c0ace3caaf9af3563f37e1369853ccb6d4f0`; B3 (#439)
+  `4aaf7aaa3395d15afa9415dfd33f323968121dae`; B4 (#440)
+  `dca8f81e476045c5dc26e7a9c2799d4219fd1c46`; B5 (#442)
+  `06dc515beba9378fe2f32be3404a881211e757da`; B6 (#429)
+  `d8c3caf5e51b6cdac79b224ded496c5cde57a704`; D (#431)
+  `54e91fb44805f3ef9a84a0b8802f6c520c0f1fac`; release prep (#443)
+  `d5da14e16ec1a783ca56d77ffe3c33fa960df3a1`.
+- Deferred/out of scope: legacy `MusicBrainzEnricher` migration to plugin API
+  (ADR-0025) separate follow-up; dependabot PRs #435/#436 open outside
+  milestone; no new providers/first-party external enricher/demotion/cover
+  resize/transcoding; deferred items 136/137,139/140/142,D-2/D-3 remain
+  outside 1.6.0.
+
 ### 2026-12-26 — core subshim 1.5.1 hotfix released
 
 Facts:

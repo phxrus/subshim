@@ -519,6 +519,8 @@ Release facts:
 
 ## Milestone 1.6.0 - Enricher platform polish + library improvements - DONE
 
+Tagged as `v1.6.0` on 2026-12-27.
+
 Scope from the owner-approved 1.6.0 plan (2026-12-26), all merged:
 
 - A1 enricher conformance in `subshim[testkit]`: `pytest --conformance` covers installed `subshim.enrichers` entry points (`EnricherProvider` checks, `requires_audio` skip, idempotent `close()`), docs updated: PR #433
@@ -538,7 +540,7 @@ Decisions / adjustments:
 - Owner decision: star also promotes a cached track to `persisted_dir`; `unstar` or rating decrease never demotes.
 - Owner decision: first external enricher scope is only testkit + template; no first-party external enricher added to core in 1.6.0.
 - A1 acceptance adjusted: legacy `MusicBrainzEnricher` is pre-plugin per ADR-0025, not an `EnricherProvider`, not claimed conformance-passing; migration is a separate follow-up.
-- A2 template repository initial commit `4847b30ee3f6977ebe9ace516f312c8a9d6c4425` (bootstrap exception: empty repo, no base branch); enricher conformance against PyPI `subshim[testkit]` 1.6.0 is verified in the post-release record.
+- A2 template repository initial commit `4847b30ee3f6977ebe9ace516f312c8a9d6c4425` (bootstrap exception: empty repo, no base branch); post-release template repo PR #1 merged `4c8f93c894026f93deba8f64a8f2e532e48ce583`: README pin example fixed to placeholder `your-enricher==1.0.0` (template not on PyPI; copy/rename/publish before pin), `uv.lock` bumped subshim 1.5.1 -> 1.6.0 so repo conformance exercises 1.6.0 enricher cases; conformance verified against PyPI `subshim[testkit]` 1.6.0.
 - B5 quota deletes files under `downloads_dir` without mutating SQLite index rows; existing file-missing cache behavior handles them and the TTL sweep removes records.
 
 Merge SHAs:
@@ -553,14 +555,28 @@ Merge SHAs:
 - B5 (#442): `06dc515beba9378fe2f32be3404a881211e757da`
 - B6 (#429): `d8c3caf5e51b6cdac79b224ded496c5cde57a704`
 - D (#431): `54e91fb44805f3ef9a84a0b8802f6c520c0f1fac`
+- Release prep (#443): `d5da14e16ec1a783ca56d77ffe3c33fa960df3a1`
 
 Deferred / out of scope 1.6.0:
 - Legacy `MusicBrainzEnricher` migration to the plugin API (ADR-0025) is a separate follow-up; it is not an `EnricherProvider` in 1.6.0.
-- Template repository README pin snippet accuracy and post-release CI verification against PyPI 1.6.0 are tracked as follow-ups; template is a scaffold and not published on PyPI.
 - Open dependabot PRs #435 and #436 are not part of the 1.6.0 milestone.
 - No new providers, no first-party external enricher, no demotion on unstar/rating decrease, no cover resize (Pillow), no transcoding/non-goals; deferred postmortem/roadmap items (136/137, 139/140/142, D-2/D-3) remain outside 1.6.0.
 
-Exit criteria: all scope merged; 7/7 CI green; docs/roadmap/CHANGELOG done; enricher conformance in testkit; Hi-Res fields additive; cover sidecar opt-in; LRCLIB cleaned fallback; empty dir cleanup + quota; deployment examples; clean-venv conformance with subshim 1.6.0 + yandex 0.6.2 + kion 0.2.0; image <200 MiB, Trivy clean.
+Releases:
+
+- subshim v1.6.0 @ `d5da14e` (PyPI + GitHub Releases published 2026-12-27).
+
+Release facts:
+- Annotated tag `v1.6.0` tag object `a9cb3ce7916fb6f7d38c0299d9f9ea690b8a4976`, target commit `d5da14e16ec1a783ca56d77ffe3c33fa960df3a1` (`docs: 1.6.0 release prep (CHANGELOG + roadmap) (#443)`), pushed once 2026-12-27.
+- GitHub Release v1.6.0 published 2026-12-27T02:02:32Z: https://github.com/phxrus/subshim/releases/tag/v1.6.0 (body = CHANGELOG [1.6.0] section; draft=false, prerelease=false).
+- Release workflow run 52041340911 success (PyPI upload wheel `subshim-1.6.0-py3-none-any.whl` + sdist `subshim-1.6.0.tar.gz`); Release image workflow run 52041340899 success.
+- Main CI run 52041314505 success (6/6 jobs: audit, windows, conformance, check, image, smoke); Benchmarks run 52041314554 success.
+- PyPI `subshim` 1.6.0 published: wheel `subshim-1.6.0-py3-none-any.whl` sha256 `78510d6b8a97b4577e11ad5af696b746d00f46b0edd3c5707ec9cbe13a05ec9c` (289230 bytes) + sdist `subshim-1.6.0.tar.gz` sha256 `3bd053bff2f055ce200c378da8cb8c3c14362a0385149b87b59e64fa4316eb7d` (1314056 bytes); wheel METADATA Name `subshim`, Version `1.6.0`, Requires-Python `>=3.12`. Verified via PyPI JSON + downloaded artifacts + sha256.
+- Clean-venv conformance gate: fresh CPython 3.12.14 venv (uv-managed), `subshim[testkit]==1.6.0` + `subshim-provider-yandex==0.6.2` + `subshim-provider-kion==0.2.0` from PyPI, empty temp dir; `pytest --conformance -v -o addopts=''` -> exit 0, 44 collected, 20 passed, 24 skipped (4 enricher conformance cases collected and skipped because no enricher installed; provider-only gate).
+- Template repo post-release CI: `phxrus/subshim-enricher-template` PR #1 merged `4c8f93c894026f93deba8f64a8f2e532e48ce583` (README pin example fixed to placeholder `your-enricher==1.0.0`; template not on PyPI; `uv.lock` subshim bumped 1.5.1 -> 1.6.0); CI run 52043137984 success on reviewed head `b26e1e903e9bb7ab3fc8e62fd8f4e4e4267221b7`: repo uv conformance 31 passed/2 skipped and clean-venv conformance 22 passed/2 skipped, both installing `subshim==1.6.0` with all four `test_conformance_enricher_*[example]` PASSED; `subshim plugins list` shows example enricher loaded.
+- Image gate: main image job + Release image workflow success.
+
+Exit criteria: all scope merged; 7/7 CI green; docs/roadmap/CHANGELOG done; enricher conformance in testkit; Hi-Res fields additive; cover sidecar opt-in; LRCLIB cleaned fallback; empty dir cleanup + quota; deployment examples; clean-venv conformance with subshim 1.6.0 + yandex 0.6.2 + kion 0.2.0; image <200 MiB, Trivy clean. Exit criteria for tagging: tag v1.6.0, PyPI, GitHub Release — all done 2026-12-27; clean-venv conformance with subshim 1.6.0 + yandex 0.6.2 + kion 0.2.0 passed (20 passed, 24 skipped, 4 enricher cases skipped without installed enricher); template repo conformance against 1.6.0 passed with example enricher active.
 
 ## Non-goals (do not do without an ADR)
 
