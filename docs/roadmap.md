@@ -706,6 +706,17 @@ Deferred / out of scope 1.6.3:
 - No new providers, no transcoding/non-goals.
 - Logging changes are limited to R1-R7; no unrelated scope.
 
+Releases:
+
+- subshim v1.6.3 @ `6903f0c` (PyPI + GitHub Releases published 2026-12-28 local).
+
+Release facts:
+- Annotated tag `v1.6.3` tag object `13eb5b414f5a8151db2798346e70553e7f03561c`, target commit `6903f0cc245fdb5f96927f55d46d27b486bd1364` (`docs: 1.6.3 release prep (CHANGELOG + roadmap) (#458)`), pushed once 2026-12-28 local.
+- GitHub Release v1.6.3 published 2026-12-28 local: https://github.com/phxrus/subshim/releases/tag/v1.6.3 (body = CHANGELOG [1.6.3] section; draft=false, prerelease=false).
+- Release workflow run 52162993645 success (PyPI upload wheel `subshim-1.6.3-py3-none-any.whl` + sdist `subshim-1.6.3.tar.gz`); Release image workflow run 52162993707 success; both on commit `6903f0c`.
+- PyPI `subshim` 1.6.3 published: wheel `subshim-1.6.3-py3-none-any.whl` sha256 `7cf39090ac909bc91bc339d9d42153c33d3c500d58bdaa58e9ed387024498e48` (295750 bytes) + sdist `subshim-1.6.3.tar.gz` sha256 `6da856b2e4bcc4bab3cd84d9ee60bed073c05979c1cb0c3e8194f06eaa77cfc1` (1348934 bytes); wheel METADATA Name `subshim`, Version `1.6.3`, Requires-Python `>=3.12`.
+- Clean-venv conformance gate: fresh CPython 3.12.14 venv (uv), `subshim[testkit]==1.6.3` + `subshim-provider-yandex==0.6.3` from PyPI, empty temp dir; `pytest --conformance -v -o addopts=''` -> exit 0, 19 passed, 15 skipped (enricher conformance cases skipped: no enricher installed; provider-only gate).
+
 ## Non-goals (do not do without an ADR)
 
 - Pure proxy architecture: standalone remains the primary mode; gateway is a

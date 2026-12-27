@@ -3,6 +3,15 @@
 Baseline: 2026-12-12, `main` at `4ddc0ed` — `ruff check`, `ruff format --check`,
 `mypy` and `pytest -q` are green (459 passed).
 
+### 2026-12-28 — core subshim 1.6.3 released
+
+Facts:
+- Release 1.6.3 (container CLI logging) tagged `v1.6.3` on 2026-12-28.
+- Main CI on `6903f0c` 7/7 green: CI run 52161725000 success (6/6 jobs:
+  audit, check, conformance, windows, image, smoke); Benchmarks run
+  52161725048 success.
+- Next: 1.6.4 plugin cleanup / 1.7.0.
+
 ### 2026-12-27 — core subshim 1.6.2 released
 
 Facts:
