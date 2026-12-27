@@ -19,20 +19,15 @@ import httpx
 import structlog
 
 from subshim.core.config import get_settings
+from subshim.core.enricher import (
+    ENRICHER_PATCH_KEYS as ENRICHER_PATCH_KEYS,
+)
 from subshim.core.enricher import MetadataPatch
 from subshim.core.models import TrackMetadata
 from subshim.core.provider import ProviderFeature
 from subshim.core.storage import TrackIndex
 
 logger = structlog.get_logger(__name__)
-
-# ADR-0025 normative patch-key table: enricher feature -> patch keys.
-ENRICHER_PATCH_KEYS: dict[ProviderFeature, frozenset[str]] = {
-    ProviderFeature.ACOUSTID: frozenset({"acoustid_id", "acoustid_fingerprint"}),
-    ProviderFeature.BPM: frozenset({"bpm"}),
-    ProviderFeature.MOOD: frozenset({"mood"}),
-    ProviderFeature.GENRE: frozenset({"genre"}),
-}
 
 # Reverse map: patch field -> enricher feature.
 FIELD_TO_FEATURE: dict[str, ProviderFeature] = {

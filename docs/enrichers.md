@@ -87,8 +87,11 @@ pytest --conformance -v -o addopts=''
 ```
 
 The enricher cases check the `EnricherProvider` subclass, non-empty `id`/`name`,
-integer `priority`, capability subset and mapped-method checks, `enrich`
-returning `MetadataPatch`, the core `requires_audio` skip, and idempotent
-`close()`. See
+integer `priority`, bool `requires_audio`/`rate_limited`, positive
+`refresh_interval_seconds`, capability subset and mapped-method checks,
+`enrich` returning `MetadataPatch`, non-mutation of the input `Track` and
+`AudioSource`, patch keys limited to the declared capabilities, the core
+`requires_audio` skip, and idempotent `close()`. Use `--enricher <name>` to
+run only one installed enricher's conformance cases. See
 [docs/plugin-api/enricher.md](plugin-api/enricher.md#conformance) and the
 [template section](plugin-api/enricher.md#template) for the copy/create flow.

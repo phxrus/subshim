@@ -11,7 +11,9 @@ Surface:
   plus the four enrichment fields from the ADR-0025 patch-key table
   (``bpm``, ``mood``, ``acoustid_id``, ``acoustid_fingerprint``).
 * :data:`ENRICHER_CAPABILITY_MAP` — maps each enricher feature to ``["enrich"]``.
-* :data:`ENRICHER_FEATURES`` — frozenset of the four enricher features.
+* :data:`ENRICHER_FEATURES` — frozenset of the four enricher features.
+* :data:`ENRICHER_PATCH_KEYS` — ADR-0025 normative table of patch keys each
+  enricher feature may populate.
 * :func:`select_enrichers_for_audio` — enrichers applicable for the audio
   available for a track (skips ``requires_audio`` enrichers when audio is
   unavailable).
@@ -39,6 +41,7 @@ __all__ = [
     "AudioSource",
     "ENRICHER_CAPABILITY_MAP",
     "ENRICHER_FEATURES",
+    "ENRICHER_PATCH_KEYS",
     "EnricherProvider",
     "MetadataPatch",
     "select_enrichers_for_audio",
@@ -55,6 +58,14 @@ ENRICHER_CAPABILITY_MAP: dict[ProviderFeature, list[str]] = {
 }
 
 ENRICHER_FEATURES: frozenset[ProviderFeature] = frozenset(ENRICHER_CAPABILITY_MAP)
+
+# ADR-0025 normative patch-key table: enricher feature -> patch keys.
+ENRICHER_PATCH_KEYS: dict[ProviderFeature, frozenset[str]] = {
+    ProviderFeature.ACOUSTID: frozenset({"acoustid_id", "acoustid_fingerprint"}),
+    ProviderFeature.BPM: frozenset({"bpm"}),
+    ProviderFeature.MOOD: frozenset({"mood"}),
+    ProviderFeature.GENRE: frozenset({"genre"}),
+}
 
 
 class AudioSource:
