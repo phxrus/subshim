@@ -602,8 +602,9 @@ caches have `expires` and `accessed`.
 
 **Modes:** WAL, `synchronous=NORMAL`, `busy_timeout=5000`.
 
-**Location:** `<data_dir>/library.db`. Kept separate from `downloads/`  
-so Docker mounts stay unambiguous.
+**Location:** `<data_dir>/library.db` (state). Media lives under
+`cache_dir` (`/cache/downloads`, `/cache/persisted`) when `/cache` is
+writable, otherwise under `<data_dir>` for backwards compatibility.
 
 **Migration from `.mappings.json`:** dedicated CLI  
 `subshim migrate-mappings`; details in `docs/migration.md` (to come).
@@ -653,8 +654,8 @@ services:
     volumes:
       - ./config:/config:ro
       - ./data:/data
-      - ./downloads:/data/downloads
-      - ./persisted:/data/downloads-persisted
+      - ./cache/downloads:/cache/downloads
+      - ./cache/persisted:/cache/persisted
       # sync target: writable when running `subshim plugins sync`, read-only
       # for serving (`SUBSHIM_PLUGINS_DIR=/plugins` is baked in the image).
       - ./plugins:/plugins:ro

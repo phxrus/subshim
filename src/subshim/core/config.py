@@ -9,7 +9,13 @@ from pathlib import Path
 from typing import Any, ClassVar, Literal
 
 import yaml
-from pydantic import Field, ValidationInfo, field_validator, model_validator
+from pydantic import (
+    Field,
+    PrivateAttr,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -307,8 +313,8 @@ class DownloadConfig(BaseSettings):
     enabled: bool = False
     concurrent_downloads: int = 3
     chunk_size: int = 8192
-    downloads_dir: str = "downloads"
-    persisted_dir: str = "downloads-persisted"
+    downloads_dir: str = "/cache/downloads"
+    persisted_dir: str = "/cache/persisted"
     min_free_bytes: int = 0
     max_total_bytes: int = 0
     orphan_max_age_seconds: int = 86400
@@ -452,6 +458,8 @@ class Settings(BaseSettings):
     #: server can boot with built-in defaults and answer /health; all other
     #: callers keep the strict deployment validation.
     _require_deployment_config: ClassVar[bool] = True
+    _explicit_cache_dir: bool = PrivateAttr(default=False)
+    _explicit_download_dirs: set[str] = PrivateAttr(default_factory=set)
 
     server: ServerConfig = Field(default_factory=ServerConfig)
     upstreams: list[UpstreamConfig] = Field(default_factory=list)
@@ -480,6 +488,7 @@ class Settings(BaseSettings):
     client_user: str | None = None
     client_pass: str | None = None
     data_dir: str | None = None
+    cache_dir: str = "/cache"
     path_template: str | None = None
     # "cache" keeps the file in temp and moves it on favourite/rating, otherwise
     # it is removed after cache_ttl; "persist" writes straight to the permanent folder.
@@ -550,6 +559,45 @@ class Settings(BaseSettings):
             raise ValueError(
                 "At least one client is required (or enable auth.guest_mode)"
             )
+        return self
+
+    @model_validator(mode="after")
+    def apply_storage_layout(self) -> Settings:
+        """Resolve effective cache and media directories.
+
+        ``cache_dir`` defaults to ``/cache`` when it exists and is writable,
+        otherwise to the effective data directory (1.5.x/1.6.0 compatibility).
+        Media directories default below the effective cache directory while
+        explicit YAML/env values keep precedence.
+        """
+        explicit_cache = "cache_dir" in self.model_fields_set
+        explicit_downloads = set(self.download.model_fields_set)
+
+        if self.data_dir:
+            effective_data_dir = _normalize_dir(self.data_dir)
+        elif platform.system() == "Windows":
+            effective_data_dir = _normalize_dir(
+                _windows_data_dir(data_dir=None, env=os.environ)
+            )
+        else:
+            effective_data_dir = "/data"
+
+        if explicit_cache and self.cache_dir:
+            effective_cache_dir = _normalize_dir(self.cache_dir)
+        else:
+            effective_cache_dir = default_cache_dir(effective_data_dir)
+        self.cache_dir = effective_cache_dir
+
+        if "downloads_dir" not in explicit_downloads:
+            self.download.downloads_dir = f"{effective_cache_dir}/downloads"
+        if "persisted_dir" not in explicit_downloads:
+            self.download.persisted_dir = f"{effective_cache_dir}/persisted"
+
+        self._explicit_cache_dir = explicit_cache
+        self._explicit_download_dirs = explicit_downloads & {
+            "downloads_dir",
+            "persisted_dir",
+        }
         return self
 
     @model_validator(mode="after")
@@ -665,19 +713,12 @@ class Settings(BaseSettings):
         if data_dir:
             data_dir = data_dir.rstrip("/")
             storage = data.setdefault("storage", {})
-            download = data.setdefault("download", {})
             # sqlite_path - only when not set in YAML
             if "sqlite_path" not in storage:
                 storage["sqlite_path"] = f"{data_dir}/library.db"
             # cover_cache_dir - only when not set in YAML
             if "cover_cache_dir" not in storage:
                 storage["cover_cache_dir"] = f"{data_dir}/covers"
-            # downloads_dir - only when not set in YAML
-            if "downloads_dir" not in download:
-                download["downloads_dir"] = f"{data_dir}/downloads"
-            # persisted_dir - only when not set in YAML
-            if "persisted_dir" not in download:
-                download["persisted_dir"] = f"{data_dir}/downloads-persisted"
 
         # 2. upstream - create or update the first upstream
         if (
@@ -747,15 +788,10 @@ class Settings(BaseSettings):
             data_dir = _windows_data_dir(data_dir=data_dir, env=os.environ)
             data_dir = data_dir.rstrip("/")
             storage = data.setdefault("storage", {})
-            download = data.setdefault("download", {})
             if isinstance(storage, dict) and "sqlite_path" not in storage:
                 storage["sqlite_path"] = f"{data_dir}/library.db"
             if isinstance(storage, dict) and "cover_cache_dir" not in storage:
                 storage["cover_cache_dir"] = f"{data_dir}/covers"
-            if isinstance(download, dict) and "downloads_dir" not in download:
-                download["downloads_dir"] = f"{data_dir}/downloads"
-            if isinstance(download, dict) and "persisted_dir" not in download:
-                download["persisted_dir"] = f"{data_dir}/downloads-persisted"
 
         return data
 
@@ -769,6 +805,34 @@ class _DefaultsSettings(Settings):
     """
 
     _require_deployment_config = False
+
+
+DEFAULT_CACHE_DIR = "/cache"
+
+
+def _normalize_dir(value: str) -> str:
+    """Strip trailing slashes while keeping the filesystem root intact."""
+    stripped = value.rstrip("/")
+    return stripped if stripped else "/" if value.startswith("/") else value
+
+
+def _cache_dir_is_writable(path: Path) -> bool:
+    try:
+        return path.is_dir() and os.access(path, os.W_OK)
+    except OSError:
+        return False
+
+
+def default_cache_dir(data_dir: str) -> str:
+    """Return the effective default cache directory.
+
+    ``/cache`` is used when it exists and is writable; otherwise media stays
+    under the effective data directory for backwards compatibility.
+    """
+    cache_path = Path(DEFAULT_CACHE_DIR)
+    if _cache_dir_is_writable(cache_path):
+        return _normalize_dir(str(cache_path))
+    return _normalize_dir(data_dir)
 
 
 def _windows_data_dir(

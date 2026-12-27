@@ -109,6 +109,11 @@ clients:
 auth:
   guest_mode: false               # true accepts missing/arbitrary credentials as guest; UNSAFE on public networks
 
+# cache_dir - effective media cache directory. Defaults to /cache when it
+# exists and is writable, otherwise to the effective data directory (1.5.x/1.6.0
+# compatibility). Explicit cache_dir in YAML or SUBSHIM_CACHE_DIR wins.
+# cache_dir: "/cache"
+
 # storage - index and cache settings
 storage:
   backend: "sqlite"               # sqlite
@@ -171,8 +176,10 @@ download:
   enabled: false                   # true - on stream miss, cache the track in background
   concurrent_downloads: 3
   chunk_size: 8192
-  downloads_dir: "downloads"
-  persisted_dir: "downloads-persisted"
+  # Defaults resolve to {cache_dir}/downloads and {cache_dir}/persisted.
+  # Explicit values (YAML or env) override these defaults.
+  # downloads_dir: "/cache/downloads"
+  # persisted_dir: "/cache/persisted"
   min_free_bytes: 0                # refuse new downloads when free space is below this (0 = disabled)
   max_total_bytes: 0               # delete oldest cached downloads above this total size (0 = disabled)
 ```
@@ -193,12 +200,18 @@ promote_min_rating: 5   # 0–5: rating threshold for promotion to the persisten
 ```
 
 `stream` and `download` first try to serve a file from cache (`download.persisted_dir`  
-first, then `download.downloads_dir`). If the file is missing, the client gets  
-the stream directly from the provider; and when `download.enabled: true`, the  
-service also downloads the track in parallel into `download.downloads_dir` and  
-records it in the SQLite index (`state="tmp"`). The first request therefore does  
-not wait for the full download; the next request for the same track is served  
-from the file. Duplicate downloads of the same track are not started.  
+first, then `download.downloads_dir`); both are resolved relative to the
+effective `cache_dir` (`/cache` when it exists and is writable, else the
+effective data directory). If the SQLite index records a local file that is
+missing on disk (for example after deleting `/cache`), the stream request
+returns HTTP 404 with Subsonic error code 70 (`Local file not found`); when
+`download.enabled: true`, a background re-download is scheduled so the next
+request is served from the restored file. If no cache entry exists, the client
+gets the stream directly from the provider; and when `download.enabled: true`,
+the service also downloads the track in parallel into `download.downloads_dir`
+and records it in the SQLite index (`state="tmp"`). The first request therefore
+does not wait for the full download; the next request for the same track is
+served from the file. Duplicate downloads of the same track are not started.
 `setRating` with rating `>= promote_min_rating` and `star` trigger promotion: a
 cached track is moved from `download.downloads_dir` to `download.persisted_dir`.
 `unstar` and a rating decrease do not demote: a persisted track stays in
@@ -226,24 +239,33 @@ is read or created, so `cache` mode works without any download directory.
 Actual caching/promotion requires `download.enabled: true` and both directories:
 downloads are staged in `download.downloads_dir` and promoted tracks move to
 `download.persisted_dir`. Both directories are created on demand (download and
-promotion). Their defaults are relative to the process working directory unless
-`SUBSHIM_DATA_DIR` is set, which fills both `downloads_dir` and `persisted_dir`
-when they are not set explicitly — **explicit `download.downloads_dir` /
-`download.persisted_dir` values (YAML or `SUBSHIM_DOWNLOAD__DOWNLOADS_DIR` /
-`SUBSHIM_DOWNLOAD__PERSISTED_DIR`) take precedence over `SUBSHIM_DATA_DIR`**. In
-the Docker image the baked default config (`docker/config.default.yaml`) sets
-`downloads_dir: /data/downloads` and `persisted_dir: /data/downloads-persisted`
-under `SUBSHIM_DATA_DIR=/data`; they are no longer baked as image `ENV` values,
-so explicit YAML or `SUBSHIM_DOWNLOAD__*` values apply directly. If a background
-download cannot create its directory, the failure is logged as
+promotion) and by startup preflight. Effective directories resolve as:
+
+1. explicit YAML/env `cache_dir` / `SUBSHIM_CACHE_DIR` wins;
+2. otherwise `/cache` when it exists and is writable;
+3. otherwise the effective `data_dir` (for example `/data`), preserving
+   1.5.x/1.6.0 compatibility for deployments with only `SUBSHIM_DATA_DIR=/data`.
+
+`download.downloads_dir` defaults to `{cache_dir}/downloads` and
+`download.persisted_dir` defaults to `{cache_dir}/persisted` (renamed from the
+old default `downloads-persisted`). Explicit `download.downloads_dir` /
+`download.persisted_dir` values in YAML or env
+(`SUBSHIM_DOWNLOAD__DOWNLOADS_DIR` / `SUBSHIM_DOWNLOAD__PERSISTED_DIR`) override
+the cache_dir defaults. In the Docker image the baked default config
+(`docker/config.default.yaml`) sets `downloads_dir: /cache/downloads` and
+`persisted_dir: /cache/persisted`; explicit YAML or `SUBSHIM_DOWNLOAD__*`
+values apply directly. `tracks.local_path` in SQLite stays relative to
+`downloads_dir` / `persisted_dir` (never absolute, never joined with `data_dir`).
+If a background download cannot create its directory, the failure is logged as
 `background_download_failed` and streaming still serves the provider bytes.
 
 **Limits and semantics (Docker volume layout):**
 - The sweeper deletes `state=tmp` files only (tracks still cached, not promoted);
   persisted files are **never touched** and grow unbounded — back up
-  `./persisted`; `./downloads` is disposable and, when
-  `download.max_total_bytes` is set, additionally capped by the LRU size quota
-  (otherwise it is bounded only by host quota).
+  `/cache/persisted` if you want to keep promoted media; `/cache/downloads` is
+  disposable and, when `download.max_total_bytes` is set, additionally capped
+  by the LRU size quota (otherwise it is bounded only by host quota). `/data`
+  holds state and must be backed up; `/cache` is safe to delete.
 - `cache_ttl` is in minutes; `0` disables the sweeper entirely.
 - Promotion happens on `setRating` when rating `>= promote_min_rating` or on
   `star`, and only for already-cached tracks — starring an uncached track does
@@ -253,7 +275,7 @@ download cannot create its directory, the failure is logged as
   tmp files swept after `cache_ttl`. `storage_mode=persist`: a fully downloaded
   file is moved straight to the persistent folder and never deleted.
 
-### Migration note — downloads moved from `/cache/*` to `/data/*`
+### Migration note — 1.5.0 downloads moved from `/cache/*` to `/data/*`
 
 The pre-1.5.0 image stored downloads under `/cache/downloads` (temp cache,
 swept by TTL) and `/cache/persisted` (promoted tracks, never swept). The 1.5.0
@@ -273,6 +295,21 @@ To keep using old paths, set `SUBSHIM_DOWNLOAD__DOWNLOADS_DIR` /
 `SUBSHIM_DOWNLOAD__PERSISTED_DIR` to the old locations. Before removing old
 host data, copy any persisted files you want to keep — persisted files are
 never swept and grow unbounded.
+
+### Migration note — 1.6 state/cache split
+
+1.6 restores the state/cache split: `/data` holds state only (`library.db*`
+and covers), while `/cache` holds media (`/cache/downloads` and
+`/cache/persisted`; the persisted default was renamed from
+`/data/downloads-persisted`). `/cache` is used automatically when it exists
+and is writable; otherwise media falls back under the effective data directory,
+so `SUBSHIM_DATA_DIR=/data` alone continues to work. Mount
+`./cache/downloads:/cache/downloads` and
+`./cache/persisted:/cache/persisted` (or set `SUBSHIM_DOWNLOAD__*` explicitly
+to keep old locations). Moving files alone does not rewrite SQLite
+`tracks.local_path`; re-scan after moving. Back up `/data`; deleting `/cache`
+keeps metadata and missing files are returned as HTTP 404 code 70 and
+re-downloaded in the background when downloads are enabled.
 
 ---
 
@@ -704,11 +741,12 @@ variables work without a double underscore.
 |`SUBSHIM_CLIENT_PASS`|clients[0].password|player password|
 |`SUBSHIM_CLIENT_PASS_FILE`|client password (file)|path to a file whose content (exactly one trailing newline stripped) is the client password; wins over `SUBSHIM_CLIENT_PASS`; a missing, unreadable or empty file fails config load naming the variable and path, never the secret|
 |`SUBSHIM_AUTH__GUEST_MODE`|auth.guest_mode|accept missing or arbitrary credentials as the synthetic `guest` user (default `false`); UNSAFE for public exposure|
-|`SUBSHIM_DATA_DIR`|data_dir|data directory: `library.db`, `covers/`, `downloads/`|
+|`SUBSHIM_DATA_DIR`|data_dir|state directory: `library.db`, `covers/` (media falls back here if `/cache` is unavailable)|
+|`SUBSHIM_CACHE_DIR`|cache_dir|media cache directory (default: `/cache` when it exists and is writable, else the effective data directory)|
 |`SUBSHIM_PLUGINS_DIR`|— (environment only)|plugin directory: appended to the end of `sys.path` before plugin discovery for both `subshim.providers` and `subshim.enrichers` (baked as `/plugins` in the image); default target for `subshim plugins sync --target`; unset or empty/whitespace disables the loader; a missing directory is ignored|
 |`SUBSHIM_DOWNLOAD__ENABLED`|download.enabled|background track download on stream miss (default `false`)|
-|`SUBSHIM_DOWNLOAD__DOWNLOADS_DIR`|download.downloads_dir|directory downloads are staged in (default `downloads`, relative to cwd unless `SUBSHIM_DATA_DIR` set; the Docker image's baked default config uses `/data/downloads`)|
-|`SUBSHIM_DOWNLOAD__PERSISTED_DIR`|download.persisted_dir|directory promoted tracks move to (default `downloads-persisted`, relative to cwd unless `SUBSHIM_DATA_DIR` set; the Docker image's baked default config uses `/data/downloads-persisted`)|
+|`SUBSHIM_DOWNLOAD__DOWNLOADS_DIR`|download.downloads_dir|directory downloads are staged in (default `{cache_dir}/downloads`; the Docker image's baked default config uses `/cache/downloads`)|
+|`SUBSHIM_DOWNLOAD__PERSISTED_DIR`|download.persisted_dir|directory promoted tracks move to (default `{cache_dir}/persisted`; the Docker image's baked default config uses `/cache/persisted`)|
 |`SUBSHIM_DOWNLOAD__MIN_FREE_BYTES`|download.min_free_bytes|minimum free bytes required before a new download starts; `0` disables the check (default `0`)|
 |`SUBSHIM_DOWNLOAD__MAX_TOTAL_BYTES`|download.max_total_bytes|maximum total bytes kept in `download.downloads_dir`, deleting oldest files by mtime above it; `0` disables the quota (default `0`)|
 |`SUBSHIM_DOWNLOAD__ORPHAN_MAX_AGE_SECONDS`|download.orphan_max_age_seconds|delete ``.part``/``.tagging`` temp files older than this many seconds; `0` disables the sweep (default `86400`)|
@@ -779,12 +817,15 @@ Rules:
   is kept in `SUBSHIM_YANDEX_OAUTH_TOKEN` in the environment for the yandex
   provider package.
 
-`SUBSHIM_DATA_DIR` fills in `storage.sqlite_path`, `storage.cover_cache_dir`,  
-`download.downloads_dir`, and `download.persisted_dir`, but only when they are  
-not set explicitly - a value from YAML takes precedence.
+`SUBSHIM_DATA_DIR` fills in `storage.sqlite_path` and
+`storage.cover_cache_dir`, but only when they are not set explicitly - a value
+from YAML takes precedence. Media directories are resolved from `cache_dir`
+(`/cache` if it exists and is writable, else the effective data directory),
+with `download.downloads_dir` / `download.persisted_dir` defaulting below it;
+explicit values win.
 
 
-On Windows, when `SUBSHIM_DATA_DIR` is not set at all, Subshim falls back to `%LOCALAPPDATA%/Subshim` (e.g. `C:\Users\<user>\AppData\Local\Subshim`) so the database, covers, and downloads land in a user-writable location instead of the Linux-style `/data/` path. Startup logs a warning naming both paths.
+On Windows, when `SUBSHIM_DATA_DIR` is not set at all, Subshim falls back to `%LOCALAPPDATA%/Subshim` (e.g. `C:\Users\<user>\AppData\Local\Subshim`) so the database and covers land in a user-writable location instead of the Linux-style `/data/` path; media falls back there too when `/cache` is absent. Startup logs a warning naming both paths.
 
 `SUBSHIM_PLUGINS_DIR` is an environment-only setting for plugin packaging:
 when set, the directory is appended to the end of `sys.path` (never prepended,
@@ -799,13 +840,15 @@ by the loader, and a missing directory is tolerated.
 Before `subshim serve` accepts requests it creates and checks every effective
 runtime directory: the `storage.sqlite_path` parent, `download.downloads_dir`,
 `download.persisted_dir`, `storage.cover_cache_dir` (when non-empty), and
-`SUBSHIM_PLUGINS_DIR` (when the environment variable is set). Missing
-directories are created with their parents; a path that exists as a file, or a
-directory that is not writable, stops startup with a non-zero exit and an error
-naming the offending path. Mounted volumes/directories must be writable by
-uid 1000, because the container runs as uid 1000. Other CLI commands (`plugins
-list`, `library index`, …) do not run this preflight and still work with
-read-only data directories.
+`SUBSHIM_PLUGINS_DIR` (when the environment variable is set; plugins may be
+read-only). Missing directories are created with their parents; a path that
+exists as a file, or a directory that is not writable, stops startup with a
+non-zero exit and an error naming the offending path, uid 1000 hint, and errno.
+When `download.min_free_bytes` is set, free space is checked on the filesystem
+of each checked writable directory (plugins are excluded). Mounted
+volumes/directories must be writable by uid 1000, because the container runs as
+uid 1000. Other CLI commands (`plugins list`, `library index`, …) do not run
+this preflight and still work with read-only data directories.
 
 ## Configuration CLI (`subshim config validate` / `dump`)
 
@@ -830,11 +873,16 @@ file value wins over the matching plain environment variable. The `--host` /
 ### `config validate`
 
 - Exits `0` and prints `Configuration is valid: <path>` when the effective
-  configuration passes full schema and cross-field validation.
+  configuration passes full schema and cross-field validation. It also prints
+  the effective directories (`cache_dir`, `storage.sqlite_path`,
+  `storage.cover_cache_dir`, `download.downloads_dir`,
+  `download.persisted_dir`).
 - Exits non-zero and prints **every** validation error, each with its
   configuration key path (for example `server.port: Input should be a valid
   integer`, `upstreams.0.ca_bundle: ...`, or `config: Value error, ...` for a
-  whole-configuration rule).
+  whole-configuration rule). Explicitly configured filesystem paths that are
+  invalid or read-only are reported with their key path (for example
+  `download.downloads_dir: ...` or `cache_dir: ...`).
 - Does not contact the network, does not import providers, does not write or
   create any file, and does not run startup directory preflight or create
   directories.
@@ -845,6 +893,7 @@ file value wins over the matching plain environment variable. The `--host` /
 
 - Prints the effective merged configuration (all canonical sections and their
   defaults, after YAML and environment overlay) to stdout as parseable YAML;
+  includes the effective `cache_dir`, `storage`, and `download` directories;
   flat environment shortcut fields are resolved into their canonical
   sections and are not repeated as top-level keys.
 - All secret values are masked with `***` using the B8 masker
@@ -852,7 +901,8 @@ file value wins over the matching plain environment variable. The `--host` /
   `clients[].password`, `upstreams[].extra.token`, and secret values loaded
   via `*_FILE`. There is deliberately no flag to reveal secrets.
 - Exits non-zero with the same key-path error report as `config validate`
-  when the effective configuration is invalid; nothing is written to disk.
+  when the effective configuration is invalid or an explicitly configured
+  filesystem path is invalid/read-only; nothing is written to disk.
 - Output is host-neutral YAML; path strings from the file or environment are
   emitted verbatim (POSIX-style and Windows-style paths alike) and are never
   parsed with a host-specific path flavour.
@@ -1418,11 +1468,10 @@ clients:
 
 ### Docker
 `docker-compose.yml` passes variables from `.env` into the container and  
-mounts `./config` to `/config:ro`, `./data` to `/data`, `./downloads` to
-`/data/downloads`, `./persisted` to `/data/downloads-persisted`, and
-`./plugins` to `/plugins:ro`. The mounts match the baked default config
-(`docker/config.default.yaml`: `downloads_dir: /data/downloads`,
-`persisted_dir: /data/downloads-persisted` under `SUBSHIM_DATA_DIR=/data`), so
-explicit `SUBSHIM_DOWNLOAD__*` values (or matching YAML values) are needed only
-to override them; override them by setting the `SUBSHIM_DOWNLOAD__*`
-variables yourself.
+mounts `./config` to `/config:ro`, `./data` to `/data`, `./cache/downloads` to
+`/cache/downloads`, `./cache/persisted` to `/cache/persisted`, and `./plugins`
+to `/plugins:ro`. The mounts match the baked default config
+(`docker/config.default.yaml`: `downloads_dir: /cache/downloads`,
+`persisted_dir: /cache/persisted`), so explicit `SUBSHIM_DOWNLOAD__*` values
+(or matching YAML values) are needed only to override them. Back up `/data`;
+`/cache` is safe to delete.

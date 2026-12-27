@@ -76,8 +76,8 @@ docker-run:
 	docker run --rm -p 8080:8080 \
 		-v "$(PWD)/config:/config" \
 		-v "$(PWD)/data:/data" \
-		-v "$(PWD)/downloads:/data/downloads" \
-		-v "$(PWD)/persisted:/data/downloads-persisted" \
+		-v "$(PWD)/cache/downloads:/cache/downloads" \
+		-v "$(PWD)/cache/persisted:/cache/persisted" \
 		-v "$(PWD)/plugins:/plugins:ro" \
 		subshim:local
 

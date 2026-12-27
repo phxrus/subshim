@@ -4,10 +4,10 @@
 # Expects subshim already listening on BASE_URL and credentials ACCEPTED by it.
 # Checks:
 #   ping -> getIndexes -> search3 -> stream (HTTP 200 + non-empty body)   [item 32]
-#   star -> star returns ok, background download lands in /data/downloads     [item 88]
-#           (or is promoted to /data/downloads-persisted when the star is applied
+#   star -> star returns ok, background download lands in /cache/downloads    [item 88]
+#           (or is promoted to /cache/persisted when the star is applied
 #           after the download landed) [item 147]
-#   setRating -> rating hits threshold, file promotes to /data/downloads-persisted [item 88]
+#   setRating -> rating hits threshold, file promotes to /cache/persisted [item 88]
 #
 # Env: BASE_URL (default http://localhost:18080), U/P (credentials), CONTAINER (log name),
 # CONTAINER_MODE (true when running against a real container, false in local-server mode).
@@ -18,8 +18,8 @@ U="${U:-admin}"
 P="${P:-smokepass}"
 CONTAINER="${CONTAINER:-subshim-ci}"
 CONTAINER_MODE="${CONTAINER_MODE:-false}"
-# Host bind dirs mounted into the container at /data/downloads and
-# /data/downloads-persisted (option b). Assertion checks files on-host too.
+# Host bind dirs mounted into the container at /cache/downloads and
+# /cache/persisted (option b). Assertion checks files on-host too.
 HOST_DOWNLOADS_DIR="${HOST_DOWNLOADS_DIR:-build/downloads}"
 HOST_PERSISTED_DIR="${HOST_PERSISTED_DIR:-build/persisted}"
 
@@ -82,25 +82,25 @@ curl "${common[@]}" "${BASE_URL}/rest/star.view" \
 [ "$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['subsonic-response']['status'])" "${tmp}/star.json")" = "ok" ] || fail "star status != ok"
 echo "star status=ok"
 
-# --- 6. wait for background download to land (/data/downloads or persisted) ---
+# --- 6. wait for background download to land (/cache/downloads or persisted) ---
 echo "== 6. wait for download (container mode only) =="
 if [ "${CONTAINER_MODE}" = true ]; then
   landed=""
   promoted_by_star=false
   for i in $(seq 1 30); do
-    if docker exec "${CONTAINER}" test -f "/data/downloads/${FLAC_PATH}"; then
-      landed="/data/downloads/${FLAC_PATH}"
+    if docker exec "${CONTAINER}" test -f "/cache/downloads/${FLAC_PATH}"; then
+      landed="/cache/downloads/${FLAC_PATH}"
       break
     fi
-    if docker exec "${CONTAINER}" test -f "/data/downloads-persisted/${FLAC_PATH}"; then
-      landed="/data/downloads-persisted/${FLAC_PATH}"
+    if docker exec "${CONTAINER}" test -f "/cache/persisted/${FLAC_PATH}"; then
+      landed="/cache/persisted/${FLAC_PATH}"
       promoted_by_star=true
       break
     fi
     sleep 2
   done
   if [ -z "${landed}" ]; then
-    fail "download did not land in /data/downloads/${FLAC_PATH} or /data/downloads-persisted/${FLAC_PATH}"
+    fail "download did not land in /cache/downloads/${FLAC_PATH} or /cache/persisted/${FLAC_PATH}"
   fi
   echo "download landed: ${landed}"
   if [ "${promoted_by_star}" = true ]; then
@@ -128,22 +128,28 @@ curl "${common[@]}" "${BASE_URL}/rest/setRating.view" \
 [ "$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['subsonic-response']['status'])" "${tmp}/rating.json")" = "ok" ] || fail "setRating status != ok"
 echo "setRating status=ok"
 
-# --- 8. wait for promotion to /data/downloads-persisted ---
+# --- 8. wait for promotion to /cache/persisted ---
 echo "== 8. wait for promotion (container mode only) =="
 if [ "${CONTAINER_MODE}" = true ]; then
   promoted=false
   for i in $(seq 1 30); do
-    if docker exec "${CONTAINER}" test -f "/data/downloads-persisted/${FLAC_PATH}"; then
+    if docker exec "${CONTAINER}" test -f "/cache/persisted/${FLAC_PATH}"; then
       promoted=true
       break
     fi
     sleep 2
   done
-  [ "${promoted}" = true ] || fail "promotion did not land in /data/downloads-persisted/${FLAC_PATH}"
-  echo "promoted: /data/downloads-persisted/${FLAC_PATH}"
+  [ "${promoted}" = true ] || fail "promotion did not land in /cache/persisted/${FLAC_PATH}"
+  echo "promoted: /cache/persisted/${FLAC_PATH}"
   # Assert on-host via bind mount (option b).
   [ -f "${HOST_PERSISTED_DIR}/${FLAC_PATH}" ] || fail "promotion not on host at ${HOST_PERSISTED_DIR}/${FLAC_PATH}"
   echo "promotion on host: ${HOST_PERSISTED_DIR}/${FLAC_PATH}"
+  # State volume /data must contain only SQLite state, never media.
+  if ! stray="$(docker exec "${CONTAINER}" find /data -type f ! -name 'library.db*')"; then
+    fail "could not inspect /data in container"
+  fi
+  [ -z "${stray}" ] || fail "/data contains non-state files: ${stray}"
+  echo "/data contains only library.db state"
 else
   echo "skipping (local-server mode)"
 fi

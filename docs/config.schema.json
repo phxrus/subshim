@@ -92,7 +92,7 @@
           "type": "integer"
         },
         "downloads_dir": {
-          "default": "downloads",
+          "default": "/cache/downloads",
           "title": "Downloads Dir",
           "type": "string"
         },
@@ -120,7 +120,7 @@
           "type": "integer"
         },
         "persisted_dir": {
-          "default": "downloads-persisted",
+          "default": "/cache/persisted",
           "title": "Persisted Dir",
           "type": "string"
         }
@@ -688,6 +688,11 @@
   "properties": {
     "auth": {
       "$ref": "#/$defs/AuthConfig"
+    },
+    "cache_dir": {
+      "default": "/cache",
+      "title": "Cache Dir",
+      "type": "string"
     },
     "cache_ttl": {
       "default": 3600,

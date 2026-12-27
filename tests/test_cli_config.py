@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -82,6 +83,66 @@ def test_config_validate_valid_exits_zero(tmp_path: Path) -> None:
     assert result.exit_code == 0
     assert "Configuration is valid" in result.output
     assert str(config) in result.output
+    assert "cache_dir:" in result.output
+    assert "download.downloads_dir:" in result.output
+    assert "download.persisted_dir:" in result.output
+
+
+def test_config_dump_shows_effective_cache_and_media_dirs(tmp_path: Path) -> None:
+    data = _minimal_config()
+    cache_dir = tmp_path / "cache"
+    data["cache_dir"] = str(cache_dir)
+    config = _write_config(tmp_path, data)
+
+    result = _invoke(["config", "dump", "--config", str(config)])
+
+    assert result.exit_code == 0
+    parsed = yaml.safe_load(result.output)
+    assert parsed["cache_dir"] == str(cache_dir)
+    assert parsed["download"]["downloads_dir"] == f"{cache_dir}/downloads"
+    assert parsed["download"]["persisted_dir"] == f"{cache_dir}/persisted"
+    assert parsed["storage"]["sqlite_path"] == "/data/library.db"
+
+
+@pytest.mark.parametrize("command", ["validate", "dump"])
+def test_config_rejects_file_downloads_dir_with_key_path(
+    command: str, tmp_path: Path
+) -> None:
+    blocked = tmp_path / "not-a-dir"
+    blocked.write_text("file", encoding="utf-8")
+    data = _minimal_config()
+    data["download"] = {"downloads_dir": str(blocked)}
+    config = _write_config(tmp_path, data)
+
+    result = _invoke(["config", command, "--config", str(config)])
+
+    assert result.exit_code != 0
+    assert "download.downloads_dir" in result.output
+    assert "not a directory" in result.output
+    assert "Traceback" not in result.output
+
+
+@pytest.mark.parametrize("command", ["validate", "dump"])
+def test_config_rejects_read_only_cache_dir_with_key_path(
+    command: str,
+    tmp_path: Path,
+) -> None:
+    if os.name == "nt" or not hasattr(os, "geteuid") or os.geteuid() == 0:
+        pytest.skip("root bypasses directory permission bits")
+    cache_dir = tmp_path / "read-only-cache"
+    cache_dir.mkdir()
+    cache_dir.chmod(0o500)
+    data = _minimal_config()
+    data["cache_dir"] = str(cache_dir)
+    config = _write_config(tmp_path, data)
+    try:
+        result = _invoke(["config", command, "--config", str(config)])
+    finally:
+        cache_dir.chmod(0o700)
+
+    assert result.exit_code != 0
+    assert "cache_dir" in result.output
+    assert "not writable" in result.output
 
 
 def test_config_validate_reports_all_errors_with_key_paths(tmp_path: Path) -> None:

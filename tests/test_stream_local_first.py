@@ -347,6 +347,61 @@ async def test_local_file_vanished_falls_back_to_proxy(
     assert content == AUDIO  # proxy served it, not the missing local file
 
 
+@pytest.mark.asyncio
+async def test_missing_local_file_raises_and_redownloads_in_background(
+    env_local: tuple[
+        config_module.Settings, SQLiteTrackIndex, MagicMock, StreamService
+    ],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cached mapping with a deleted file: 404 location error, then re-download."""
+    settings, storage, provider, service = env_local
+    monkeypatch.setattr(stream_module, "apply_tags", MagicMock())
+
+    await service.download_track("mock:1")
+    stored = await storage.get("mock", "1")
+    assert stored is not None
+    assert stored.local_path == "Artist/Title.mp3"
+    final = _final_path(settings)
+    assert final.exists()
+    final.unlink()
+    provider.open_stream.reset_mock()
+
+    with pytest.raises(FileNotFoundError):
+        await service.open_stream("mock:1")
+    assert service._download_tasks
+    await _wait_background(service)
+    assert final.exists()
+    assert provider.open_stream.await_count == 1
+
+    handle = await service.open_stream("mock:1")
+    content = b"".join([chunk async for chunk in handle])
+    assert content == AUDIO
+    assert provider.open_stream.await_count == 1
+    stored_after = await storage.get("mock", "1")
+    assert stored_after is not None
+    assert stored_after.local_path == "Artist/Title.mp3"
+    assert stored_after.file_size == final.stat().st_size
+
+
+@pytest.mark.asyncio
+async def test_missing_local_file_with_downloads_disabled_does_not_schedule(
+    env_local: tuple[
+        config_module.Settings, SQLiteTrackIndex, MagicMock, StreamService
+    ],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings, _storage, _provider, service = env_local
+    monkeypatch.setattr(stream_module, "apply_tags", MagicMock())
+    await service.download_track("mock:1")
+    _final_path(settings).unlink()
+    settings.download.enabled = False
+
+    with pytest.raises(FileNotFoundError):
+        await service.open_stream("mock:1")
+    assert service._download_tasks == {}
+
+
 def test_tagging_temp_name_is_platform_neutral() -> None:
     """The .tagging temp name is correct on POSIX and Windows path semantics."""
     for path_class in (PurePosixPath, PureWindowsPath):

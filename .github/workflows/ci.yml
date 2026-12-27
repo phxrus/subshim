@@ -205,8 +205,8 @@ jobs:
             -e SUBSHIM_UPSTREAM_TYPE=local -e SUBSHIM_UPSTREAM_URL=/music \
             -e SUBSHIM_DOWNLOAD__ENABLED=true -e SUBSHIM_PROMOTE_MIN_RATING=5 \
             -v "$GITHUB_WORKSPACE/build/music:/music:ro" \
-            -v "$GITHUB_WORKSPACE/build/downloads:/data/downloads" \
-            -v "$GITHUB_WORKSPACE/build/persisted:/data/downloads-persisted" \
+            -v "$GITHUB_WORKSPACE/build/downloads:/cache/downloads" \
+            -v "$GITHUB_WORKSPACE/build/persisted:/cache/persisted" \
             subshim:ci
           # wait for /health up to 60s
           healthy=false

@@ -7,8 +7,8 @@ modified: 2026-12-27T00:00:00+05:00
 Deployment examples for Subshim: Docker Compose stacks and reverse-proxy
 configs. All examples are platform-neutral (Linux-style container paths;
 Windows bind mounts use host path syntax) and use the actual 1.5.0
-environment/config names (`SUBSHIM_*`, `/data/downloads`,
-`/data/downloads-persisted`, `/plugins`, `/metrics`, `*_FILE` secrets).
+environment/config names (`SUBSHIM_*`, `/data`, `/cache/downloads`,
+`/cache/persisted`, `/plugins`, `/metrics`, `*_FILE` secrets).
 
 They do not change any core defaults; they only show how to run the
 existing image/config.
@@ -27,8 +27,8 @@ the container's `appuser` can write to them — Docker creates missing bind dirs
 as `root:root`, which `appuser` cannot write to:
 
 ```bash
-mkdir -p config data downloads persisted plugins
-chown -R 1000:1000 config data downloads persisted plugins
+mkdir -p config data cache/downloads cache/persisted plugins
+chown -R 1000:1000 config data cache plugins
 ```
 
 Copy `.env.example` to `.env` and fill in the real values:
@@ -53,8 +53,8 @@ Point your Subsonic client at `http://localhost:8080` with the client
 credentials from `.env` (`SUBSHIM_CLIENT_USER` / `SUBSHIM_CLIENT_PASS`).
 
 The compose mounts match the baked default config
-(`docker/config.default.yaml`: `downloads_dir: /data/downloads`,
-`persisted_dir: /data/downloads-persisted` under `SUBSHIM_DATA_DIR=/data`),
+(`docker/config.default.yaml`: `downloads_dir: /cache/downloads`,
+`persisted_dir: /cache/persisted`),
 so no download-env overrides are needed for the default layout.
 
 ### Navidrome upstream
@@ -121,7 +121,8 @@ No core defaults are changed by any of these configs.
 ## Platform handling
 
 - Container-side paths are Linux-style (`/config`, `/data`,
-  `/data/downloads`, `/data/downloads-persisted`, `/plugins`, `/metrics`).
+  `/cache/downloads`, `/cache/persisted`, `/plugins`, `/metrics`). `/data` is
+  state to back up; `/cache` is safe to delete.
 - On Windows, bind mounts use the host path syntax (`C:\…` or
   `\\?\C:\…`); container-side paths stay `/config`, `/data`, … and line
   endings in checked-in files are LF.

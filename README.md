@@ -133,8 +133,8 @@ docker run -d --name subshim \
   -p 8080:8080 \
   -v "$PWD/config:/config:ro" \
   -v "$PWD/data:/data" \
-  -v "$PWD/downloads:/data/downloads" \
-  -v "$PWD/persisted:/data/downloads-persisted" \
+  -v "$PWD/cache/downloads:/cache/downloads" \
+  -v "$PWD/cache/persisted:/cache/persisted" \
   -v "$PWD/plugins:/plugins:ro" \
   -e SUBSHIM_UPSTREAM_URL="https://music.example.com" \
   -e SUBSHIM_UPSTREAM_USER="user" \
@@ -148,11 +148,16 @@ docker run -d --name subshim \
 Host prep (run once): create the bind dirs and chown them to uid/gid 1000 so the container's `appuser` can write to them — Docker creates missing bind dirs as `root:root`, which `appuser` cannot write to:
 
 ```bash
-mkdir -p config data downloads persisted plugins
-chown -R 1000:1000 config data downloads persisted plugins
+mkdir -p config data cache/downloads cache/persisted plugins
+chown -R 1000:1000 config data cache plugins
 ```
 
-`SUBSHIM_DOWNLOAD__ENABLED=true` is required for downloads to actually run; without it nothing is staged in the image's baked download directories. The baked default config (`docker/config.default.yaml`) uses `/data/downloads` (TTL-swept temp cache, disposable) and `/data/downloads-persisted` (tracks rated≥`promote_min_rating` or starred, promoted on `setRating`/`star`, never swept — back it up) under `SUBSHIM_DATA_DIR=/data`; explicit `SUBSHIM_DOWNLOAD__*` values override them.
+`SUBSHIM_DOWNLOAD__ENABLED=true` is required for downloads to actually run; without it nothing is staged in the image's baked download directories. `/data` holds state only (`library.db` and covers), while `/cache` holds media: the baked default config (`docker/config.default.yaml`) uses `/cache/downloads` (TTL-swept temp cache, disposable) and `/cache/persisted` (tracks rated≥`promote_min_rating` or starred, promoted on `setRating`/`star`, never swept). When `/cache` is absent or not writable, media falls back under `SUBSHIM_DATA_DIR`; explicit `SUBSHIM_DOWNLOAD__*` or `SUBSHIM_CACHE_DIR` overrides the defaults.
+
+### Volumes and backups
+
+- **Back up `/data`** — it contains the SQLite library state (`library.db*`) and covers. Losing it loses track metadata, ratings, and playlist state.
+- **`/cache` is safe to delete** — it is disposable media cache (`downloads` and `persisted`). Deleting it keeps the library metadata in `/data`; tracks with missing local files return Subsonic 404 (code 70) and are re-downloaded in the background when `download.enabled=true`. Back up `/cache/persisted` only if you want to keep promoted files without re-downloading them.
 
 Plugins: the image bakes `SUBSHIM_PLUGINS_DIR=/plugins` and creates `/plugins` owned by uid/gid 1000; the example above mounts `./plugins:/plugins:ro` so the container starts with no providers installed. Install providers offline from a manifest — run `docker compose run --rm --entrypoint subshim plugins sync --manifest /config/plugins.yaml --target /plugins` with a writable `./plugins` mount (the sync target must be writable), then serve with `./plugins:/plugins:ro` and restart — check status with `subshim plugins list` (see the "Plugins" section of [docs/configuration.md](docs/configuration.md)). Only `subshim plugins sync` writes to `/plugins`; `serve` never reads `plugins.yaml` and never installs anything at startup.
 

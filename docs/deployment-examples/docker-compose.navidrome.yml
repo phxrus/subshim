@@ -9,8 +9,8 @@
 # the container's appuser can write to them — Docker creates missing bind dirs
 # as root:root, which appuser cannot write to:
 #
-#   mkdir -p config data downloads persisted plugins navidrome_data music
-#   chown -R 1000:1000 config data downloads persisted plugins navidrome_data
+#   mkdir -p config data cache/downloads cache/persisted plugins navidrome_data music
+#   chown -R 1000:1000 config data cache plugins navidrome_data
 #
 # Copy .env.example to .env and fill in the real values before starting:
 #
@@ -22,7 +22,7 @@
 #
 # Platform: paths are Linux-style (/config, /data, …). On Windows bind mounts
 # use the host path syntax (C:\… or \\?\C:\…); the container-side paths stay
-# /config, /data, /data/downloads, /data/downloads-persisted, /plugins.
+# /config, /data, /cache/downloads, /cache/persisted, /plugins.
 
 version: "3.8"
 
@@ -38,8 +38,8 @@ services:
     volumes:
       - ./config:/config:ro
       - ./data:/data
-      - ./downloads:/data/downloads
-      - ./persisted:/data/downloads-persisted
+      - ./cache/downloads:/cache/downloads
+      - ./cache/persisted:/cache/persisted
       - ./plugins:/plugins:ro
     environment:
       SUBSHIM_UPSTREAM_URL: ${SUBSHIM_UPSTREAM_URL:-http://navidrome:4533}

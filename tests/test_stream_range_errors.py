@@ -17,6 +17,7 @@ from subshim.api.auth import get_current_client
 from subshim.api.errors import SubsonicErrorMiddleware, register_error_handlers
 from subshim.api.routers import media
 from subshim.core.provider import ProviderRegistry
+from subshim.core.storage import TrackMapping
 from subshim.providers.subsonic.provider import SubsonicUpstreamProvider
 from subshim.services.stream import StreamService
 from subshim.storage.sqlite import SQLiteTrackIndex
@@ -114,7 +115,9 @@ async def stream_env(
         await provider.close()
         return response, seen
 
-    yield run
+    run_with_storage: Any = run
+    run_with_storage.storage = storage
+    yield run_with_storage
     await storage.close()
 
 
@@ -145,6 +148,32 @@ async def test_bad_id_returns_error_envelope_with_consistent_length(
     assert envelope["error"]["message"] == "Song not found"
     assert int(response.headers["content-length"]) == len(response.content)
     assert [request.method for request in seen] == ["GET"]
+
+
+async def test_missing_local_file_returns_404_subsonic_code_70(
+    stream_env: Any,
+) -> None:
+    """Metadata with a deleted media file answers 404 code 70, not 500."""
+    storage = stream_env.storage
+    await storage.upsert(
+        TrackMapping(
+            provider="subsonic_upstream",
+            external_id="missing-file",
+            local_path="Artist/deleted.mp3",
+            downloaded_at="2026-12-27T00:00:00Z",
+        )
+    )
+
+    response, seen = await stream_env(
+        _audio_response, track_id="subsonic_upstream:missing-file"
+    )
+
+    assert response.status_code == 404
+    envelope = response.json()["subsonic-response"]
+    assert envelope["status"] == "failed"
+    assert envelope["error"]["code"] == 70
+    assert envelope["error"]["message"] == "Local file not found"
+    assert seen == []
 
 
 async def test_full_stream_uses_one_get_without_head_preflight(
