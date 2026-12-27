@@ -578,6 +578,27 @@ Release facts:
 
 Exit criteria: all scope merged; 7/7 CI green; docs/roadmap/CHANGELOG done; enricher conformance in testkit; Hi-Res fields additive; cover sidecar opt-in; LRCLIB cleaned fallback; empty dir cleanup + quota; deployment examples; clean-venv conformance with subshim 1.6.0 + yandex 0.6.2 + kion 0.2.0; image <200 MiB, Trivy clean. Exit criteria for tagging: tag v1.6.0, PyPI, GitHub Release — all done 2026-12-27; clean-venv conformance with subshim 1.6.0 + yandex 0.6.2 + kion 0.2.0 passed (20 passed, 24 skipped, 4 enricher cases skipped without installed enricher); template repo conformance against 1.6.0 passed with example enricher active.
 
+## Hotfix 1.6.1 - 1.6.0 testing-report defects - DONE
+
+Source: 1.6.0 testing-report defects (item 161). Scope:
+
+- D-6a (#446): optional relayed media endpoints return valid empty success
+  envelopes.
+- D-3 (#447): legacy `getLyrics` value, metadata, miss and XML contract.
+- D-6b (#448): synthesize legacy `getArtistInfo`/`getAlbumInfo` from Info2.
+
+Merge SHAs:
+
+- D-6a (#446): `01fd9c3807cb8a93ef99c5deb3e4ddaf07a644f3`
+- D-3 (#447): `3c8386f4399a8e707c7a95f12ef6be23f920edb8`
+- D-6b (#448): `99bafbbec2269f7549cdf32a4794f77524f1789b`
+
+Notes:
+
+- D-1/D-2 are fixed in `subshim-provider-yandex` 0.6.3 and require an ops
+  image rebuild (clean 0.6.3, drop the old plugin overlay).
+- D-4 refuted; D-5 ops-only; D-7 expected.
+
 ## Non-goals (do not do without an ADR)
 
 - Pure proxy architecture: standalone remains the primary mode; gateway is a

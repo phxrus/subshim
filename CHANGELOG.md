@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-27
+
 ### Fixed
 - Optional relayed media endpoints (`getPodcasts`, `getNewestPodcasts`,
   `getVideos`, `getChatMessages`) now return valid empty success envelopes
