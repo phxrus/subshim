@@ -20,6 +20,13 @@ The compared frozen surface of plugin_api v1.0 (docs/plugin-api/CHANGELOG.md) is
 * ``Quality`` enum members (name + value).
 * ``StreamHandle.__init__`` parameters (name + annotation).
 * ``Track`` model fields (name + annotation, including inherited fields).
+* ``EnricherProvider`` declared attributes (name + annotation + default) and
+  methods (all methods, abstract or not, with signatures and abstractness
+  flag) in ``src/subshim/core/enricher.py`` — enricher plugin API v1.0 frozen.
+* ``MetadataPatch`` model fields (name + annotation + default) — enricher
+  plugin API v1.0 frozen.
+* ``AudioSource`` declared attributes (name + annotation + default) and
+  methods (signatures) — enricher plugin API v1.0 frozen.
 
 Any change to the strict surface (everything but the MusicProvider ABC rule and
 the additive ProviderFeature / CAPABILITY_METHOD_MAP additions) fails CI
@@ -55,12 +62,16 @@ from dataclasses import dataclass
 
 PROVIDER_PATH = "src/subshim/core/provider.py"
 MODELS_PATH = "src/subshim/core/models.py"
+ENRICHER_PATH = "src/subshim/core/enricher.py"
 ADR_DIR = "docs/adr"
 DEFAULT_BASE = "origin/main"
 
 # A field/member entry: (name, annotation-or-value). Annotation/value may be
 # missing (None) for enum members without an explicit value or untyped fields.
 FieldPair = tuple[str, str | None]
+
+# A declared class attribute/field: (name, annotation, default-value).
+DeclaredAttr = tuple[str, str | None, str | None]
 
 
 @dataclass(frozen=True)
@@ -70,6 +81,7 @@ class MethodSignature:
     name: str
     args: str  # ast.unparse of the arguments node (kinds, defaults, annotations)
     returns: str | None
+    is_abstract: bool = False
 
 
 @dataclass(frozen=True)
@@ -93,6 +105,17 @@ class FrozenSurface:
     track_fields: frozenset[FieldPair]
 
 
+@dataclass(frozen=True)
+class EnricherSurface:
+    """The compared frozen enricher plugin_api v1.0 surface at one commit."""
+
+    enricher_provider_attrs: frozenset[DeclaredAttr]
+    enricher_provider_methods: frozenset[MethodSignature]
+    metadata_patch_fields: frozenset[DeclaredAttr]
+    audio_source_attrs: frozenset[DeclaredAttr]
+    audio_source_methods: frozenset[MethodSignature]
+
+
 def _annotation(node: ast.AST | None) -> str | None:
     if node is None:
         return None
@@ -110,6 +133,7 @@ def _signature(func: ast.FunctionDef | ast.AsyncFunctionDef) -> MethodSignature:
         name=func.name,
         args=ast.unparse(func.args),
         returns=_annotation(func.returns),
+        is_abstract=any(_is_abstractmethod(d) for d in func.decorator_list),
     )
 
 
@@ -283,6 +307,38 @@ def _model_fields(tree: ast.Module, class_name: str) -> frozenset[FieldPair]:
     return frozenset(fields)
 
 
+def _declared_attrs(tree: ast.Module, class_name: str) -> frozenset[DeclaredAttr]:
+    """Return {(name, annotation, default)} for annotated attrs of ``class_name``."""
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef) and node.name == class_name:
+            attrs: set[DeclaredAttr] = set()
+            for item in node.body:
+                if isinstance(item, ast.AnnAssign) and isinstance(
+                    item.target, ast.Name
+                ):
+                    attrs.add(
+                        (
+                            item.target.id,
+                            _annotation(item.annotation),
+                            _value(item.value),
+                        )
+                    )
+            return frozenset(attrs)
+    return frozenset()
+
+
+def _class_methods(tree: ast.Module, class_name: str) -> frozenset[MethodSignature]:
+    """Return signatures for every method defined directly on ``class_name``."""
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef) and node.name == class_name:
+            return frozenset(
+                _signature(item)
+                for item in node.body
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+            )
+    return frozenset()
+
+
 def extract_frozen_surface(provider_source: str, models_source: str) -> FrozenSurface:
     """Parse provider.py and models.py and return the frozen v1.0 surface."""
     provider_tree = ast.parse(provider_source)
@@ -296,6 +352,18 @@ def extract_frozen_surface(provider_source: str, models_source: str) -> FrozenSu
         quality_members=_enum_members(models_tree, "Quality"),
         stream_handle_params=_init_params(models_tree, "StreamHandle"),
         track_fields=_model_fields(models_tree, "Track"),
+    )
+
+
+def extract_enricher_surface(enricher_source: str) -> EnricherSurface:
+    """Parse enricher.py and return the frozen enricher plugin_api v1.0 surface."""
+    tree = ast.parse(enricher_source)
+    return EnricherSurface(
+        enricher_provider_attrs=_declared_attrs(tree, "EnricherProvider"),
+        enricher_provider_methods=_class_methods(tree, "EnricherProvider"),
+        metadata_patch_fields=_declared_attrs(tree, "MetadataPatch"),
+        audio_source_attrs=_declared_attrs(tree, "AudioSource"),
+        audio_source_methods=_class_methods(tree, "AudioSource"),
     )
 
 
@@ -460,6 +528,8 @@ def main(argv: list[str] | None = None) -> int:
     head_provider = _file_at_ref(args.head, PROVIDER_PATH)
     base_models = _file_at_ref(args.base, MODELS_PATH)
     head_models = _file_at_ref(args.head, MODELS_PATH)
+    base_enricher = _file_at_ref(args.base, ENRICHER_PATH)
+    head_enricher = _file_at_ref(args.head, ENRICHER_PATH)
 
     base_abc = extract_abc_surface(base_provider)
     head_abc = extract_abc_surface(head_provider)
@@ -467,6 +537,8 @@ def main(argv: list[str] | None = None) -> int:
 
     base_frozen = extract_frozen_surface(base_provider, base_models)
     head_frozen = extract_frozen_surface(head_provider, head_models)
+    base_enricher_surface = extract_enricher_surface(base_enricher)
+    head_enricher_surface = extract_enricher_surface(head_enricher)
     strict_changes = {
         "SearchResult fields": base_frozen.search_result_fields
         != head_frozen.search_result_fields,
@@ -474,6 +546,16 @@ def main(argv: list[str] | None = None) -> int:
         "StreamHandle.__init__ params": base_frozen.stream_handle_params
         != head_frozen.stream_handle_params,
         "Track fields": base_frozen.track_fields != head_frozen.track_fields,
+        "EnricherProvider attributes": base_enricher_surface.enricher_provider_attrs
+        != head_enricher_surface.enricher_provider_attrs,
+        "EnricherProvider methods": base_enricher_surface.enricher_provider_methods
+        != head_enricher_surface.enricher_provider_methods,
+        "MetadataPatch fields": base_enricher_surface.metadata_patch_fields
+        != head_enricher_surface.metadata_patch_fields,
+        "AudioSource attributes": base_enricher_surface.audio_source_attrs
+        != head_enricher_surface.audio_source_attrs,
+        "AudioSource methods": base_enricher_surface.audio_source_methods
+        != head_enricher_surface.audio_source_methods,
     }
     additive_removals = additive_violations(base_frozen, head_frozen)
 
