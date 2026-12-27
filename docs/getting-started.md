@@ -82,9 +82,11 @@ SUBSHIM_PATH_TEMPLATE={artist}/{album}/{track:02d} - {title}
 ```
 
 These flat variables assemble one upstream (type `subsonic_upstream`) and one
-client without any YAML. `SUBSHIM_DATA_DIR` is where `library.db`, `covers/`,
-and `downloads/` live (`/data` in Docker; on Windows without it set, Subshim
-falls back to `%LOCALAPPDATA%/Subshim`).
+client without any YAML. `SUBSHIM_DATA_DIR` is where state (`library.db`,
+`covers/`) lives (`/data` in Docker; on Windows without it set, Subshim falls
+back to `%LOCALAPPDATA%/Subshim`). Media defaults to `/cache` when it exists
+and is writable (`/cache/downloads` and `/cache/persisted`), otherwise it falls
+back under the effective data directory for 1.5.x/1.6.0 compatibility.
 
 ### Or a full config.yaml
 
@@ -164,8 +166,8 @@ docker run -d --name subshim \
   -p 8080:8080 \
   -v "$PWD/config:/config:ro" \
   -v "$PWD/data:/data" \
-  -v "$PWD/downloads:/data/downloads" \
-  -v "$PWD/persisted:/data/downloads-persisted" \
+  -v "$PWD/cache/downloads:/cache/downloads" \
+  -v "$PWD/cache/persisted:/cache/persisted" \
   -v "$PWD/plugins:/plugins:ro" \
   -e SUBSHIM_UPSTREAM_URL="http://navidrome:4533" \
   -e SUBSHIM_UPSTREAM_USER="me" \
@@ -185,32 +187,33 @@ docker run -d --name subshim \
   -p 8080:8080 \
   -v "$PWD/config:/config:ro" \
   -v "$PWD/data:/data" \
-  -v "$PWD/downloads:/data/downloads" \
-  -v "$PWD/persisted:/data/downloads-persisted" \
+  -v "$PWD/cache/downloads:/cache/downloads" \
+  -v "$PWD/cache/persisted:/cache/persisted" \
   -v "$PWD/plugins:/plugins:ro" \
   subshim:local
 ```
 
 `docker-compose.yml` passes variables from `.env` into the container and mounts
-`./config` to `/config:ro`, `./data` to `/data`, `./downloads` to
-`/data/downloads`, `./persisted` to `/data/downloads-persisted`, and
-`./plugins` to `/plugins:ro`. The compose mounts match the baked default config
-(`docker/config.default.yaml`: `downloads_dir: /data/downloads`,
-`persisted_dir: /data/downloads-persisted` under `SUBSHIM_DATA_DIR=/data`), so
-no download-env overrides are needed for the default layout. See the Compose file
-for the full variable list (`SUBSHIM_STORAGE_MODE`, `SUBSHIM_CACHE_TTL`, …).
+`./config` to `/config:ro`, `./data` to `/data`, `./cache/downloads` to
+`/cache/downloads`, `./cache/persisted` to `/cache/persisted`, and `./plugins`
+to `/plugins:ro`. The compose mounts match the baked default config
+(`docker/config.default.yaml`: `downloads_dir: /cache/downloads`,
+`persisted_dir: /cache/persisted`), so no download-env overrides are needed for
+the default layout. `/data` is state to back up; `/cache` is disposable media
+cache and can be deleted safely. See the Compose file for the full variable
+list (`SUBSHIM_STORAGE_MODE`, `SUBSHIM_CACHE_TTL`, …).
 
 Host prep (run once): create the bind dirs and chown them to uid/gid 1000 so the
 container's `appuser` can write to them — Docker creates missing bind dirs as
 `root:root`, which `appuser` cannot write to:
 
 ```bash
-mkdir -p config data downloads persisted plugins
-chown -R 1000:1000 config data downloads persisted plugins
+mkdir -p config data cache/downloads cache/persisted plugins
+chown -R 1000:1000 config data cache plugins
 ```
 
-Inside the container these are `/config`, `/data`, `/data/downloads` and
-`/data/downloads-persisted`; `/plugins` is the plugin target, owned by
+Inside the container these are `/config`, `/data`, `/cache/downloads` and
+`/cache/persisted`; `/plugins` is the plugin target, owned by
 uid/gid 1000 and mounted read-only for serving. `appuser` is uid/gid 1000.
 
 The image's entry point is `subshim serve --config /config/config.yaml`; mount
@@ -226,26 +229,25 @@ Volumes created by the old image are still owned by `10000`; fix ownership once
 from the host:
 
 ```bash
-sudo chown -R 1000:1000 ./data ./config ./downloads ./persisted ./plugins
+sudo chown -R 1000:1000 ./data ./cache ./config ./plugins
 ```
 
-**Upgrade note — downloads moved from `/cache/*` to `/data/*`:** the 1.5.0 image
-stores downloads under `/data/downloads` (temp cache, swept by TTL) and
-`/data/downloads-persisted` (promoted tracks, never swept), matching
-`SUBSHIM_DATA_DIR=/data`; the baked image `ENV` values
-`SUBSHIM_DOWNLOAD__DOWNLOADS_DIR=/cache/downloads` and
-`SUBSHIM_DOWNLOAD__PERSISTED_DIR=/cache/persisted` are gone (they were image ENV,
-now the baked default config in `docker/config.default.yaml`). Existing
-deployments that mounted `./downloads` at `/cache/downloads` and
-`./persisted` at `/cache/persisted` must remap those mounts to
-`/data/downloads` and `/data/downloads-persisted`, or set
-`SUBSHIM_DOWNLOAD__DOWNLOADS_DIR` / `SUBSHIM_DOWNLOAD__PERSISTED_DIR` explicitly.
-The SQLite `tracks.local_path` rows still point at the old
-`/cache/downloads/...` paths, so those tracks become cache misses — moving the
-files alone does not rewrite the index; re-scan after moving. Before removing
-old host data, copy any persisted files you want to keep — persisted files are
-never swept and grow unbounded, while downloads are disposable and bounded by
-host quota only.
+**Upgrade note — 1.6 state/cache split:** state stays under `/data`
+(`library.db*`, covers), while media returns to `/cache`: `/cache/downloads`
+(temp cache, swept by TTL) and `/cache/persisted` (promoted tracks, never
+swept; renamed from the 1.5.0 default `/data/downloads-persisted`). Existing
+deployments that want the new default layout should move persisted files from
+`/data/downloads-persisted` to `/cache/persisted` and mount
+`./cache/downloads:/cache/downloads` and `./cache/persisted:/cache/persisted`,
+or keep old mounts by setting `SUBSHIM_DOWNLOAD__DOWNLOADS_DIR` and
+`SUBSHIM_DOWNLOAD__PERSISTED_DIR` explicitly. Without a writable `/cache`,
+media falls back under `SUBSHIM_DATA_DIR`, so `SUBSHIM_DATA_DIR=/data` alone
+keeps working. Moving files alone does not rewrite `tracks.local_path` in
+SQLite; re-scan after moving. `/data` should be backed up; `/cache` is safe to
+delete because metadata survives and missing files are returned as Subsonic
+404 (code 70) and re-downloaded in the background when downloads are enabled.
+Persisted files are never swept, so back up `/cache/persisted` if you want to
+keep them without re-downloading.
 
 ## 4. Connect a Subsonic client
 

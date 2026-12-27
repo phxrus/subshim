@@ -5,6 +5,7 @@ from __future__ import annotations
 import socket
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from typer.testing import CliRunner
@@ -272,6 +273,114 @@ def test_preflight_makes_no_network_calls(
     assert Path(settings.download.persisted_dir).is_dir()
 
 
+def test_preflight_min_free_bytes_checks_each_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each checked directory's filesystem must meet download.min_free_bytes."""
+    settings = _settings(tmp_path)
+    settings.download.min_free_bytes = 100
+    persisted = Path(settings.download.persisted_dir)
+    checked: list[Path] = []
+
+    def fake_disk_usage(path: object) -> SimpleNamespace:
+        resolved = Path(str(path))
+        checked.append(resolved)
+        return SimpleNamespace(free=50 if resolved == persisted else 1000)
+
+    monkeypatch.setattr("subshim.core.preflight.shutil.disk_usage", fake_disk_usage)
+
+    with pytest.raises(PreflightError) as excinfo:
+        preflight_runtime_dirs(settings, env={})
+
+    message = str(excinfo.value)
+    assert str(persisted) in message
+    assert "download.min_free_bytes" in message
+    assert "uid 1000" in message
+    assert "errno" in message
+    assert persisted in checked
+    assert Path(settings.storage.sqlite_path).parent in checked
+
+
+def test_preflight_min_free_bytes_sufficient_passes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings(tmp_path)
+    settings.download.min_free_bytes = 100
+
+    monkeypatch.setattr(
+        "subshim.core.preflight.shutil.disk_usage",
+        lambda _path: SimpleNamespace(free=100),
+    )
+
+    preflight_runtime_dirs(settings, env={})
+    assert Path(settings.download.downloads_dir).is_dir()
+
+
+def test_preflight_min_free_bytes_reports_disk_usage_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings(tmp_path)
+    settings.download.min_free_bytes = 100
+
+    def fail_disk_usage(_path: object) -> SimpleNamespace:
+        raise OSError(13, "Permission denied")
+
+    monkeypatch.setattr("subshim.core.preflight.shutil.disk_usage", fail_disk_usage)
+
+    with pytest.raises(PreflightError) as excinfo:
+        preflight_runtime_dirs(settings, env={})
+
+    message = str(excinfo.value)
+    assert "cannot check free space" in message
+    assert "errno=13" in message
+    assert "uid 1000" in message
+
+
+def test_preflight_skips_min_free_check_for_read_only_plugins(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings(tmp_path)
+    settings.download.min_free_bytes = 100
+    plugins = tmp_path / "plugins"
+    plugins.mkdir()
+    checked: list[Path] = []
+
+    def fake_disk_usage(path: object) -> SimpleNamespace:
+        checked.append(Path(str(path)))
+        return SimpleNamespace(free=1000)
+
+    monkeypatch.setattr("subshim.core.preflight.shutil.disk_usage", fake_disk_usage)
+    preflight_runtime_dirs(settings, env={"SUBSHIM_PLUGINS_DIR": str(plugins)})
+    assert plugins not in checked
+
+
+def test_preflight_mkdir_failure_includes_errno(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings(tmp_path)
+    target = Path(settings.download.downloads_dir)
+    real_mkdir = Path.mkdir
+
+    def deny_mkdir(
+        self: Path,
+        mode: int = 0o777,
+        parents: bool = False,
+        exist_ok: bool = False,
+    ) -> None:
+        if self == target:
+            raise PermissionError(13, "Permission denied")
+        real_mkdir(self, mode=mode, parents=parents, exist_ok=exist_ok)
+
+    monkeypatch.setattr(Path, "mkdir", deny_mkdir)
+
+    with pytest.raises(PreflightError) as excinfo:
+        preflight_runtime_dirs(settings, env={})
+
+    message = str(excinfo.value)
+    assert str(target) in message
+    assert "errno=13" in message
+
+
 def test_cli_serve_preflight_creates_dirs_before_server(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -280,6 +389,7 @@ def test_cli_serve_preflight_creates_dirs_before_server(
         "SUBSHIM_SERVER__PORT": None,
         "SUBSHIM_CONFIG_FILE": None,
         "SUBSHIM_PLUGINS_DIR": None,
+        "SUBSHIM_CACHE_DIR": None,
     }
     for key, value in os_env.items():
         if value is None:
@@ -306,7 +416,7 @@ def test_cli_serve_preflight_creates_dirs_before_server(
             (data_dir / "library.db").parent.is_dir(),
             (data_dir / "covers").is_dir(),
             (data_dir / "downloads").is_dir(),
-            (data_dir / "downloads-persisted").is_dir(),
+            (data_dir / "persisted").is_dir(),
         ]
 
     monkeypatch.setattr(uvicorn, "run", fake_run)

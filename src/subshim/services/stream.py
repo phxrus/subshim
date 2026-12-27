@@ -320,7 +320,22 @@ class StreamService:
                 cache="stream",
             )
             # File exists locally — serve it from the file
-            local_handle = await self._open_local_file(mapping.local_path)
+            try:
+                local_handle = await self._open_local_file(mapping.local_path)
+            except FileNotFoundError:
+                redownload_task = (
+                    self._schedule_download(provider.id, external_id, quality)
+                    if cache
+                    else None
+                )
+                logger.warning(
+                    "local_file_missing",
+                    provider=provider.id,
+                    external_id=external_id,
+                    local_path=mapping.local_path,
+                    redownload_scheduled=redownload_task is not None,
+                )
+                raise
             if byte_range is not None:
                 return await _slice_handle(
                     local_handle, byte_range, local_handle.content_length

@@ -10,6 +10,7 @@ so secret values never reach stdout.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Annotated, Any, cast
 
@@ -35,6 +36,7 @@ _CONFIG_SECTIONS: tuple[str, ...] = (
     "upstreams",
     "clients",
     "auth",
+    "cache_dir",
     "storage",
     "logging",
     "observability",
@@ -89,6 +91,89 @@ def _canonical_dump(settings: Settings) -> dict[str, Any]:
     return cast(dict[str, Any], mask_config(canonical))
 
 
+def _nearest_existing_ancestor(path: Path) -> Path:
+    current = path
+    while not current.exists():
+        parent = current.parent
+        if parent == current:
+            break
+        current = parent
+    return current
+
+
+def _directory_path_error(raw_path: str) -> str | None:
+    path = Path(raw_path)
+    if path.exists():
+        if not path.is_dir():
+            return f"{path} exists and is not a directory"
+        if not os.access(path, os.W_OK | os.X_OK):
+            return f"{path} is not writable"
+        return None
+    ancestor = _nearest_existing_ancestor(path)
+    if not ancestor.exists():
+        return f"no existing parent directory for {path}"
+    if not ancestor.is_dir():
+        return f"{ancestor} exists and is not a directory"
+    if not os.access(ancestor, os.W_OK | os.X_OK):
+        return f"{ancestor} is not writable"
+    return None
+
+
+def _file_path_error(raw_path: str) -> str | None:
+    path = Path(raw_path)
+    if path.exists():
+        if path.is_dir():
+            return f"{path} is a directory, expected a file"
+        if not os.access(path, os.W_OK):
+            return f"{path} is not writable"
+        return None
+    return _directory_path_error(str(path.parent))
+
+
+def _effective_path_errors(settings: Settings) -> list[tuple[str, str]]:
+    """Validate configured filesystem paths without creating anything.
+
+    Only paths explicitly present in YAML/env are checked, so a default
+    configuration can still be validated on a host that does not have the
+    container's /data or /cache mounts.
+    """
+    errors: list[tuple[str, str]] = []
+    if settings.data_dir:
+        message = _directory_path_error(settings.data_dir)
+        if message is not None:
+            errors.append(("data_dir", message))
+    if settings._explicit_cache_dir:
+        message = _directory_path_error(settings.cache_dir)
+        if message is not None:
+            errors.append(("cache_dir", message))
+    if "sqlite_path" in settings.storage.model_fields_set:
+        message = _file_path_error(settings.storage.sqlite_path)
+        if message is not None:
+            errors.append(("storage.sqlite_path", message))
+    if "cover_cache_dir" in settings.storage.model_fields_set:
+        message = _directory_path_error(settings.storage.cover_cache_dir)
+        if message is not None:
+            errors.append(("storage.cover_cache_dir", message))
+    if "downloads_dir" in settings._explicit_download_dirs:
+        message = _directory_path_error(settings.download.downloads_dir)
+        if message is not None:
+            errors.append(("download.downloads_dir", message))
+    if "persisted_dir" in settings._explicit_download_dirs:
+        message = _directory_path_error(settings.download.persisted_dir)
+        if message is not None:
+            errors.append(("download.persisted_dir", message))
+    return errors
+
+
+def _echo_effective_dirs(settings: Settings) -> None:
+    typer.echo("Effective directories:")
+    typer.echo(f"  cache_dir: {settings.cache_dir}")
+    typer.echo(f"  storage.sqlite_path: {settings.storage.sqlite_path}")
+    typer.echo(f"  storage.cover_cache_dir: {settings.storage.cover_cache_dir}")
+    typer.echo(f"  download.downloads_dir: {settings.download.downloads_dir}")
+    typer.echo(f"  download.persisted_dir: {settings.download.persisted_dir}")
+
+
 @config_app.command("validate")
 def config_validate(
     config: Annotated[
@@ -108,8 +193,15 @@ def config_validate(
     printed with its configuration key path.  No file is written and no
     provider or network is contacted.
     """
-    _load_effective_config(config)
+    settings = _load_effective_config(config)
+    path_errors = _effective_path_errors(settings)
+    if path_errors:
+        _echo_error(f"Configuration path validation failed for {config}:")
+        for key_path, message in path_errors:
+            _echo_error(f"  {key_path}: {message}")
+        raise typer.Exit(code=1)
     typer.echo(f"Configuration is valid: {config}")
+    _echo_effective_dirs(settings)
 
 
 @config_app.command("dump")
@@ -132,6 +224,12 @@ def config_dump(
     deliberately no flag to show secret values.
     """
     settings = _load_effective_config(config)
+    path_errors = _effective_path_errors(settings)
+    if path_errors:
+        _echo_error(f"Configuration path validation failed for {config}:")
+        for key_path, message in path_errors:
+            _echo_error(f"  {key_path}: {message}")
+        raise typer.Exit(code=1)
     typer.echo(
         yaml.safe_dump(
             _canonical_dump(settings),

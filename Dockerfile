@@ -46,8 +46,8 @@ RUN uv pip install --no-deps -e .
 FROM python:3.12-slim AS runtime
 
 # Non-root user. uid/gid 1000 matches the usual first host user.
-# Bind-mounted dirs that Docker creates (e.g. /data/downloads,
-# /data/downloads-persisted, /config, /data, /plugins) are owned root:root on
+# Bind-mounted dirs that Docker creates (e.g. /cache/downloads,
+# /cache/persisted, /config, /data, /plugins) are owned root:root on
 # the host, so the host must chown them to 1000:1000 (see the
 # docker-compose.yml host prep comment). Existing volumes created by 1.0.0
 # (uid 10000) need a one-time `chown -R 1000:1000 /data`
@@ -80,15 +80,15 @@ ENV PATH="/app/.venv/bin:$PATH"
 # Copy source (for entry points, config)
 COPY --from=builder /app/src ./src
 
-# Data directories. /data holds library.db, covers, and the default download
-# directories /data/downloads (tmp cache, swept by TTL) and
-# /data/downloads-persisted (starred / rating>=promote_min_rating, never swept).
+# State and cache directories. /data holds library.db and covers (state to back
+# up); /cache holds media: /cache/downloads (tmp cache, swept by TTL) and
+# /cache/persisted (starred / rating>=promote_min_rating, never swept).
 # /plugins is the plugin target (mounted read-only at run time); /config holds
 # the optional config.yaml. Download paths are set in docker/config.default.yaml
 # rather than baked into ENV so users can override them via SUBSHIM_* or YAML.
 ENV SUBSHIM_PLUGINS_DIR=/plugins
-RUN mkdir -p /data/downloads /data/downloads-persisted /config /music /plugins \
-    && chown -R appuser:appuser /data /config /plugins
+RUN mkdir -p /data /cache /cache/downloads /cache/persisted /config /music /plugins \
+    && chown -R appuser:appuser /data /cache /config /plugins
 
 # Default config so the container starts without a mounted config file.
 # Replace it at run time (mount your own /config/config.yaml or use the

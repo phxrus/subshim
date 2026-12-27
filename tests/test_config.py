@@ -118,6 +118,7 @@ def test_yaml_only_no_env(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_data_dir_sets_paths(monkeypatch: pytest.MonkeyPatch) -> None:
     """data_dir updates sqlite_path, cover_cache_dir, downloads_dir, persisted_dir."""
     # Need minimal upstream/client to pass validators
+    monkeypatch.setattr(config_module, "_cache_dir_is_writable", lambda _path: False)
     monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
     monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
     monkeypatch.setenv("SUBSHIM_DATA_DIR", "/custom/data")
@@ -126,8 +127,9 @@ def test_data_dir_sets_paths(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert settings.storage.sqlite_path == "/custom/data/library.db"
     assert settings.storage.cover_cache_dir == "/custom/data/covers"
+    assert settings.cache_dir == "/custom/data"
     assert settings.download.downloads_dir == "/custom/data/downloads"
-    assert settings.download.persisted_dir == "/custom/data/downloads-persisted"
+    assert settings.download.persisted_dir == "/custom/data/persisted"
 
 
 def test_data_dir_does_not_override_custom_paths(
@@ -203,6 +205,7 @@ def test_data_dir_fills_download_dirs_when_unset(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """DATA_DIR still fills downloads/persisted dirs when unset."""
+    monkeypatch.setattr(config_module, "_cache_dir_is_writable", lambda _path: False)
     monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
     monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
     monkeypatch.setenv("SUBSHIM_DATA_DIR", "/custom/data")
@@ -210,7 +213,92 @@ def test_data_dir_fills_download_dirs_when_unset(
     settings = Settings(_env_file=None)  # type: ignore[call-arg]
 
     assert settings.download.downloads_dir == "/custom/data/downloads"
-    assert settings.download.persisted_dir == "/custom/data/downloads-persisted"
+    assert settings.download.persisted_dir == "/custom/data/persisted"
+
+
+def test_effective_cache_dir_uses_writable_cache_mount(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A writable /cache mount separates media from /data state."""
+    monkeypatch.setattr(config_module, "_cache_dir_is_writable", lambda _path: True)
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
+    monkeypatch.setenv("SUBSHIM_DATA_DIR", "/data")
+
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    assert settings.storage.sqlite_path == "/data/library.db"
+    assert settings.storage.cover_cache_dir == "/data/covers"
+    assert settings.cache_dir == "/cache"
+    assert settings.download.downloads_dir == "/cache/downloads"
+    assert settings.download.persisted_dir == "/cache/persisted"
+
+
+def test_cache_dir_is_writable_returns_false_on_oserror(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail_is_dir(_self: Path) -> bool:
+        raise OSError("stat failed")
+
+    monkeypatch.setattr(Path, "is_dir", fail_is_dir)
+
+    assert config_module._cache_dir_is_writable(Path("/cache")) is False
+
+
+def test_cache_dir_fallback_uses_data_dir(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without a usable /cache mount, media stays under the effective data_dir."""
+    monkeypatch.setattr(config_module, "_cache_dir_is_writable", lambda _path: False)
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
+    monkeypatch.setenv("SUBSHIM_DATA_DIR", "/srv/subshim/data")
+
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    assert settings.cache_dir == "/srv/subshim/data"
+    assert settings.download.downloads_dir == "/srv/subshim/data/downloads"
+    assert settings.download.persisted_dir == "/srv/subshim/data/persisted"
+
+
+def test_explicit_cache_dir_env_and_yaml(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Explicit cache_dir (env over YAML) drives default media directories."""
+    monkeypatch.setattr(config_module, "_cache_dir_is_writable", lambda _path: False)
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
+
+    yaml_settings = Settings(cache_dir="/yaml/cache/", _env_file=None)  # type: ignore[call-arg]
+    assert yaml_settings.cache_dir == "/yaml/cache"
+    assert yaml_settings.download.downloads_dir == "/yaml/cache/downloads"
+    assert yaml_settings.download.persisted_dir == "/yaml/cache/persisted"
+
+    monkeypatch.setenv("SUBSHIM_CACHE_DIR", "/env/cache")
+    env_settings = Settings(cache_dir="/yaml/cache", _env_file=None)  # type: ignore[call-arg]
+    assert env_settings.cache_dir == "/env/cache"
+    assert env_settings.download.downloads_dir == "/env/cache/downloads"
+    assert env_settings.download.persisted_dir == "/env/cache/persisted"
+
+
+def test_explicit_download_dirs_beat_cache_dir(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Explicit YAML/env media paths win over cache_dir defaults."""
+    monkeypatch.setattr(config_module, "_cache_dir_is_writable", lambda _path: True)
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
+    monkeypatch.setenv("SUBSHIM_CACHE_DIR", "/env/cache")
+    monkeypatch.setenv("SUBSHIM_DOWNLOAD__DOWNLOADS_DIR", "/env/custom-downloads")
+
+    settings = Settings(
+        download={"persisted_dir": "/yaml/custom-persisted"},  # type: ignore[arg-type]
+        _env_file=None,  # type: ignore[call-arg]
+    )
+
+    assert settings.cache_dir == "/env/cache"
+    assert settings.download.downloads_dir == "/env/custom-downloads"
+    assert settings.download.persisted_dir == "/yaml/custom-persisted"
 
 
 def test_path_template(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -369,6 +457,7 @@ def test_orphan_max_age_seconds_negative_rejected(
 )
 def test_windows_default_data_dir_no_env(monkeypatch: pytest.MonkeyPatch) -> None:
     """On Windows, missing SUBSHIM_DATA_DIR falls back to LOCALAPPDATA/Subshim."""
+    monkeypatch.setattr(config_module, "_cache_dir_is_writable", lambda _path: False)
     monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
     monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
     monkeypatch.setattr(platform, "system", lambda: "Windows")
@@ -380,13 +469,14 @@ def test_windows_default_data_dir_no_env(monkeypatch: pytest.MonkeyPatch) -> Non
     assert settings.storage.sqlite_path == f"{expected}/library.db"
     assert settings.storage.cover_cache_dir == f"{expected}/covers"
     assert settings.download.downloads_dir == f"{expected}/downloads"
-    assert settings.download.persisted_dir == f"{expected}/downloads-persisted"
+    assert settings.download.persisted_dir == f"{expected}/persisted"
 
 
 def test_windows_default_data_dir_not_applied_on_linux(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """On non-Windows, missing SUBSHIM_DATA_DIR keeps the /data defaults."""
+    monkeypatch.setattr(config_module, "_cache_dir_is_writable", lambda _path: False)
     monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
     monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
     monkeypatch.setattr(platform, "system", lambda: "Linux")
@@ -395,8 +485,8 @@ def test_windows_default_data_dir_not_applied_on_linux(
 
     assert settings.storage.sqlite_path == "/data/library.db"
     assert settings.storage.cover_cache_dir == "/data/covers"
-    assert settings.download.downloads_dir == "downloads"
-    assert settings.download.persisted_dir == "downloads-persisted"
+    assert settings.download.downloads_dir == "/data/downloads"
+    assert settings.download.persisted_dir == "/data/persisted"
 
 
 def test_windows_data_dir_localappdata_set_expands() -> None:

@@ -110,8 +110,8 @@ storage:
 
 download:
   enabled: false
-  downloads_dir: "/data/downloads"
-  persisted_dir: "/data/downloads-persisted"
+  downloads_dir: "/cache/downloads"
+  persisted_dir: "/cache/persisted"
 """
 
 

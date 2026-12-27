@@ -32,7 +32,9 @@ htmlcov/
 .DS_Store
 Thumbs.db
 
-# Runtime media cache (downloads_dir default)
+# Runtime state/cache (data_dir default /data, cache_dir default /cache)
+/data/
+/cache/
 /downloads/
 /persisted/
 /plugins/

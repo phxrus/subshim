@@ -46,19 +46,23 @@ def test_compose_mounts_match_image_defaults(
         (ROOT / "docker" / "config.default.yaml").read_text("utf-8")
     )
     image_settings = Settings.model_validate(default_config)
-    assert image_settings.download.downloads_dir == "/data/downloads"
-    assert image_settings.download.persisted_dir == "/data/downloads-persisted"
+    assert image_settings.download.downloads_dir == "/cache/downloads"
+    assert image_settings.download.persisted_dir == "/cache/persisted"
 
     monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
     monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
     monkeypatch.setenv("SUBSHIM_DATA_DIR", "/data")
+    monkeypatch.setattr(
+        "subshim.core.config._cache_dir_is_writable", lambda _path: True
+    )
     code_defaults = Settings(_env_file=None)  # type: ignore[call-arg]
-    assert code_defaults.download.downloads_dir == "/data/downloads"
-    assert code_defaults.download.persisted_dir == "/data/downloads-persisted"
+    assert code_defaults.cache_dir == "/cache"
+    assert code_defaults.download.downloads_dir == "/cache/downloads"
+    assert code_defaults.download.persisted_dir == "/cache/persisted"
 
     mounts = _compose_mounts()
-    assert mounts["/data/downloads"] == ("./downloads", "rw")
-    assert mounts["/data/downloads-persisted"] == ("./persisted", "rw")
+    assert mounts["/cache/downloads"] == ("./cache/downloads", "rw")
+    assert mounts["/cache/persisted"] == ("./cache/persisted", "rw")
     assert mounts["/plugins"] == ("./plugins", "ro")
     assert mounts["/config"] == ("./config", "ro")
     assert mounts["/data"] == ("./data", "rw")
@@ -77,29 +81,26 @@ def test_dockerfile_plugins_constraints_and_paths() -> None:
     assert "ENV SUBSHIM_PLUGINS_DIR=/plugins" in dockerfile
     assert "SUBSHIM_DOWNLOAD__DOWNLOADS_DIR" not in dockerfile
     assert "SUBSHIM_DOWNLOAD__PERSISTED_DIR" not in dockerfile
-    assert "/cache/downloads" not in dockerfile
-    assert "/cache/persisted" not in dockerfile
     assert (
-        "RUN mkdir -p /data/downloads /data/downloads-persisted "
+        "RUN mkdir -p /data /cache /cache/downloads /cache/persisted "
         "/config /music /plugins" in dockerfile
     )
-    assert "chown -R appuser:appuser /data /config /plugins" in dockerfile
+    assert "chown -R appuser:appuser /data /cache /config /plugins" in dockerfile
     assert "uv export --frozen --no-dev" in dockerfile
     assert "--output-file /app/constraints.txt" in dockerfile
     assert "COPY --from=builder /app/constraints.txt /app/constraints.txt" in dockerfile
     assert "test -r /app/constraints.txt" in dockerfile
 
     assert "./plugins:/plugins:ro" in compose
-    assert "./downloads:/data/downloads" in compose
-    assert "./persisted:/data/downloads-persisted" in compose
-    assert "/cache/" not in compose
-    assert "/cache/" not in env_example
-    assert "downloads:/data/downloads" in makefile
-    assert "persisted:/data/downloads-persisted" in makefile
+    assert "./cache/downloads:/cache/downloads" in compose
+    assert "./cache/persisted:/cache/persisted" in compose
+    assert "SUBSHIM_CACHE_DIR=/cache" in env_example
+    assert "cache/downloads:/cache/downloads" in makefile
+    assert "cache/persisted:/cache/persisted" in makefile
     assert "plugins:/plugins:ro" in makefile
-    assert "/cache/" not in smoke
-    assert "/data/downloads" in smoke
-    assert "/data/downloads-persisted" in smoke
+    assert "/cache/downloads" in smoke
+    assert "/cache/persisted" in smoke
+    assert "/data/downloads" not in smoke
     assert "/plugins/" in gitignore.splitlines()
 
 
@@ -139,5 +140,5 @@ def test_plugin_fixture_writes_wheelhouse_and_configs(tmp_path: Path) -> None:
     assert manifest == {"plugins": [f"{PLUGIN_NAME}=={PLUGIN_VERSION}"]}
     config = yaml.safe_load((tmp_path / "config" / "config.yaml").read_text("utf-8"))
     assert config["upstreams"][0]["type"] == "yandex"
-    assert config["download"]["downloads_dir"] == "/data/downloads"
-    assert config["download"]["persisted_dir"] == "/data/downloads-persisted"
+    assert config["download"]["downloads_dir"] == "/cache/downloads"
+    assert config["download"]["persisted_dir"] == "/cache/persisted"

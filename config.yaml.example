@@ -32,6 +32,11 @@ clients:
   - username: "your_client_username"
     password: "your_client_password"
 
+# State (/data: library.db, covers) and cache (/cache: media). cache_dir
+# defaults to /cache when it exists and is writable, otherwise to the effective
+# data directory (1.5.x/1.6.0 compatibility). Explicit values win.
+# cache_dir: "/cache"
+
 storage:
   backend: "sqlite"
   sqlite_path: "/data/library.db"
@@ -63,8 +68,11 @@ download:
   enabled: false                  # true - on stream miss, cache the track in background
   concurrent_downloads: 3
   chunk_size: 8192
-  downloads_dir: "downloads"      # relative to cwd unless SUBSHIM_DATA_DIR is set
-  persisted_dir: "downloads-persisted"
+  # Defaults resolve to {cache_dir}/downloads and {cache_dir}/persisted
+  # (/cache/downloads and /cache/persisted when /cache is writable, else under
+  # SUBSHIM_DATA_DIR). Uncomment to override explicitly:
+  # downloads_dir: "/cache/downloads"
+  # persisted_dir: "/cache/persisted"
   min_free_bytes: 0               # refuse new downloads when free space < N bytes (0 = disabled)
 
 # storage_mode - what happens to a downloaded file
