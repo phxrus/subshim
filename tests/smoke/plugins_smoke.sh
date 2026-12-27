@@ -198,7 +198,10 @@ case "${noop_out}" in
 esac
 
 echo "== 4. server with plugin config (offline, /plugins read-only) =="
+# This section parses structured startup events, so it opts into JSON logs
+# (the console format is the default since 1.6.3).
 docker run -d --name "${PLUGIN_CONTAINER}" --network none \
+  -e LOG_FORMAT=json \
   -v "${CONFIG_DIR}:/config:ro" \
   -v "${PLUGIN_DIR}:/plugins:ro" \
   "${IMAGE}" >/dev/null
