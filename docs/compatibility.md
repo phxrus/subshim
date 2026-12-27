@@ -123,9 +123,11 @@ without the `.view` suffix) return the envelope field `similarSongs` /
 - **Relay fallback** — only a provider without the capability relays. Relay is
   passthrough per ADR-0027 with the ADR-0033 ID rewriting: when relaying to
   `subsonic_upstream`, the `subsonic_upstream:` provider prefix and the kind
-  segment are stripped before the call, and `song`/`coverArt` ids in the
-  response are canonicalized to `<provider>:<kind>:<external>`; other prefixes
-  pass through unchanged.
+  segment are stripped before the call, and response `song` entries are
+  rewritten with the relaying `subsonic_upstream` prefix (`id`, `artistId`,
+  `albumId` to `<subsonic_upstream>:<kind>:<external>`; `coverArt` to
+  `<subsonic_upstream>:<artwork-id>` after ADR-0027 item 9 hashless
+  normalization); other prefixes pass through unchanged.
 - **No upstream, no capability** — empty envelope (`status: ok`, empty `song`
   list) with HTTP 200, not an error.
 - **Formats** — JSON (`f=json`) and XML (`f=xml`) are both supported.
@@ -151,7 +153,9 @@ envelope identity fields, which are normalized to subshim:
   wrapper keys and raw upstream `similarArtist[]` IDs (see
   [ADR-0027](adr/0027-subsonic-compatibility-fixes.md)), and except the
   `getSimilarSongs`/`getSimilarSongs2` relay fallback and `getTopSongs`, which
-  canonicalize entity and coverArt ids to `<provider>:<kind>:<external>`
+  rewrite `id`/`artistId`/`albumId` to
+  `<subsonic_upstream>:<kind>:<external>` and `coverArt` to
+  `<subsonic_upstream>:<artwork-id>`
   ([ADR-0033](adr/0033-unified-id-scheme.md));
 - an upstream HTTP 200 carrying a `subsonic-response` with `status: failed`
   is forwarded unchanged (its `type`/`serverVersion` are already subshim's own

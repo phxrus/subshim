@@ -5,9 +5,12 @@ Status: Accepted
 Date: 2026-12-12
 
 Amended: 2026-12-27 (ADR-0033 unified ID scheme: relayed
-getSimilarSongs/getSimilarSongs2 fallback and getTopSongs canonicalize entity
-and coverArt ids to `<provider>:<kind>:<external>` and strip the kind segment
-for `subsonic_upstream` ids; envelope identity normalization is unchanged)
+getSimilarSongs/getSimilarSongs2 fallback and getTopSongs rewrite entity ids
+(`id`, `artistId`, `albumId`) to
+`<subsonic_upstream>:<kind>:<external>` and `coverArt` to
+`<subsonic_upstream>:<artwork-id>`, and strip the kind segment for
+`subsonic_upstream` ids before the relay call; envelope identity
+normalization is unchanged)
 
 ## Context
 
