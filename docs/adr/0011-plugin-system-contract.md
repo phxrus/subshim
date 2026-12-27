@@ -70,27 +70,31 @@ declared extra must be named `subshim-plugin-api-<PLUGIN_API_VERSION>` to match.
 
 ### 2) CLI: `subshim plugins list`
 
-New CLI command `subshim plugins list` outputs a table:
+The `subshim plugins list` command outputs a `Providers` table:
 
-| Name | Version | Plugin API | Status | Reason |
-|------|---------|------------|--------|--------|
-| local | <core-version> | built-in | enabled | — |
-| subshim_upstream | <core-version> | built-in | enabled | — |
-| yandex | 1.2.0 | 1 | enabled | — |
-| broken_provider | 0.1.0 | 1 | disabled | import error: No module named ... |
+| Name | ID | Source | Package version | Plugin API (declared / expected) | Status | Skip reason | Error | Capabilities |
+|------|----|--------|-----------------|--------------------------------|--------|-------------|-------|--------------|
+| local | local | subshim#local | <core-version> | — / 1 | loaded | — | — | search, get_track, ... |
+| subsonic_upstream | subsonic_upstream | subshim#subsonic_upstream | <core-version> | — / 1 | loaded | — | — | search, get_track, ... |
+| yandex | yandex | subshim-provider-yandex#yandex | 1.2.0 | 1 / 1 | loaded | — | — | search, get_track, ... |
+| broken_provider | — | subshim-provider-broken#broken_provider | 0.1.0 | 1 / 1 | failed | load_failed | import error: No module named ... | — |
 
-For built-in providers the `Plugin API` column shows `built-in` (not a
-numeric version), because they have no separate package metadata to read it
-from. Status values: `enabled` / `disabled`. Reason is populated only for
-disabled providers (e.g. version mismatch, import error, instantiation failure).
+For built-in providers the `Plugin API (declared / expected)` column shows
+`— / 1`, because they have no separate package metadata to read a declared
+version from. Status values: `loaded` / `failed` / `skipped`. `Skip reason`
+holds the reason code for skipped/failed providers and `Error` holds the
+exception text for failed providers (e.g. version mismatch, import error,
+instantiation failure). The command also prints an `Enrichers` table with the
+same first nine columns plus `Priority` and `Enabled`.
 
 ### 3) Isolation of a broken provider
 
 Provider import and instantiation happen inside `try/except` at registration.
 Any exception is logged (`Plugin <name> failed to load: <error>`) and
 registration continues. The process keeps running. Failed providers appear in
-`subshim plugins list` with `status = disabled` and the reason in the `Reason`
-column. The full stack trace is available in the logs.
+`subshim plugins list` with `Status` = `failed`, `Skip reason` = `load_failed`,
+and the error text in the `Error` column. The full stack trace is available in
+the logs.
 
 ### 4) Compatibility with MusicProvider ABC
 
