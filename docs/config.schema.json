@@ -225,7 +225,7 @@
           "type": "object"
         },
         "format": {
-          "default": "json",
+          "default": "console",
           "enum": [
             "json",
             "console"

@@ -7,16 +7,17 @@ rendering.
 
 Two renderers (R1):
 
-* ``json`` (default): one JSON object per line, existing field names unchanged
-  plus ``level`` and ``timestamp``.
-* ``console`` (R3): a single human line per event::
+* ``console`` (default, owner decision): a single human line per event::
 
       <timestamp> <LEVEL> <component> <message>  [key=value ...]
 
   ``LEVEL`` is a 4-char padded name (``DBG ``/``INFO``/``WARN``/``ERR ``/``CRIT``),
   ``component`` is the last logger segment, fields are sorted by name and
   values containing spaces, ``=``, ``&`` or quotes are double-quoted. ANSI
-  codes are emitted only when stdout is a TTY and ``NO_COLOR`` is unset.
+  colors are always emitted except when ``NO_COLOR`` is set (owner decision:
+  colors stay on for non-TTY ``docker logs``/Portainer/filters too).
+* ``json``: one JSON object per line, existing field names unchanged
+  plus ``level`` and ``timestamp``.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ import logging
 import os
 import re
 import sys
+import urllib.parse
 from collections.abc import Iterable, Mapping
 from typing import IO, Any
 
@@ -38,21 +40,18 @@ from subshim.core.config import LoggingConfig, get_settings
 from subshim.core.config_secrets import SECRET_ENV_VARS
 
 _LEVELS: dict[str, int] = {
-    "trace": logging.DEBUG,
     "debug": logging.DEBUG,
     "info": logging.INFO,
     "warning": logging.WARNING,
-    "warn": logging.WARNING,
     "error": logging.ERROR,
     "critical": logging.CRITICAL,
 }
 
-#: 4-char padded console level names (R2).
+#: 4-char padded console level names (R2; exactly five levels).
 _SHORT_LEVELS = {
     "debug": "DBG ",
     "info": "INFO",
     "warning": "WARN",
-    "warn": "WARN",
     "error": "ERR ",
     "critical": "CRIT",
 }
@@ -298,6 +297,27 @@ def sanitize_url(url: str) -> str:
     return redact_text(url)
 
 
+def _console_url(url: str) -> str:
+    """Truncate a URL for console lines: ``scheme://host[:port]/path`` (R3).
+
+    The query is dropped entirely — the full query is never logged — and
+    userinfo is masked. Non-absolute strings (for example bare paths) fall
+    back to credential-masked text. JSON lines keep the masked full URL
+    (existing field values are preserved there).
+    """
+    redacted = redact_text(url)
+    try:
+        parts = urllib.parse.urlsplit(redacted)
+    except ValueError:
+        return redacted
+    if not parts.scheme:
+        return redacted
+    netloc = parts.netloc
+    if "@" in netloc:
+        netloc = netloc.rsplit("@", 1)[-1]
+    return f"{parts.scheme}://{netloc}{parts.path}"
+
+
 def _redact_value(value: Any) -> Any:
     if isinstance(value, str):
         return redact_text(value)
@@ -389,7 +409,9 @@ class _ConsoleRenderer:
     """Render one structlog event as an R3 console line (returns a string)."""
 
     def __init__(self, *, colors: bool) -> None:
-        self._colors = colors and _stream_is_tty() and not _no_color()
+        # Owner decision: ANSI colors are ALWAYS enabled (including non-TTY
+        # docker logs / Portainer / filters); only NO_COLOR disables them.
+        self._colors = colors and not _no_color()
 
     def __call__(
         self, logger: WrappedLogger, method_name: str, event_dict: EventDict
@@ -459,7 +481,7 @@ def _format_console_value(key: str, value: Any) -> str:
     ):
         text = f"{float(value):.1f}ms"
     elif key == "url" and isinstance(value, str):
-        text = sanitize_url(value)
+        text = _console_url(value)
     elif isinstance(value, bool):
         text = "true" if value else "false"
     elif isinstance(value, int):
@@ -481,10 +503,6 @@ def _quote_value(text: str) -> str:
         escaped = text.replace("\\", "\\\\").replace('"', '\\"')
         return f'"{escaped}"'
     return text
-
-
-def _stream_is_tty() -> bool:
-    return sys.stdout.isatty()
 
 
 def _no_color() -> bool:

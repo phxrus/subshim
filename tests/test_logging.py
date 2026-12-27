@@ -163,7 +163,10 @@ def test_json_format_includes_required_fields_and_extra_fields(
     assert "timestamp" in stdlib_event
 
 
-def test_console_format_is_plain_text(capsys: pytest.CaptureFixture[str]) -> None:
+def test_console_format_is_plain_text(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("NO_COLOR", raising=False)
     configure_logging(
         LoggingConfig(
             level="info",
@@ -178,7 +181,7 @@ def test_console_format_is_plain_text(capsys: pytest.CaptureFixture[str]) -> Non
     line = next(line for line in output.splitlines() if "console_event" in line)
     assert not line.lstrip().startswith("{")
     assert "service=subshim" not in line  # console has no service=subshim (JSON only)
-    assert "\x1b[" not in output
+    assert "\x1b[" in output  # owner decision: colors always on without NO_COLOR
 
 
 def test_suppress_drops_listed_loggers_and_children(
@@ -311,6 +314,105 @@ def test_sanitize_url_removes_credential_parameters() -> None:
     )
 
 
+def test_default_logging_format_is_console() -> None:
+    """Owner decision: LOG_FORMAT=console is the default, not json."""
+    cfg = LoggingConfig()
+    assert cfg.format == "console"
+    assert cfg.level == "info"
+
+
+def test_short_log_env_aliases(monkeypatch: pytest.MonkeyPatch) -> None:
+    """LOG_LEVEL/LOG_FORMAT/LOG_ACCESS/LOG_LEVEL_<COMPONENT> are honored as
+    aliases for the SUBSHIM_LOGGING__* variables (spec acceptance)."""
+    monkeypatch.delenv("SUBSHIM_LOGGING__LEVEL", raising=False)
+    monkeypatch.delenv("SUBSHIM_LOGGING__FORMAT", raising=False)
+    monkeypatch.delenv("SUBSHIM_LOGGING__ACCESS", raising=False)
+    monkeypatch.delenv("SUBSHIM_LOGGING__COMPONENT_LEVELS", raising=False)
+    monkeypatch.setenv("LOG_LEVEL", "debug")
+    monkeypatch.setenv("LOG_FORMAT", "json")
+    monkeypatch.setenv("LOG_ACCESS", "0")
+    monkeypatch.setenv("LOG_LEVEL_RELAY", "error")
+
+    cfg = LoggingConfig()
+    assert cfg.level == "debug"
+    assert cfg.format == "json"
+    assert cfg.access is False
+    assert cfg.component_levels == {"relay": "error"}
+
+
+def test_short_log_env_aliases_yield_to_explicit_env(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """SUBSHIM_LOGGING__* wins over the short LOG_* aliases when both are set."""
+    monkeypatch.setenv("SUBSHIM_LOGGING__LEVEL", "error")
+    monkeypatch.setenv("LOG_LEVEL", "debug")
+    monkeypatch.setenv("SUBSHIM_LOGGING__FORMAT", "json")
+    monkeypatch.setenv("LOG_FORMAT", "console")
+    path = _write_config(tmp_path, "logging:\n  level: info\n  format: console\n")
+
+    settings = load_config(path)
+
+    assert settings.logging.level == "error"
+    assert settings.logging.format == "json"
+
+
+def test_short_log_env_aliases_override_yaml(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """LOG_* beats the config file (env precedence), like SUBSHIM_LOGGING__*."""
+    monkeypatch.delenv("SUBSHIM_LOGGING__LEVEL", raising=False)
+    monkeypatch.delenv("SUBSHIM_LOGGING__FORMAT", raising=False)
+    monkeypatch.setenv("LOG_LEVEL", "debug")
+    path = _write_config(tmp_path, "logging:\n  level: info\n  format: json\n")
+
+    settings = load_config(path)
+
+    assert settings.logging.level == "debug"
+    # format comes from YAML (no LOG_FORMAT set): json stays
+    assert settings.logging.format == "json"
+
+
+@pytest.mark.parametrize(
+    "level",
+    ["trace", "warn", "TRACE", "Trace"],
+)
+def test_logging_level_rejects_non_five_levels(level: str) -> None:
+    """Exactly five levels (R2/owner): trace/warn aliases are rejected."""
+    with pytest.raises(ValidationError, match="logging.level"):
+        LoggingConfig.model_validate({"level": level})
+    with pytest.raises(ValidationError, match="component_levels"):
+        LoggingConfig.model_validate({"component_levels": {"relay": level}})
+
+
+def test_console_url_truncated_to_scheme_host_path() -> None:
+    """R3: console URL values keep scheme://host[:port]/path, the query is
+    never logged, userinfo is masked. JSON keeps the masked full URL."""
+    renderer = _ConsoleRenderer(colors=False)
+    event = {
+        "timestamp": "2026-12-23 09:37:46.312",
+        "level": "info",
+        "logger": "subshim.relay",
+        "event": "upstream request failed",
+        "url": "https://alice:secret@navidrome:4533/rest/getPlayQueue.view"
+        "?v=1.16.1&c=psysonic&f=json&u=alice&p=secret&id=7",
+        "provider": "main",
+    }
+    line = renderer("logger", "debug", event)
+    assert "url=https://navidrome:4533/rest/getPlayQueue.view" in line
+    assert "secret" not in line
+    assert "v=1.16.1" not in line
+    # bare path (no scheme) falls back to masked text
+    bare = {
+        "timestamp": "t",
+        "level": "info",
+        "logger": "subshim.x",
+        "event": "e",
+        "url": "/rest/stream?u=user&p=pass",
+    }
+    bare_line = renderer("logger", "debug", bare)
+    assert 'url="/rest/stream?u=***&p=***"' in bare_line
+
+
 @pytest.mark.parametrize(
     ("kwargs", "match"),
     [
@@ -374,7 +476,10 @@ def _console_line(output: str, needle: str) -> str:
     return next(line for line in output.splitlines() if needle in line)
 
 
-def test_console_format_renders_r3_line(capsys: pytest.CaptureFixture[str]) -> None:
+def test_console_format_renders_r3_line(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("NO_COLOR", raising=False)
     configure_logging(
         LoggingConfig(
             level="debug",
@@ -412,7 +517,9 @@ def test_console_format_renders_r3_line(capsys: pytest.CaptureFixture[str]) -> N
         < fields_tail.index("error=")
     )
     assert fields_tail.index("error=") < fields_tail.index("method=")
-    assert "\x1b[" not in output  # no ANSI without TTY
+    # Owner decision: ANSI colors are ALWAYS on, even when stdout is not a
+    # TTY (docker logs/Portainer); only NO_COLOR disables them.
+    assert "\x1b[" in output
 
 
 def test_console_level_names_are_four_char_padded(
@@ -467,15 +574,26 @@ def test_component_level_override(capsys: pytest.CaptureFixture[str]) -> None:
     assert "relay_info_visible" in output
 
 
-def test_console_uses_json_when_stdout_not_tty(
-    capsys: pytest.CaptureFixture[str],
+def test_console_keeps_colors_when_stdout_not_tty(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Owner decision: console ANSI colors are on even without a TTY; only
+    NO_COLOR turns them off."""
+    monkeypatch.delenv("NO_COLOR", raising=False)
     configure_logging(LoggingConfig(level="debug", format="console", suppress=[]))
     structlog.get_logger("subshim.tests").info("console_event", provider="p")
     output = capsys.readouterr().out
     line = _console_line(output, "console_event")
     assert not line.lstrip().startswith("{")
     assert "provider=p" in line
+    assert "\x1b[" in output
+
+    monkeypatch.setenv("NO_COLOR", "1")
+    configure_logging(LoggingConfig(level="debug", format="console", suppress=[]))
+    structlog.get_logger("subshim.tests").info("no_color_event", provider="p")
+    output = capsys.readouterr().out
+    assert "\x1b[" not in output
+    assert "no_color_event" in output
 
 
 def _test_settings(**overrides: Any) -> Settings:
@@ -840,10 +958,12 @@ def test_console_renderer_covers_all_value_shapes() -> None:
     event = dict(base, dur=3.14)
     assert "dur=3.1ms" in renderer("logger", "debug", event)
 
-    # url string sanitized
+    # url string truncated to scheme://host/path, query dropped (R3)
     event = dict(base, url="https://up.example/rest/ping?u=user&p=pass")
-    assert "u=***" in renderer("logger", "debug", event)
-    assert "p=***" in renderer("logger", "debug", event)
+    line = renderer("logger", "debug", event)
+    assert "url=https://up.example/rest/ping" in line
+    assert "u=" not in line
+    assert "p=" not in line
 
     # bool
     event = dict(base, ok=True, ready=False)
@@ -884,7 +1004,7 @@ def test_console_renderer_drops_fixed_fields() -> None:
         "env": "test",
     }
     line = renderer("logger", "debug", event)
-    assert line.startswith("2026-12-23 09:37:46.312 DBG  deps the event")
+    assert "2026-12-23 09:37:46.312 DBG  deps the event" in line
     assert "service=subshim" not in line  # console has no service=subshim (JSON only)
     assert "env=test" in line
 
