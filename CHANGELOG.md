@@ -13,7 +13,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   reports the endpoint as unsupported (HTTP 5xx, or HTTP 410 for these
   endpoints); auth errors, malformed requests, other 4xx errors and
   non-optional endpoints keep the failed envelope, and existing
-  `getArtistInfo2`/`getTopSongs` behavior is unchanged
+  `getArtistInfo2`/`getTopSongs` behavior is unchanged:
+  PR #446 (fix/1.6.0-d6a-relay-empty-envelopes)
 
 ## [1.6.0] - 2026-12-27
 
