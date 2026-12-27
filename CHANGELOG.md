@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-27
+
 ### Added
 - Enricher conformance in `subshim[testkit]` (1.6.0 A1): `pytest --conformance`
   covers installed `subshim.enrichers` entry points — `EnricherProvider`
