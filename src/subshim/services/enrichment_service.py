@@ -34,6 +34,7 @@ from subshim.services.library import mapping_to_track
 logger = structlog.get_logger(__name__)
 
 _ENRICHER_GROUP = "subshim.enrichers"
+_PRELOAD_PAGE_SIZE = 500
 
 __all__ = [
     "EnrichmentDisabledError",
@@ -132,6 +133,8 @@ class EnrichmentService:
         if not self._enabled:
             logger.info("enrichment_disabled_master_switch")
             return
+
+        await self._preload_persisted_enrichments()
 
         enabled: list[EnricherProvider] = []
         for candidate in registry.candidates():
@@ -308,17 +311,43 @@ class EnrichmentService:
         if not sep:
             return None
         mapping = await self._storage.get(provider, external_id)
-        if mapping is not None:
-            return provider, mapping
-        for prefix in ("track:", "song:"):
-            if external_id.startswith(prefix):
-                raw = external_id[len(prefix) :]
-                if raw:
-                    mapping = await self._storage.get(provider, raw)
-                break
+        if mapping is None:
+            for prefix in ("track:", "song:"):
+                if external_id.startswith(prefix):
+                    raw = external_id[len(prefix) :]
+                    if raw:
+                        mapping = await self._storage.get(provider, raw)
+                    break
         if mapping is None:
             return None
+        self._remember_persisted_enrichment(mapping)
         return provider, mapping
+
+    async def _preload_persisted_enrichments(self) -> None:
+        """Load persisted ``extra["enrichment"]`` values on service start."""
+        offset = 0
+        while True:
+            try:
+                batch = await self._storage.search(
+                    limit=_PRELOAD_PAGE_SIZE, offset=offset
+                )
+            except Exception as exc:  # noqa: BLE001 - startup must not fail
+                logger.warning("enrichment_preload_failed", error=str(exc))
+                return
+            for mapping in batch:
+                self._remember_persisted_enrichment(mapping)
+            if len(batch) < _PRELOAD_PAGE_SIZE:
+                return
+            offset += len(batch)
+
+    def _remember_persisted_enrichment(self, mapping: TrackMapping) -> None:
+        """Seed the cache from persisted mapping.extra without clobbering it."""
+        track_id = f"{mapping.provider}:{mapping.external_id}"
+        if track_id in self._enrichment_cache:
+            return
+        enrichment = _persisted_enrichment(mapping.extra)
+        if enrichment is not None:
+            self._enrichment_cache[track_id] = enrichment
 
     def _select_for_audio(self, audio: AudioSource | None) -> list[EnricherProvider]:
         """Enrichers applicable to the audio already available for a track."""
@@ -357,7 +386,7 @@ class EnrichmentService:
             mapping = await self._storage.get(provider, external_id)
             if mapping is None:
                 return
-            extra = dict(mapping.extra or {})
+            extra = dict(mapping.extra) if isinstance(mapping.extra, dict) else {}
             extra[ENRICHMENT_KEY] = enrichment
             mapping.extra = extra
             await self._storage.upsert(mapping)
@@ -401,3 +430,23 @@ def _audio_source(track: Track) -> AudioSource | None:
     audio.local_path = track.local_path
     audio.content_type = content_type
     return audio
+
+
+def _persisted_enrichment(extra: Any) -> dict[str, Any] | None:
+    """Return a structurally valid persisted enrichment payload, else None.
+
+    Corrupt JSON is already dropped by the storage layer; this guards against
+    valid JSON with an unexpected shape so enrichment stays safe on restart.
+    """
+    if not isinstance(extra, dict):
+        return None
+    enrichment = extra.get(ENRICHMENT_KEY)
+    if not isinstance(enrichment, dict):
+        return None
+    fields = enrichment.get("fields")
+    sources = enrichment.get("sources")
+    if not isinstance(fields, dict) or not isinstance(sources, dict):
+        return None
+    if not all(isinstance(source, dict) for source in sources.values()):
+        return None
+    return enrichment

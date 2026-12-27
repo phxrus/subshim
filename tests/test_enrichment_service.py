@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import asyncio
 import importlib.metadata
-from datetime import UTC, datetime
+import sqlite3
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -22,7 +23,12 @@ from subshim.core.enricher_registry import EnricherCandidate
 from subshim.core.models import Track
 from subshim.core.provider import ProviderFeature
 from subshim.core.storage import TrackIndex, TrackMapping
-from subshim.services.enrichment_service import EnrichmentService, _audio_source
+from subshim.services.enrichment_service import (
+    _PRELOAD_PAGE_SIZE,
+    EnrichmentService,
+    _audio_source,
+    _persisted_enrichment,
+)
 from subshim.storage.sqlite import SQLiteTrackIndex
 
 # ---------------------------------------------------------------------------
@@ -98,6 +104,16 @@ class _BadEnricher(EnricherProvider):
 
     def __init__(self) -> None:
         raise RuntimeError("cannot construct")
+
+
+class _CountingFastEnricher(_FastEnricher):
+    calls = 0
+
+    async def enrich(
+        self, track: Track, *, audio: AudioSource | None = None
+    ) -> MetadataPatch:
+        type(self).calls += 1
+        return await super().enrich(track, audio=audio)
 
 
 # ---------------------------------------------------------------------------
@@ -181,6 +197,23 @@ def _make_track() -> Track:
         artist="Artist",
         local_path="/x/t.mp3",
     )
+
+
+def _sample_enrichment(*, refresh_after: datetime | None = None) -> dict[str, Any]:
+    now = datetime.now(UTC)
+    return {
+        "version": 1,
+        "fields": {"bpm": 999},
+        "sources": {
+            "bpm": {
+                "enricher": "fast",
+                "enriched_at": now.isoformat(),
+                "refresh_after": (
+                    refresh_after or now + timedelta(days=30)
+                ).isoformat(),
+            }
+        },
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -716,3 +749,258 @@ async def test_persist_enrichment_failure_is_logged(
     await asyncio.sleep(0.5)  # let background task run and be caught
 
     await service.close()
+
+
+# ---------------------------------------------------------------------------
+# Persisted enrichment reload (restart / cache-miss fallback)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_restart_uses_persisted_fresh_enrichment(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Restart loads persisted future refresh_after and skips the enricher."""
+    db_path = tmp_path / "library.db"
+    storage = SQLiteTrackIndex(str(db_path))
+    await storage.initialize()
+    enrichment = _sample_enrichment()
+    mapping = _make_mapping()
+    mapping.extra = {"enrichment": enrichment, "r128_gain": -1.0}
+    await storage.upsert(mapping)
+    await storage.close()
+
+    _patch_enricher_entry_points(
+        monkeypatch, [_make_enricher_entry_point("fast", _CountingFastEnricher)]
+    )
+    _CountingFastEnricher.calls = 0
+    storage = SQLiteTrackIndex(str(db_path))
+    await storage.initialize()
+    try:
+        service = EnrichmentService(storage)
+        await service.start(_make_settings(enabled=True))
+
+        assert service._get_enrichment("test:t1") == enrichment
+        result = await service.enrich_track_now("test:t1")
+        assert _CountingFastEnricher.calls == 0
+        assert result.patch["fields"] == {"bpm": 999}
+
+        stored = await storage.get("test", "t1")
+        assert stored is not None
+        assert stored.extra is not None
+        assert stored.extra["r128_gain"] == -1.0
+        assert stored.extra["enrichment"] == enrichment
+        await service.close()
+    finally:
+        await storage.close()
+
+
+@pytest.mark.asyncio
+async def test_restart_requeries_persisted_stale_enrichment(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Persisted refresh_after in the past still triggers re-enrichment."""
+    _patch_enricher_entry_points(
+        monkeypatch, [_make_enricher_entry_point("fast", _CountingFastEnricher)]
+    )
+    _CountingFastEnricher.calls = 0
+    storage = await _make_storage(tmp_path)
+    mapping = _make_mapping()
+    mapping.extra = {
+        "enrichment": _sample_enrichment(
+            refresh_after=datetime.now(UTC) - timedelta(days=1)
+        )
+    }
+    await storage.upsert(mapping)
+    try:
+        service = EnrichmentService(storage)
+        await service.start(_make_settings(enabled=True))
+
+        result = await service.enrich_track_now("test:t1")
+        assert _CountingFastEnricher.calls == 1
+        assert result.patch["fields"]["bpm"] == 120
+        await service.close()
+    finally:
+        await storage.close()
+
+
+@pytest.mark.asyncio
+async def test_cache_miss_fallback_loads_persisted_enrichment(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A mapping persisted after start is picked up on cache-miss lookup."""
+    _patch_enricher_entry_points(
+        monkeypatch, [_make_enricher_entry_point("fast", _CountingFastEnricher)]
+    )
+    _CountingFastEnricher.calls = 0
+    storage = await _make_storage(tmp_path)
+    try:
+        service = EnrichmentService(storage)
+        await service.start(_make_settings(enabled=True))
+        assert service._get_enrichment("test:t1") is None
+
+        enrichment = _sample_enrichment()
+        mapping = _make_mapping()
+        mapping.extra = {"enrichment": enrichment}
+        await storage.upsert(mapping)
+
+        result = await service.enrich_track_now("test:t1")
+        assert _CountingFastEnricher.calls == 0
+        assert service._get_enrichment("test:t1") == enrichment
+        assert result.patch["fields"] == {"bpm": 999}
+        await service.close()
+    finally:
+        await storage.close()
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {},
+        {"enrichment": "not-a-dict"},
+        {"enrichment": {"version": 1, "fields": [], "sources": {}}},
+        {"enrichment": {"version": 1, "fields": {"bpm": 999}, "sources": []}},
+        {
+            "enrichment": {
+                "version": 1,
+                "fields": {"bpm": 999},
+                "sources": {"bpm": "not-a-dict"},
+            }
+        },
+    ],
+)
+@pytest.mark.asyncio
+async def test_invalid_persisted_enrichment_is_safely_ignored(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    extra: dict[str, Any],
+) -> None:
+    """Malformed persisted enrichment shape falls back to re-enrichment."""
+    _patch_enricher_entry_points(
+        monkeypatch, [_make_enricher_entry_point("fast", _CountingFastEnricher)]
+    )
+    _CountingFastEnricher.calls = 0
+    storage = await _make_storage(tmp_path)
+    mapping = _make_mapping()
+    mapping.extra = extra
+    await storage.upsert(mapping)
+    try:
+        service = EnrichmentService(storage)
+        await service.start(_make_settings(enabled=True))
+
+        result = await service.enrich_track_now("test:t1")
+        assert _CountingFastEnricher.calls == 1
+        assert result.patch["fields"]["bpm"] == 120
+        await service.close()
+    finally:
+        await storage.close()
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        None,
+        "not-a-dict",
+        ["not-a-dict"],
+        {},
+        {"enrichment": "not-a-dict"},
+        {"enrichment": {"fields": [], "sources": {}}},
+        {"enrichment": {"fields": {}, "sources": []}},
+        {"enrichment": {"fields": {"bpm": 999}, "sources": {"bpm": "bad"}}},
+    ],
+)
+def test_persisted_enrichment_rejects_invalid_shapes(extra: Any) -> None:
+    assert _persisted_enrichment(extra) is None
+
+
+@pytest.mark.parametrize("raw_extra", ["{not-json", "[]"])
+@pytest.mark.asyncio
+async def test_corrupt_persisted_json_is_ignored(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, raw_extra: str
+) -> None:
+    """Corrupt or non-object extra JSON behaves as no persisted enrichment."""
+    db_path = tmp_path / "library.db"
+    storage = SQLiteTrackIndex(str(db_path))
+    await storage.initialize()
+    await storage.upsert(_make_mapping())
+    await storage.close()
+
+    conn = sqlite3.connect(db_path)
+    conn.execute("UPDATE tracks SET extra = ? WHERE external_id = ?", (raw_extra, "t1"))
+    conn.commit()
+    conn.close()
+
+    _patch_enricher_entry_points(
+        monkeypatch, [_make_enricher_entry_point("fast", _CountingFastEnricher)]
+    )
+    _CountingFastEnricher.calls = 0
+    storage = SQLiteTrackIndex(str(db_path))
+    await storage.initialize()
+    try:
+        service = EnrichmentService(storage)
+        await service.start(_make_settings(enabled=True))
+
+        result = await service.enrich_track_now("test:t1")
+        assert _CountingFastEnricher.calls == 1
+        assert result.patch["fields"]["bpm"] == 120
+        stored = await storage.get("test", "t1")
+        assert stored is not None and stored.extra is not None
+        assert stored.extra["enrichment"]["fields"]["bpm"] == 120
+        await service.close()
+    finally:
+        await storage.close()
+
+
+@pytest.mark.asyncio
+async def test_preload_paginates_storage(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Start loads every storage page of persisted enrichments."""
+    storage = await _make_storage(tmp_path)
+    calls: list[tuple[int, int]] = []
+    mapping = _make_mapping()
+    mapping.extra = {"enrichment": _sample_enrichment()}
+    full_page = [mapping] * _PRELOAD_PAGE_SIZE
+
+    async def fake_search(*, limit: int = 50, offset: int = 0) -> list[TrackMapping]:
+        calls.append((limit, offset))
+        return full_page if offset == 0 else []
+
+    monkeypatch.setattr(storage, "search", fake_search)
+    _patch_enricher_entry_points(monkeypatch, [])
+    try:
+        service = EnrichmentService(storage)
+        await service.start(_make_settings(enabled=True))
+
+        assert calls == [
+            (_PRELOAD_PAGE_SIZE, 0),
+            (_PRELOAD_PAGE_SIZE, _PRELOAD_PAGE_SIZE),
+        ]
+        assert service._get_enrichment("test:t1") is not None
+        await service.close()
+    finally:
+        await storage.close()
+
+
+@pytest.mark.asyncio
+async def test_preload_failure_does_not_break_start(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A storage scan error logs and still starts the enrichment service."""
+    storage = await _make_storage(tmp_path)
+
+    async def failing_search(*, limit: int = 50, offset: int = 0) -> list[TrackMapping]:
+        raise RuntimeError("scan failed")
+
+    monkeypatch.setattr(storage, "search", failing_search)
+    _patch_enricher_entry_points(
+        monkeypatch, [_make_enricher_entry_point("fast", _FastEnricher)]
+    )
+    try:
+        service = EnrichmentService(storage)
+        await service.start(_make_settings(enabled=True))
+
+        assert service._runner is not None
+        await service.close()
+    finally:
+        await storage.close()
