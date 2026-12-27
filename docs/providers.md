@@ -209,15 +209,15 @@ upstream `bitRate` parameter; `LOSSLESS` means no transcoding.
 
 | Provider | Package | Version | Capabilities declared | Notes |
 |---|---|---|---|---|
-| Yandex Music | `subshim-provider-yandex` | `0.3.0` | `SEARCH`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`, `STREAM`, `COVER_ART`, `LIBRARY_TRACKS`, `PLAYLISTS`, `STARRED`, `LYRICS` | External package; OAuth token via `SUBSHIM_YANDEX_OAUTH_TOKEN` |
+| Yandex Music | `subshim-provider-yandex` | `0.6.3` | `SEARCH`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`, `STREAM`, `COVER_ART`, `LIBRARY_TRACKS`, `PLAYLISTS`, `STARRED`, `LYRICS` | External package; OAuth token via `SUBSHIM_YANDEX_OAUTH_TOKEN` |
 | Example (template) | `subshim-provider-example` | `0.1.0` | `SEARCH`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`, `STREAM`, `COVER_ART` | Reference scaffold from the template repo; offline, bundled media |
 
-### Yandex Music (`yandex`, `subshim-provider-yandex==0.3.0`)
+### Yandex Music (`yandex`, `subshim-provider-yandex==0.6.3`)
 
 Installed separately:
 
 ```bash
-pip install subshim-provider-yandex==0.3.0
+pip install subshim-provider-yandex==0.6.3
 ```
 
 It registers the `yandex` entry point in the `subshim.providers` group and
@@ -251,7 +251,7 @@ the package and class, update `id`/`name`/`capabilities`, the entry point, and
 
    ```yaml
    plugins:
-     - subshim-provider-yandex==0.6.2
+     - subshim-provider-yandex==0.6.3
    ```
 
    and run sync:
@@ -265,7 +265,7 @@ the package and class, update `id`/`name`/`capabilities`, the entry point, and
    (it depends on a released `subshim` from PyPI — never pin a VCS revision):
 
    ```bash
-   pip install subshim-provider-yandex==0.3.0
+   pip install subshim-provider-yandex==0.6.3
    ```
 
    Or, from source, `pip install -e ".[testkit]"` in the provider repo.
