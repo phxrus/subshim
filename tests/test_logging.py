@@ -163,7 +163,10 @@ def test_json_format_includes_required_fields_and_extra_fields(
     assert "timestamp" in stdlib_event
 
 
-def test_console_format_is_plain_text(capsys: pytest.CaptureFixture[str]) -> None:
+def test_console_format_is_plain_text(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("NO_COLOR", raising=False)
     configure_logging(
         LoggingConfig(
             level="info",
@@ -178,7 +181,7 @@ def test_console_format_is_plain_text(capsys: pytest.CaptureFixture[str]) -> Non
     line = next(line for line in output.splitlines() if "console_event" in line)
     assert not line.lstrip().startswith("{")
     assert "service=subshim" not in line  # console has no service=subshim (JSON only)
-    assert "\x1b[" not in output
+    assert "\x1b[" in output  # owner decision: colors always on without NO_COLOR
 
 
 def test_suppress_drops_listed_loggers_and_children(
@@ -1001,7 +1004,7 @@ def test_console_renderer_drops_fixed_fields() -> None:
         "env": "test",
     }
     line = renderer("logger", "debug", event)
-    assert line.startswith("2026-12-23 09:37:46.312 DBG  deps the event")
+    assert "2026-12-23 09:37:46.312 DBG  deps the event" in line
     assert "service=subshim" not in line  # console has no service=subshim (JSON only)
     assert "env=test" in line
 
