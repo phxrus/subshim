@@ -385,13 +385,38 @@ def test_unknown_endpoint_preserves_upstream_subsonic_error(
     _relay_client(monkeypatch, 404, body)
 
     response = strict_client.get(
-        "/rest/getPodcasts",
+        "/rest/getJukeboxPlaylist",
         params={"f": "json", **GOOD},
     )
 
     status, code, message = _error(response, "json")
     assert status == "failed"
     assert (code, message) == (70, "No such endpoint")
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    ["getPodcasts", "getNewestPodcasts", "getVideos", "getChatMessages"],
+)
+@pytest.mark.parametrize("response_format", ["json", "xml"])
+@pytest.mark.parametrize("upstream_status", [401, 403])
+def test_optional_media_endpoints_preserve_upstream_auth_errors(
+    strict_client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    endpoint: str,
+    response_format: str,
+    upstream_status: int,
+) -> None:
+    _relay_client(monkeypatch, upstream_status, b"forbidden")
+    response = strict_client.get(
+        f"/rest/{endpoint}",
+        params={"f": response_format, **GOOD},
+    )
+
+    status, code, message = _error(response, response_format)
+    assert status == "failed"
+    assert code == 40
+    assert message
 
 
 @pytest.mark.parametrize("response_format", ["json", "xml"])

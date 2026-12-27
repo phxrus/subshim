@@ -7,6 +7,7 @@ import json
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any, cast
+from xml.etree import ElementTree as ET
 
 import httpx
 import pytest
@@ -1060,3 +1061,148 @@ async def test_artist_info_and_top_songs_degrade_on_upstream_5xx_xml(
     other = await relay_module.relay(_request(query="id=1"), "getSong")
     other_json = __import__("json").loads(other.body)["subsonic-response"]
     assert other_json["status"] == "failed"
+
+
+_OPTIONAL_MEDIA_ENDPOINTS = [
+    ("getPodcasts", "podcasts", "channel"),
+    ("getNewestPodcasts", "newestPodcasts", "episode"),
+    ("getVideos", "videos", "video"),
+    ("getChatMessages", "chatMessages", "chatMessage"),
+]
+
+
+def _assert_empty_success(
+    response: Any,
+    response_format: str,
+    key: str,
+    child: str,
+) -> None:
+    assert response.status_code == 200
+    if response_format == "xml":
+        assert response.headers["content-type"].startswith("application/xml")
+        root = ET.fromstring(bytes(response.body))  # noqa: S314 - server XML
+        assert root.findtext("status") == "ok"
+        assert root.find(key) is not None
+        assert root.find("error") is None
+    else:
+        env = json.loads(bytes(response.body))["subsonic-response"]
+        assert env["status"] == "ok"
+        assert env[key] == {child: []}
+        assert "error" not in env
+
+
+@pytest.mark.parametrize("response_format", ["json", "xml"])
+@pytest.mark.parametrize(("endpoint", "key", "child"), _OPTIONAL_MEDIA_ENDPOINTS)
+async def test_optional_media_endpoints_degrade_when_relay_disabled(
+    monkeypatch: pytest.MonkeyPatch,
+    response_format: str,
+    endpoint: str,
+    key: str,
+    child: str,
+) -> None:
+    monkeypatch.setattr(relay_module, "_select_upstream", lambda: None)
+
+    response = await relay_module.relay(
+        _request(query=f"f={response_format}"), endpoint
+    )
+    _assert_empty_success(response, response_format, key, child)
+
+
+@pytest.mark.parametrize(("endpoint", "key", "child"), _OPTIONAL_MEDIA_ENDPOINTS)
+async def test_optional_media_endpoints_degrade_when_upstream_unreachable(
+    monkeypatch: pytest.MonkeyPatch,
+    endpoint: str,
+    key: str,
+    child: str,
+) -> None:
+    async def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("Name or service not known")
+
+    _patch(monkeypatch, handler)
+
+    response = await relay_module.relay(_request(query="f=json"), endpoint)
+    _assert_empty_success(response, "json", key, child)
+
+
+@pytest.mark.parametrize("response_format", ["json", "xml"])
+@pytest.mark.parametrize("status", [410, 500, 501])
+@pytest.mark.parametrize(("endpoint", "key", "child"), _OPTIONAL_MEDIA_ENDPOINTS)
+async def test_optional_media_endpoints_degrade_on_unsupported_status(
+    monkeypatch: pytest.MonkeyPatch,
+    response_format: str,
+    status: int,
+    endpoint: str,
+    key: str,
+    child: str,
+) -> None:
+    state = _Stub()
+    state.status = status
+    state.headers = {"content-type": "text/plain"}
+    state.stream = _Stream(_parts(b"not implemented"))
+    _patch(monkeypatch, state)
+
+    response = await relay_module.relay(
+        _request(query=f"f={response_format}"), endpoint
+    )
+    _assert_empty_success(response, response_format, key, child)
+
+
+@pytest.mark.parametrize(
+    ("status", "expected_code"),
+    [(400, 10), (401, 40), (403, 40), (404, 70), (405, 0), (422, 10)],
+)
+@pytest.mark.parametrize("endpoint", ["getPodcasts", "getChatMessages"])
+async def test_optional_media_endpoints_preserve_4xx_errors(
+    monkeypatch: pytest.MonkeyPatch,
+    status: int,
+    expected_code: int,
+    endpoint: str,
+) -> None:
+    state = _Stub()
+    state.status = status
+    state.headers = {"content-type": "text/plain"}
+    state.stream = _Stream(_parts(b"upstream error"))
+    _patch(monkeypatch, state)
+
+    response = await relay_module.relay(_request(query="f=json"), endpoint)
+    env = json.loads(bytes(response.body))["subsonic-response"]
+    assert env["status"] == "failed"
+    assert env["error"]["code"] == expected_code
+
+
+@pytest.mark.parametrize("endpoint", [row[0] for row in _OPTIONAL_MEDIA_ENDPOINTS])
+async def test_optional_media_endpoints_preserve_upstream_subsonic_error(
+    monkeypatch: pytest.MonkeyPatch,
+    endpoint: str,
+) -> None:
+    payload = (
+        b'{"subsonic-response":{"status":"failed",'
+        b'"error":{"code":70,"message":"No such podcast"}}}'
+    )
+    state = _Stub()
+    state.status = 404
+    state.headers = {"content-type": "application/json"}
+    state.stream = _Stream(_parts(payload))
+    _patch(monkeypatch, state)
+
+    response = await relay_module.relay(_request(query="f=json"), endpoint)
+    env = json.loads(bytes(response.body))["subsonic-response"]
+    assert env["status"] == "failed"
+    assert env["error"] == {"code": 70, "message": "No such podcast"}
+
+
+@pytest.mark.parametrize("endpoint", ["getArtistInfo2", "getTopSongs"])
+async def test_info_endpoints_preserve_4xx_errors(
+    monkeypatch: pytest.MonkeyPatch,
+    endpoint: str,
+) -> None:
+    state = _Stub()
+    state.status = 410
+    state.headers = {"content-type": "text/plain"}
+    state.stream = _Stream(_parts(b"gone"))
+    _patch(monkeypatch, state)
+
+    response = await relay_module.relay(_request(query="f=json&id=1"), endpoint)
+    env = json.loads(bytes(response.body))["subsonic-response"]
+    assert env["status"] == "failed"
+    assert env["error"]["code"] == 70
