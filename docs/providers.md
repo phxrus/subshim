@@ -10,6 +10,9 @@ capabilities, and registering in the `subshim.providers` entry-point group.
 Built-in providers ship with core; community providers install as separate
 packages.
 
+Metadata enrichers are a separate plugin type with their own catalog:
+[docs/enrichers.md](enrichers.md).
+
 ## Built-in providers (ship with `subshim`)
 
 | Provider | Entry-point name | `id` | Capabilities declared | Transport |

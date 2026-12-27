@@ -1119,7 +1119,9 @@ tagging:
 
 The `subshim.services.enrichment.MusicBrainzEnricher` component enriches track metadata from the MusicBrainz API. It is a standalone component: it is not a provider, and provider code is untouched. No model changes are made.
 
-Enrichment is also a first-class plugin type: external enrichers install as separate packages through the `subshim.enrichers` entry-point group and implement the `EnricherProvider` contract (`core/enricher.py`). See [docs/plugin-api/enricher.md](../plugin-api/enricher.md) for the authoring guide, capabilities, and where enriched data is stored (`Track.extra["enrichment"]`).
+Enrichment is also a first-class plugin type: external enrichers install as separate packages through the `subshim.enrichers` entry-point group and implement the `EnricherProvider` contract (`core/enricher.py`). See [docs/plugin-api/enricher.md](plugin-api/enricher.md) for the authoring guide, capabilities, and where enriched data is stored (`Track.extra["enrichment"]`).
+
+The catalog of built-in and external enrichers is in [docs/enrichers.md](enrichers.md).
 
 The feature is off by default (`enrichment.enabled: false`). When disabled, the enricher is never constructed and no HTTP calls are made.
 
@@ -1186,7 +1188,7 @@ download or stream path is added; `requires_audio` enrichers are skipped when
 there is no local path). The command exits non-zero when enrichment is
 disabled, no enricher is enabled, or the track id is unknown; enricher failures
 are printed from the isolated result and the command still exits zero. See
-[docs/plugin-api/enricher.md](../plugin-api/enricher.md#manual-trigger-subshim-enrich)
+[docs/plugin-api/enricher.md](plugin-api/enricher.md#manual-trigger-subshim-enrich)
 for the plugin-facing details.
 
 ---
