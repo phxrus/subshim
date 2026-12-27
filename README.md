@@ -94,6 +94,9 @@ work exactly like the built-in ones.
 
 - **Catalog** — built-in and community providers, their capabilities and
   install steps: [docs/providers.md](docs/providers.md). Add yours with a PR.
+- **Enricher catalog** — built-in MusicBrainz enricher and external enricher
+  plugins, template, install and conformance steps:
+  [docs/enrichers.md](docs/enrichers.md).
 - **Write a provider** — [docs/provider-template.md](docs/provider-template.md),
   contract in [docs/plugin-api/](docs/plugin-api/) (`plugin_api v1.0`).
 - **Test a provider or enricher** — the `testkit` extra ships the conformance
@@ -304,6 +307,8 @@ or by email to the repository owner. Do not open a public issue.
   streaming-critical settings
 - [Provider catalog](docs/providers.md) — built-in and community providers,
   capabilities, install steps, `plugin_api v1.0` handshake
+- [Enricher catalog](docs/enrichers.md) — built-in MusicBrainz enricher,
+  external enricher plugins, template, install and conformance steps
 - [Coming from octo-fiesta](docs/migration-from-octo-fiesta.md) — concept
   mapping, what is not supported, migration steps
 - [MCP server](docs/mcp.md) — optional `subshim[mcp]` stdio server

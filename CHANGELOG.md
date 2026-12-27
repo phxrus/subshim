@@ -50,6 +50,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   feat/1.6.0-d-star-promotes (#431)
 
 ### Documentation
+- Enricher catalog (`docs/enrichers.md`, 1.6.0 A3): built-in legacy
+  `MusicBrainzEnricher` (pre-plugin per ADR-0025, not an `EnricherProvider`,
+  not validated by enricher conformance) and external `EnricherProvider`
+  plugins registered via `subshim.enrichers`, installed with
+  `subshim plugins sync` or into `/plugins` (`SUBSHIM_PLUGINS_DIR`), configured
+  through `enrichment.enabled` / `enrichment.enrichers.<id>`; links to
+  [phxrus/subshim-enricher-template](https://github.com/phxrus/subshim-enricher-template)
+  as a scaffold to copy and rename (not published on PyPI), to
+  `docs/plugin-api/enricher.md`, and to 1.6.0+ `subshim[testkit]` conformance
+  (enricher cases skipped on 1.5.x); linked from `README.md`,
+  `docs/configuration.md`, and `docs/providers.md`: docs/1.6.0-a3-enricher-catalog (#441)
 - Deployment examples: `docs/deployment.md` with docker-compose stacks
   (subshim + Navidrome, subshim + Yandex Music) and reverse-proxy configs
   (Caddy, Nginx, Traefik) with streaming-critical settings — no response
