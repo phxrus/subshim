@@ -3,6 +3,41 @@
 Baseline: 2026-12-12, `main` at `4ddc0ed` — `ruff check`, `ruff format --check`,
 `mypy` and `pytest -q` are green (459 passed).
 
+### 2026-12-27 — core subshim 1.6.1 hotfix released
+
+Facts:
+- Hotfix 1.6.1 released 2026-12-27. Annotated tag `v1.6.1` tag object
+  `0dd26735341538f179b84928bde410b07bebc259` on
+  `bf9938db87e5f3ef631f2f68f41e767957cc8be0`
+  (`docs: 1.6.1 release prep (CHANGELOG + roadmap) (#449)`), pushed once
+  2026-12-27.
+- GitHub Release v1.6.1 published 2026-12-27T13:08:09Z (body = CHANGELOG
+  [1.6.1] section; draft=false, prerelease=false):
+  https://github.com/phxrus/subshim/releases/tag/v1.6.1.
+- Release workflow run 52112957099 success (PyPI upload
+  `subshim-1.6.1-py3-none-any.whl` + `subshim-1.6.1.tar.gz`); Release image
+  workflow run 52112956995 success.
+- PyPI `subshim` 1.6.1 published: wheel sha256
+  `aab2ca4e71d9bb9fd949828f95839de69f9bb8ef05a821619dfd2eb87047953d`
+  (291281 bytes) + sdist sha256
+  `8f190b31a16f0ba3f274a82a554c4af98928ac50795a5cb0507409f4c1d1a79d`
+  (1326040 bytes); wheel METADATA Name subshim, Version 1.6.1,
+  Requires-Python >=3.12; verified via PyPI JSON + downloaded artifacts +
+  sha256.
+- Clean-venv conformance gate: fresh CPython 3.12.14 venv (uv-managed),
+  `subshim[testkit]==1.6.1` + `subshim-provider-yandex==0.6.3` from PyPI,
+  empty temp dir; `pytest --conformance -v -o addopts=''` -> exit 0, 19
+  passed, 15 skipped (4 enricher cases skipped without installed enricher).
+- Merge SHAs: D-6a (#446) `01fd9c3807cb8a93ef99c5deb3e4ddaf07a644f3`;
+  D-3 (#447) `3c8386f4399a8e707c7a95f12ef6be23f920edb8`; D-6b (#448)
+  `99bafbbec2269f7549cdf32a4794f77524f1789b`; release prep (#449)
+  `bf9938db87e5f3ef631f2f68f41e767957cc8be0`.
+- Scope: D-6a optional relayed media endpoints valid empty success envelopes;
+  D-3 legacy `getLyrics` value, metadata, miss and XML contract; D-6b
+  synthesized legacy `getArtistInfo`/`getAlbumInfo` from Info2.
+- Deferred/out of scope: D-1/D-2 fixed in `subshim-provider-yandex` 0.6.3
+  require an ops image rebuild; D-4 refuted; D-5 ops-only; D-7 expected.
+
 ### 2026-12-27 — core subshim 1.6.0 released
 
 Facts:
