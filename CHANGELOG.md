@@ -25,6 +25,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   local or cached audio file (read via mutagen); fields are omitted when
   unknown and relay/upstream responses remain untouched:
   feat/1.6.0-b1-hires-fields (#438)
+- Empty download directories are removed after the TTL sweep (1.6.0 B4):
+  after `CacheSweeper` deletes expired tmp files, now-empty album/artist
+  directories under `download.downloads_dir` are removed bottom-up; the
+  downloads root, `download.persisted_dir`, files, hidden-file entries and
+  symlinked directories are never touched, and cleanup errors are logged
+  without failing the sweep
 
 ### Changed
 - `star` promotes a cached track to `download.persisted_dir` like
