@@ -13,6 +13,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   short env aliases `LOG_LEVEL`, `LOG_FORMAT`, `LOG_ACCESS` and
   `LOG_LEVEL_<COMPONENT>`; console URLs truncate to `scheme://host/path` and
   the query is never logged: PR #455 (feat/1.6.3-logging-format)
+- Container CLI logging, part 2 (1.6.3, item 158): one failure logs one line
+  (relay failures are no longer duplicated as `client_error`, console
+  tracebacks follow the `ERROR` line as raw lines); upstream reachability is
+  tracked per (provider, upstream) with `upstream unreachable` (first
+  failure, `suppressing_repeats=1`), periodic `upstream still down` (at most
+  every `logging.upstream_interval` seconds) and `upstream recovered` INFO
+  lines; console labels for those lines are `failed=` (suppressed repeats),
+  `failures=` (total failures) and `after=<N>s` (downtime) while JSON field
+  names and `state_event` values are unchanged; console ANSI colors now
+  match the level for DEBUG/ERROR/CRITICAL:
+  PR #456 (feat/1.6.3-logging-dedupe)
 
 ## [1.6.2] - 2026-12-27
 
