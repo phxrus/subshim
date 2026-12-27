@@ -32,6 +32,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   symlinked directories are never touched, and cleanup errors are logged
   without failing the sweep
 
+### Fixed
+- LRCLIB lyrics lookup now falls back to a cleaned title when the exact query
+  misses, stripping common non-title suffixes (`Remastered YYYY`/
+  `Remastered`, `[Official Audio]`, `(Official Video)`, `Official Music
+  Video`, `Lyric Video`, `Audio`, `HD`, and similar bracket, parenthetical,
+  trailing-dash, or bare trailing forms) before retrying once; a fallback hit
+  is not recorded in the negative cache, genuine double misses keep the
+  existing per-track negative-cache behavior, and titles without a suffix make
+  no extra query: PR #439 (feat/1.6.0-b3-lrclib-title-cleanup)
+
 ### Changed
 - `star` promotes a cached track to `download.persisted_dir` like
   `setRating >= promote_min_rating` (owner decision 2026-12-26); starring an

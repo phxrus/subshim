@@ -15,6 +15,43 @@ _METADATA = re.compile(
     re.IGNORECASE,
 )
 
+_YEAR = r"(?:19|20)\d{2}"
+_QUALITY = r"(?:hd|hq|4k|1080p|720p)"
+_REMASTER = (
+    rf"(?:(?:digital(?:ly)?\s+)?remaster(?:ed)?(?:\s+{_YEAR})?"
+    rf"|{_YEAR}\s+remaster(?:ed)?)"
+)
+_AUDIO_VIDEO = r"(?:official\s+)?(?:(?:music|lyric)\s+video|video|audio)"
+_TITLE_SUFFIX_MARKER = (
+    rf"(?:{_REMASTER}(?:\s+{_QUALITY})?"
+    rf"|{_AUDIO_VIDEO}(?:\s+{_QUALITY})?|{_QUALITY})"
+)
+_TRAILING_TITLE_SUFFIX = re.compile(
+    rf"(?:\s*(?:\[\s*{_TITLE_SUFFIX_MARKER}\s*\]|\(\s*{_TITLE_SUFFIX_MARKER}\s*\))"
+    rf"|(?:\s+[-–—]\s*|\s*[-–—]\s+){_TITLE_SUFFIX_MARKER}"
+    rf"|\s+{_TITLE_SUFFIX_MARKER})\Z",
+    re.IGNORECASE,
+)
+
+
+def clean_title(title: str) -> str:
+    """Strip trailing non-title markers such as ``[Official Audio]``.
+
+    Only known suffix markers are removed, in bracket, parenthetical,
+    trailing-dash, or bare trailing form; a title that consists solely of a
+    marker (for example a song named ``Audio``) is left unchanged.
+    """
+    cleaned = title.strip()
+    while True:
+        match = _TRAILING_TITLE_SUFFIX.search(cleaned)
+        if match is None:
+            break
+        base = cleaned[: match.start()].rstrip()
+        if not base:
+            break
+        cleaned = base
+    return cleaned
+
 
 @dataclass(frozen=True)
 class ParsedLine:
@@ -159,16 +196,24 @@ class LyricsService:
         isolated per operation, provider, and track. Provider/transient
         errors (timeouts, 4xx/5xx, cancellations) propagate and are never
         cached. A ``None``/empty payload is a definitive miss and is cached.
+        If the exact title misses, a cleaned title (common non-title suffixes
+        removed) is tried once; a fallback hit is not cached as a miss.
         """
         key = f"get_lyrics:{track.provider}:{track.id}"
         if self._miss_cache is not None and self._miss_cache.get(key):
             return None
         try:
             payload = await self._fetcher.fetch(track)
+            result = self._parse(payload)
+            if result is None:
+                cleaned = clean_title(track.title)
+                if cleaned and cleaned != track.title:
+                    cleaned_track = track.model_copy(update={"title": cleaned})
+                    payload = await self._fetcher.fetch(cleaned_track)
+                    result = self._parse(payload)
         except Exception:
             # Transient/uncertain failure: never populate the negative cache.
             raise
-        result = self._parse(payload)
         if result is None and self._miss_cache is not None:
             self._miss_cache.set(key)
         return result
