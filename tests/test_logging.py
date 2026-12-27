@@ -5,6 +5,8 @@ from __future__ import annotations
 import importlib.metadata
 import json
 import logging
+import shutil
+import subprocess
 import sys
 from collections.abc import AsyncIterator, Generator
 from pathlib import Path
@@ -1322,6 +1324,7 @@ def test_startup_banner_emits_all_fields(
     configure_logging(LoggingConfig(level="debug", format="json", suppress=[]))
     log_startup_banner(
         version="1.3.1.dev7",
+        commit="abc1234",
         config_path="/etc/subshim/config.yaml",
         level="debug",
         log_format="json",
@@ -1333,6 +1336,7 @@ def test_startup_banner_emits_all_fields(
     events = _json_events(capsys.readouterr().out)
     fields = {e["event"]: e for e in events if e.get("logger") == "subshim.startup"}
     assert fields["version"]["value"] == "1.3.1.dev7"
+    assert fields["commit"]["value"] == "abc1234"
     assert fields["config"]["value"] == "/etc/subshim/config.yaml"
     assert fields["level"]["value"] == "debug"
     assert fields["format"]["value"] == "json"
@@ -1698,3 +1702,187 @@ def test_startup_banner_warns_for_upstream_with_unknown_provider_type(
         and "unknown_provider_type" in p["problem"]
         for p in problems
     ), problems
+
+
+def test_startup_banner_emits_commit_line(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """R6: the startup banner shows the short build commit on its own line."""
+    from subshim.logging_setup import log_startup_banner
+
+    configure_logging(LoggingConfig(level="info", format="console", suppress=[]))
+    log_startup_banner(
+        version="1.3.1",
+        commit="abc1234",
+        config_path="/etc/subshim/config.yaml",
+        level="info",
+        log_format="console",
+        listen="0.0.0.0:8080",
+        providers=[],
+        enrichers=[],
+    )
+    output = capsys.readouterr().out
+    assert "INFO startup" in output
+    assert "commit  value=abc1234" in output
+
+
+def test_build_commit_sources(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """R6: commit comes from SUBSHIM_COMMIT, then git, else 'unknown'."""
+    import subshim
+
+    monkeypatch.setenv("SUBSHIM_COMMIT", "abc1234")
+    assert subshim.build_commit() == "abc1234"
+
+    monkeypatch.delenv("SUBSHIM_COMMIT")
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    monkeypatch.setattr(
+        subshim, "__file__", str(repo / "src" / "subshim" / "__init__.py")
+    )
+    calls: list[list[str]] = []
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/git")
+
+    def fake_run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, stdout="deadbee\n", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert subshim.build_commit() == "deadbee"
+    assert calls and calls[0][0] == "/usr/bin/git"
+    assert calls[0][-3:] == ["rev-parse", "--short", "HEAD"]
+
+    def failing_run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(argv, 128, stdout="", stderr="fatal")
+
+    monkeypatch.setattr(subprocess, "run", failing_run)
+    assert subshim.build_commit() == "unknown"
+
+    monkeypatch.setattr(
+        subshim,
+        "__file__",
+        str(tmp_path / "site-packages" / "subshim" / "__init__.py"),
+    )
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert subshim.build_commit() == "unknown"
+
+
+def test_startup_config_dump_only_at_debug_and_masked(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    api_storage: TrackIndex,
+) -> None:
+    """R6: full config dump is a DEBUG-only event, separate from the banner,
+    with secrets masked; the default INFO level emits no config dump."""
+    monkeypatch.setenv("SUBSHIM_COMMIT", "abc1234")
+    monkeypatch.setattr(config_module, "settings", _test_settings())
+    monkeypatch.setattr(main_module, "_app", None)
+    monkeypatch.setattr(main_module, "_provider_registry", None)
+
+    with TestClient(main_module.create_app()) as client:
+        assert client.get("/health").status_code == 200
+
+    output = capsys.readouterr().out
+    events = _json_events(output)
+    dump = next(e for e in events if e.get("event") == "startup_config")
+    assert dump["level"] == "debug"
+    dump_config = json.loads(dump["config"])
+    assert dump_config["clients"][0]["password"] == "***"
+    assert "testpass" not in dump["config"]
+    assert any(
+        e.get("logger") == "subshim.startup"
+        and e.get("event") == "commit"
+        and e.get("value") == "abc1234"
+        for e in events
+    )
+
+    info_settings = _test_settings(
+        logging={"level": "info", "format": "json", "suppress": []}
+    )
+    monkeypatch.setattr(config_module, "settings", info_settings)
+    monkeypatch.setattr(main_module, "_app", None)
+    monkeypatch.setattr(main_module, "_provider_registry", None)
+    capsys.readouterr()
+    with TestClient(main_module.create_app()) as client:
+        assert client.get("/health").status_code == 200
+    events = _json_events(capsys.readouterr().out)
+    assert not any(e.get("event") == "startup_config" for e in events)
+    assert any(
+        e.get("logger") == "subshim.startup" and e.get("event") == "version"
+        for e in events
+    )
+
+
+def test_third_party_loggers_use_subshim_renderer_and_level(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """R7: uvicorn/httpx/aiohttp/sqlalchemy go through the subshim renderer
+    and level; default uvicorn 'INFO: 127.0.0.1' access lines do not appear."""
+    configure_logging(
+        LoggingConfig(
+            level="info",
+            format="console",
+            extra_fields={"service": "subshim"},
+            suppress=[],
+        )
+    )
+    logging.getLogger("uvicorn.error").debug("uvicorn_debug_event")
+    logging.getLogger("uvicorn.error").info("Started server process [1]")
+    logging.getLogger("uvicorn.access").info(
+        '%s - "%s %s HTTP/%s" %d',
+        "127.0.0.1:54321",
+        "GET",
+        "/rest/ping?u=me&p=secret",
+        "1.1",
+        200,
+    )
+    logging.getLogger("httpx").warning("httpx_warning_event")
+    logging.getLogger("aiohttp.client").error("aiohttp_error_event")
+    logging.getLogger("sqlalchemy.engine").info("sqlalchemy_info_event")
+    logging.getLogger("sqlalchemy.engine").debug("sqlalchemy_debug_event")
+
+    output = capsys.readouterr().out
+    assert "INFO: 127.0.0.1" not in output
+    assert "INFO:     Started server" not in output
+    assert "uvicorn_debug_event" not in output
+    assert "sqlalchemy_debug_event" not in output
+    lines = output.splitlines()
+    assert any("Started server process [1]" in line for line in lines)
+    access_lines = [line for line in lines if "127.0.0.1:54321" in line]
+    assert access_lines
+    assert "p=***" in access_lines[0]
+    assert "secret" not in output
+    assert any("WARN" in line and "httpx_warning_event" in line for line in lines)
+    assert any("ERR " in line and "aiohttp_error_event" in line for line in lines)
+    assert any("INFO" in line and "sqlalchemy_info_event" in line for line in lines)
+
+
+def test_shutting_down_503_is_a_separate_access_info_line(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """R4/R7: a shutdown 503 logs one access INFO line, not a WARN."""
+    from starlette.applications import Starlette
+    from starlette.responses import PlainTextResponse
+    from starlette.routing import Route
+
+    async def ping(request: Any) -> Any:
+        return PlainTextResponse("ok")
+
+    app = Starlette(routes=[Route("/ping", ping)])
+    app.add_middleware(main_module._RequestLoggingMiddleware)
+    monkeypatch.setattr(config_module, "settings", _test_settings())
+    configure_logging(LoggingConfig(level="info", format="json", suppress=[]))
+    monkeypatch.setattr(main_module, "_shutting_down", True)
+
+    with TestClient(app) as client:
+        response = client.get("/ping", params={"u": "testuser", "p": "testpass"})
+        assert response.status_code == 503
+
+    events = _json_events(capsys.readouterr().out)
+    access = [e for e in events if e.get("event") == "access"]
+    assert len(access) == 1
+    assert access[0]["level"] == "info"
+    assert access[0]["status"] == 503
+    assert access[0]["method"] == "GET"
+    assert "u=***" in access[0]["path"]
+    assert all(e["level"] == "info" for e in events)

@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from subshim import __version__
+from subshim import __version__, build_commit
 from subshim.core.config import get_settings
 from subshim.logging_setup import log_startup_banner
 from subshim.mcp import tools as tool_handlers
@@ -144,6 +144,7 @@ def serve_stdio(config_path: Path | None = None) -> None:
     listen = f"{settings.server.host}:{settings.server.port}"
     log_startup_banner(
         version=__version__,
+        commit=build_commit(),
         config_path=config_path_str,
         level=settings.logging.level,
         log_format=settings.logging.format,

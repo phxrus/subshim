@@ -24,6 +24,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   names and `state_event` values are unchanged; console ANSI colors now
   match the level for DEBUG/ERROR/CRITICAL:
   PR #456 (feat/1.6.3-logging-dedupe)
+- Container CLI logging, part 3 (1.6.3, item 158): the startup banner now
+  shows the build `commit` (`SUBSHIM_COMMIT` image build arg, passed by the
+  release-image workflow; git checkout fallback; `unknown` otherwise) and
+  emits `startup_problem` WARN lines before the final `ready` line; the full
+  effective config is logged separately as a DEBUG-only `startup_config`
+  event with secrets masked; shutdown 503 rejections log their own access
+  INFO line (status=503), and third-party loggers (uvicorn incl.
+  `uvicorn.error`, httpx, aiohttp, sqlalchemy) share the same renderer and
+  level with no default `INFO: 127.0.0.1` lines:
+  PR #457 (feat/1.6.3-logging-banner)
 
 ## [1.6.2] - 2026-12-27
 

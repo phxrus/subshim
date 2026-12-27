@@ -38,3 +38,4 @@ jobs:
             ghcr.io/${{ github.repository }}:latest
           build-args: |
             SUBSHIM_VERSION=${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '0.0.0' }}
+            SUBSHIM_COMMIT=${{ github.sha }}

@@ -37,6 +37,14 @@ docker build --build-arg SUBSHIM_VERSION=0.2.0 -t subshim:0.2.0 .
 Without `--build-arg`, the image is tagged with the fallback version `0.0.0`,
 which must not be mistaken for a release.
 
+The startup banner's `commit` line comes from the `SUBSHIM_COMMIT` build
+argument (default `unknown`); the release-image workflow passes the git sha:
+
+```bash
+docker build --build-arg SUBSHIM_VERSION=0.2.0 \
+  --build-arg SUBSHIM_COMMIT=$(git rev-parse --short HEAD) -t subshim:0.2.0 .
+```
+
 ## One-time PyPI trusted-publisher configuration (owner only)
 
 Before the first release, the repository owner must add a trusted publisher on
