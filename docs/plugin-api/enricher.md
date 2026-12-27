@@ -296,9 +296,13 @@ filters provider conformance tests only.
 
 Start from
 [phxrus/subshim-enricher-template](https://github.com/phxrus/subshim-enricher-template)
-— a minimal public package (`subshim-enricher-template`, import module
+— a minimal public starter package (`subshim-enricher-template`, import module
 `subshim_enricher_template`) with a metadata-only example enricher, unit tests,
 and CI running `pytest --conformance` against `subshim[testkit]` from PyPI.
+Enricher conformance cases require `subshim[testkit]` 1.6.0+; on 1.5.x only
+provider conformance runs and the enricher cases are skipped. The template
+package is not published on PyPI — it is a scaffold to copy and rename, not a
+package to install with `subshim plugins sync`.
 
 To create an external enricher, clone the template, rename the package and
 class, set a unique `id`/`name` and honest `capabilities`, update the
@@ -307,12 +311,14 @@ class, set a unique `id`/`name` and honest `capabilities`, update the
 calls, and uses no credentials — replace its keyword table with your own
 metadata source.
 
-Install a released enricher with `subshim plugins sync` by pinning the exact
-`name==version` in `/config/plugins.yaml`:
+After you rename and publish your own package to a package index, install it
+with `subshim plugins sync` by pinning the exact `name==version` in
+`/config/plugins.yaml`. The pin below is a format example with a placeholder
+package name:
 
 ```yaml
 plugins:
-  - subshim-enricher-template==0.1.0
+  - your-enricher==1.0.0
 ```
 
 then run:
