@@ -658,6 +658,54 @@ Release facts:
 - PyPI `subshim` 1.6.2 published: wheel `subshim-1.6.2-py3-none-any.whl` sha256 `7eceba2c0285eec015a49e9824e9a510358e726f68ffae22d9f3955fc0c0c6f2` (293183 bytes) + sdist `subshim-1.6.2.tar.gz` sha256 `b7957b4d7ca4792724958deb1f386620157c48b70ecdaa24380b68b3dbb57921` (1335091 bytes); wheel METADATA Name `subshim`, Version `1.6.2`, Requires-Python `>=3.12`.
 - Clean-venv conformance gate: fresh CPython 3.12.14 venv (uv), `subshim[testkit]==1.6.2` + `subshim-provider-yandex==0.6.3` from PyPI, empty temp dir; `pytest --conformance -v -o addopts=''` -> exit 0, 19 passed, 15 skipped (enricher conformance cases skipped: no enricher installed; provider-only gate).
 
+## Release 1.6.3 - container CLI logging - DONE
+
+Tagged as `v1.6.3` on 2026-12-28.
+
+Scope from the owner-approved container CLI logging spec (Advisor R1-R7;
+item 158), all merged:
+
+- R1-R3: `LOG_FORMAT=console` is the default (JSON remains opt-in);
+  ANSI colors are always on and disabled only by `NO_COLOR`, including
+  non-TTY `docker logs`; exactly five levels
+  `DEBUG`/`INFO`/`WARNING`/`ERROR`/`CRITICAL` (`trace`/`warn` aliases
+  removed); `LOG_LEVEL`, `LOG_FORMAT`, `LOG_ACCESS` and
+  `LOG_LEVEL_<COMPONENT>` aliases; console URLs truncate to
+  `scheme://host/path` and never log the query.
+- R4: one failure logs one line (relay failures are no longer duplicated as
+  `client_error`), with raw traceback lines following the console `ERROR`
+  line.
+- R5: upstream reachability is tracked per (provider, upstream) with
+  `upstream unreachable` (first failure, `suppressing_repeats=1`), periodic
+  `upstream still down` (at most every `logging.upstream_interval` seconds)
+  and `upstream recovered` INFO lines; JSON field names and `state_event`
+  values are preserved, while console labels map to `failed=`,
+  `failures=` and `after=<N>s`.
+- R6: startup banner shows the build `commit` (`SUBSHIM_COMMIT` image build
+  arg, passed by the release-image workflow; git checkout fallback;
+  `unknown` otherwise); the full effective config is logged separately as a
+  DEBUG-only `startup_config` event with secrets masked; `startup_problem`
+  WARN lines are emitted before the final `ready` line.
+- R7: third-party loggers (uvicorn incl. `uvicorn.error`, httpx, aiohttp,
+  sqlalchemy) share the same renderer and level with no default
+  `INFO: 127.0.0.1` lines; one access INFO line per request;
+  `LOG_ACCESS=0` disables access lines; shutdown 503 rejections log their
+  own access INFO line (status=503).
+
+Constraints: plugin API and Subsonic surface unchanged; JSON field names
+and `state_event` values kept; no unrelated scope; 7/7 CI green on the
+reviewed heads.
+
+Merge SHAs:
+
+- Container CLI logging part 1 (#455): `263aa244a6bbbff47f9d41a2d5bc3ef634d88661`
+- Container CLI logging part 2 (#456): `1fe6e7fb715a230e0476d9f511b68a280e600e77`
+- Container CLI logging part 3 (#457): `ee79dd408d61767aec0f843b78f964bbcc9086b7`
+
+Deferred / out of scope 1.6.3:
+- No new providers, no transcoding/non-goals.
+- Logging changes are limited to R1-R7; no unrelated scope.
+
 ## Non-goals (do not do without an ADR)
 
 - Pure proxy architecture: standalone remains the primary mode; gateway is a
