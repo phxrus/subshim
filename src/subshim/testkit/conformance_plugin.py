@@ -101,6 +101,13 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         help="Run conformance tests only for the named provider entry point "
         "(repeatable; implies --conformance)",
     )
+    parser.addoption(
+        "--enricher",
+        action="append",
+        default=None,
+        help="Run conformance tests only for the named enricher entry point "
+        "(repeatable; implies --conformance)",
+    )
 
 
 def _markexpr_selects_conformance(config: pytest.Config) -> bool:
@@ -112,31 +119,46 @@ def _markexpr_selects_conformance(config: pytest.Config) -> bool:
 def pytest_collection_modifyitems(
     config: pytest.Config, items: list[pytest.Item]
 ) -> None:
-    # --conformance, --provider, and -m conformance turn the gate on; without
-    # any of them, conformance tests are skipped so a provider's normal
-    # unit-test run stays fast.
+    # --conformance, --provider, --enricher, and -m conformance turn the gate
+    # on; without any of them, conformance tests are skipped so a plugin's
+    # normal unit-test run stays fast.
     conformance_requested = config.getoption("--conformance")
     providers = config.getoption("--provider") or []
+    enrichers = config.getoption("--enricher") or []
     run_conformance = (
         conformance_requested
         or bool(providers)
+        or bool(enrichers)
         or _markexpr_selects_conformance(config)
     )
     if run_conformance:
-        if providers:
-            keep = [
-                item
-                for item in items
-                if "conformance" in item.keywords
-                and "enricher" not in str(getattr(item, "name", ""))
-                and any(f"[{name}]" in item.nodeid for name in providers)
-            ]
+        if providers or enrichers:
+            keep = []
+            for item in items:
+                if "conformance" not in item.keywords:
+                    continue
+                name = str(getattr(item, "name", ""))
+                if "enricher" in name:
+                    if enrichers and any(
+                        f"[{selector}]" in item.nodeid for selector in enrichers
+                    ):
+                        keep.append(item)
+                elif providers and any(
+                    f"[{selector}]" in item.nodeid for selector in providers
+                ):
+                    keep.append(item)
             items[:] = keep
             if not items:
+                selected: list[str] = []
+                if providers:
+                    selected.append(f"--provider {', '.join(providers)}")
+                if enrichers:
+                    selected.append(f"--enricher {', '.join(enrichers)}")
                 pytest.exit(
-                    f"--provider {', '.join(providers)} selected no conformance test: "
-                    f"no installed provider matches {providers!r}. Check the entry "
-                    f"point name and that the provider wheel is installed.",
+                    f"{'; '.join(selected)} selected no conformance test: "
+                    "no installed provider or enricher matches the selector(s). "
+                    "Check the entry point name and that the plugin wheel is "
+                    "installed.",
                     returncode=pytest.ExitCode.NO_TESTS_COLLECTED,
                 )
         elif conformance_requested and not any(

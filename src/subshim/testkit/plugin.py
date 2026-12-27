@@ -19,6 +19,7 @@ worse than failing.
 from __future__ import annotations
 
 import asyncio
+import copy
 import importlib.metadata
 import inspect
 import json
@@ -31,6 +32,7 @@ import pytest
 from subshim.core.enricher import (
     ENRICHER_CAPABILITY_MAP,
     ENRICHER_FEATURES,
+    ENRICHER_PATCH_KEYS,
     AudioSource,
     EnricherProvider,
     MetadataPatch,
@@ -605,7 +607,8 @@ def check_enricher_contract(cls: type[EnricherProvider]) -> None:
     """Validate the class-level ``EnricherProvider`` contract.
 
     Covers: ``EnricherProvider`` subclass, non-empty ``id``/``name``, int
-    ``priority``, bool ``requires_audio``, and capabilities drawn from
+    ``priority``, bool ``requires_audio``, bool ``rate_limited``, positive
+    number ``refresh_interval_seconds``, and capabilities drawn from
     ``ENRICHER_FEATURES`` with every mapped method present on the class.
     """
     _require_enricher_class(cls)
@@ -631,6 +634,21 @@ def check_enricher_contract(cls: type[EnricherProvider]) -> None:
         raise AssertionError(
             f"{name}: enricher 'requires_audio' must be a bool, got {requires_audio!r}"
         )
+    rate_limited = getattr(cls, "rate_limited", None)
+    if not isinstance(rate_limited, bool):
+        raise AssertionError(
+            f"{name}: enricher 'rate_limited' must be a bool, got {rate_limited!r}"
+        )
+    refresh_interval = getattr(cls, "refresh_interval_seconds", None)
+    if (
+        isinstance(refresh_interval, bool)
+        or not isinstance(refresh_interval, (int, float))
+        or refresh_interval <= 0
+    ):
+        raise AssertionError(
+            f"{name}: enricher 'refresh_interval_seconds' must be a positive "
+            f"number, got {refresh_interval!r}"
+        )
     # Core owns capability validation (subset of ENRICHER_FEATURES and mapped
     # methods from ENRICHER_CAPABILITY_MAP); the testkit imports, never
     # reimplements it.
@@ -640,7 +658,10 @@ def check_enricher_contract(cls: type[EnricherProvider]) -> None:
 def check_enricher_enrich(cls: type[EnricherProvider]) -> None:
     """``enrich(track, audio=...)`` returns a ``MetadataPatch``.
 
-    A ``requires_audio=False`` enricher must also accept ``audio=None``.
+    The call must not mutate the input ``Track``/``AudioSource``, and the
+    returned patch may populate only patch keys mapped to the enricher's
+    declared capabilities (``ENRICHER_PATCH_KEYS``). A
+    ``requires_audio=False`` enricher must also accept ``audio=None``.
     """
     _require_enricher_class(cls)
     name = _enricher_name(cls)
@@ -656,12 +677,36 @@ def check_enricher_enrich(cls: type[EnricherProvider]) -> None:
     audio.local_path = None
     audio.content_type = None
 
+    snapshots: list[tuple[str, Track, Track, dict[str, Any], dict[str, Any]]] = []
+
     async def _run() -> tuple[Any, Any, bool]:
+        track_before = track.model_copy(deep=True)
+        audio_before = _audio_snapshot(audio)
         with_audio = await enricher.enrich(track, audio=audio)
+        snapshots.append(
+            (
+                "enrich(track, audio=...)",
+                track_before,
+                track.model_copy(deep=True),
+                audio_before,
+                _audio_snapshot(audio),
+            )
+        )
         called_without_audio = not getattr(cls, "requires_audio", False)
         without_audio = None
         if called_without_audio:
+            track_before = track.model_copy(deep=True)
+            audio_before = _audio_snapshot(audio)
             without_audio = await enricher.enrich(track, audio=None)
+            snapshots.append(
+                (
+                    "enrich(track, audio=None)",
+                    track_before,
+                    track.model_copy(deep=True),
+                    audio_before,
+                    _audio_snapshot(audio),
+                )
+            )
         return with_audio, without_audio, called_without_audio
 
     try:
@@ -679,6 +724,57 @@ def check_enricher_enrich(cls: type[EnricherProvider]) -> None:
         raise AssertionError(
             f"{name}: enrich(track, audio=None) must return MetadataPatch, "
             f"got {type(without_audio).__name__}"
+        )
+    for label, track_before, track_after, audio_before, audio_after in snapshots:
+        if track_after != track_before:
+            raise AssertionError(f"{name}: {label} must not mutate the input Track")
+        if audio_after != audio_before:
+            raise AssertionError(
+                f"{name}: {label} must not mutate the input AudioSource"
+            )
+    _check_enricher_patch_keys(cls, name, with_audio, "enrich(track, audio=...)")
+    if called_without_audio:
+        _check_enricher_patch_keys(
+            cls, name, without_audio, "enrich(track, audio=None)"
+        )
+
+
+def _audio_snapshot(audio: AudioSource) -> dict[str, Any]:
+    """Return a deep snapshot of an AudioSource's public fields and state."""
+    snapshot: dict[str, Any] = {
+        "track_id": copy.deepcopy(getattr(audio, "track_id", None)),
+        "local_path": copy.deepcopy(getattr(audio, "local_path", None)),
+        "content_type": copy.deepcopy(getattr(audio, "content_type", None)),
+    }
+    state = getattr(audio, "__dict__", None)
+    if isinstance(state, dict):
+        snapshot["__dict__"] = copy.deepcopy(state)
+    return snapshot
+
+
+def _check_enricher_patch_keys(
+    cls: type[EnricherProvider],
+    name: str,
+    patch: MetadataPatch,
+    call: str,
+) -> None:
+    """Reject a patch populating keys outside the declared capabilities."""
+    capabilities = getattr(cls, "capabilities", None)
+    if not isinstance(capabilities, (frozenset, set, list, tuple)):
+        capabilities = frozenset()
+    allowed: set[str] = set()
+    for capability in capabilities:
+        allowed.update(ENRICHER_PATCH_KEYS.get(capability, frozenset()))
+    used = set(patch.model_dump(exclude_none=True, exclude={"extra"}))
+    unexpected = sorted(used - allowed)
+    if unexpected:
+        declared = sorted(
+            str(getattr(capability, "value", capability)) for capability in capabilities
+        )
+        raise AssertionError(
+            f"{name}: {call} returned MetadataPatch key(s) {unexpected!r} "
+            f"outside declared capabilities {declared!r}; allowed patch keys "
+            f"are {sorted(allowed)!r}"
         )
 
 

@@ -346,6 +346,13 @@ def test_pytest_addoption_registers_conformance_option() -> None:
         help="Run conformance tests only for the named provider entry point "
         "(repeatable; implies --conformance)",
     )
+    parser.addoption.assert_any_call(
+        "--enricher",
+        action="append",
+        default=None,
+        help="Run conformance tests only for the named enricher entry point "
+        "(repeatable; implies --conformance)",
+    )
 
 
 def test_pytest_collection_modifyitems_skips_conformance_items_without_flag() -> None:
@@ -572,6 +579,89 @@ def test_pytest_collection_modifyitems_provider_with_no_match_exits() -> None:
         conformance_plugin.pytest_collection_modifyitems(config, [item])
     assert raised.value.returncode == pytest.ExitCode.NO_TESTS_COLLECTED
     assert "--provider" in str(raised.value)
+
+
+def test_pytest_collection_modifyitems_enricher_filters_to_named_enricher() -> None:
+    """--enricher keeps only enricher conformance items matching that entry point."""
+    config = MagicMock()
+    config.getoption.side_effect = lambda name: (
+        False
+        if name == "--conformance"
+        else ["acoustid"]
+        if name == "--enricher"
+        else None
+    )
+    config.option = MagicMock(markexpr="")
+    matching = MagicMock()
+    matching.keywords = {"conformance": True}
+    matching.name = "test_conformance_enricher_contract[acoustid]"
+    matching.nodeid = (
+        "test_conformance.py::test_conformance_enricher_contract[acoustid]"
+    )
+    other = MagicMock()
+    other.keywords = {"conformance": True}
+    other.name = "test_conformance_enricher_contract[ai_tagger]"
+    other.nodeid = "test_conformance.py::test_conformance_enricher_contract[ai_tagger]"
+    provider = MagicMock()
+    provider.keywords = {"conformance": True}
+    provider.name = "test_conformance_search[acoustid]"
+    provider.nodeid = "test_conformance.py::test_conformance_search[acoustid]"
+    items: list[Any] = [provider, matching, other]
+    conformance_plugin.pytest_collection_modifyitems(config, items)
+    assert items == [matching]
+
+
+def test_pytest_collection_modifyitems_provider_and_enricher_selectors_union() -> None:
+    """--provider and --enricher together keep matching provider and enricher items."""
+    config = MagicMock()
+    config.getoption.side_effect = lambda name: (
+        False
+        if name == "--conformance"
+        else ["yandex"]
+        if name == "--provider"
+        else ["acoustid"]
+        if name == "--enricher"
+        else None
+    )
+    config.option = MagicMock(markexpr="")
+    provider = MagicMock()
+    provider.keywords = {"conformance": True}
+    provider.name = "test_conformance_search[yandex]"
+    provider.nodeid = "test_conformance.py::test_conformance_search[yandex]"
+    enricher = MagicMock()
+    enricher.keywords = {"conformance": True}
+    enricher.name = "test_conformance_enricher_contract[acoustid]"
+    enricher.nodeid = (
+        "test_conformance.py::test_conformance_enricher_contract[acoustid]"
+    )
+    other = MagicMock()
+    other.keywords = {"conformance": True}
+    other.name = "test_conformance_search[spotify]"
+    other.nodeid = "test_conformance.py::test_conformance_search[spotify]"
+    items: list[Any] = [provider, enricher, other]
+    conformance_plugin.pytest_collection_modifyitems(config, items)
+    assert items == [provider, enricher]
+
+
+def test_pytest_collection_modifyitems_enricher_with_no_match_exits() -> None:
+    """--enricher that matches nothing exits with NO_TESTS_COLLECTED."""
+    config = MagicMock()
+    config.getoption.side_effect = lambda name: (
+        False
+        if name == "--conformance"
+        else ["acoustid"]
+        if name == "--enricher"
+        else None
+    )
+    config.option = MagicMock(markexpr="")
+    item = MagicMock()
+    item.keywords = {"conformance": True}
+    item.name = "test_conformance_enricher_contract[ai_tagger]"
+    item.nodeid = "test_conformance.py::test_conformance_enricher_contract[ai_tagger]"
+    with pytest.raises(pytest.exit.Exception) as raised:
+        conformance_plugin.pytest_collection_modifyitems(config, [item])
+    assert raised.value.returncode == pytest.ExitCode.NO_TESTS_COLLECTED
+    assert "--enricher" in str(raised.value)
 
 
 # ---------------------------------------------------------------------------
@@ -1930,6 +2020,51 @@ def test_check_enricher_contract_rejects_non_bool_requires_audio() -> None:
         check_enricher_contract(BadRequiresAudioEnricher)
 
 
+@pytest.mark.parametrize("rate_limited", ["yes", 1, None])
+def test_check_enricher_contract_rejects_non_bool_rate_limited(
+    rate_limited: Any,
+) -> None:
+    """A non-bool rate_limited fails conformance."""
+
+    class BadRateLimitedEnricher(ConformingEnricher):
+        id = "bad-rate-limited"
+
+    BadRateLimitedEnricher.rate_limited = rate_limited
+    with pytest.raises(AssertionError, match="'rate_limited' must be a bool"):
+        check_enricher_contract(BadRateLimitedEnricher)
+
+
+@pytest.mark.parametrize("interval", [0, -1, -0.5, "90", True, None])
+def test_check_enricher_contract_rejects_non_positive_refresh_interval(
+    interval: Any,
+) -> None:
+    """A non-positive or non-numeric refresh interval fails conformance."""
+
+    class BadRefreshIntervalEnricher(ConformingEnricher):
+        id = "bad-refresh-interval"
+
+    BadRefreshIntervalEnricher.refresh_interval_seconds = interval
+    with pytest.raises(
+        AssertionError, match="'refresh_interval_seconds' must be a positive number"
+    ):
+        check_enricher_contract(BadRefreshIntervalEnricher)
+
+
+def test_check_enricher_contract_accepts_positive_float_refresh_interval() -> None:
+    """A positive float refresh interval is a valid positive number."""
+
+    class FloatRefreshIntervalEnricher(ConformingEnricher):
+        id = "float-refresh-interval"
+        refresh_interval_seconds: ClassVar[Any] = 3600.5
+
+        async def enrich(
+            self, track: Track, *, audio: AudioSource | None = None
+        ) -> MetadataPatch:
+            return MetadataPatch(bpm=120)
+
+    check_enricher_contract(FloatRefreshIntervalEnricher)
+
+
 def test_check_enricher_contract_rejects_non_enricher_capability() -> None:
     """A capability outside ENRICHER_FEATURES fails conformance."""
 
@@ -2008,6 +2143,74 @@ def test_check_enricher_enrich_reports_exception() -> None:
 
     with pytest.raises(AssertionError, match="RuntimeError: boom"):
         check_enricher_enrich(RaisingEnricher)
+
+
+def test_check_enricher_enrich_rejects_track_mutation() -> None:
+    """Mutating the input Track fails conformance."""
+
+    class MutatingTrackEnricher(ConformingEnricher):
+        id = "mutating-track"
+
+        async def enrich(
+            self, track: Track, *, audio: AudioSource | None = None
+        ) -> MetadataPatch:
+            track.title = "Mutated"
+            return MetadataPatch(bpm=120)
+
+    with pytest.raises(AssertionError, match="must not mutate the input Track"):
+        check_enricher_enrich(MutatingTrackEnricher)
+
+
+def test_check_enricher_enrich_rejects_audio_mutation() -> None:
+    """Mutating the input AudioSource fails conformance."""
+
+    class MutatingAudioEnricher(ConformingEnricher):
+        id = "mutating-audio"
+
+        async def enrich(
+            self, track: Track, *, audio: AudioSource | None = None
+        ) -> MetadataPatch:
+            if audio is not None:
+                audio.content_type = "audio/mutated"
+            return MetadataPatch(bpm=120)
+
+    with pytest.raises(AssertionError, match="must not mutate the input AudioSource"):
+        check_enricher_enrich(MutatingAudioEnricher)
+
+
+def test_check_enricher_enrich_rejects_undeclared_patch_key() -> None:
+    """A patch key outside the declared capabilities fails conformance."""
+
+    class UndeclaredKeyEnricher(ConformingEnricher):
+        id = "undeclared-key"
+
+        async def enrich(
+            self, track: Track, *, audio: AudioSource | None = None
+        ) -> MetadataPatch:
+            return MetadataPatch(genre="Rock")
+
+    with pytest.raises(AssertionError, match="outside declared capabilities") as info:
+        check_enricher_enrich(UndeclaredKeyEnricher)
+    assert "genre" in str(info.value)
+    assert "bpm" in str(info.value)
+
+
+def test_check_enricher_enrich_accepts_keys_of_all_declared_capabilities() -> None:
+    """Patch keys from every declared capability are allowed."""
+
+    class MultiCapabilityEnricher(ConformingEnricher):
+        id = "multi-capability"
+        capabilities: ClassVar[frozenset[ProviderFeature]] = frozenset(
+            {ProviderFeature.BPM, ProviderFeature.GENRE}
+        )
+
+        async def enrich(
+            self, track: Track, *, audio: AudioSource | None = None
+        ) -> MetadataPatch:
+            return MetadataPatch(bpm=120, genre="Rock", mood=None)
+
+    check_enricher_contract(MultiCapabilityEnricher)
+    check_enricher_enrich(MultiCapabilityEnricher)
 
 
 def test_check_enricher_instance_wraps_constructor_error() -> None:

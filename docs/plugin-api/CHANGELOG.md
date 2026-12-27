@@ -1,5 +1,24 @@
 # Plugin API changelog
 
+## plugin_api v1.0 (additive, unchanged major) — 2026-12-27 (subshim 1.6.4)
+
+Enricher plugin API freeze and testkit gaps (item 167). `PLUGIN_API_VERSION`
+stays `"1"`: existing enrichers and providers keep loading unchanged.
+
+- `scripts/check_plugin_api.py` now also freezes the enricher plugin API surface
+  in `src/subshim/core/enricher.py`: `EnricherProvider` (declared attributes,
+  method signatures, abstractness), `MetadataPatch` (fields, annotations,
+  defaults), and `AudioSource` (declared attributes and method signatures). Any
+  drift fails CI; the v1.0 contract has no ADR/version-bump escape.
+- `subshim.core.enricher` exposes `ENRICHER_PATCH_KEYS`, the ADR-0025 normative
+  feature-to-patch-keys table shared with the enrichment service and the
+  testkit; no behavior or existing import path changes.
+- `subshim[testkit]` enricher conformance validates bool `rate_limited`, a
+  positive `refresh_interval_seconds`, non-mutation of input `Track` and
+  `AudioSource`, and that returned `MetadataPatch` fields are limited to keys
+  mapped to the declared capabilities; `--enricher <name>` selects enricher
+  conformance cases like `--provider <name>` does for providers.
+
 ## plugin_api v1.0 (additive, unchanged major) — 2026-12-27 (subshim 1.6.0)
 
 Enricher conformance support (1.6.0 A1). `PLUGIN_API_VERSION` stays `"1"`:

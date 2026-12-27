@@ -278,19 +278,25 @@ pytest --conformance -v -o addopts=''
 The suite discovers every installed `subshim.enrichers` entry point and checks:
 
 - the entry point resolves to an `EnricherProvider` subclass;
-- `id` and `name` are non-empty strings, and `priority` is an int;
-- `requires_audio` is a bool;
+- `id` and `name` are non-empty strings, `priority` is an int,
+  `requires_audio` and `rate_limited` are bools, and
+  `refresh_interval_seconds` is a positive number;
 - declared capabilities are a subset of `ENRICHER_FEATURES`, and every method
   mapped to a declared capability exists on the enricher class;
 - `enrich(track, audio=...)` returns a `MetadataPatch`, and accepts
   `audio=None` when `requires_audio` is false;
+- `enrich` does not mutate the input `Track` or `AudioSource`;
+- the returned `MetadataPatch` populates only patch keys mapped to the
+  enricher's declared capabilities (the ADR-0025 patch-key table);
 - the core selection skips `requires_audio = True` enrichers when no
   `AudioSource` is available and keeps them when audio is available;
 - the optional `close()` hook is callable and idempotent when called twice.
 
 `--conformance` also runs provider conformance tests; when no enricher is
 installed, the enricher cases are collected as skipped. `--provider <name>`
-filters provider conformance tests only.
+filters provider conformance tests only; `--enricher <name>` filters enricher
+conformance tests only. Both selectors are repeatable and imply
+`--conformance`.
 
 ## Template
 

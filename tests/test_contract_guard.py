@@ -22,12 +22,14 @@ sys.path.insert(0, "scripts")
 
 from check_plugin_api import (  # noqa: E402
     AbcSurface,
+    EnricherSurface,
     FrozenSurface,
     additive_violations,
     decide_abc,
     decide_additive,
     decide_frozen,
     extract_abc_surface,
+    extract_enricher_surface,
     extract_frozen_surface,
 )
 
@@ -419,3 +421,141 @@ def test_extract_surface_detects_signature_change() -> None:
     )
     after_kw = _parse(source_kw)
     assert before.methods != after_kw.methods
+
+
+_ENRICHER_SOURCE = """from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from dataclasses import field
+from typing import ClassVar
+
+from pydantic import BaseModel
+
+
+class AudioSource:
+    track_id: str
+    local_path: str | None
+    content_type: str | None
+
+    async def open_stream(self): ...
+
+
+class MetadataPatch(BaseModel):
+    bpm: int | None = None
+    mood: str | None = None
+    extra: dict[str, int] = field(default_factory=dict)
+
+
+class EnricherProvider(ABC):
+    id: ClassVar[str]
+    name: ClassVar[str]
+    priority: ClassVar[int] = 100
+    rate_limited: ClassVar[bool] = False
+    refresh_interval_seconds: ClassVar[int] = 90 * 24 * 60 * 60
+    requires_audio: ClassVar[bool] = False
+
+    @abstractmethod
+    async def enrich(
+        self, track: object, *, audio: AudioSource | None = None
+    ) -> MetadataPatch: ...
+
+    async def close(self) -> None: ...
+"""
+
+
+def _enricher(source: str = _ENRICHER_SOURCE) -> EnricherSurface:
+    return extract_enricher_surface(source)
+
+
+def test_extract_enricher_surface_captures_frozen_members() -> None:
+    """The guard extracts EnricherProvider, MetadataPatch and AudioSource surfaces."""
+    surface = _enricher()
+    assert {attr[0] for attr in surface.enricher_provider_attrs} == {
+        "id",
+        "name",
+        "priority",
+        "rate_limited",
+        "refresh_interval_seconds",
+        "requires_audio",
+    }
+    assert {
+        method.name: method.is_abstract for method in surface.enricher_provider_methods
+    } == {"enrich": True, "close": False}
+    assert {attr[0] for attr in surface.metadata_patch_fields} == {
+        "bpm",
+        "mood",
+        "extra",
+    }
+    assert {attr[0] for attr in surface.audio_source_attrs} == {
+        "track_id",
+        "local_path",
+        "content_type",
+    }
+    assert {method.name for method in surface.audio_source_methods} == {"open_stream"}
+
+
+def test_enricher_provider_attr_default_change_is_drift() -> None:
+    """Changing an EnricherProvider class attribute default fails the guard."""
+    before = _enricher()
+    after = _enricher(
+        _ENRICHER_SOURCE.replace(
+            "priority: ClassVar[int] = 100", "priority: ClassVar[int] = 200"
+        )
+    )
+    changed = before.enricher_provider_attrs != after.enricher_provider_attrs
+    assert changed
+    passed, message = decide_frozen(
+        {
+            "SearchResult fields": False,
+            "Quality members": False,
+            "StreamHandle.__init__ params": False,
+            "Track fields": False,
+            "EnricherProvider attributes": changed,
+            "EnricherProvider methods": False,
+            "MetadataPatch fields": False,
+            "AudioSource attributes": False,
+            "AudioSource methods": False,
+        }
+    )
+    assert passed is False
+    assert "EnricherProvider attributes" in message
+
+
+def test_enricher_provider_method_signature_change_is_drift() -> None:
+    """Changing an EnricherProvider method signature or abstractness fails."""
+    before = _enricher()
+    after_sig = _enricher(
+        _ENRICHER_SOURCE.replace(
+            "self, track: object, *, audio: AudioSource | None = None",
+            "self, track: object",
+        )
+    )
+    assert before.enricher_provider_methods != after_sig.enricher_provider_methods
+    after_abstract = _enricher(_ENRICHER_SOURCE.replace("    @abstractmethod\n", ""))
+    assert before.enricher_provider_methods != after_abstract.enricher_provider_methods
+
+
+def test_metadata_patch_field_change_is_drift() -> None:
+    """Adding or changing a MetadataPatch field fails the guard."""
+    before = _enricher()
+    after = _enricher(
+        _ENRICHER_SOURCE.replace(
+            "mood: str | None = None",
+            "mood: str | None = None\n    genre: str | None = None",
+        )
+    )
+    assert before.metadata_patch_fields != after.metadata_patch_fields
+
+
+def test_audio_source_attr_and_method_changes_are_drift() -> None:
+    """Changing AudioSource attributes or open_stream fails the guard."""
+    before = _enricher()
+    after_attr = _enricher(_ENRICHER_SOURCE.replace("track_id: str", "track_id: int"))
+    assert before.audio_source_attrs != after_attr.audio_source_attrs
+    after_method = _enricher(
+        _ENRICHER_SOURCE.replace(
+            "async def open_stream(self): ...",
+            "async def open_stream(self, *, offset: int = 0): ...",
+        )
+    )
+    assert before.audio_source_methods != after_method.audio_source_methods

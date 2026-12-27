@@ -35,6 +35,9 @@ The contract sources on this repository are:
   `src/subshim/core/provider.py`; the provider handshake is defined in
   [ADR 0011](adr/0011-plugin-system-contract.md) and documented in
   [docs/compatibility.md](compatibility.md) ("Plugin API compatibility").
+- Enricher contract (`EnricherProvider`, `MetadataPatch`, `AudioSource` in
+  `src/subshim/core/enricher.py`), frozen as plugin_api v1.0 and guarded by
+  `scripts/check_plugin_api.py` (ADR-0025).
 - What plugin_api v1.0 covers and the migration notes:
   [docs/plugin-api/CHANGELOG.md](plugin-api/CHANGELOG.md).
 - Contract semantics W1–W3: [ADR 0016](adr/0016-provider-contract-semantics.md).
