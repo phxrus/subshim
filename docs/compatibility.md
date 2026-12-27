@@ -121,9 +121,11 @@ without the `.view` suffix) return the envelope field `similarSongs` /
   class returns its own list and **never** falls back to relay — even when it
   returns `[]` and an upstream is configured.
 - **Relay fallback** — only a provider without the capability relays. Relay is
-  byte-for-byte passthrough per ADR-0027. When relaying to `subsonic_upstream`,
-  the `subsonic_upstream:` provider prefix is stripped; other prefixes pass
-  through unchanged.
+  passthrough per ADR-0027 with the ADR-0033 ID rewriting: when relaying to
+  `subsonic_upstream`, the `subsonic_upstream:` provider prefix and the kind
+  segment are stripped before the call, and `song`/`coverArt` ids in the
+  response are canonicalized to `<provider>:<kind>:<external>`; other prefixes
+  pass through unchanged.
 - **No upstream, no capability** — empty envelope (`status: ok`, empty `song`
   list) with HTTP 200, not an error.
 - **Formats** — JSON (`f=json`) and XML (`f=xml`) are both supported.
@@ -147,7 +149,10 @@ envelope identity fields, which are normalized to subshim:
   to raw upstream IDs for the call and back in `similarArtist[]`, and legacy
   `getArtistInfo`/`getAlbumInfo` which are synthesized from Info2 with legacy
   wrapper keys and raw upstream `similarArtist[]` IDs (see
-  [ADR-0027](adr/0027-subsonic-compatibility-fixes.md));
+  [ADR-0027](adr/0027-subsonic-compatibility-fixes.md)), and except the
+  `getSimilarSongs`/`getSimilarSongs2` relay fallback and `getTopSongs`, which
+  canonicalize entity and coverArt ids to `<provider>:<kind>:<external>`
+  ([ADR-0033](adr/0033-unified-id-scheme.md));
 - an upstream HTTP 200 carrying a `subsonic-response` with `status: failed`
   is forwarded unchanged (its `type`/`serverVersion` are already subshim's own
   when subshim produced them; upstream-owned failed envelopes keep their
@@ -156,10 +161,12 @@ envelope identity fields, which are normalized to subshim:
 Only failures are normalized: when the upstream is unreachable or returns
 HTTP >= 400, Subshim returns its own Subsonic error envelope (with Subshim's
 `version`/`serverVersion`). Clients that need Subshim-canonical IDs or field
-shapes must use the native endpoints; relayed IDs are upstream-scoped.
-Rewriting relayed bodies would require buffering and parsing every response,
-which contradicts the ADR-0013 streaming contract and would change the
-external response contract.
+shapes must use the native endpoints; relayed IDs are upstream-scoped except
+where this section records a rewrite (`getArtistInfo2`/`getAlbumInfo2`, and
+since ADR-0033 the `getSimilarSongs`/`getSimilarSongs2` relay fallback and
+`getTopSongs`). Rewriting relayed bodies requires buffering and parsing those
+endpoint responses; media streams and every other relayed response stay on
+the ADR-0013 streaming contract.
 
 Exception: optional relayed endpoints (`getArtistInfo2`, `getTopSongs`,
 `getPodcasts`, `getNewestPodcasts`, `getVideos`, `getChatMessages`) return a

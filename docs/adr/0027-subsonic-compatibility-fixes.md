@@ -5,6 +5,11 @@ Status: Accepted
 Date: 2026-12-21
 
 Amended: 2026-12-27 (owner-approved legacy `getArtistInfo`/`getAlbumInfo` synthesis; item 160)
+Amended: 2026-12-27 (ADR-0033 unified ID scheme: `getCoverArt` additionally
+accepts `<provider>:<raw>` ids alongside `<provider>:<kind>:<id>`; entity and
+coverArt ID rewriting extends to the getSimilarSongs/getSimilarSongs2 relay
+fallback and getTopSongs; new native `getAlbumArtists` endpoint; 404/code 70
+and plugin_api v1.0 / Subsonic 1.16.1 unchanged)
 
 ## Context
 
