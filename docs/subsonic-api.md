@@ -572,6 +572,33 @@ The decision is recorded in
 
 ---
 
+## Optional relayed endpoints
+
+Some relayed endpoints are optional enrichments or media collections. When no
+upstream is configured, the upstream is unreachable, its circuit breaker is
+open, or the upstream reports the endpoint as unsupported (HTTP 5xx for any of
+these endpoints, or HTTP 410 Gone for the media collections), Subshim returns
+a valid empty success envelope (`status: ok`, HTTP 200) instead of a failed
+response:
+
+| Endpoint | Empty payload (JSON) |
+|---|---|
+| `getArtistInfo2` | `{"artistInfo2": {}}` |
+| `getTopSongs` | `{"topSongs": {"song": []}}` |
+| `getPodcasts` | `{"podcasts": {"channel": []}}` |
+| `getNewestPodcasts` | `{"newestPodcasts": {"episode": []}}` |
+| `getVideos` | `{"videos": {"video": []}}` |
+| `getChatMessages` | `{"chatMessages": {"chatMessage": []}}` |
+
+In XML the payload is rendered as the corresponding wrapper element (for
+example `<podcasts/>`) with no error element. Upstream authentication errors
+(HTTP 401/403), malformed-request errors (HTTP 400/422), other non-degraded
+4xx responses and upstream Subsonic error envelopes on those statuses are
+preserved as failed responses, and non-optional relayed endpoints keep the
+failed error envelope for every upstream error status.
+
+---
+
 ## Deviations from the specification
 
 |Feature|Status|Comment|

@@ -4,6 +4,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+- Optional relayed media endpoints (`getPodcasts`, `getNewestPodcasts`,
+  `getVideos`, `getChatMessages`) now return valid empty success envelopes
+  (`podcasts: {channel: []}`, `newestPodcasts: {episode: []}`,
+  `videos: {video: []}`, `chatMessages: {chatMessage: []}`) in JSON and XML
+  when the relay is disabled, the upstream is unreachable, or the upstream
+  reports the endpoint as unsupported (HTTP 5xx, or HTTP 410 for these
+  endpoints); auth errors, malformed requests, other 4xx errors and
+  non-optional endpoints keep the failed envelope, and existing
+  `getArtistInfo2`/`getTopSongs` behavior is unchanged:
+  PR #446 (fix/1.6.0-d6a-relay-empty-envelopes)
+
 ## [1.6.0] - 2026-12-27
 
 ### Added

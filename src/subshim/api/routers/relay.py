@@ -265,7 +265,22 @@ def create_relay_client_for(
     )
 
 
-_DEGRADED_EMPTY_ENDPOINTS = frozenset({"getArtistInfo2", "getTopSongs"})
+_DEGRADED_EMPTY_ENDPOINTS = frozenset(
+    {
+        "getArtistInfo2",
+        "getTopSongs",
+        "getPodcasts",
+        "getNewestPodcasts",
+        "getVideos",
+        "getChatMessages",
+    }
+)
+# Optional media endpoints that upstreams such as Navidrome answer with
+# HTTP 410 Gone when they do not implement them. Auth, malformed-request and
+# business errors (other 4xx statuses) keep the failed envelope.
+_DEGRADED_GONE_ENDPOINTS = frozenset(
+    {"getPodcasts", "getNewestPodcasts", "getVideos", "getChatMessages"}
+)
 
 
 class _EmptyArtistInfo2(BaseModel):
@@ -278,6 +293,30 @@ class _EmptyTopSongs(BaseModel):
     song: list[dict[str, object]] = Field(default_factory=list)
 
 
+class _EmptyPodcasts(BaseModel):
+    """Empty ``podcasts`` payload for a degraded relay response."""
+
+    channel: list[dict[str, object]] = Field(default_factory=list)
+
+
+class _EmptyNewestPodcasts(BaseModel):
+    """Empty ``newestPodcasts`` payload for a degraded relay response."""
+
+    episode: list[dict[str, object]] = Field(default_factory=list)
+
+
+class _EmptyVideos(BaseModel):
+    """Empty ``videos`` payload for a degraded relay response."""
+
+    video: list[dict[str, object]] = Field(default_factory=list)
+
+
+class _EmptyChatMessages(BaseModel):
+    """Empty ``chatMessages`` payload for a degraded relay response."""
+
+    chatMessage: list[dict[str, object]] = Field(default_factory=list)
+
+
 class _EmptyArtistInfo2Response(SubsonicResponseBase):
     artistInfo2: _EmptyArtistInfo2 = Field(default_factory=_EmptyArtistInfo2)
 
@@ -286,20 +325,55 @@ class _EmptyTopSongsResponse(SubsonicResponseBase):
     topSongs: _EmptyTopSongs = Field(default_factory=_EmptyTopSongs)
 
 
-def _degraded_empty_response(path: str, request: Request) -> Response | None:
-    """Return a valid empty success envelope for optional relay info endpoints.
+class _EmptyPodcastsResponse(SubsonicResponseBase):
+    podcasts: _EmptyPodcasts = Field(default_factory=_EmptyPodcasts)
 
-    ``getArtistInfo2`` and ``getTopSongs`` are enrichments; when the relay is
-    unconfigured or the upstream is unreachable, clients get an empty
-    successful payload instead of a failed response (P0#4).
-    """
+
+class _EmptyNewestPodcastsResponse(SubsonicResponseBase):
+    newestPodcasts: _EmptyNewestPodcasts = Field(default_factory=_EmptyNewestPodcasts)
+
+
+class _EmptyVideosResponse(SubsonicResponseBase):
+    videos: _EmptyVideos = Field(default_factory=_EmptyVideos)
+
+
+class _EmptyChatMessagesResponse(SubsonicResponseBase):
+    chatMessages: _EmptyChatMessages = Field(default_factory=_EmptyChatMessages)
+
+
+_DEGRADED_RESPONSES: dict[str, type[SubsonicResponseBase]] = {
+    "getArtistInfo2": _EmptyArtistInfo2Response,
+    "getTopSongs": _EmptyTopSongsResponse,
+    "getPodcasts": _EmptyPodcastsResponse,
+    "getNewestPodcasts": _EmptyNewestPodcastsResponse,
+    "getVideos": _EmptyVideosResponse,
+    "getChatMessages": _EmptyChatMessagesResponse,
+}
+
+
+def _should_degrade_for_status(path: str, status_code: int) -> bool:
+    """Return whether an upstream HTTP error becomes an empty success."""
     endpoint = endpoint_name(path)
     if endpoint not in _DEGRADED_EMPTY_ENDPOINTS:
+        return False
+    if status_code >= 500:
+        return True
+    return status_code == 410 and endpoint in _DEGRADED_GONE_ENDPOINTS
+
+
+def _degraded_empty_response(path: str, request: Request) -> Response | None:
+    """Return a valid empty success envelope for optional relayed endpoints.
+
+    Info enrichments (``getArtistInfo2``, ``getTopSongs``) and optional media
+    collections (podcasts, videos, chat) return an empty successful payload
+    when the relay is unconfigured, the upstream is unreachable, or the
+    upstream reports the endpoint as unsupported.
+    """
+    endpoint = endpoint_name(path)
+    response_type = _DEGRADED_RESPONSES.get(endpoint)
+    if response_type is None:
         return None
-    if endpoint == "getArtistInfo2":
-        envelope: SubsonicResponseBase = _EmptyArtistInfo2Response()
-    else:
-        envelope = _EmptyTopSongsResponse()
+    envelope = response_type()
     logger.info(
         "relay_degraded_empty",
         endpoint=endpoint,
@@ -501,7 +575,7 @@ async def relay(request: Request, path: str) -> Response:
             duration_ms=round((time.perf_counter() - started) * 1000, 1),
         )
         response_format = get_format(request, request.query_params.get("f"))
-        if upstream_response.status_code >= 500:
+        if _should_degrade_for_status(path, upstream_response.status_code):
             degraded = _degraded_empty_response(path, request)
             if degraded is not None:
                 return degraded

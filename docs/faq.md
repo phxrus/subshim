@@ -25,14 +25,19 @@ Built-in providers declare capabilities on their class (`ProviderFeature`):
 capabilities, and the skip reason when a provider fails to load. See
 [docs/providers.md](providers.md) for the full catalog.
 
-### Why do getArtistInfo2 / getTopSongs return empty when an upstream is down?
+### Why do optional endpoints return empty when an upstream is down?
 
-`getArtistInfo2` and `getTopSongs` are optional enrichments. When the relay
-has no upstream configured, or the upstream cannot be reached (DNS failure,
-connection error, HTTP 5xx), Subshim answers with a valid empty success
-envelope (`artistInfo2: {}` or `topSongs: {song: []}`) instead of a failed
-response, so clients still render the artist or track page. Other relayed
-endpoints keep returning the failure envelope.
+`getArtistInfo2`, `getTopSongs`, `getPodcasts`, `getNewestPodcasts`,
+`getVideos` and `getChatMessages` are optional enrichments or media
+collections. When the relay has no upstream configured, the upstream cannot be
+reached (DNS failure, connection error, HTTP 5xx), or the upstream answers
+HTTP 410 Gone for an optional media collection, Subshim answers with a valid
+empty success envelope (`artistInfo2: {}`, `topSongs: {song: []}`,
+`podcasts: {channel: []}`, `newestPodcasts: {episode: []}`,
+`videos: {video: []}` or `chatMessages: {chatMessage: []}`) instead of a
+failed response, so clients still render the page. Auth and malformed-request
+errors are preserved, and other relayed endpoints keep returning the failure
+envelope.
 
 Search stays usable: a provider that fails with a transient connection/DNS
 error is retried once and then skipped while the remaining search-target

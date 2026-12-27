@@ -157,6 +157,14 @@ Rewriting relayed bodies would require buffering and parsing every response,
 which contradicts the ADR-0013 streaming contract and would change the
 external response contract.
 
+Exception: optional relayed endpoints (`getArtistInfo2`, `getTopSongs`,
+`getPodcasts`, `getNewestPodcasts`, `getVideos`, `getChatMessages`) return a
+valid empty success envelope when the relay is disabled, the upstream is
+unreachable, the breaker is open, or the upstream answers HTTP 5xx (or HTTP
+410 Gone for the four media-collection endpoints). Auth errors, malformed
+requests, other 4xx responses and non-optional endpoints keep the failure
+envelope. See [subsonic-api.md](subsonic-api.md#optional-relayed-endpoints).
+
 ## Legend
 
 | Value | Meaning |
