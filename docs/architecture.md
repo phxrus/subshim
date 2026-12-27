@@ -632,7 +632,7 @@ storage:
   sqlite_path: /data/library.db
 logging:
   level: info
-  format: json
+  format: console
 ```
 
 **Rules:**

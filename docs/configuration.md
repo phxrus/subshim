@@ -126,8 +126,8 @@ storage:
 
 # logging - logging settings (environment variables override these values)
 logging:
-  level: "info"                   # trace | debug | info | warning | error | critical
-  format: "json"                  # json | console
+  level: "info"                   # debug | info | warning | error | critical
+  format: "console"               # console | json
   extra_fields:
     service: "subshim"
   suppress:
@@ -440,11 +440,11 @@ upstream client):
 
 |Field|Type|Default|What it does|
 |---|---|---|---|
-|`logging.level`|str|`info`|minimum level: `trace` (same as `debug`), `debug`, `info`, `warning`, `warn`, `error`, `critical`; case-insensitive|
-|`logging.format`|str|`json`|`json`: one JSON object per line on stdout; `console`: plain human-readable `key=value` lines without colors|
+|`logging.level`|str|`info`|minimum level: `debug`, `info`, `warning`, `error`, or `critical` (exactly five); case-insensitive|
+|`logging.format`|str|`console`|`console` (default): one human-readable colored line per event; `json`: one JSON object per line on stdout|
 |`logging.extra_fields`|object|`{"service": "subshim"}`|fields added to every log line; event fields win on a name collision|
 |`logging.suppress`|list|`["httpx", "httpcore", "httpx2", "httpcore2"]`|logger names (and their children) dropped from output at every level; the `httpx2`/`httpcore2` names cover the HTTP stack used by the optional MCP SDK and Starlette test client|
-|`logging.component_levels`|object|`{}`|per-component minimum level overrides, e.g. `{"relay": "debug"}`; keys are component names (last logger segment), values are any valid `logging.level`; case-insensitive|
+|`logging.component_levels`|object|`{}`|per-component minimum level overrides, e.g. `{"relay": "debug"}`; keys are component names (last logger segment), values are any valid `logging.level`; case-insensitive. Env alias: `LOG_LEVEL_<COMPONENT>=debug`|
 |`logging.upstream_interval`|int|`60`|seconds between `upstream_still_down` log repeats while an upstream stays down; `0` disables still-down periodic logging (R5). `upstream_unreachable`/`upstream_recovered` are unaffected and always logged once|
 |`logging.access`|bool|`true`|when `true`, emits one INFO access line per HTTP request (`method`, `path` with masked query params, `status`, `dur` ms); when `false`, no per-request access lines are emitted (errors still logged via error handlers)|
 
@@ -477,8 +477,11 @@ or in `docker-compose.yml` under `environment:`:
 SUBSHIM_LOGGING__LEVEL: debug
 ```
 
-`SUBSHIM_LOGGING__FORMAT=console` switches to the human-readable format.
-Nested values are supplied as JSON, for example
+`LOG_FORMAT=json` switches to the JSON renderer (the default is `console`).
+The short container env names `LOG_LEVEL`, `LOG_FORMAT`, `LOG_ACCESS` and
+`LOG_LEVEL_<COMPONENT>` (for example `LOG_LEVEL_RELAY=debug`) are honored as
+aliases as well; an explicit `SUBSHIM_LOGGING__*` variable wins when both are
+set. Nested values are supplied as JSON, for example
 `SUBSHIM_LOGGING__EXTRA_FIELDS={"service":"subshim","env":"prod"}` or
 `SUBSHIM_LOGGING__SUPPRESS=["httpx","httpcore","httpx2","httpcore2"]`.
 
@@ -498,10 +501,11 @@ Layout is `<timestamp> <LEVEL> <component> <message>  <key=value ...>`:
 * `<message>` is a short human phrase.
 * `key=value` fields follow, sorted by name; values containing spaces, `=`,
   `&` or quotes are double-quoted. Durations render as `dur=7.7ms`.
-* URLs are scheme://host/path with credential parameters masked; the full query
-  is never logged.
-* ANSI color codes are emitted only when stdout is a TTY and `NO_COLOR` is
-  unset.
+* URLs are `scheme://host/path` with userinfo/credential params masked; the
+  query is dropped entirely (the full query is never logged in console lines;
+  JSON keeps the masked full URL).
+* ANSI color codes are always emitted, including non-TTY `docker logs` /
+  Portainer / filters; they are disabled only when `NO_COLOR` is set.
 
 JSON lines contain at least `timestamp`, `level`, `event` and `logger`, plus
 `extra_fields` and the event's own fields.
@@ -519,11 +523,11 @@ operation quiet.
 
 ## Observability and metrics
 
-Structured JSON logs are the supported observability surface today. The
-`logging` section above controls their level, format and fields; at `debug`
-they cover incoming `/rest/*` requests, provider selection, upstream HTTP
-calls, stream lifecycle and cache hit/miss events. `GET /health` returns the
-service status and installed version.
+Logs go to stdout in `console` (default) or `json` format. The `logging`
+section above controls their level, format and fields; at `debug` they cover
+incoming `/rest/*` requests, provider selection, upstream HTTP calls, stream
+lifecycle and cache hit/miss events. `GET /health` returns the service status
+and installed version.
 
 ### Application metrics
 
@@ -775,12 +779,13 @@ variables work without a double underscore.
 |`SUBSHIM_NEGATIVE_CACHE__MAX_ENTRIES`|negative_cache.max_entries|maximum cached negative results; must be >= 1 (default `1024`)|
 |`SUBSHIM_LYRICS__MISS_CACHE_TTL_SECONDS`|lyrics.miss_cache_ttl_seconds|deprecated alias for `negative_cache.ttl_seconds`; warns and maps to canonical key|
 |`SUBSHIM_LYRICS__MISS_CACHE_MAX_ENTRIES`|lyrics.miss_cache_max_entries|deprecated alias for `negative_cache.max_entries`; warns and maps to canonical key|
-|`SUBSHIM_LOGGING__LEVEL`|logging.level|log level: `trace`, `debug`, `info`, `warning`, `error`, `critical`; overrides `config.yaml`|
-|`SUBSHIM_LOGGING__FORMAT`|logging.format|log format: `json` (default) or `console`|
+|`SUBSHIM_LOGGING__LEVEL`|logging.level|log level: `debug`, `info`, `warning`, `error`, `critical`; overrides `config.yaml` (alias: `LOG_LEVEL`)|
+|`SUBSHIM_LOGGING__FORMAT`|logging.format|log format: `console` (default) or `json` (alias: `LOG_FORMAT`)|
 |`SUBSHIM_LOGGING__EXTRA_FIELDS`|logging.extra_fields|JSON object of fields added to every log line|
 |`SUBSHIM_LOGGING__SUPPRESS`|logging.suppress|JSON array of logger names to drop (default `["httpx","httpcore","httpx2","httpcore2"]`)|
 |`SUBSHIM_LOGGING__UPSTREAM_INTERVAL`|logging.upstream_interval|seconds between `upstream_still_down` log repeats while an upstream stays down; `0` disables still-down periodic logging (R5)|
-|`SUBSHIM_LOGGING__ACCESS`|logging.access|`true` enables INFO access lines per HTTP request; `false` disables them|
+|`SUBSHIM_LOGGING__ACCESS`|logging.access|`true` enables INFO access lines per HTTP request; `false` disables them (alias: `LOG_ACCESS=0`)|
+|`SUBSHIM_LOGGING__COMPONENT_LEVELS`|logging.component_levels|per-component level overrides as a JSON object (alias per component: `LOG_LEVEL_<COMPONENT>=debug`)|
 |`SUBSHIM_OBSERVABILITY__METRICS_ENABLED`|observability.metrics_enabled|enable `/metrics`|
 |`SUBSHIM_OBSERVABILITY__METRICS_PATH`|observability.metrics_path|metrics endpoint path|
 |`SUBSHIM_PLAYLIST_SYNC__AUTO_UPDATE`|playlist_sync.auto_update|enable automatic playlist updates (default `false`)|
