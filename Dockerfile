@@ -77,6 +77,12 @@ RUN chmod 0444 /app/constraints.txt && test -r /app/constraints.txt
 # Add venv to PATH
 ENV PATH="/app/.venv/bin:$PATH"
 
+# Build commit shown in the startup banner (R6). The image workflow passes
+# the git sha via --build-arg SUBSHIM_COMMIT=<sha>; a plain local build
+# leaves it as "unknown".
+ARG SUBSHIM_COMMIT=unknown
+ENV SUBSHIM_COMMIT=${SUBSHIM_COMMIT}
+
 # Copy source (for entry points, config)
 COPY --from=builder /app/src ./src
 

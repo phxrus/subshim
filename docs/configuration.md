@@ -529,6 +529,39 @@ Errors and upstream failures follow the same line rules:
 JSON lines contain at least `timestamp`, `level`, `event` and `logger`, plus
 `extra_fields` and the event's own fields.
 
+### Startup banner
+
+On startup the server logs one INFO block, one line per parameter, each with
+timestamp and level: `version`, `commit`, `config` (config path), `level`
+(effective `LOG_LEVEL`), `format` (effective `LOG_FORMAT`), `listen`
+(`host:port`), `provider` entries (`<name> <version> loaded|disabled`),
+`enricher` entries (or `enricher none`) and `ready` (`<seconds>s`). A missing
+config, a failed provider/enricher plugin or an unknown upstream type is
+emitted as a WARN `startup_problem` line inside the same block before `ready`,
+with a one-phrase reason. The banner never contains secrets.
+
+`commit` is the short git commit: `SUBSHIM_COMMIT` when set (baked into the
+image by the build argument of the same name; the release-image workflow
+passes the git sha), then the checked-out git repository for source runs, else
+`unknown`.
+
+The full effective config is logged separately as a DEBUG-only `startup_config`
+event (never part of the banner): secret dict keys (`password`, `token`) are
+masked as `***` and configured secret values are scrubbed from the text.
+
+### Third-party loggers and access log
+
+Records from `uvicorn`, `uvicorn.access`, `httpx`, `httpx2`, `aiohttp` and
+`sqlalchemy` go through the same renderer and effective `logging.level` as
+Subshim events (and the `logging.suppress` / `logging.component_levels`
+filters). uvicorn runs with `log_config=None, access_log=False`, so its
+default `INFO: 127.0.0.1` access lines never appear.
+
+The app logs one INFO `access` line per HTTP request in the console format:
+`method`, `path` (query params masked), `status` and `dur` (ms, one decimal),
+including requests rejected with 503 during shutdown. Set
+`logging.access: false` (or `LOG_ACCESS=0`) to disable access lines.
+
 At `debug` level the server logs what it is doing: each incoming `/rest`
 request (HTTP method, Subsonic method, auth ok/fail, status, duration),
 provider resolution/selection, every upstream HTTP call (method, sanitized URL,

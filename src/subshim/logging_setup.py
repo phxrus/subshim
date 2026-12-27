@@ -67,6 +67,7 @@ def short_level(level_name: str) -> str:
 def log_startup_banner(
     *,
     version: str,
+    commit: str = "unknown",
     config_path: str,
     level: str,
     log_format: str,
@@ -79,8 +80,10 @@ def log_startup_banner(
     """Emit one startup INFO banner as one key=value line per param.
 
     Each param is a separate ``log.info(key=value)`` so every line carries a
-    timestamp+level and is rendered by the active renderer. Problems appear
-    as WARN lines inside the block. No secrets; URLs already masked by callers.
+    timestamp+level and is rendered by the active renderer. ``commit`` is the
+    short build commit (``build_commit()``; ``"unknown"`` when unavailable).
+    Problems appear as WARN lines inside the block before the final ``ready``
+    line. No secrets; URLs already masked by callers.
 
     Each provider/enricher entry is ``(name, version, status)`` where ``version``
     may be ``None`` for built-ins / disabled entries. The banner prints
@@ -92,6 +95,7 @@ def log_startup_banner(
 
     entries: list[tuple[str, str]] = [
         ("version", version),
+        ("commit", commit),
         ("config", config_path),
         ("level", level),
         ("format", log_format),
@@ -105,14 +109,15 @@ def log_startup_banner(
         entries.append(("enricher", f"{name} {ver_part}{status}"))
     if not enrichers:
         entries.append(("enricher", "none"))
-    if ready_seconds is not None:
-        entries.append(("ready", f"{ready_seconds:.1f}s"))
 
     for key, value in entries:
         log.info(key, value=value)
 
     for problem in problems:
         log.warning("startup_problem", problem=problem)
+
+    if ready_seconds is not None:
+        log.info("ready", value=f"{ready_seconds:.1f}s")
 
 
 def route_third_party_loggers(
@@ -127,6 +132,9 @@ def route_third_party_loggers(
     Adds a ProcessorFormatter handler (same chain as subshim) to each named
     stdlib logger, suppresses uvicorn's default ``INFO: 127.0.0.1`` access
     lines, and sets levels so only the configured minimum and above pass.
+    ``uvicorn.error`` is reset alongside ``uvicorn``/``uvicorn.access`` so a
+    level left on the child logger by an in-process uvicorn config (for
+    example in tests) cannot hide its records.
     """
     formatter = ProcessorFormatter(
         foreign_pre_chain=_shared_processors({}),
@@ -139,6 +147,7 @@ def route_third_party_loggers(
 
     for name in (
         "uvicorn",
+        "uvicorn.error",
         "uvicorn.access",
         "httpx",
         "httpx2",

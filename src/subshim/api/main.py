@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.metadata
+import json
 import time
 from collections.abc import AsyncIterator, Awaitable
 from contextlib import asynccontextmanager, suppress
@@ -12,12 +13,13 @@ from fastapi import FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from subshim import __version__
+from subshim import __version__, build_commit
 from subshim.adapters.lrclib import LrclibClient
 from subshim.api.errors import SubsonicErrorMiddleware, register_error_handlers
 from subshim.api.routes import router as api_router
 from subshim.core.circuit_breaker import call_provider
 from subshim.core.config import Settings, get_settings
+from subshim.core.config_secrets import mask_config
 from subshim.core.metrics import (
     METRICS_CONTENT_TYPE,
     Metrics,
@@ -331,6 +333,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     log_startup_banner(
         version=__version__,
+        commit=build_commit(),
         config_path=config_path,
         level=settings.logging.level,
         log_format=settings.logging.format,
@@ -339,6 +342,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         enrichers=enricher_lines,
         ready_seconds=ready_seconds,
         problems=problems,
+    )
+
+    # Full effective config dump at DEBUG only (R6), separate from the banner:
+    # secret dict keys are masked and the redaction processor scrubs any
+    # remaining configured secret values from the serialized text.
+    logger.debug(
+        "startup_config",
+        config=json.dumps(
+            mask_config(settings.model_dump(mode="json")), sort_keys=True
+        ),
     )
 
     # Playlist auto-update loop: runs only when enabled with playlists
@@ -598,9 +611,14 @@ class _RequestLoggingMiddleware:
             await self.app(scope, receive, send)
             return
 
+        settings = get_settings()
+
         # Reject new HTTP requests once shutdown has begun so the bounded
-        # drain can complete without new work arriving.
+        # drain can complete without new work arriving. The rejection is one
+        # access-log INFO line with status=503 (R4/R7), not a WARN.
         if _shutting_down:
+            started = time.perf_counter()
+            path = _access_path(scope)
             await send(
                 {
                     "type": "http.response.start",
@@ -609,19 +627,21 @@ class _RequestLoggingMiddleware:
                 }
             )
             await send({"type": "http.response.body", "body": b"Service Unavailable"})
+            if settings.logging.access:
+                logger.info(
+                    "access",
+                    method=str(scope.get("method", "")),
+                    path=path,
+                    status=503,
+                    dur=round((time.perf_counter() - started) * 1000, 1),
+                )
             return
 
-        settings = get_settings()
         if not settings.logging.access:
             await self.app(scope, receive, send)
             return
 
-        path = str(scope.get("path", ""))
-        query = scope.get("query_string", b"")
-        if isinstance(query, bytes):
-            query = query.decode("utf-8", errors="replace")
-        query = str(query)
-        masked_path = sanitize_url(f"{path}?{query}" if query else path)
+        masked_path = _access_path(scope)
         started = time.perf_counter()
         response_status: int | None = None
         logged = False
@@ -661,6 +681,16 @@ class _RequestLoggingMiddleware:
                 emit(response_status or 500)
             if request_task is not None:
                 _active_requests.discard(request_task)
+
+
+def _access_path(scope: Scope) -> str:
+    """Return the masked request path+query for access log lines."""
+    path = str(scope.get("path", ""))
+    query = scope.get("query_string", b"")
+    if isinstance(query, bytes):
+        query = query.decode("utf-8", errors="replace")
+    query = str(query)
+    return sanitize_url(f"{path}?{query}" if query else path)
 
 
 class _MetricsMiddleware:
