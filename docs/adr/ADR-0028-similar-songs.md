@@ -2,6 +2,13 @@
 
 Status: Accepted
 
+Amended: 2026-12-27 (ADR-0033 unified ID scheme: the relay fallback is no
+longer byte-for-byte passthrough — the kind segment is stripped for
+`subsonic_upstream` ids before the call and response `song` entries are
+rewritten with the relaying provider prefix: `id`/`artistId`/`albumId` to
+`<subsonic_upstream>:<kind>:<external>` and `coverArt` to
+`<subsonic_upstream>:<artwork-id>`)
+
 ## Context
 
 Subsonic clients expose a "similar songs" radio feature. Core subshim has no
@@ -31,9 +38,14 @@ code change.
    pinned and tested: a provider that implements the method returns its own
    list and **never** falls back to relay — even when it returns `[]` and an
    upstream is configured. Only a provider without the capability relays.
-5. **Relay semantics** — the relay fallback stays byte-for-byte passthrough per
-   ADR-0027 (no normalization, no rewriting). Only the native/provider path
-   builds `SimilarSongs`. When relaying to `subsonic_upstream`, the
+5. **Relay semantics** — the relay fallback is passthrough per ADR-0027
+   (amended by ADR-0033: the kind segment is stripped for
+   `subsonic_upstream:kind:<up>` ids before the call, and response `song`
+   entries are rewritten with the relaying `subsonic_upstream` prefix:
+   `id`/`artistId`/`albumId` to `<subsonic_upstream>:<kind>:<external>` and
+   `coverArt` to `<subsonic_upstream>:<artwork-id>`; no other normalization
+   or rewriting). Only the native/provider path builds
+   `SimilarSongs`. When relaying to `subsonic_upstream`, the
    `subsonic_upstream:` provider prefix is stripped per the existing relay
    rules; other prefixes pass through unchanged.
 6. **No upstream, no capability** — empty envelope with HTTP 200 (not an

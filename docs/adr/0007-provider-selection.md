@@ -4,6 +4,12 @@ Status: Accepted
 
 Date: 2026-12-06
 
+Amended: 2026-12-27 (ADR-0033 unified ID scheme: client-facing entity IDs are
+`<provider>:<kind>:<external>` and client-facing playlist IDs are
+`<provider>:<playlist>:<external>`; the provider prefix still selects the
+provider for streams, downloads and cover art; internal model IDs keep the
+provider prefix with no kind segment)
+
 Resolves open question §13.1 of `docs/architecture.md`.
 
 ## Context
