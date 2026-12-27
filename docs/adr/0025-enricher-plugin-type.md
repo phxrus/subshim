@@ -212,10 +212,10 @@ keys are `snake_case`, and `extra` does not participate in `content_hash`.
   `tracks.extra` column through a `schema_version` migration). That storage
   work is Phase 2 implementation; until it lands, the enrichment patch is
   in-memory for the track lifecycle only.
-- The existing pre-plugin `MusicBrainzEnricher` is unchanged by this ADR; it
-  keeps its current storage behavior. Migrating it onto the plugin type, at
-  which point its output would use the same `Track.extra` patch rule, is a
-  separate follow-up.
+- The existing pre-plugin `MusicBrainzEnricher` is unchanged by this ADR and
+  remains unwired at runtime. Migrating it onto the plugin type, at which point
+  its output would use the same `Track.extra` patch rule, is a separate
+  follow-up deferred to 1.8.0 (backlog item 175).
 
 ### Priority, refresh, and failure isolation
 

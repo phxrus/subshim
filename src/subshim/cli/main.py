@@ -81,7 +81,7 @@ def _subshim_main(
 
 plugins_app = typer.Typer(
     name="plugins",
-    help="Provider management",
+    help="Providers + Enrichers",
 )
 app.add_typer(plugins_app, name="plugins")
 

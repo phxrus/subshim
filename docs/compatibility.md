@@ -227,19 +227,32 @@ continues. The failure is reported as a warning, not a crash.
 
 ### `subshim plugins list` output
 
-The `subshim plugins list` command reports all discovered providers:
+The `subshim plugins list` command reports discovered providers in a
+`Providers` table:
 
-| Name | Version | Plugin API | Status | Reason |
-|------|---------|------------|--------|--------|
-| local | <core-version> | built-in | loaded | — |
-| subsonic_upstream | <core-version> | built-in | loaded | — |
-| yandex | 1.2.0 | 1 | loaded | — |
-| broken_provider | 0.1.0 | 1 | failed | import error: No module named ... |
-| unknown_provider | 0.1.0 | — | skipped | no_plugin_api_extra |
+| Name | ID | Source | Package version | Plugin API (declared / expected) | Status | Skip reason | Error | Capabilities |
+|------|----|--------|-----------------|--------------------------------|--------|-------------|-------|--------------|
+| local | local | subshim#local | <core-version> | — / 1 | loaded | — | — | search, get_track, ... |
+| subsonic_upstream | subsonic_upstream | subshim#subsonic_upstream | <core-version> | — / 1 | loaded | — | — | search, get_track, ... |
+| yandex | yandex | subshim-provider-yandex#yandex | 1.2.0 | 1 / 1 | loaded | — | — | search, get_track, ... |
+| broken_provider | — | subshim-provider-broken#broken_provider | 0.1.0 | 1 / 1 | failed | load_failed | import error: No module named ... | — |
+| unknown_provider | — | subshim-provider-unknown#unknown_provider | 0.1.0 | — / 1 | skipped | no_plugin_api_extra | — | — |
 
-For built-in providers the `Plugin API` column shows `built-in` because
-they have no separate package metadata. Status values: `loaded`,
-`failed`, `skipped`. `Reason` is populated for `failed` and `skipped`
-providers.
+`Name` is the entry-point name, `ID` is the provider id after loading (`—`
+before/without a loaded provider), `Source` is
+`<distribution name>#<entry-point name>`, and `Package version` is the
+distribution version (built-in providers show the core version).
+`Plugin API (declared / expected)` shows the declared version and the core
+`PLUGIN_API_VERSION`; built-in providers declare none, so it shows `— / 1`.
+Status values: `loaded`, `failed`, `skipped`. `Skip reason` gives the reason
+code (`no_plugin_api_extra`, `multiple_plugin_api_extra`, `version_mismatch`,
+`no_config`, or `load_failed`/a capability-validation reason for failed
+providers), `Error` holds the exception text for failed providers, and
+`Capabilities` lists declared capabilities as comma-separated values (or `—`).
+
+The command also prints an `Enrichers` table with the same first nine columns
+(`Name`, `ID`, `Source`, `Package version`, `Plugin API (declared / expected)`,
+`Status`, `Skip reason`, `Error`, `Capabilities`) plus `Priority` and
+`Enabled`.
 
 Contract source: [ADR 0011](adr/0011-plugin-system-contract.md).
