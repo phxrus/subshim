@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.6.3] - 2026-12-28
+
 ### Changed
 - Container CLI logging, part 1 (1.6.3, item 158): `LOG_FORMAT=console` is now
   the default (JSON remains opt-in, one JSON object per line with existing
