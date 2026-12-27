@@ -1,8 +1,10 @@
 # 0027 Subsonic Compatibility Fixes for 1.0.2
 
-Status: Proposed (pending owner approval)
+Status: Accepted
 
 Date: 2026-12-21
+
+Amended: 2026-12-27 (owner-approved legacy `getArtistInfo`/`getAlbumInfo` synthesis; item 160)
 
 ## Context
 
@@ -53,7 +55,7 @@ filtering contract already recorded by
 | 2 | `getCoverArt` missing artwork | Resolve canonical entity IDs to their cover-art ID; missing artwork answers HTTP 404 with error envelope code 70 | HTTP status change, new accepted ID forms |
 | 3 | Artist list records lack fields | Add `coverArt`, `albumCount`, `roles`, `sortName`, `musicBrainzId`, `artistImageUrl` to all artist records; map upstream `getArtists` ArtistID3 fields | Additive response fields, add fields to `Artist` |
 | 4 | `getAlbumList2` types and years | Add `highest` to the type whitelist; accept `fromYear`/`toYear` with defaults and reversed-range support; forwarding governed by ADR-0026 | New accepted list type and query parameters |
-| 5 | `getArtistInfo2`/`getAlbumInfo2` IDs | Translate canonical `subsonic_upstream` IDs before the relay call; canonicalize `similarArtist[]` IDs and include `coverArt` | Relay request/response translation |
+| 5 | `getArtistInfo2`/`getAlbumInfo2` and legacy `getArtistInfo`/`getAlbumInfo` IDs | Translate canonical `subsonic_upstream` IDs before the relay call; canonicalize `similarArtist[]` IDs for Info2, synthesize legacy `artistInfo`/`albumInfo` from Info2 with raw IDs | Relay request/response translation |
 | 6 | Relayed envelope identity | Normalize `type: subshim` and `serverVersion: <installed version>` on all relayed Subsonic envelopes | Amends ADR-0013 passthrough contract |
 | 7 | Relayed OpenSubsonic extensions | Serve `getOpenSubsonicExtensions` natively with only `songLyrics` v1; serve `getTranscodeDecision` (and `getTranscodeStream`) with a clean code 0 error | New native endpoints, feature-detection contract |
 | 8 | `getIndexes.lastModified` hardcoded | Read the upstream last scan time (`getScanStatus.lastScan`) through an internal optional provider hook for both `getIndexes` and `getArtists` | Response value fix; no model change |
@@ -579,7 +581,7 @@ omit a bound without breaking Feishin's explicit values.
 - Changing `MusicProvider.get_album_list` signature or any plugin API surface
   beyond ADR-0026.
 
-### 5. `getArtistInfo2` and `getAlbumInfo2` canonical IDs
+### 5. `getArtistInfo2`/`getAlbumInfo2` canonical IDs and legacy info synthesis
 
 #### Current behavior
 
@@ -596,6 +598,11 @@ recognises them directly. The relayed `getArtistInfo2` response carries
 the upstream's (`type: navidrome`, `serverVersion: 0.65.0 (b2debbb3)`; see
 item 6). `getAlbumInfo2` has no ID-bearing entries beyond the request `id`;
 its response contains album-info fields and image URLs.
+
+The legacy `getArtistInfo` and `getAlbumInfo` endpoints are relayed too. On
+the 1.6.0 deployment they return upstream code 70 `data not found` for
+canonical subshim IDs because `_INFO_ENDPOINTS` only covers the Info2 names;
+the upstream receives the unmodified provider-prefixed `id`.
 
 #### Proposed behavior
 
@@ -632,6 +639,34 @@ endpoint-specific translation in the API/relay layer for the relayed
 - **Serialization:** apply the envelope identity normalization (item 6) and
   the `similarArtist` rewrite in one parse/serialize pass for JSON or XML;
   preserve XML namespaces and attribute-vs-child-element structure.
+
+#### Legacy endpoint synthesis (owner-approved amendment, 2026-12-27)
+
+The owner approved serving legacy `getArtistInfo` and `getAlbumInfo` by
+synthesizing them from the upstream Info2 responses instead of leaving them
+out of scope:
+
+- **Request routing:** map legacy `getArtistInfo` / `getAlbumInfo` (and their
+  `.view` forms) to upstream `getArtistInfo2` / `getAlbumInfo2`, preserving
+  the `.view` suffix, query/body, and credentials. Apply the same canonical
+  `id` translation as for Info2.
+- **Legacy response keys/fields:** on a successful JSON or XML response,
+  rename the Info2 `artistInfo2` wrapper to `artistInfo` (and normalize
+  `albumInfo2` to `albumInfo` if an upstream emits it). Preserve the base
+  `artistInfo` fields (`biography`, `musicBrainzId`, `lastFmUrl`,
+  `smallImageUrl`, `mediumImageUrl`, `largeImageUrl`) and `albumInfo` fields
+  (`notes`, `musicBrainzId`, `lastFmUrl`, image URLs) with their legacy names;
+  preserve nested `similarArtist[]` fields and omit empty `coverArt`.
+- **ID canonicalization:** legacy non-ID3 responses use raw upstream IDs.
+  Convert any provider-prefixed `similarArtist[].id` back to the raw upstream
+  ID (`subsonic_upstream:artist:<up>` -> `<up>`) and leave `-1`, empty and
+  other IDs unchanged; never leak a `subsonic_upstream:` prefix into a legacy
+  response. Info2 response canonicalization stays unchanged.
+- **Errors:** failed/error envelopes (including unknown-ID code 70) are not
+  synthesized or masked; they keep their status/error code and normalized
+  envelope identity.
+- **Serialization:** preserve JSON/XML structure and XML namespaces in the
+  same way as Info2 translation.
 
 #### Model and response-format additions
 
@@ -674,8 +709,10 @@ that obtained them from relayed endpoints.
   still work.
 - Parsing and re-serializing these relayed responses changes envelope
   identity (item 6) and buffering behavior (small metadata responses only).
-- The non-ID3 `getArtistInfo` and `getAlbumInfo` endpoints are not changed in
-  1.0.2; clients using those with canonical IDs keep the current behavior.
+- Legacy non-ID3 `getArtistInfo` and `getAlbumInfo` now accept canonical
+  `subsonic_upstream` IDs and return synthesized legacy envelopes from Info2
+  (raw upstream IDs in `similarArtist[]`); failed upstream responses such as
+  code 70 still pass through as errors.
 - Image URLs returned by the upstream (`smallImageUrl`, `mediumImageUrl`,
   `largeImageUrl`, `artistImageUrl`) are preserved and are not proxied by
   subshim.
@@ -691,6 +728,10 @@ that obtained them from relayed endpoints.
   becomes a normalized code 70 envelope.
 - Shared tests for XML namespace/attribute preservation and standalone vs
   gateway query handling; no provider ABC mocks needed.
+- Legacy tests for both endpoints in JSON and XML: requests reach Info2 with
+  `.view` preserved and canonical IDs translated to raw; `artistInfo` wrapper
+  and `albumInfo` key are returned with raw `similarArtist[]` IDs and preserved
+  fields; unknown IDs keep code 70.
 - Conformance remains green; add the relay compatibility tests to the
   Subsonic client compat suite.
 - Live manual check: Feishin-web artist info and similar-artist navigation
@@ -700,9 +741,10 @@ that obtained them from relayed endpoints.
 
 - Making these endpoints native or adding provider ABC methods for
   `getArtistInfo2`/`getAlbumInfo2`.
-- Legacy non-ID3 `getArtistInfo`/`getAlbumInfo` canonical mapping, external
-  image URL proxying, Last.fm provider behavior, and `includeNotPresent`
-  semantics beyond passing the parameter through.
+- External image URL proxying, Last.fm provider behavior, and `includeNotPresent`
+  semantics beyond passing the parameter through (legacy non-ID3
+  `getArtistInfo`/`getAlbumInfo` mapping is in scope under the 2026-12-27
+  amendment above).
 
 ### 6. Normalize the envelope identity on all paths
 

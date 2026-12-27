@@ -25,11 +25,11 @@ from subshim.api.models import (
 )
 from subshim.api.relay_info import (
     endpoint_name,
-    is_artist_info_endpoint,
     normalize_envelope,
     response_kind,
-    translate_artist_info_response,
     translate_info_query,
+    translate_info_response,
+    upstream_info_path,
 )
 from subshim.core.circuit_breaker import (
     DEFAULT_RELAY_OPEN_MESSAGE,
@@ -460,10 +460,11 @@ async def relay(request: Request, path: str) -> Response:
         path,
         _relay_query(request.url.query, upstream, mode),
     )
+    upstream_path = upstream_info_path(path)
     try:
         outbound = client.build_request(
             request.method,
-            _upstream_url(upstream.url, f"/rest/{path}", query),
+            _upstream_url(upstream.url, f"/rest/{upstream_path}", query),
             headers=headers,
             content=content,
         )
@@ -592,9 +593,8 @@ async def relay(request: Request, path: str) -> Response:
     if kind is not None and within_limit:
         upstream_body = await upstream_response.aread()
         response_body = upstream_body
-        if is_artist_info_endpoint(path):
-            translated = translate_artist_info_response(kind, upstream_body)
-            response_body = upstream_body if translated is None else translated
+        translated = translate_info_response(path, kind, upstream_body)
+        response_body = upstream_body if translated is None else translated
         normalized = normalize_envelope(kind, response_body)
         response_body = normalized if normalized is not None else response_body
         response_headers = dict(
