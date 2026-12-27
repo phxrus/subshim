@@ -3,6 +3,11 @@
 Baseline: 2026-12-12, `main` at `4ddc0ed` — `ruff check`, `ruff format --check`,
 `mypy` and `pytest -q` are green (459 passed).
 
+### 2026-12-27 — core subshim 1.6.2 released
+
+Facts:
+- Release 1.6.2 (state/cache split) tagged `v1.6.2` on 2026-12-27.
+
 ### 2026-12-27 — core subshim 1.6.1 hotfix released
 
 Facts:
