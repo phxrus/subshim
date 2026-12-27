@@ -24,7 +24,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   endpoints and synthesize valid legacy `artistInfo`/`albumInfo` responses for
   JSON and XML with raw upstream IDs in `similarArtist[]`, canonical request ID
   translation, and preserved upstream errors (ADR-0027 owner-approved
-  amendment; item 160)
+  amendment; item 160): PR #448 (fix/1.6.0-d6b-legacy-info)
 
 ## [1.6.0] - 2026-12-27
 
