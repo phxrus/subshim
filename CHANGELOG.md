@@ -4,6 +4,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+- Enricher instantiation failures now mark the candidate `failed` with the
+  error text instead of leaving it `loaded`; `subshim plugins list` and the
+  startup banner report the failure while healthy enrichers still load
+  (T4, item 166): PR #462 (fix/1.6.4-enricher-instantiation-failed)
+
 ## [1.6.3] - 2026-12-28
 
 ### Changed

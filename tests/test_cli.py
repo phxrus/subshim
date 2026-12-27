@@ -1085,6 +1085,18 @@ class _FakeBadEnricher:
     capabilities = frozenset({"not_a_real_feature"})
 
 
+class _FakeBadInitEnricher:
+    id = "bad_init"
+    name = "Bad Init Enricher"
+    capabilities = frozenset({ProviderFeature.BPM})
+
+    def __init__(self) -> None:
+        raise RuntimeError("cannot construct")
+
+    async def enrich(self, track: Track, *, audio: object = None) -> None:
+        return None
+
+
 def test_plugins_list_enrichers_ok(monkeypatch: pytest.MonkeyPatch) -> None:
     """plugins list: a valid enricher shows id, status, capabilities, priority."""
     _patch_settings(monkeypatch)
@@ -1148,6 +1160,29 @@ def test_plugins_list_enrichers_invalid_capabilities(
     assert result.exit_code == 0
     assert "bad_enricher" in result.output
     assert "failed" in result.output
+
+
+def test_plugins_list_enrichers_instantiation_failed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """plugins list: an enricher that fails to instantiate shows failed + error."""
+    _patch_settings(monkeypatch)
+    _wide_console(monkeypatch)
+    _patch_enricher_entry_points(
+        monkeypatch,
+        [
+            _make_enricher_ep_mock(
+                "bad_init", provides_extra="1", load_return=_FakeBadInitEnricher
+            )
+        ],
+    )
+
+    result = runner.invoke(app, ["plugins", "list"])
+    assert result.exit_code == 0
+    assert "bad_init" in result.output
+    assert "failed" in result.output
+    assert "load_failed" in result.output
+    assert "cannot construct" in result.output
 
 
 def test_plugins_list_enrichers_config_override_applied(

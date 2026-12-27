@@ -105,6 +105,11 @@ class _BadEnricher(EnricherProvider):
     def __init__(self) -> None:
         raise RuntimeError("cannot construct")
 
+    async def enrich(
+        self, track: Track, *, audio: AudioSource | None = None
+    ) -> MetadataPatch:
+        return MetadataPatch()
+
 
 class _CountingFastEnricher(_FastEnricher):
     calls = 0
@@ -494,7 +499,7 @@ async def test_graceful_close_cancels_pending(
 async def test_enricher_instance_failure_isolated(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """An enricher class that raises on instantiation is skipped (log, no crash)."""
+    """An enricher class that raises on instantiation is marked FAILED."""
     _patch_enricher_entry_points(
         monkeypatch,
         [_make_enricher_entry_point("bad", _BadEnricher)],
@@ -508,31 +513,43 @@ async def test_enricher_instance_failure_isolated(
         # The bad enricher failed to instantiate; no runner created.
         assert service._runner is None
         assert service._enrichers == []
+        registry = service._candidate_registry
+        assert registry is not None
+        candidate = registry.get("bad")
+        assert candidate is not None
+        assert candidate.status.value == "failed"
+        assert candidate.reason == "load_failed"
+        assert candidate.error is not None
+        assert "cannot construct" in candidate.error
+        assert service.enricher_banner_entries == [("bad", None, "failed")]
     finally:
         await storage.close()
 
 
 @pytest.mark.asyncio
-async def test_entry_point_not_found_returns_none(
+async def test_enricher_instance_failure_leaves_healthy_sibling_loaded(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """_instantiate returns None when no entry point matches the candidate name."""
-    from subshim.core.enricher_registry import (
-        EnricherCandidate,
-        EnricherCandidateStatus,
+    """A failed instantiation does not prevent healthy siblings from loading."""
+    _patch_enricher_entry_points(
+        monkeypatch,
+        [
+            _make_enricher_entry_point("bad", _BadEnricher),
+            _make_enricher_entry_point("fast", _FastEnricher),
+        ],
     )
 
     storage = await _make_storage(tmp_path)
     try:
         service = EnrichmentService(storage)
-        candidate = EnricherCandidate(
-            name="nonexistent",
-            id="nonexistent",
-            status=EnricherCandidateStatus.LOADED,
-            enabled=True,
-        )
-        instance = service._instantiate(candidate)
-        assert instance is None
+        await service.start(_make_settings(enabled=True))
+
+        assert service._runner is not None
+        assert [e.id for e in service._enrichers] == ["fast"]
+        assert set(service.enricher_banner_entries) == {
+            ("bad", None, "failed"),
+            ("fast", None, "loaded"),
+        }
     finally:
         await storage.close()
 
