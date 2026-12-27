@@ -33,7 +33,6 @@ from subshim.services.library import mapping_to_track
 
 logger = structlog.get_logger(__name__)
 
-_ENRICHER_GROUP = "subshim.enrichers"
 _PRELOAD_PAGE_SIZE = 500
 
 __all__ = [
@@ -100,20 +99,22 @@ class EnrichmentService:
 
         Version comes from the entry point's owning distribution metadata
         (``candidate.source``); built-ins fall back to the core ``subshim``
-        version. Status is ``loaded`` for enabled enrichers, ``disabled``
-        otherwise.
+        version. Status is ``loaded`` for enabled LOADED enrichers, ``failed``
+        for FAILED candidates, ``disabled`` otherwise.
         """
         if self._candidate_registry is None:
             return []
         entries: list[tuple[str, str | None, str]] = []
         for candidate in self._candidate_registry.candidates():
             name = candidate.name
-            status = (
-                "loaded"
-                if candidate.status == EnricherCandidateStatus.LOADED
-                and candidate.enabled
-                else "disabled"
-            )
+            if candidate.status == EnricherCandidateStatus.FAILED:
+                status = "failed"
+            elif (
+                candidate.status == EnricherCandidateStatus.LOADED and candidate.enabled
+            ):
+                status = "loaded"
+            else:
+                status = "disabled"
             entries.append((name, _dist_version(candidate), status))
         return entries
 
@@ -130,23 +131,30 @@ class EnrichmentService:
         await registry.load_discovered(settings)
         self._candidate_registry = registry
 
+        enabled: list[EnricherProvider] = []
+        for candidate in registry.candidates():
+            instance = registry.instance_for(candidate.name)
+            if instance is None:
+                continue
+            if (
+                not self._enabled
+                or candidate.status != EnricherCandidateStatus.LOADED
+                or not candidate.enabled
+                or candidate.id is None
+            ):
+                await self._close_instance(instance, candidate.name)
+                continue
+            # E3 config overrides the class default priority; the runner reads
+            # the effective value from the instance.
+            if candidate.priority is not None:
+                cast("Any", instance).priority = candidate.priority
+            enabled.append(instance)
+
         if not self._enabled:
             logger.info("enrichment_disabled_master_switch")
             return
 
         await self._preload_persisted_enrichments()
-
-        enabled: list[EnricherProvider] = []
-        for candidate in registry.candidates():
-            if (
-                candidate.status != EnricherCandidateStatus.LOADED
-                or not candidate.enabled
-                or candidate.id is None
-            ):
-                continue
-            instance = self._instantiate(candidate)
-            if instance is not None:
-                enabled.append(instance)
 
         # Lowest priority number wins, then lowest id (matches runner merge).
         enabled.sort(key=lambda e: (getattr(e, "priority", 100), e.id))
@@ -163,26 +171,16 @@ class EnrichmentService:
 
         logger.info("enrichment_service_started", enrichers=[e.id for e in enabled])
 
-    def _instantiate(self, candidate: Any) -> EnricherProvider | None:
-        """Instantiate an enricher class from its entry point."""
-        for entry_point in importlib.metadata.entry_points(group=_ENRICHER_GROUP):
-            if entry_point.name == candidate.name:
-                try:
-                    cls = entry_point.load()
-                    instance: EnricherProvider = cls()
-                    # E3 config overrides the class default priority; the
-                    # runner reads the effective value from the instance.
-                    if candidate.priority is not None:
-                        cast("Any", instance).priority = candidate.priority
-                    return instance
-                except Exception as exc:  # noqa: BLE001 - load isolation
-                    logger.warning(
-                        "enricher_instance_failed",
-                        enricher=candidate.name,
-                        error=str(exc),
-                    )
-                    return None
-        return None
+    async def _close_instance(self, enricher: EnricherProvider, name: str) -> None:
+        """Close one enricher, isolating shutdown errors."""
+        try:
+            await enricher.close()
+        except Exception as exc:  # noqa: BLE001 - shutdown isolation
+            logger.warning(
+                "enricher_close_failed",
+                enricher=name,
+                error=str(exc),
+            )
 
     async def close(self) -> None:
         """Graceful shutdown: cancel work, close runner, then close enrichers."""
@@ -197,14 +195,9 @@ class EnrichmentService:
         enrichers = list(self._enrichers)
         self._enrichers = []
         for enricher in enrichers:
-            try:
-                await enricher.close()
-            except Exception as exc:  # noqa: BLE001 - shutdown isolation
-                logger.warning(
-                    "enricher_close_failed",
-                    enricher=getattr(enricher, "id", type(enricher).__name__),
-                    error=str(exc),
-                )
+            await self._close_instance(
+                enricher, getattr(enricher, "id", type(enricher).__name__)
+            )
 
     # ------------------------------------------------------------------ #
     # Service API trigger

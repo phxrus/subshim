@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
-from subshim.core.enricher import check_enricher_capabilities
+from subshim.core.enricher import EnricherProvider, check_enricher_capabilities
 from subshim.core.metrics import get_metrics
 from subshim.core.plugin_discovery import (
     classify_entry_point,
@@ -54,10 +54,12 @@ class EnricherCandidateRegistry:
 
     def __init__(self) -> None:
         self._candidates: dict[str, EnricherCandidate] = {}
+        self._instances: dict[str, EnricherProvider] = {}
 
     def register_candidate(self, candidate: EnricherCandidate) -> None:
         # Overwrite by entry-point name so re-registration replaces the old one.
         self._candidates[candidate.name] = candidate
+        self._instances.pop(candidate.name, None)
 
     def candidates(self) -> list[EnricherCandidate]:
         return list(self._candidates.values())
@@ -65,6 +67,10 @@ class EnricherCandidateRegistry:
     def get(self, name: str) -> EnricherCandidate | None:
         """The candidate registered for an entry point name."""
         return self._candidates.get(name)
+
+    def instance_for(self, name: str) -> EnricherProvider | None:
+        """The instantiated enricher for a LOADED entry point name, if any."""
+        return self._instances.get(name)
 
     async def load_discovered(
         self,
@@ -74,10 +80,12 @@ class EnricherCandidateRegistry:
 
         For every entry point of the ``subshim.enrichers`` group an
         EnricherCandidate is created with the fields name, id, source,
-        declared plugin-api version, status, reason. An exception during
-        import, instantiation, or capability validation does not break
-        startup - the candidate is given the status ``failed`` with the
-        error text. Enricher failures never affect providers.
+        declared plugin-api version, status, reason. A valid candidate is
+        instantiated before it is marked LOADED; the instance is kept for
+        :meth:`instance_for`. An exception during import, instantiation, or
+        capability validation does not break startup - the candidate is
+        given the status ``failed`` with the error text and no instance is
+        registered. Enricher failures never affect providers.
 
         Config resolution (ADR-0025 Configuration): once an enricher is
         loaded, the E3 ``enrichment.enrichers.<id>`` overrides are applied:
@@ -148,6 +156,7 @@ class EnricherCandidateRegistry:
                         enricher_id,
                     )
                     continue
+                instance: EnricherProvider = enricher_class()
                 seen_ids.add(enricher_id)
 
                 # Class default priority; E3 config override applied below.
@@ -161,6 +170,7 @@ class EnricherCandidateRegistry:
                 candidate.priority = priority
                 candidate.enabled = enabled
                 candidate.status = EnricherCandidateStatus.LOADED
+                self._instances[candidate.name] = instance
                 logger.info(
                     "enricher_loaded enricher=%s id=%s", entry_point.name, enricher_id
                 )
