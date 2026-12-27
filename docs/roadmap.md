@@ -613,6 +613,40 @@ Release facts:
 - PyPI `subshim` 1.6.1 published: wheel `subshim-1.6.1-py3-none-any.whl` sha256 `aab2ca4e71d9bb9fd949828f95839de69f9bb8ef05a821619dfd2eb87047953d` (291281 bytes) + sdist `subshim-1.6.1.tar.gz` sha256 `8f190b31a16f0ba3f274a82a554c4af98928ac50795a5cb0507409f4c1d1a79d` (1326040 bytes); wheel METADATA Name `subshim`, Version `1.6.1`, Requires-Python `>=3.12`. Verified via PyPI JSON + downloaded artifacts + sha256.
 - Clean-venv conformance gate: fresh CPython 3.12.14 venv (uv-managed), `subshim[testkit]==1.6.1` + `subshim-provider-yandex==0.6.3` from PyPI, empty temp dir; `pytest --conformance -v -o addopts=''` -> exit 0, 19 passed, 15 skipped (4 enricher conformance cases collected and skipped because no enricher installed; provider-only gate).
 
+## Release 1.6.2 - state/cache split - DONE
+
+Tagged as `v1.6.2` on 2026-12-27.
+
+Scope from the owner-approved state/cache layout (ADR-0032; item 162), all
+merged:
+
+- New top-level `cache_dir` (`SUBSHIM_CACHE_DIR`) defaults to `/cache` when it
+  exists and is writable, otherwise to the effective data directory for
+  compatibility; `downloads_dir` defaults to `{cache_dir}/downloads`,
+  `persisted_dir` to `{cache_dir}/persisted` (renamed from
+  `downloads-persisted`); explicit YAML/env overrides win.
+- `/data` keeps state only (`library.db*`, covers); `/cache` holds media
+  (`/cache/downloads`, `/cache/persisted`).
+- `tracks.local_path` stays relative.
+- Startup preflight mkdir/free-bytes checks; `config validate`/`config dump`
+  cover the new layout.
+- Missing media returns HTTP 404 Subsonic code 70 with background re-download
+  when downloads are enabled.
+- Docker/compose/config examples/docs/README; ADR-0032; tests/smoke/windows
+  portability.
+
+Constraints: plugin API and Subsonic surface unchanged except documented;
+defaults keep the compatibility fallback; no media in `/data`; 7/7 CI green
+on the reviewed head.
+
+Merge SHAs:
+
+- State/cache split (#451): `0f45f11f733a227fa1412e453f14ee00e84f87b6`
+
+Deferred / out of scope 1.6.2:
+- No new providers, no transcoding/non-goals.
+- Logging moves to 1.6.3.
+
 ## Non-goals (do not do without an ADR)
 
 - Pure proxy architecture: standalone remains the primary mode; gateway is a
