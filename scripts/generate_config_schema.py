@@ -58,6 +58,7 @@ NUMERIC_CONSTRAINTS: dict[tuple[str, ...], dict[str, Any]] = {
     ("circuit_breaker", "failure_threshold"): {"minimum": 1},
     ("circuit_breaker", "cooldown_seconds"): {"exclusiveMinimum": 0},
     ("download", "min_free_bytes"): {"minimum": 0},
+    ("download", "max_total_bytes"): {"minimum": 0},
     ("download", "orphan_max_age_seconds"): {"minimum": 0},
     ("lyrics", "timeout_seconds"): {"exclusiveMinimum": 0},
     ("lyrics", "miss_cache_ttl_seconds"): {"minimum": 0},

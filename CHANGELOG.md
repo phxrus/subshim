@@ -31,6 +31,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   downloads root, `download.persisted_dir`, files, hidden-file entries and
   symlinked directories are never touched, and cleanup errors are logged
   without failing the sweep
+- Download size quota (1.6.0 B5): the new opt-in `download.max_total_bytes`
+  setting (env `SUBSHIM_DOWNLOAD__MAX_TOTAL_BYTES`, default `0` = disabled)
+  enforces a total-size cap on regular files under `download.downloads_dir`
+  after each saved download, deleting the oldest files by mtime first; active
+  and just-written downloads are protected, symlinks and `persisted_dir` are
+  never touched, cleanup errors are logged without failing the download, and
+  `min_free_bytes` and the TTL sweep remain independent
 
 ### Fixed
 - LRCLIB lyrics lookup now falls back to a cleaned title when the exact query

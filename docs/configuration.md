@@ -174,6 +174,7 @@ download:
   downloads_dir: "downloads"
   persisted_dir: "downloads-persisted"
   min_free_bytes: 0                # refuse new downloads when free space is below this (0 = disabled)
+  max_total_bytes: 0               # delete oldest cached downloads above this total size (0 = disabled)
 ```
 
 ---
@@ -240,7 +241,9 @@ download cannot create its directory, the failure is logged as
 **Limits and semantics (Docker volume layout):**
 - The sweeper deletes `state=tmp` files only (tracks still cached, not promoted);
   persisted files are **never touched** and grow unbounded — back up
-  `./persisted`; `./downloads` is disposable and is bounded only by host quota.
+  `./persisted`; `./downloads` is disposable and, when
+  `download.max_total_bytes` is set, additionally capped by the LRU size quota
+  (otherwise it is bounded only by host quota).
 - `cache_ttl` is in minutes; `0` disables the sweeper entirely.
 - Promotion happens on `setRating` when rating `>= promote_min_rating` or on
   `star`, and only for already-cached tracks — starring an uncached track does
@@ -340,6 +343,55 @@ Structured events: `download_orphan_swept` (path, age_seconds) on removal and
 `download_orphan_sweep_failed` (path, error) on unlink failure. Cadence is fixed
 at 5 minutes (no second config key); set `orphan_max_age_seconds` to `0` to opt
 out.
+
+---
+
+## Download size quota (`download.max_total_bytes`)
+
+`download.max_total_bytes` caps the total size of regular files stored under
+`download.downloads_dir`. After a download file is saved and indexed, if the
+total bytes in `downloads_dir` exceed the configured limit, the oldest regular
+files by mtime (LRU, oldest first) are deleted until the total is at most the
+limit or no eligible files remain.
+
+|Field|Type|Default|What it does|
+|---|---|---|---|
+|`download.max_total_bytes`|int (bytes)|`0`|maximum total bytes kept in `download.downloads_dir`; `0` disables the quota entirely (no scan, no deletion)|
+
+```yaml
+download:
+  max_total_bytes: 10737418240   # 10 GiB; 0 = disabled (default)
+```
+
+The environment variable is `SUBSHIM_DOWNLOAD__MAX_TOTAL_BYTES`; it must be an
+integer not less than zero (negative, float and boolean values fail config
+validation). With the default `0`, no quota scan or deletion runs and download
+behavior is unchanged.
+
+The quota considers only regular files under `download.downloads_dir`,
+recursively, and never follows or deletes symlinks or directories; symlinked
+entries and non-regular files are skipped. `download.persisted_dir` and paths
+outside `downloads_dir` are never touched or counted. The file just written by
+the active download and temp files belonging to other in-flight downloads are
+protected: they are never deleted by quota cleanup, and the request that
+triggered cleanup still succeeds. Quota enforcement runs independently of both
+`download.min_free_bytes` and the TTL sweep: the free-space guard keeps refusing
+new downloads below its threshold, and TTL cleanup keeps removing expired tmp
+tracks according to `cache_ttl` as before. After quota deletions, now-empty
+directories under `downloads_dir` are pruned with the same bottom-up rules as
+the TTL sweep (`download_dir_removed`).
+
+Files are removed oldest-mtime first, and deletion stops as soon as the total is
+at or below the limit (an exact boundary fits without deletion). Missing files
+and deletion errors (permission denied, locked file, directory gone) are logged
+and skipped so they never fail the active download; if some files cannot be
+deleted the total may remain above the limit and cleanup retries on the next
+download. Structured events: `download_quota_enforced` (summary with
+`freed_bytes`, `removed_files`, `removed_dirs`, `total_bytes_before`,
+`total_bytes_after`, `max_total_bytes`) and `download_quota_file_removed`
+(path, size_bytes) on removal; `download_quota_remove_failed` and
+`download_quota_scan_failed` (path, error) for errors, and
+`download_quota_failed` if the quota pass itself fails unexpectedly.
 
 ---
 
@@ -647,6 +699,7 @@ variables work without a double underscore.
 |`SUBSHIM_DOWNLOAD__DOWNLOADS_DIR`|download.downloads_dir|directory downloads are staged in (default `downloads`, relative to cwd unless `SUBSHIM_DATA_DIR` set; the Docker image's baked default config uses `/data/downloads`)|
 |`SUBSHIM_DOWNLOAD__PERSISTED_DIR`|download.persisted_dir|directory promoted tracks move to (default `downloads-persisted`, relative to cwd unless `SUBSHIM_DATA_DIR` set; the Docker image's baked default config uses `/data/downloads-persisted`)|
 |`SUBSHIM_DOWNLOAD__MIN_FREE_BYTES`|download.min_free_bytes|minimum free bytes required before a new download starts; `0` disables the check (default `0`)|
+|`SUBSHIM_DOWNLOAD__MAX_TOTAL_BYTES`|download.max_total_bytes|maximum total bytes kept in `download.downloads_dir`, deleting oldest files by mtime above it; `0` disables the quota (default `0`)|
 |`SUBSHIM_DOWNLOAD__ORPHAN_MAX_AGE_SECONDS`|download.orphan_max_age_seconds|delete ``.part``/``.tagging`` temp files older than this many seconds; `0` disables the sweep (default `86400`)|
 |`SUBSHIM_PATH_TEMPLATE`|path_templates.default|path template for the downloaded file|
 |`SUBSHIM_STORAGE_MODE`|storage_mode|`cache` or `persist`|
@@ -1313,6 +1366,9 @@ Environment variables:
 12. **`download.min_free_bytes`**: integer not less than zero; negative values
     fail startup with a `ValidationError` naming `download.min_free_bytes`.
     `0` disables the free-space guard.
+13. **`download.max_total_bytes`**: integer not less than zero; negative,
+    float and boolean values fail startup with a `ValidationError` naming
+    `download.max_total_bytes`. `0` disables the size quota.
 
 ---
 
