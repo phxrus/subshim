@@ -4,6 +4,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+- Container CLI logging, part 1 (1.6.3, item 158): `LOG_FORMAT=console` is now
+  the default (JSON remains opt-in, one JSON object per line with existing
+  field names plus `level`); ANSI colors are always on and disabled only by
+  `NO_COLOR`, including non-TTY `docker logs`; exactly five levels
+  `DEBUG`/`INFO`/`WARNING`/`ERROR`/`CRITICAL` (`trace`/`warn` aliases removed);
+  short env aliases `LOG_LEVEL`, `LOG_FORMAT`, `LOG_ACCESS` and
+  `LOG_LEVEL_<COMPONENT>`; console URLs truncate to `scheme://host/path` and
+  the query is never logged: PR #455 (feat/1.6.3-logging-format)
+
 ## [1.6.2] - 2026-12-27
 
 ### Changed

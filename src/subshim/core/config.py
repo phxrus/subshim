@@ -34,10 +34,23 @@ DEFAULT_MIN_QUALITY = "MP3_320"
 DEFAULT_TRASH_RETENTION_DAYS = 30
 
 #: Accepted values for ``logging.level`` and ``logging.format``.
-_LOG_LEVELS = frozenset(
-    {"trace", "debug", "info", "warning", "warn", "error", "critical"}
-)
+#: Exactly five levels (R2, owner decision): DEBUG/INFO/WARNING/ERROR/CRITICAL.
+_LOG_LEVELS = frozenset({"debug", "info", "warning", "error", "critical"})
 _LOG_FORMATS = frozenset({"json", "console"})
+
+#: Short container env names (spec/owner): aliases for the explicit
+#: ``SUBSHIM_LOGGING__*`` variables. The explicit variable wins when set;
+#: the short name only fills a field that has no explicit value.
+_SHORT_LOG_ENV: dict[str, str] = {
+    "level": "LOG_LEVEL",
+    "format": "LOG_FORMAT",
+    "access": "LOG_ACCESS",
+}
+_SUBSHIM_LOG_ENV: dict[str, str] = {
+    "level": "SUBSHIM_LOGGING__LEVEL",
+    "format": "SUBSHIM_LOGGING__FORMAT",
+    "access": "SUBSHIM_LOGGING__ACCESS",
+}
 
 logger = logging.getLogger("subshim.core.config")
 
@@ -131,12 +144,42 @@ class StorageConfig(BaseSettings):
 
 class LoggingConfig(BaseSettings):
     level: str = "info"
-    format: str = "json"
+    format: str = "console"
     extra_fields: dict[str, str] = Field(default_factory=lambda: {"service": "subshim"})
     suppress: list[str] = ["httpx", "httpcore", "httpx2", "httpcore2"]
     component_levels: dict[str, str] = Field(default_factory=dict)
     upstream_interval: int = 60
     access: bool = True
+
+    @model_validator(mode="before")
+    @classmethod
+    def _apply_short_env_names(cls, data: Any) -> Any:
+        """Honor the short container env names as aliases (R2/owner).
+
+        ``LOG_LEVEL``, ``LOG_FORMAT`` and ``LOG_ACCESS`` alias
+        ``SUBSHIM_LOGGING__LEVEL``/``FORMAT``/``ACCESS``; any
+        ``LOG_LEVEL_<COMPONENT>`` var aliases ``component_levels`` (for example
+        ``LOG_LEVEL_RELAY=debug``). The explicit ``SUBSHIM_LOGGING__*`` value
+        wins when set; otherwise the short name overrides YAML, keeping env
+        precedence over the config file.
+        """
+        if not isinstance(data, dict):
+            return data
+        merged = dict(data)
+        for field, env_name in _SHORT_LOG_ENV.items():
+            if os.environ.get(_SUBSHIM_LOG_ENV[field]) is None:
+                value = os.environ.get(env_name)
+                if value is not None:
+                    merged[field] = value
+        if os.environ.get("SUBSHIM_LOGGING__COMPONENT_LEVELS") is None:
+            overrides = {
+                name[len("LOG_LEVEL_") :].lower(): value
+                for name, value in os.environ.items()
+                if name.startswith("LOG_LEVEL_")
+            }
+            if overrides:
+                merged["component_levels"] = overrides
+        return merged
 
     @field_validator("level", mode="after")
     @classmethod
