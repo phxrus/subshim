@@ -292,6 +292,60 @@ The suite discovers every installed `subshim.enrichers` entry point and checks:
 installed, the enricher cases are collected as skipped. `--provider <name>`
 filters provider conformance tests only.
 
+## Template
+
+Start from
+[phxrus/subshim-enricher-template](https://github.com/phxrus/subshim-enricher-template)
+— a minimal public starter package (`subshim-enricher-template`, import module
+`subshim_enricher_template`) with a metadata-only example enricher, unit tests,
+and CI running `pytest --conformance` against `subshim[testkit]` from PyPI.
+Enricher conformance cases require `subshim[testkit]` 1.6.0+; on 1.5.x only
+provider conformance runs and the enricher cases are skipped. The template
+package is not published on PyPI — it is a scaffold to copy and rename, not a
+package to install with `subshim plugins sync`.
+
+To create an external enricher, clone the template, rename the package and
+class, set a unique `id`/`name` and honest `capabilities`, update the
+`subshim.enrichers` entry point in `pyproject.toml`, and keep the
+`subshim-plugin-api-1` extra. The example reads no audio, makes no network
+calls, and uses no credentials — replace its keyword table with your own
+metadata source.
+
+After you rename and publish your own package to a package index, install it
+with `subshim plugins sync` by pinning the exact `name==version` in
+`/config/plugins.yaml`. The pin below is a format example with a placeholder
+package name:
+
+```yaml
+plugins:
+  - your-enricher==1.0.0
+```
+
+then run:
+
+```shell
+subshim plugins sync --manifest /config/plugins.yaml --target /plugins
+```
+
+`--target` defaults to `SUBSHIM_PLUGINS_DIR`. Sync accepts exact PEP 508 pins
+from a package index only — no VCS URLs or ranges. In the container `/plugins`
+is `SUBSHIM_PLUGINS_DIR`, appended to `sys.path` before enricher discovery;
+restart the container after sync and check the `Enrichers` table in
+`subshim plugins list`.
+
+Run the testkit conformance suite in the enricher repository with:
+
+```shell
+pip install "subshim[testkit]"
+pytest --conformance -v -o addopts=''
+```
+
+The enricher conformance cases ship in `subshim[testkit]` 1.6.0 (A1) and cover
+the contract, `enrich` return type, `requires_audio` skip, and idempotent
+`close()`. The pre-plugin `MusicBrainzEnricher` in
+`subshim.services.enrichment` is legacy core code per ADR-0025: it is not an
+`EnricherProvider` plugin, is not a template, and is not conformance-passing.
+
 ## Author checklist
 
 1. Add an entry point in the `subshim.enrichers` group in your package's

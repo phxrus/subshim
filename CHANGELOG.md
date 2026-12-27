@@ -46,6 +46,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   buffering that breaks audio streaming/download, range headers passed
   through for seeking; linked from `docs/getting-started.md` and
   `docs/faq.md`.
+- Public enricher template repository
+  [phxrus/subshim-enricher-template](https://github.com/phxrus/subshim-enricher-template)
+  (minimal metadata-only `EnricherProvider` example, unit tests, and CI running
+  `pytest --conformance` against `subshim[testkit]`), linked from
+  `docs/plugin-api/enricher.md` with copy/create, `subshim plugins sync` /
+  `/plugins` install, and disable/uninstall instructions; no first-party
+  enricher was added to core.
 
 ## [1.5.1] - 2026-12-26
 
