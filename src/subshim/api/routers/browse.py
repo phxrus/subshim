@@ -443,6 +443,8 @@ async def _similar_songs(
 
 @router.get("/getSimilarSongs")
 @router.get("/getSimilarSongs.view")
+@router.get("/similarSongs")
+@router.get("/similarSongs.view")
 async def get_similar_songs(
     request: Request,
     f: str = Depends(routes.get_format),
@@ -455,6 +457,8 @@ async def get_similar_songs(
 
 @router.get("/getSimilarSongs2")
 @router.get("/getSimilarSongs2.view")
+@router.get("/similarSongs2")
+@router.get("/similarSongs2.view")
 async def get_similar_songs2(
     request: Request,
     f: str = Depends(routes.get_format),
