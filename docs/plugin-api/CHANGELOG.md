@@ -1,5 +1,28 @@
 # Plugin API changelog
 
+## plugin_api v1.0 (additive, unchanged major) — 2026-12-28 (subshim 1.8.0)
+
+Additive enricher features for ISRC, artist genres, year and MusicBrainz IDs
+(item 179). `PLUGIN_API_VERSION` stays `"1"`: existing enrichers and providers
+keep loading unchanged, and `EnricherProvider`, `MetadataPatch` and
+`AudioSource` keep their frozen surface.
+
+- `ProviderFeature` adds four enricher-only members:
+  `ISRC = "isrc"`, `ARTIST_GENRES = "artist_genres"`, `YEAR = "year"` and
+  `MUSICBRAINZ = "musicbrainz"`. They have no `CAPABILITY_METHOD_MAP` entry;
+  `ENRICHER_CAPABILITY_MAP` maps each of them to `["enrich"]`.
+- `ENRICHER_PATCH_KEYS` maps `ISRC` to `isrc`, `ARTIST_GENRES` to
+  `artist_genres`, `YEAR` to `year`, and `MUSICBRAINZ` to the four patch keys
+  `musicbrainz_trackid`, `musicbrainz_albumid`, `musicbrainz_artistid` and
+  `musicbrainz_albumartistid`.
+- Enrichment patch validation enforces the declared feature patch keys, and
+  the pipeline merges fields from multiple declared features in one enricher
+  patch without dropping any; `subshim[testkit]` conformance accepts the new
+  feature declarations and rejects undeclared new-feature patch keys.
+- `scripts/check_plugin_api.py` continues to allow additive `ProviderFeature`
+  members (including enricher-only members without a map entry) while keeping
+  the existing strict frozen-surface checks.
+
 ## plugin_api v1.0 (additive, unchanged major) — 2026-12-28 (subshim 1.7.0)
 
 Standard `updatePlaylist` add/remove parameters (item 170).

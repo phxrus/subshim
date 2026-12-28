@@ -230,6 +230,24 @@ def test_adding_provider_feature_member_and_map_key_passes() -> None:
     assert "PASS" in message
 
 
+def test_adding_enricher_only_provider_feature_member_passes() -> None:
+    """An enricher-only ProviderFeature needs no CAPABILITY_METHOD_MAP entry."""
+    base = _frozen(_PROVIDER_SOURCE, _MODELS_SOURCE)
+    after_source = _PROVIDER_SOURCE.replace(
+        '    STREAM = "stream"\n',
+        '    STREAM = "stream"\n    ISRC = "isrc"\n',
+    )
+    after = _frozen(after_source, _MODELS_SOURCE)
+    violations = additive_violations(base, after)
+    assert violations == {
+        "ProviderFeature members": [],
+        "CAPABILITY_METHOD_MAP entries": [],
+    }
+    passed, message = decide_additive(violations)
+    assert passed is True
+    assert "PASS" in message
+
+
 def test_removing_provider_feature_member_fails() -> None:
     """Removing an existing ProviderFeature member fails the guard."""
     base = _frozen(_PROVIDER_SOURCE, _MODELS_SOURCE)
