@@ -50,18 +50,13 @@ curl "${common[@]}" "${BASE_URL}/rest/search3.view" \
 [ "$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['subsonic-response']['status'])" "${tmp}/search.json")" = "ok" ] || fail "search3 status != ok"
 echo "search3 status=ok"
 
-TRACK_ID="fake:track-1"
 FLAC_PATH="Fake Artist/Fake Song.mp3"
-# Container mode uses the local provider, whose track ids are
+# Both modes use the local provider, whose track ids are
 # local:<relative path of the fixture file> — i.e.
 # local:Fake Artist/Fake Album/01 - Fake Song.flac. download_track renders
 # {artist}/{title} + .mp3 → Fake Artist/Fake Song.mp3, which is what FLAC_PATH
 # checks. All API calls (star, setRating) must use the real track id.
-# Local-server (pytest) mode uses the fake provider, whose track id is
-# fake:track-1.
-if [ "${CONTAINER_MODE}" = true ]; then
-    TRACK_ID="local:Fake Artist/Fake Album/01 - Fake Song.flac"
-fi
+TRACK_ID="local:Fake Artist/Fake Album/01 - Fake Song.flac"
 
 echo "search3: TRACK_ID=${TRACK_ID}"
 
