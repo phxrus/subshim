@@ -69,6 +69,25 @@ extension are recorded in
 | getLyricsBySongId | `GET /rest/getLyricsBySongId` | native | supported | unknown | unknown | unknown | unknown |
 | .lrc sidecar | `.lrc` written next to a downloaded track | native | supported | unknown | unknown | unknown | unknown |
 
+## Artist aggregation (`getArtists`, `getAlbumArtists`)
+
+`getArtists` and `getAlbumArtists` aggregate artist lists across every
+enabled+loaded provider with `search_target: true` (in config order) plus the
+default provider, which is always included in its registration-order position.
+With no search-target provider the response falls back to the default provider
+only. `getIndexes` remains single-provider. No cross-provider merging is
+performed: same-name artists from different providers (or with different
+external IDs) remain separate entries with provider-qualified canonical IDs
+(`<provider>:artist:<external>`), and only exact duplicate canonical IDs are
+dropped (first occurrence wins). Ordering is by index letter (`#`, then
+`A`–`Z`), then casefolded artist name, then canonical ID. A provider that
+reports `NotImplementedError`/`UnsupportedOperation` contributes an empty
+artist list; timeouts, open circuit breakers and runtime errors are skipped
+with a warning and partial results are returned. If every participant fails,
+both endpoints return the existing Subsonic `status: failed` envelope (code 0)
+with HTTP 200. Response envelopes, JSON/XML formats and `.view` aliases are
+unchanged.
+
 ## Search offsets and album-list year filtering
 
 `search3`/`search2` per-type offsets (`songOffset`, `artistOffset`,
