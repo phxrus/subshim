@@ -93,7 +93,7 @@ upstreams:
     priority: 10                    # priority when multiple sources exist
     timeout: 15                     # request timeout for this upstream
     max_connections: 20             # max concurrent connections
-    search_target: true             # participates in search fan-out (search/search2/search3)
+    search_target: true             # participates in search fan-out (search/search2/search3) and getArtists/getAlbumArtists aggregation
     verify: true                    # verify upstream TLS certificates (default true)
     ca_bundle: ""                   # optional custom CA bundle path (requires verify: true)
 
@@ -1508,6 +1508,18 @@ clients:
   - username: "player"
     password: "secret"
 ```
+
+### Artist aggregation across upstreams
+
+`getArtists` and `getAlbumArtists` call every enabled, successfully loaded
+provider with `search_target: true` in configuration order, and always include
+the `default` provider in its configuration-order position even when it has
+`search_target: false`. When no provider sets `search_target: true`, the
+endpoints fall back to the default provider only. `getIndexes` keeps using the
+single selected/default provider. Per-upstream `timeout` bounds each provider's
+artist listing; a timed-out, erroring or circuit-open provider is skipped with
+a warning while healthy providers still contribute (all failing returns the
+existing provider-unavailable Subsonic error envelope).
 
 ### Docker
 `docker-compose.yml` passes variables from `.env` into the container and  

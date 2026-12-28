@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Iterable
 
+import structlog
 from fastapi import APIRouter, Depends, Query, Request, Response
 
 from subshim.api import routes
@@ -42,9 +43,10 @@ from subshim.core.provider import (
     ProviderFeature,
 )
 from subshim.core.singleflight import call_metadata
-from subshim.services.library import LibraryService
+from subshim.services.library import LibraryService, ProviderUnavailableError
 
 router: APIRouter = APIRouter()
+logger = structlog.get_logger()
 
 _FALLBACK_LAST_MODIFIED = "2026-01-01T00:00:00Z"
 
@@ -96,7 +98,7 @@ def _index_entries(indexes_data: list[ArtistIndex]) -> list[IndexEntry]:
 
 
 async def _index_snapshot(library: LibraryService) -> tuple[list[IndexEntry], str]:
-    """Load the artist index and last-modified time concurrently."""
+    """Load the single-provider getIndexes list and last-modified concurrently."""
     indexes, last_modified = await asyncio.gather(
         library.get_indexes(),
         library.get_library_last_modified(),
@@ -104,6 +106,28 @@ async def _index_snapshot(library: LibraryService) -> tuple[list[IndexEntry], st
     return (
         _index_entries(indexes),
         last_modified or _FALLBACK_LAST_MODIFIED,
+    )
+
+
+async def _artists_snapshot(library: LibraryService) -> tuple[list[IndexEntry], str]:
+    """Load the aggregated artist index and last-modified time concurrently."""
+    indexes, last_modified = await asyncio.gather(
+        library.get_artists(),
+        library.get_library_last_modified(),
+    )
+    return (
+        _index_entries(indexes),
+        last_modified or _FALLBACK_LAST_MODIFIED,
+    )
+
+
+def _provider_unavailable_response(f: str) -> Response:
+    """Return the existing provider-unavailable Subsonic error envelope."""
+    return routes.render_response(
+        SubsonicErrorResponse(
+            error=SubsonicError(code=0, message="No search provider available")
+        ),
+        f,
     )
 
 
@@ -137,7 +161,11 @@ async def get_artists(
     musicFolderId: str | None = Query(None),
 ) -> Response:
     library = routes.get_library()
-    index_entries, last_modified = await _index_snapshot(library)
+    try:
+        index_entries, last_modified = await _artists_snapshot(library)
+    except ProviderUnavailableError as exc:
+        logger.warning("get_artists_failed", error=str(exc))
+        return _provider_unavailable_response(f)
     return routes.render_response(
         ArtistsResponse(
             artists=Indexes(lastModified=last_modified, index=index_entries)
@@ -156,7 +184,11 @@ async def get_album_artists(
     musicFolderId: str | None = Query(None),
 ) -> Response:
     library = routes.get_library()
-    indexes = await library.get_album_artists()
+    try:
+        indexes = await library.get_album_artists()
+    except ProviderUnavailableError as exc:
+        logger.warning("get_album_artists_failed", error=str(exc))
+        return _provider_unavailable_response(f)
     return routes.render_response(
         AlbumArtistsResponse(
             albumArtists=AlbumArtists(
