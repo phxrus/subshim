@@ -45,10 +45,7 @@ FORBIDDEN_IN_CORE = {
 # Each entry is a full path relative to src/subshim; no directories or globs.
 # If an exempted file stops importing httpx, the check fails as stale so
 # the ratchet cannot rot.
-HTTPX_EXEMPT_IN_SERVICE = {
-    # remove-httpx-from-services-and-api: move MusicBrainz HTTP off httpx.
-    "services/enrichment.py": "remove-httpx-from-services-and-api",
-}
+HTTPX_EXEMPT_IN_SERVICE: dict[str, str] = {}
 HTTPX_EXEMPT_IN_API = {
     # remove-httpx-from-services-and-api: move the relay client off httpx.
     "api/routers/relay.py": "remove-httpx-from-services-and-api",

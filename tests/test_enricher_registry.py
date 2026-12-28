@@ -478,3 +478,58 @@ def _make_cfg(
     enrichers: dict[str, EnricherConfig] | None = None,
 ) -> _SettingsWrapper:
     return _SettingsWrapper(EnrichmentConfig(enabled=True, enrichers=enrichers or {}))
+
+
+class TestBuiltinMusicBrainzRegistration:
+    @pytest.mark.asyncio
+    async def test_builtin_registered_without_entry_points(self, mocker: Any) -> None:
+        from subshim.core.provider import ProviderFeature
+        from subshim.enrichers.musicbrainz import MusicBrainzEnricher
+
+        mocker.patch(
+            "subshim.core.enricher_registry.importlib.metadata.entry_points",
+            return_value=[],
+        )
+        registry = EnricherCandidateRegistry()
+        await registry.load_discovered()
+
+        candidate = registry.get("musicbrainz")
+        assert candidate is not None
+        assert candidate.id == "musicbrainz"
+        assert candidate.source == "subshim#musicbrainz"
+        assert candidate.declared_plugin_api is None
+        assert candidate.status == EnricherCandidateStatus.LOADED
+        assert candidate.enabled is True
+        assert candidate.priority == 100
+        assert set(candidate.declared_capabilities or []) == {
+            ProviderFeature.ISRC,
+            ProviderFeature.ARTIST_GENRES,
+            ProviderFeature.YEAR,
+            ProviderFeature.MUSICBRAINZ,
+        }
+        assert isinstance(registry.instance_for("musicbrainz"), MusicBrainzEnricher)
+
+    @pytest.mark.asyncio
+    async def test_builtin_config_disable_and_priority_override(
+        self, mocker: Any
+    ) -> None:
+        mocker.patch(
+            "subshim.core.enricher_registry.importlib.metadata.entry_points",
+            return_value=[],
+        )
+        cfg = _make_cfg(enrichers={"musicbrainz": EnricherConfig(enabled=False)})
+        registry = EnricherCandidateRegistry()
+        await registry.load_discovered(cfg)
+
+        candidate = registry.get("musicbrainz")
+        assert candidate is not None
+        assert candidate.status == EnricherCandidateStatus.LOADED
+        assert candidate.enabled is False
+
+        cfg_priority = _make_cfg(enrichers={"musicbrainz": EnricherConfig(priority=5)})
+        registry = EnricherCandidateRegistry()
+        await registry.load_discovered(cfg_priority)
+        candidate = registry.get("musicbrainz")
+        assert candidate is not None
+        assert candidate.enabled is True
+        assert candidate.priority == 5

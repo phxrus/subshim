@@ -1113,6 +1113,7 @@ def test_plugins_list_enrichers_ok(monkeypatch: pytest.MonkeyPatch) -> None:
     result = runner.invoke(app, ["plugins", "list"])
     assert result.exit_code == 0
     assert "acoustid" in result.output
+    assert "musicbrainz" in result.output
     assert "loaded" in result.output
     assert "Enrichers" in result.output
     assert "Priority" in result.output

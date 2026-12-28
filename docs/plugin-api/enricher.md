@@ -361,9 +361,11 @@ pytest --conformance -v -o addopts=''
 
 The enricher conformance cases ship in `subshim[testkit]` 1.6.0 (A1) and cover
 the contract, `enrich` return type, `requires_audio` skip, and idempotent
-`close()`. The pre-plugin `MusicBrainzEnricher` in
-`subshim.services.enrichment` is legacy core code per ADR-0025: it is not an
-`EnricherProvider` plugin, is not a template, and is not conformance-passing.
+`close()`. The built-in `MusicBrainzEnricher` in
+`subshim.enrichers.musicbrainz` implements the `EnricherProvider` contract and
+is registered by the core enricher registry as a built-in candidate rather than
+a `subshim.enrichers` entry point; it is not a third-party template and is not
+installed through the plugin pipeline.
 
 ## Author checklist
 

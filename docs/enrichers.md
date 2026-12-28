@@ -11,17 +11,31 @@ returns a metadata patch for a track. Enriched values are stored in
 `Track.extra["enrichment"]` and never overwrite provider-owned fields
 (ADR-0025).
 
-## Built-in MusicBrainz enricher (legacy)
+## Built-in MusicBrainz enricher
 
-`subshim.services.enrichment.MusicBrainzEnricher` is a legacy, pre-plugin
-component and is currently unwired: core does not instantiate or call it, and
-enabling `enrichment.enabled` does not run it or fill metadata fields. Runtime
-metadata enrichment comes from `EnricherProvider` plugins.
+Core ships `subshim.enrichers.musicbrainz.MusicBrainzEnricher`, an
+`EnricherProvider` with id `musicbrainz`. It is registered by the core enricher
+registry as a built-in candidate (`subshim#musicbrainz`) rather than an
+installed `subshim.enrichers` entry point, so it needs no package install and
+appears in `subshim plugins list` and the startup banner like any other
+enricher.
 
-Per ADR-0025 it is legacy core code, not a plugin: it is not an
-`EnricherProvider`, registers no `subshim.enrichers` entry point, and is not
-validated by enricher conformance. Migrating it to the plugin API is deferred to
-1.8.0 (backlog item 175).
+It declares `ISRC`, `ARTIST_GENRES`, `YEAR` and `MUSICBRAINZ` capabilities,
+priority `100`, `requires_audio: false`, and a 90-day refresh interval. It
+searches and looks up MusicBrainz recordings, releases and artists and returns a
+metadata patch only; enriched values are persisted under
+`Track.extra["enrichment"]` and never overwrite provider-owned fields.
+
+The provider is enabled by default whenever the `enrichment.enabled` master
+switch is on. Disable it with `enrichment.enrichers.musicbrainz.enabled: false`
+or override its priority with `enrichment.enrichers.musicbrainz.priority`.
+Requests are throttled to one per second; HTTP 429 responses are raised as
+rate-limit errors so the enrichment runner backs off, and misses, timeouts and
+upstream failures are negative-cached for 300 seconds. See
+[docs/configuration.md](configuration.md#metadata-enrichment-enrichment).
+
+External enrichers are ordinary `EnricherProvider` packages registered through
+entry points (below); the built-in provider is not an entry-point package.
 
 ## External enrichers
 
