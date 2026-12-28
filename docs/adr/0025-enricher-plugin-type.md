@@ -4,6 +4,10 @@ Status: Accepted
 
 Date: 2026-12-21
 
+Amended: 2026-12-28 (owner-approved 1.8.0 amendment: built-in MusicBrainz
+`EnricherProvider` and additive `ProviderFeature` members; see
+"Amendment 2026-12-28" below)
+
 ## Context
 
 Metadata enrichment in Subshim is today a single hardcoded service,
@@ -357,6 +361,129 @@ additive only:
   `GENRE`, `requires_audio = true`). External binaries and models stay in the
   plugins, respecting the core image size budget
   ([ADR-0006](0006-image-size.md)).
+
+## Amendment 2026-12-28: Built-in MusicBrainz EnricherProvider (1.8.0)
+
+Status: Accepted (owner-approved 2026-12-28; items 175, 177, 179)
+
+This amendment supersedes the earlier statements that the initial
+first-party enrichers are external packages only and that migrating the
+legacy `MusicBrainzEnricher` onto the enricher plugin type is deferred. The
+rest of the `EnricherProvider` contract — `EnricherProvider`, `MetadataPatch`,
+`AudioSource`, the `subshim.enrichers` entry-point group, load isolation,
+priority/refresh/failure isolation, and the `Track.extra["enrichment"]`
+storage rule — is unchanged.
+
+### Plugin alternative and built-in exception
+
+External enricher plugins remain the alternative for third-party enrichers:
+they are installed packages implementing `EnricherProvider` and registering
+in the `subshim.enrichers` entry-point group with the existing
+`subshim-plugin-api-1` extra. As an explicit exception to the initial
+external-only rule, MusicBrainz metadata parity ships as a **built-in
+`EnricherProvider` in core** with id `musicbrainz`; it is part of the
+`EnricherProvider` contract and does not require a separately installed
+package. The deferred external first-party enrichers (AcoustID
+fingerprinting, AI auto-tagging) remain external plugins, not core code.
+
+### Additive enricher features and patch keys
+
+`ProviderFeature` gains four additive enricher-only members, using the
+existing `UPPER = "lower"` naming style:
+
+```python
+ISRC = "isrc"
+ARTIST_GENRES = "artist_genres"
+YEAR = "year"
+MUSICBRAINZ = "musicbrainz"
+```
+
+Existing `ProviderFeature` members keep their names and values, and
+`CAPABILITY_METHOD_MAP` stays the `MusicProvider` map unchanged (ADR-0017).
+The new members join `ENRICHER_CAPABILITY_MAP` mapped to `["enrich"]` and
+`ENRICHER_FEATURES`, and their patch keys join `ENRICHER_PATCH_KEYS`:
+
+| Feature | Patch keys | Meaning |
+|---|---|---|
+| `ISRC` | `isrc` | International Standard Recording Code (`str`) |
+| `ARTIST_GENRES` | `artist_genres` | Artist genre labels (`list[str]`) |
+| `YEAR` | `year` | Release year (`int`) |
+| `MUSICBRAINZ` | `musicbrainz_trackid`, `musicbrainz_albumid`, `musicbrainz_artistid`, `musicbrainz_albumartistid` | MusicBrainz recording / release / artist / album-artist IDs (`str`); one feature covers all four IDs |
+
+`MetadataPatch` already carries the matching fields (`isrc`,
+`artist_genres`, `year`, `musicbrainz_trackid`, `musicbrainz_albumid`,
+`musicbrainz_artistid`, `musicbrainz_albumartistid`) on the current frozen
+surface; no field, annotation, or default is added or changed for this
+amendment. `EnricherProvider` and `AudioSource` are also unchanged.
+
+### plugin_api v1.0 compatibility and guard
+
+- `PLUGIN_API_VERSION` stays `"1"`; `MusicProvider`, `MetadataPatch`,
+  `EnricherProvider`, `AudioSource`, existing `ProviderFeature` members, and
+  existing `config.yaml` keys are unchanged.
+- The plugin API guard remains **additive only** for `ProviderFeature` (new
+  members are permitted with an ADR and a `docs/plugin-api/CHANGELOG.md`
+  entry; removals, renames, and value changes still fail), while the frozen
+  `EnricherProvider` / `MetadataPatch` / `AudioSource` surface stays strictly
+  frozen. No guard relaxation, no version bump, and no new escape hatch is
+  introduced.
+- The implementation PR for item 179 adds the enum members, extends
+  `ENRICHER_CAPABILITY_MAP` / `ENRICHER_FEATURES` / `ENRICHER_PATCH_KEYS`,
+  records the additive entry in `docs/plugin-api/CHANGELOG.md`, and covers
+  the additions in tests; the guard already permits additive
+  `ProviderFeature` members.
+
+### Built-in MusicBrainz contract and configuration
+
+- **Identity and attributes:** `id = "musicbrainz"`, `requires_audio = false`
+  (metadata-only; no `AudioSource` needed), `priority = 100`,
+  `refresh_interval_seconds = 90 days`, and `rate_limited = true`.
+  Capabilities are `frozenset({ISRC, ARTIST_GENRES, YEAR, MUSICBRAINZ})`.
+- **Rate limiting:** MusicBrainz requests are paced at most one request per
+  second. As a `rate_limited` enricher it runs through the existing
+  serialized queue (no concurrent in-flight calls) and honors the existing
+  429 `Retry-After` / exponential backoff behavior; it does not add a new
+  rate-limit mechanism.
+- **Configuration:** existing `enrichment.enabled` remains the master switch
+  (default `false`). `enrichment.enrichers.musicbrainz.enabled` defaults to
+  `true`, so enabling the master switch runs the built-in enricher unless the
+  operator opts out; the existing per-enricher `priority` override also
+  applies. No new configuration key is added.
+- **Behavior and parity:** search MusicBrainz recordings by title + artist
+  (and album when available), accept the best match at or above the 75/100
+  match-score cutoff, look up the recording by MBID to fill recording-level
+  fields (`isrc`, year, MusicBrainz track/album/album-artist IDs), and look up
+  the artist to fill artist genres (`artist_genres` and MusicBrainz artist
+  ID). Misses and lookup failures are negative-cached for 300 seconds so
+  repeated calls do not hammer MusicBrainz; positive values follow the
+  existing refresh/cache rules.
+- **Failure isolation:** timeout, transport, HTTP, parse, or rate-limit
+  failures degrade to no patch (or the last good value on refresh) without
+  failing playback, browse, search, or download; failures are logged and
+  backed off as for any enricher under this ADR.
+- **Persistence:** the built-in enricher returns a `MetadataPatch` and its
+  values are persisted only under `Track.extra["enrichment"]` using the
+  existing `version` / `fields` / `sources` schema. It never writes explicit
+  provider-owned `TrackMetadata` fields and does not change `/rest/*`
+  payloads or models.
+- **Legacy replacement:** the legacy pre-plugin `MusicBrainzEnricher` class in
+  `src/subshim/services/enrichment.py` is replaced by this built-in
+  `EnricherProvider`. It is currently unwired at runtime and there is no live
+  persisted enrichment data from it to migrate, so no data migration is
+  performed (unwired code is replaced, not legacy data transformed).
+
+### Scope boundaries for 1.8.0
+
+- Item 179 implements the additive `ProviderFeature` members and guard/
+  CHANGELOG coverage; item 175 implements the built-in MusicBrainz
+  `EnricherProvider` and replaces the legacy class. Item 177 records this
+  amendment and ADR-0034 as docs only.
+- Enrichment **consumers** — tag writer and Subsonic response mapping reading
+  `Track.extra["enrichment"]["fields"]`, and any other consumer of enriched
+  values — remain out of 1.8.0 and keep their existing deferred status.
+- No external plugin package is required for the built-in MusicBrainz
+  enricher; no new dependencies or subsystem are introduced beyond what the
+  legacy MusicBrainz parity component already used.
 
 ## Consequences
 
