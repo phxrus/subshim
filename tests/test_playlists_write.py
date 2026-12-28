@@ -405,7 +405,7 @@ def _use_registry(
     monkeypatch.setattr(routes_module, "get_provider_registry", lambda: registry)
 
 
-def test_create_playlist_uses_default_without_capability_gate_fallback(
+def test_create_playlist_falls_back_to_capable_provider(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     incapable = NoCapabilityProvider()
@@ -415,11 +415,29 @@ def test_create_playlist_uses_default_without_capability_gate_fallback(
     resp = client.get("/rest/createPlaylist?name=New")
 
     data = resp.json()["subsonic-response"]
-    assert data["status"] == "failed"
-    assert data["error"]["code"] == 0
-    assert data["error"]["message"].startswith("Create playlist failed:")
+    assert data["status"] == "ok"
+    assert data["playlist"]["id"].startswith("other:")
     assert incapable.created_playlists == []
-    assert other.created_playlists == []
+    assert other.created_playlists == [
+        {"name": "New", "song_ids": [], "playlist_id": "playlist_1"}
+    ]
+
+
+def test_create_playlist_falls_back_when_default_has_no_write_method(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    readonly = ReadOnlyPlaylistsProvider()
+    other = OtherStubProvider()
+    _use_registry(monkeypatch, readonly, other)
+
+    resp = client.get("/rest/createPlaylist?name=New&songId=other:t1")
+
+    data = resp.json()["subsonic-response"]
+    assert data["status"] == "ok"
+    assert data["playlist"]["id"].startswith("other:")
+    assert other.created_playlists == [
+        {"name": "New", "song_ids": ["other:t1"], "playlist_id": "playlist_1"}
+    ]
 
 
 def test_create_playlist_rejects_read_only_provider(
@@ -432,7 +450,7 @@ def test_create_playlist_rejects_read_only_provider(
     data = resp.json()["subsonic-response"]
     assert data["status"] == "failed"
     assert data["error"]["code"] == 0
-    assert data["error"]["message"].startswith("Create playlist failed:")
+    assert data["error"]["message"] == "No provider available"
 
 
 @pytest.mark.parametrize(

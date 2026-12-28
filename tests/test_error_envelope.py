@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any
@@ -17,6 +18,7 @@ from subshim.api.errors import parse_error_envelope, upstream_error
 from subshim.api.main import create_app
 from subshim.api.routers import relay as relay_module
 from subshim.core.config import Settings, UpstreamConfig
+from subshim.core.models import StreamHandle
 from subshim.providers.subsonic.api import SubsonicError as UpstreamSubsonicError
 
 UPSTREAM = UpstreamConfig(
@@ -318,6 +320,134 @@ def test_stream_upstream_error_passes_code(
     status, code, message = _error(response, "json")
     assert status == "failed"
     assert (code, message) == (70, "Track not found")
+    assert stream.open_stream.await_count == 1
+
+
+def _patch_media_sleep(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    import subshim.api.routers.media as media_module
+
+    sleeps: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        sleeps.append(delay)
+
+    monkeypatch.setattr(
+        media_module,
+        "asyncio",
+        SimpleNamespace(sleep=fake_sleep, create_task=asyncio.create_task),
+    )
+    return sleeps
+
+
+def test_stream_success_on_first_attempt_does_not_retry(
+    strict_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subshim.api.routes as routes_module
+
+    sleeps = _patch_media_sleep(monkeypatch)
+
+    async def chunks() -> AsyncIterator[bytes]:
+        yield b"audio"
+
+    handle = StreamHandle(chunks(), "audio/mpeg", 5)
+    stream = MagicMock()
+    stream.open_stream = AsyncMock(return_value=handle)
+    monkeypatch.setattr(routes_module, "get_stream", lambda: stream)
+
+    response = strict_client.get(
+        "/rest/stream", params={"id": "mock:1", "f": "json", **GOOD}
+    )
+
+    assert response.status_code == 200
+    assert response.content == b"audio"
+    assert stream.open_stream.await_count == 1
+    assert sleeps == []
+
+
+def test_stream_open_retry_after_failure_then_success(
+    strict_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subshim.api.routes as routes_module
+
+    sleeps = _patch_media_sleep(monkeypatch)
+
+    async def chunks() -> AsyncIterator[bytes]:
+        yield b"audio"
+
+    handle = StreamHandle(chunks(), "audio/mpeg", 5)
+    stream = MagicMock()
+    stream.open_stream = AsyncMock(
+        side_effect=[httpx.ConnectError("network down"), handle]
+    )
+    monkeypatch.setattr(routes_module, "get_stream", lambda: stream)
+
+    with capture_logs() as logs:
+        response = strict_client.get(
+            "/rest/stream", params={"id": "mock:1", "f": "json", **GOOD}
+        )
+
+    assert response.status_code == 200
+    assert response.content == b"audio"
+    assert stream.open_stream.await_count == 2
+    assert sleeps == [0.5]
+    retry_events = [
+        entry for entry in logs if entry.get("event") == "stream_open_retry"
+    ]
+    assert len(retry_events) == 1
+    assert retry_events[0]["track_id"] == "mock:1"
+
+
+@pytest.mark.parametrize("response_format", ["json", "xml"])
+def test_stream_open_failure_after_retry_returns_502_before_headers(
+    strict_client: TestClient,
+    response_format: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import subshim.api.routes as routes_module
+
+    sleeps = _patch_media_sleep(monkeypatch)
+    stream = MagicMock()
+    stream.open_stream = AsyncMock(side_effect=httpx.ConnectError("network down"))
+    monkeypatch.setattr(routes_module, "get_stream", lambda: stream)
+
+    response = strict_client.get(
+        "/rest/stream", params={"id": "mock:1", "f": response_format, **GOOD}
+    )
+
+    assert response.status_code == 502
+    assert stream.open_stream.await_count == 2
+    assert sleeps == [0.5]
+    expected_type = (
+        "application/json" if response_format == "json" else "application/xml"
+    )
+    assert response.headers["content-type"].startswith(expected_type)
+    assert "accept-ranges" not in response.headers
+    status, code, message = _error(response, response_format, 502)
+    assert status == "failed"
+    assert (code, message) == (0, "Stream failed: network down")
+
+
+def test_stream_range_not_satisfiable_is_416_without_retry(
+    strict_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subshim.api.routes as routes_module
+    from subshim.services.stream import RangeNotSatisfiableError
+
+    sleeps = _patch_media_sleep(monkeypatch)
+    stream = MagicMock()
+    stream.open_stream = AsyncMock(side_effect=RangeNotSatisfiableError(100))
+    monkeypatch.setattr(routes_module, "get_stream", lambda: stream)
+
+    response = strict_client.get(
+        "/rest/stream",
+        params={"id": "mock:1", "f": "json", **GOOD},
+        headers={"Range": "bytes=200-300"},
+    )
+
+    assert response.status_code == 416
+    assert response.headers["content-range"] == "bytes */100"
+    assert stream.open_stream.await_count == 1
+    assert sleeps == []
 
 
 def test_download_upstream_error_passes_code(
@@ -358,13 +488,13 @@ def test_cover_art_generic_error_becomes_code_0(
         params={"id": "bad", "f": response_format, **GOOD},
     )
 
-    status, code, message = _error(response, response_format)
+    status, code, message = _error(response, response_format, 502)
     assert status == "failed"
     assert (code, message) == (0, "Cover failed: boom")
 
 
 @pytest.mark.parametrize("response_format", ["json", "xml"])
-def test_cover_art_network_error_keeps_http_200(
+def test_cover_art_network_error_returns_502(
     strict_client: TestClient,
     response_format: str,
     monkeypatch: pytest.MonkeyPatch,
@@ -380,7 +510,7 @@ def test_cover_art_network_error_keeps_http_200(
         params={"id": "bad", "f": response_format, **GOOD},
     )
 
-    status, code, message = _error(response, response_format, 200)
+    status, code, message = _error(response, response_format, 502)
     assert status == "failed"
     assert (code, message) == (0, "Cover failed: network down")
 

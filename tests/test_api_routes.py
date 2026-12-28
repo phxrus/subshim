@@ -430,6 +430,7 @@ def test_stream_missing_local_file_404(
     data = response.json()["subsonic-response"]
     assert data["status"] == "failed"
     assert data["error"]["code"] == 70
+    assert mock_stream.open_stream.await_count == 1
 
 
 def test_download_missing_local_file_404(
@@ -459,7 +460,7 @@ def test_stream_error_message_non_empty(
     error = _media_error("Stream failed", exc)
     assert error.message == "Stream failed: RuntimeError"
     assert error.code == 0
-    assert error.status_code == 200
+    assert error.status_code == 502
 
 
 # --- OpenSubsonic extensions ---

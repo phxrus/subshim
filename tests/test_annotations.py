@@ -18,9 +18,9 @@ from subshim.core.provider import (
     SearchResult,
     UnsupportedOperation,
 )
-from subshim.core.storage import TrackMapping
+from subshim.core.storage import AlbumMapping, ArtistMapping, TrackMapping
 from subshim.providers.subsonic.provider import SubsonicUpstreamProvider
-from subshim.services.library import mapping_to_track
+from subshim.services.library import LibraryService, mapping_to_track
 from subshim.storage.sqlite import SQLiteTrackIndex
 
 
@@ -422,3 +422,50 @@ def test_abc_annotation_defaults_raise_unsupported() -> None:
     (starred,) = asyncio.run(exercise())
     assert isinstance(starred, SearchResult)
     assert starred.tracks == []
+
+
+@pytest.mark.parametrize(
+    ("cover_url", "expected"),
+    [
+        ("mf-123", "mock:mf-123"),
+        ("al-42_abc", "mock:al-42_abc"),
+        ("mock:mf-123", "mock:mf-123"),
+        ("https://example.test/cover.jpg", "https://example.test/cover.jpg"),
+        ("/local/cover.jpg", "/local/cover.jpg"),
+        ("", ""),
+        (None, None),
+    ],
+)
+def test_mapping_to_track_qualifies_bare_cover(
+    cover_url: str | None, expected: str | None
+) -> None:
+    mapping = TrackMapping(
+        provider="mock",
+        external_id="1",
+        local_path="",
+        title="Track",
+        artist="Artist",
+        cover_url=cover_url,
+    )
+    assert mapping_to_track(mapping, "mock").cover_url == expected
+
+
+def test_local_album_and_artist_qualify_bare_cover() -> None:
+    album = LibraryService._local_album(
+        AlbumMapping(
+            provider="subsonic_upstream",
+            external_id="a1",
+            title="Album",
+            cover_url="al-1",
+        )
+    )
+    artist = LibraryService._local_artist(
+        ArtistMapping(
+            provider="yandex",
+            external_id="ar1",
+            name="Artist",
+            cover_url="ar-1",
+        )
+    )
+    assert album.cover_url == "subsonic_upstream:al-1"
+    assert artist.cover_url == "yandex:ar-1"

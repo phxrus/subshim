@@ -530,6 +530,29 @@ class StreamService:
         # Check persisted_dir first (promoted tracks)
         persisted_path = Path(settings.download.persisted_dir) / local_path
         if persisted_path.exists():
+            # Late heal: a .lrc sidecar may still sit in downloads_dir for a
+            # track promoted by a build before patch29.
+            try:
+                stray_lrc = (
+                    Path(settings.download.downloads_dir) / local_path
+                ).with_suffix(".lrc")
+                if stray_lrc.exists():
+                    target_lrc = persisted_path.with_suffix(".lrc")
+                    if not target_lrc.exists():
+                        shutil.move(str(stray_lrc), str(target_lrc))
+                        logger.info(
+                            "promote_lyrics_moved_late",
+                            local_path=local_path,
+                            to=str(target_lrc),
+                        )
+                    else:
+                        stray_lrc.unlink()
+            except OSError as exc:
+                logger.warning(
+                    "promote_lyrics_move_failed",
+                    local_path=local_path,
+                    error=str(exc),
+                )
             return persisted_path
         # Fallback to downloads_dir (tmp tracks)
         downloads_path = Path(settings.download.downloads_dir) / local_path

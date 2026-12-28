@@ -27,6 +27,7 @@ from subshim.core.metrics import (
     use_metrics,
 )
 from subshim.core.provider import ProviderRegistry
+from subshim.core.provider_env import PROVIDER_ENV_HINT, unregistered_provider_env_vars
 from subshim.core.provider_registry import (
     ProviderCandidate,
     ProviderCandidateRegistry,
@@ -279,6 +280,29 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     # Load providers through entry_points
     await _load_providers()
+
+    # Warn once for provider-specific env vars with no configured upstream.
+    registered_types = {
+        canonical_provider_type(upstream.type) for upstream in settings.upstreams
+    }
+    known_types = registered_types | {
+        candidate.name
+        for candidate in (
+            _provider_candidate_registry.candidates()
+            if _provider_candidate_registry
+            else []
+        )
+    }
+    gaps = unregistered_provider_env_vars(
+        known_types=known_types, registered_types=registered_types
+    )
+    if gaps:
+        logger.warning(
+            "provider_env_without_upstream",
+            provider_types=sorted(gaps),
+            env_vars=sorted(name for names in gaps.values() for name in names),
+            hint=PROVIDER_ENV_HINT,
+        )
 
     # Health check the upstreams
     await _check_upstreams()

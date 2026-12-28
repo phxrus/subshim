@@ -404,6 +404,7 @@ def test_router_getindexes_returns_artists(
     assert response.status_code == 200
     data = response.json()["subsonic-response"]
     assert data["status"] == "ok"
+    assert data["indexes"]["ignoredArticles"] == ""
     index = data["indexes"]["index"]
     assert index[0]["name"] == "A"
     assert index[0]["artist"] == [
@@ -636,6 +637,7 @@ def test_router_get_album_artists_returns_same_list_as_get_artists_without_roles
         "albumArtists"
     ]
 
+    assert artists["ignoredArticles"] == ""
     assert album_artists["ignoredArticles"] == ""
     assert album_artists["index"] == artists["index"]
 
@@ -667,3 +669,29 @@ def test_router_get_album_artists_formats(
         data = response.json()["subsonic-response"]
         assert data["albumArtists"]["ignoredArticles"] == ""
         assert data["albumArtists"]["index"][0]["artist"][0] == _METADATA_ENTRY
+
+
+@pytest.mark.parametrize("path", ["getIndexes", "getArtists"])
+@pytest.mark.parametrize("response_format", ["json", "xml"])
+def test_router_indexes_formats_include_ignored_articles(
+    app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    response_format: str,
+) -> None:
+    import subshim.api.routes as routes_module
+
+    library = _library(FakeProvider([_artist("Aphex Twin")]))
+    monkeypatch.setattr(routes_module, "get_library", lambda: library)
+
+    response = TestClient(app).get(f"/rest/{path}.view", params={"f": response_format})
+
+    assert response.status_code == 200
+    container = "indexes" if path == "getIndexes" else "artists"
+    if response_format == "xml":
+        root = ET.fromstring(response.content)  # noqa: S314 - server XML
+        assert root.find(container) is not None
+        assert (root.findtext(f"{container}/ignoredArticles") or "") == ""
+    else:
+        data = response.json()["subsonic-response"]
+        assert data[container]["ignoredArticles"] == ""

@@ -89,6 +89,7 @@ class IndexesResponse(SubsonicResponseBase):
 
 class Indexes(BaseModel):
     lastModified: str
+    ignoredArticles: str = ""
     index: list[IndexEntry]
 
 
