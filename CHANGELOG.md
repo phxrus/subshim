@@ -15,7 +15,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   optional `song_indexes_to_add`, `remove_song_ids` and `remove_song_indexes`
   keyword arguments; existing providers and clients keep their current add
   behaviour. Index values must be non-negative integers; invalid indexes
-  return Subsonic error code 10 (item 170).
+  return Subsonic error code 10 (item 170): PR #468
+  (feat/1.7.0-updateplaylist-remove-params).
 
 ## [1.6.4] - 2026-12-28
 
