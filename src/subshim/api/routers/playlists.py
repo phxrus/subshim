@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from typing import Annotated, Any
 
 import structlog
 from fastapi import APIRouter, Depends, Query, Request, Response
 
 from subshim.api import routes
 from subshim.api.auth import get_current_client
+from subshim.api.errors import SubsonicError as APIError
 from subshim.api.models import (
     PlaylistDetail,
     PlaylistEntry,
@@ -27,6 +29,27 @@ from subshim.core.singleflight import call_metadata
 from subshim.providers.subsonic.api import SubsonicError as SubsonicAPIError
 
 logger = structlog.get_logger(__name__)
+
+
+def _parse_song_indexes(values: list[str] | None, param: str) -> list[int] | None:
+    """Parse repeated Subsonic index parameters into 0-based integers."""
+    if values is None:
+        return None
+    parsed: list[int] = []
+    for raw in values:
+        try:
+            index = int(raw)
+        except (TypeError, ValueError):
+            raise APIError(
+                10, f"Invalid parameter '{param}': expected a non-negative integer"
+            ) from None
+        if index < 0:
+            raise APIError(
+                10, f"Invalid parameter '{param}': expected a non-negative integer"
+            )
+        parsed.append(index)
+    return parsed
+
 
 router: APIRouter = APIRouter()
 
@@ -264,6 +287,10 @@ async def update_playlist(
     name: str | None = Query(None),
     comment: str | None = Query(None),
     songId: list[str] | None = Query(None),  # noqa: B008 - Subsonic clients may omit songId; FastAPI default
+    songIdToAdd: Annotated[list[str] | None, Query()] = None,
+    songIndexToAdd: Annotated[list[str] | None, Query()] = None,
+    songIdToRemove: Annotated[list[str] | None, Query()] = None,
+    songIndexToRemove: Annotated[list[str] | None, Query()] = None,
 ) -> Response:
     registry = routes.get_provider_registry()
     provider = registry.get_default()
@@ -276,6 +303,21 @@ async def update_playlist(
         )
 
     external_id = playlistId.split(":", 1)[1] if ":" in playlistId else playlistId
+    add_song_ids = songIdToAdd if songIdToAdd is not None else songId
+    add_song_indexes = _parse_song_indexes(songIndexToAdd, "songIndexToAdd")
+    remove_song_ids = songIdToRemove
+    remove_song_indexes = _parse_song_indexes(songIndexToRemove, "songIndexToRemove")
+    update_kwargs: dict[str, Any] = {
+        "name": name,
+        "comment": comment,
+        "song_ids": add_song_ids,
+    }
+    if add_song_indexes is not None:
+        update_kwargs["song_indexes_to_add"] = add_song_indexes
+    if remove_song_ids is not None:
+        update_kwargs["remove_song_ids"] = remove_song_ids
+    if remove_song_indexes is not None:
+        update_kwargs["remove_song_indexes"] = remove_song_indexes
 
     try:
         await call_provider(
@@ -283,9 +325,7 @@ async def update_playlist(
             provider,
             "update_playlist",
             external_id,
-            name=name,
-            comment=comment,
-            song_ids=songId,
+            **update_kwargs,
         )
     except SubsonicAPIError as e:
         if e.code == 70:

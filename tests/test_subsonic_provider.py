@@ -388,3 +388,39 @@ async def test_get_library_last_modified_upstream_failure_propagates() -> None:
         await provider.get_library_last_modified()
 
     assert exc_info.value.code == 70
+
+
+@pytest.mark.asyncio
+async def test_update_playlist_forwards_standard_params(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The provider forwards every standard updatePlaylist list unchanged."""
+    provider = _provider({})
+    captured: dict[str, Any] = {}
+
+    async def fake_update_playlist(playlist_id: str, **kwargs: Any) -> dict[str, Any]:
+        captured["playlist_id"] = playlist_id
+        captured.update(kwargs)
+        return {"subsonic-response": {"status": "ok"}}
+
+    monkeypatch.setattr(provider._api, "update_playlist", fake_update_playlist)
+
+    await provider.update_playlist(
+        "pl1",
+        name="New",
+        comment="c",
+        song_ids=["new1", "new2"],
+        song_indexes_to_add=[0, 2],
+        remove_song_ids=["old1"],
+        remove_song_indexes=[3, 1],
+    )
+
+    assert captured == {
+        "playlist_id": "pl1",
+        "name": "New",
+        "comment": "c",
+        "song_ids": ["new1", "new2"],
+        "song_indexes_to_add": [0, 2],
+        "remove_song_ids": ["old1"],
+        "remove_song_indexes": [3, 1],
+    }

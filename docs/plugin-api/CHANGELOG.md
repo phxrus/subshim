@@ -1,5 +1,23 @@
 # Plugin API changelog
 
+## plugin_api v1.0 (additive, unchanged major) — 2026-12-28 (subshim 1.7.0)
+
+Standard `updatePlaylist` add/remove parameters (item 170).
+`PLUGIN_API_VERSION` stays `"1"`: existing providers and clients keep loading
+and working unchanged.
+
+- `MusicProvider.update_playlist` adds optional keyword-only parameters
+  `song_indexes_to_add: list[int] | None = None`,
+  `remove_song_ids: list[str] | None = None` and
+  `remove_song_indexes: list[int] | None = None`, while keeping `name`,
+  `comment` and `song_ids`. The router omits the new keywords when the
+  corresponding client parameters are absent, so existing provider overrides
+  keep receiving the original `name`/`comment`/`song_ids` call for existing
+  clients.
+- `SubsonicUpstreamProvider.update_playlist` forwards the new lists to the
+  upstream client, which emits the standard `songIdToAdd`, `songIndexToAdd`,
+  `songIdToRemove` and `songIndexToRemove` parameters in that fixed order.
+
 ## plugin_api v1.0 (additive, unchanged major) — 2026-12-27 (subshim 1.6.4)
 
 Enricher plugin API freeze and testkit gaps (item 167). `PLUGIN_API_VERSION`
