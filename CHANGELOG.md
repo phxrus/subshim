@@ -17,7 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   warning while partial results succeed, and all-provider failure returns the
   existing Subsonic `status: failed` envelope (code 0) with HTTP 200. No new
   capability, provider ABC method or cache; envelopes/JSON/XML/`.view` are
-  unchanged (ADR-0034, item 178).
+  unchanged (ADR-0034, item 178): PR #476
 
 ## [1.7.0] - 2026-12-28
 
