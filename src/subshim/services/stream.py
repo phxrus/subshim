@@ -661,7 +661,9 @@ class StreamService:
 
         ``artist:<id>``, ``album:<id>`` and ``song:<id>``/``track:<id>`` are
         canonical Subshim entity IDs; their artwork ID comes from the entity's
-        ``cover_url``. Raw cover art IDs (``ar-...``, ``al-...``, ``mf-...``,
+        ``cover_url``. A canonical song lookup that misses or has no
+        ``cover_url`` falls back to its kind-stripped external ID as raw
+        artwork. Raw cover art IDs (``ar-...``, ``al-...``, ``mf-...``,
         ``pl-...``) pass through unchanged. Returns ``None`` when the entity
         does not exist or has no cover art.
         """
@@ -669,7 +671,6 @@ class StreamService:
         if not sep or kind not in {"artist", "album", "song", "track"}:
             return external_id
 
-        raw_id = raw_id.removeprefix(f"{provider.id}:")
         try:
             if kind == "artist":
                 artist = await call_provider(
@@ -695,11 +696,13 @@ class StreamService:
                 entity_type=kind,
                 external_id=raw_id,
             )
-            return None
+            cover_url = None
 
-        if not cover_url:
-            return None
-        return cover_url.removeprefix(f"{provider.id}:")
+        if cover_url:
+            return cover_url.removeprefix(f"{provider.id}:")
+        if kind in {"song", "track"}:
+            return raw_id
+        return None
 
     async def _tag_downloaded_file(
         self,

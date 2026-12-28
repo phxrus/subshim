@@ -39,6 +39,7 @@ VALID_COVER_IDS = frozenset(
         "pl-9",
         "pl-9_hash",
         "tr-1",
+        "mf-1:extra",
         "mf-77",
         "mf-77_0123456789abcdef",
     }
@@ -200,9 +201,23 @@ def _upstream_handler(
             else:
                 return httpx.Response(200, json=_error(70, "Album not found"))
         if path == "getSong":
-            if request.url.params.get("id") != "tr-1":
-                return httpx.Response(200, json=_error(70, "Song not found"))
-            return httpx.Response(200, json=_nested("song", SONG))
+            song_id = request.url.params.get("id")
+            if song_id == "tr-1":
+                return httpx.Response(200, json=_nested("song", SONG))
+            if song_id == "mf-1":
+                return httpx.Response(
+                    200,
+                    json=_nested(
+                        "song",
+                        {
+                            "id": "mf-1",
+                            "title": "No Cover Song",
+                            "artist": "Artist",
+                            "album": "Album",
+                        },
+                    ),
+                )
+            return httpx.Response(200, json=_error(70, "Song not found"))
         if path == "getCoverArt":
             cover_id = request.url.params.get("id", "")
             state.setdefault("cover_ids", []).append(cover_id)
@@ -696,6 +711,7 @@ def test_get_cover_art_canonical_ids_resolve_to_artwork_bytes(
         (ARTIST_ID, "ar-1"),
         (ALBUM_ID, "al-1_hash"),
         ("subsonic_upstream:song:tr-1", SONG_COVER_HASHED),
+        ("subsonic_upstream:track:tr-1", SONG_COVER_HASHED),
         (SONG_ID, "tr-1"),
     ]
     for cover_id, expected_cover_id in cases:
@@ -723,6 +739,8 @@ def test_get_cover_art_canonical_ids_resolve_to_artwork_bytes(
         ("pl-9", "pl-9"),
         ("pl-9_hash", "pl-9_hash"),
         ("subsonic_upstream:mf-1", "mf-1"),
+        ("subsonic_upstream:mf-1_hash", "mf-1_hash"),
+        ("subsonic_upstream:mf-1:extra", "mf-1:extra"),
     ],
 )
 def test_get_cover_art_raw_cover_ids_unchanged(
@@ -739,6 +757,50 @@ def test_get_cover_art_raw_cover_ids_unchanged(
     assert response.headers["content-length"] == str(len(COVER_BYTES))
     assert response.content == COVER_BYTES
     assert state["cover_ids"][-1] == expected_cover_id
+
+
+@pytest.mark.parametrize(
+    ("cover_id", "expected_raw_id"),
+    [
+        ("subsonic_upstream:song:al-1", "al-1"),
+        ("subsonic_upstream:track:al-1", "al-1"),
+        ("subsonic_upstream:song:mf-1", "mf-1"),
+        ("subsonic_upstream:track:mf-1", "mf-1"),
+    ],
+)
+def test_get_cover_art_song_fallback_to_raw_artwork(
+    client: TestClient,
+    upstream: tuple[SubsonicUpstreamProvider, dict[str, Any]],
+    cover_id: str,
+    expected_raw_id: str,
+) -> None:
+    """A canonical song miss or absent cover_url falls back to raw artwork."""
+    _, state = upstream
+
+    response = client.get("/rest/getCoverArt", params={"id": cover_id})
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/png"
+    assert response.content == COVER_BYTES
+    assert state["cover_ids"][-1] == expected_raw_id
+    assert {"getSong", "getCoverArt"} <= set(state["paths"])
+
+
+def test_get_cover_art_unknown_provider_has_no_fallback(
+    client: TestClient,
+    upstream: tuple[SubsonicUpstreamProvider, dict[str, Any]],
+) -> None:
+    _, state = upstream
+
+    response = client.get("/rest/getCoverArt", params={"id": "unknown-provider:mf-1"})
+
+    assert response.status_code == 404
+    body = response.json()["subsonic-response"]
+    assert body["status"] == "failed"
+    assert body["error"]["code"] == 70
+    assert body["error"]["message"] == "Cover art not available"
+    assert state["cover_ids"] == []
+    assert state["paths"] == []
 
 
 class _RelayStream(httpx.AsyncByteStream):
@@ -1045,6 +1107,10 @@ def test_get_cover_art_accepts_hashless_and_hashed_song_forms(
 
 
 @pytest.mark.parametrize(
+    "response_format",
+    ["json", "xml"],
+)
+@pytest.mark.parametrize(
     ("cover_id", "expected_message"),
     [
         ("subsonic_upstream:missing", "Artwork not found"),
@@ -1054,20 +1120,30 @@ def test_get_cover_art_accepts_hashless_and_hashed_song_forms(
         ("subsonic_upstream:album:al-2", "Cover art not available"),
         ("subsonic_upstream:artist:ar-404", "Cover art not available"),
         ("subsonic_upstream:album:al-404", "Cover art not available"),
-        ("subsonic_upstream:song:tr-404", "Cover art not available"),
+        ("subsonic_upstream:song:tr-404", "Artwork not found"),
+        ("subsonic_upstream:track:tr-404", "Artwork not found"),
     ],
 )
 def test_get_cover_art_missing_artwork_returns_404(
     client: TestClient,
     cover_id: str,
     expected_message: str,
+    response_format: str,
 ) -> None:
     """Unknown IDs and entities without artwork answer HTTP 404."""
-    response = client.get("/rest/getCoverArt", params={"id": cover_id})
+    response = client.get(
+        "/rest/getCoverArt", params={"id": cover_id, "f": response_format}
+    )
 
     assert response.status_code == 404
-    assert response.headers["content-type"].startswith("application/json")
-    body = response.json()["subsonic-response"]
-    assert body["status"] == "failed"
-    assert body["error"]["code"] == 70
-    assert body["error"]["message"] == expected_message
+    if response_format == "xml":
+        root = ET.fromstring(response.content)  # noqa: S314 - server XML
+        assert root.findtext("status") == "failed"
+        assert root.findtext("error/code") == "70"
+        assert root.findtext("error/message") == expected_message
+    else:
+        assert response.headers["content-type"].startswith("application/json")
+        body = response.json()["subsonic-response"]
+        assert body["status"] == "failed"
+        assert body["error"]["code"] == 70
+        assert body["error"]["message"] == expected_message

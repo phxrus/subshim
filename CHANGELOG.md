@@ -27,6 +27,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   PR #469
 
 ### Changed
+- `getCoverArt` resolves its `id` by splitting at the first `:` into provider
+  prefix and remainder: canonical `<provider>:<kind>:<external>` entities
+  resolve through `get_artist`/`get_album`/`get_track` to the entity's
+  `cover_url`, provider-qualified raw artwork IDs pass the remainder unchanged
+  to `get_cover`, unqualified raw IDs route to the default provider, and a
+  canonical `song`/`track` lookup miss or absent `cover_url` falls back to the
+  kind-stripped external ID as raw artwork. Other colons stay part of the
+  external or artwork ID; unknown providers resolve to no artwork without
+  fallback. HTTP 404/code 70 behavior for missing artwork and HTTP 200 error
+  envelopes for network or unexpected upstream errors are unchanged (item
+  173): PR #471 (feat/1.7.0-getcoverart-prefix).
 - Relayed `getSimilarSongs`/`getSimilarSongs2` fallback and `getTopSongs`
   rewrite `song` entity IDs (`id`, `artistId`, `albumId`) to canonical
   `<subsonic_upstream>:<kind>:<external>` client IDs and `coverArt` to

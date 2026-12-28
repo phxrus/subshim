@@ -246,15 +246,17 @@ def test_get_cover_art_upstream_not_found_error_returns_404(
 
 
 @pytest.mark.parametrize("response_format", ["json", "xml"])
-def test_get_cover_art_upstream_http_404_returns_404(
+@pytest.mark.parametrize("status_code", [404, 410])
+def test_get_cover_art_upstream_http_error_returns_404(
     strict_client: TestClient,
     response_format: str,
+    status_code: int,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import subshim.api.routes as routes_module
 
     class _MissingArtwork(Exception):
-        response = SimpleNamespace(status_code=404)
+        response = SimpleNamespace(status_code=status_code)
 
     stream = MagicMock()
     stream.get_cover = AsyncMock(side_effect=_MissingArtwork())
@@ -267,7 +269,34 @@ def test_get_cover_art_upstream_http_404_returns_404(
 
     status, code, message = _error(response, response_format, 404)
     assert status == "failed"
-    assert (code, message) == (70, "Upstream returned HTTP 404")
+    assert (code, message) == (70, f"Upstream returned HTTP {status_code}")
+
+
+@pytest.mark.parametrize("response_format", ["json", "xml"])
+@pytest.mark.parametrize("failure", ["none", "not_implemented"])
+def test_get_cover_art_unavailable_returns_404(
+    strict_client: TestClient,
+    response_format: str,
+    failure: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import subshim.api.routes as routes_module
+
+    stream = MagicMock()
+    if failure == "none":
+        stream.get_cover = AsyncMock(return_value=None)
+    else:
+        stream.get_cover = AsyncMock(side_effect=NotImplementedError)
+    monkeypatch.setattr(routes_module, "get_stream", lambda: stream)
+
+    response = strict_client.get(
+        "/rest/getCoverArt",
+        params={"id": "bad", "f": response_format, **GOOD},
+    )
+
+    status, code, message = _error(response, response_format, 404)
+    assert status == "failed"
+    assert (code, message) == (70, "Cover art not available")
 
 
 def test_stream_upstream_error_passes_code(
@@ -312,8 +341,11 @@ def test_download_upstream_error_passes_code(
     assert (code, message) == (70, "Track not found")
 
 
+@pytest.mark.parametrize("response_format", ["json", "xml"])
 def test_cover_art_generic_error_becomes_code_0(
-    strict_client: TestClient, monkeypatch: pytest.MonkeyPatch
+    strict_client: TestClient,
+    response_format: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import subshim.api.routes as routes_module
 
@@ -323,12 +355,59 @@ def test_cover_art_generic_error_becomes_code_0(
 
     response = strict_client.get(
         "/rest/getCoverArt",
-        params={"id": "bad", "f": "json", **GOOD},
+        params={"id": "bad", "f": response_format, **GOOD},
     )
 
-    status, code, message = _error(response, "json")
+    status, code, message = _error(response, response_format)
     assert status == "failed"
     assert (code, message) == (0, "Cover failed: boom")
+
+
+@pytest.mark.parametrize("response_format", ["json", "xml"])
+def test_cover_art_network_error_keeps_http_200(
+    strict_client: TestClient,
+    response_format: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import subshim.api.routes as routes_module
+
+    stream = MagicMock()
+    stream.get_cover = AsyncMock(side_effect=httpx.ConnectError("network down"))
+    monkeypatch.setattr(routes_module, "get_stream", lambda: stream)
+
+    response = strict_client.get(
+        "/rest/getCoverArt",
+        params={"id": "bad", "f": response_format, **GOOD},
+    )
+
+    status, code, message = _error(response, response_format, 200)
+    assert status == "failed"
+    assert (code, message) == (0, "Cover failed: network down")
+
+
+@pytest.mark.parametrize("response_format", ["json", "xml"])
+def test_cover_art_upstream_http_500_keeps_http_200(
+    strict_client: TestClient,
+    response_format: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import subshim.api.routes as routes_module
+
+    class _ServerError(Exception):
+        response = SimpleNamespace(status_code=500)
+
+    stream = MagicMock()
+    stream.get_cover = AsyncMock(side_effect=_ServerError())
+    monkeypatch.setattr(routes_module, "get_stream", lambda: stream)
+
+    response = strict_client.get(
+        "/rest/getCoverArt",
+        params={"id": "bad", "f": response_format, **GOOD},
+    )
+
+    status, code, message = _error(response, response_format, 200)
+    assert status == "failed"
+    assert (code, message) == (0, "Upstream returned HTTP 500")
 
 
 def _relay_client(monkeypatch: pytest.MonkeyPatch, status: int, body: bytes) -> None:
