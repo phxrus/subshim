@@ -31,6 +31,7 @@ from subshim.api.models import (
     artist_entry_from_artist,
     child_entry_from_track,
 )
+from subshim.api.relay_info import relay_fallback_request_id
 from subshim.api.routers.relay import relay
 from subshim.core.models import ArtistIndex, Track, canonical_entity_id
 from subshim.core.provider import (
@@ -354,7 +355,7 @@ async def _similar_songs(
         from starlette.requests import Request as StarletteRequest
 
         items = [(k, v) for k, v in request.query_params.multi_items() if k != "id"]
-        items.append(("id", external_id or item_id))
+        items.append(("id", relay_fallback_request_id(item_id)))
         scope = dict(request.scope)
         scope["query_string"] = urlencode(items).encode("utf-8")
         return await relay(

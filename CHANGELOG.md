@@ -18,6 +18,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   return Subsonic error code 10 (item 170): PR #468
   (feat/1.7.0-updateplaylist-remove-params).
 
+### Changed
+- Relayed `getSimilarSongs`/`getSimilarSongs2` fallback and `getTopSongs`
+  rewrite `song` entity IDs (`id`, `artistId`, `albumId`) to canonical
+  `<subsonic_upstream>:<kind>:<external>` client IDs and `coverArt` to
+  `<subsonic_upstream>:<artwork-id>` in the hashless `mf-<id>` form, and
+  strip the `subsonic_upstream:` provider prefix plus kind segment from
+  canonical request IDs before forwarding (fixing the kind-segment leak).
+  Envelope identity normalization and degraded empty responses are unchanged;
+  `getTopTracks` stays excluded as catch-all relay passthrough (item 172):
+  PR #467.
+
 ## [1.6.4] - 2026-12-28
 
 ### Fixed
