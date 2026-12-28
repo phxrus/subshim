@@ -10,6 +10,8 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from subshim.api import routes
 from subshim.api.auth import get_current_client
 from subshim.api.models import (
+    AlbumArtists,
+    AlbumArtistsResponse,
     AlbumDetail,
     AlbumResponse,
     ArtistDetail,
@@ -138,6 +140,28 @@ async def get_artists(
     return routes.render_response(
         ArtistsResponse(
             artists=Indexes(lastModified=last_modified, index=index_entries)
+        ),
+        f,
+    )
+
+
+# --- ID3 album artist index ---
+@router.get("/getAlbumArtists")
+@router.get("/getAlbumArtists.view")
+async def get_album_artists(
+    request: Request,
+    f: str = Depends(routes.get_format),
+    client: str = Depends(get_current_client),
+    musicFolderId: str | None = Query(None),
+) -> Response:
+    library = routes.get_library()
+    indexes = await library.get_album_artists()
+    return routes.render_response(
+        AlbumArtistsResponse(
+            albumArtists=AlbumArtists(
+                ignoredArticles="",
+                index=_index_entries(indexes),
+            )
         ),
         f,
     )
