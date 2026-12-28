@@ -7,13 +7,14 @@ import pytest
 from subshim.core.enricher import (
     ENRICHER_CAPABILITY_MAP,
     ENRICHER_FEATURES,
+    ENRICHER_PATCH_KEYS,
     AudioSource,
     EnricherProvider,
     MetadataPatch,
     check_enricher_capabilities,
 )
 from subshim.core.models import Track
-from subshim.core.provider import ProviderFeature
+from subshim.core.provider import CAPABILITY_METHOD_MAP, ProviderFeature
 
 
 class _GoodEnricher(EnricherProvider):
@@ -65,19 +66,39 @@ class _ProviderOnlyFeature(EnricherProvider):
     capabilities = frozenset({ProviderFeature.SEARCH})
 
 
-def test_enricher_features_are_four_members() -> None:
+def test_enricher_features_are_eight_members() -> None:
     assert ENRICHER_FEATURES == frozenset(
         {
             ProviderFeature.ACOUSTID,
             ProviderFeature.BPM,
             ProviderFeature.MOOD,
             ProviderFeature.GENRE,
+            ProviderFeature.ISRC,
+            ProviderFeature.ARTIST_GENRES,
+            ProviderFeature.YEAR,
+            ProviderFeature.MUSICBRAINZ,
         }
     )
-    assert ENRICHER_CAPABILITY_MAP[ProviderFeature.ACOUSTID] == ["enrich"]
-    assert ENRICHER_CAPABILITY_MAP[ProviderFeature.BPM] == ["enrich"]
-    assert ENRICHER_CAPABILITY_MAP[ProviderFeature.MOOD] == ["enrich"]
-    assert ENRICHER_CAPABILITY_MAP[ProviderFeature.GENRE] == ["enrich"]
+    for feature in ENRICHER_FEATURES:
+        assert ENRICHER_CAPABILITY_MAP[feature] == ["enrich"]
+        assert feature not in CAPABILITY_METHOD_MAP
+    assert ENRICHER_PATCH_KEYS == {
+        ProviderFeature.ACOUSTID: frozenset({"acoustid_id", "acoustid_fingerprint"}),
+        ProviderFeature.BPM: frozenset({"bpm"}),
+        ProviderFeature.MOOD: frozenset({"mood"}),
+        ProviderFeature.GENRE: frozenset({"genre"}),
+        ProviderFeature.ISRC: frozenset({"isrc"}),
+        ProviderFeature.ARTIST_GENRES: frozenset({"artist_genres"}),
+        ProviderFeature.YEAR: frozenset({"year"}),
+        ProviderFeature.MUSICBRAINZ: frozenset(
+            {
+                "musicbrainz_trackid",
+                "musicbrainz_albumid",
+                "musicbrainz_artistid",
+                "musicbrainz_albumartistid",
+            }
+        ),
+    }
 
 
 def test_good_enricher_passes_check() -> None:

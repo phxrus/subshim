@@ -78,6 +78,10 @@ class ProviderFeature(str, Enum):  # noqa: UP042 - StrEnum changes str() output
     BPM = "bpm"
     MOOD = "mood"
     GENRE = "genre"
+    ISRC = "isrc"
+    ARTIST_GENRES = "artist_genres"
+    YEAR = "year"
+    MUSICBRAINZ = "musicbrainz"
 
 
 # Feature -> method names on the provider instance.

@@ -2213,6 +2213,56 @@ def test_check_enricher_enrich_accepts_keys_of_all_declared_capabilities() -> No
     check_enricher_enrich(MultiCapabilityEnricher)
 
 
+def test_check_enricher_enrich_accepts_new_feature_patch_keys() -> None:
+    """The new enricher features and their patch keys pass conformance."""
+
+    class NewFeaturesEnricher(ConformingEnricher):
+        id = "new-features"
+        capabilities: ClassVar[frozenset[ProviderFeature]] = frozenset(
+            {
+                ProviderFeature.ISRC,
+                ProviderFeature.ARTIST_GENRES,
+                ProviderFeature.YEAR,
+                ProviderFeature.MUSICBRAINZ,
+            }
+        )
+
+        async def enrich(
+            self, track: Track, *, audio: AudioSource | None = None
+        ) -> MetadataPatch:
+            return MetadataPatch(
+                isrc="USRC17607839",
+                artist_genres=["rock"],
+                year=2020,
+                musicbrainz_trackid="track-mbid",
+                musicbrainz_albumid="album-mbid",
+                musicbrainz_artistid="artist-mbid",
+                musicbrainz_albumartistid="album-artist-mbid",
+            )
+
+    check_enricher_contract(NewFeaturesEnricher)
+    check_enricher_enrich(NewFeaturesEnricher)
+
+
+def test_check_enricher_enrich_rejects_undeclared_new_feature_patch_key() -> None:
+    """A new patch key whose feature is not declared fails conformance."""
+
+    class UndeclaredArtistGenresEnricher(ConformingEnricher):
+        id = "undeclared-artist-genres"
+        capabilities: ClassVar[frozenset[ProviderFeature]] = frozenset(
+            {ProviderFeature.ISRC}
+        )
+
+        async def enrich(
+            self, track: Track, *, audio: AudioSource | None = None
+        ) -> MetadataPatch:
+            return MetadataPatch(isrc="USRC17607839", artist_genres=["rock"])
+
+    with pytest.raises(AssertionError, match="outside declared capabilities") as info:
+        check_enricher_enrich(UndeclaredArtistGenresEnricher)
+    assert "artist_genres" in str(info.value)
+
+
 def test_check_enricher_instance_wraps_constructor_error() -> None:
     """A non-zero-argument enricher constructor fails with a clear message."""
 

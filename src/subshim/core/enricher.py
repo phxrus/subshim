@@ -8,21 +8,21 @@ Surface:
 * :class:`AudioSource` — audio access for fingerprinting and analysis enrichers.
 * :class:`EnricherProvider` — ABC for enricher plugins.
 * :class:`MetadataPatch` — the patch form of :class:`subshim.core.models.TrackMetadata`
-  plus the four enrichment fields from the ADR-0025 patch-key table
-  (``bpm``, ``mood``, ``acoustid_id``, ``acoustid_fingerprint``).
+  plus the enrichment fields from the ADR-0025 patch-key table.
 * :data:`ENRICHER_CAPABILITY_MAP` — maps each enricher feature to ``["enrich"]``.
-* :data:`ENRICHER_FEATURES` — frozenset of the four enricher features.
+* :data:`ENRICHER_FEATURES` — frozenset of the eight enricher features.
 * :data:`ENRICHER_PATCH_KEYS` — ADR-0025 normative table of patch keys each
   enricher feature may populate.
 * :func:`select_enrichers_for_audio` — enrichers applicable for the audio
   available for a track (skips ``requires_audio`` enrichers when audio is
   unavailable).
 
-The four enricher-only :class:`subshim.core.provider.ProviderFeature` members
-(``ACOUSTID``, ``BPM``, ``MOOD``, ``GENRE``) live in
-:mod:`subshim.core.provider`; they are not in :data:`CAPABILITY_METHOD_MAP`
-(the ``MusicProvider`` map per ADR-0017), so a ``MusicProvider` that declares
-one of them still fails its existing load check ("no mapped method").
+The eight enricher-only :class:`subshim.core.provider.ProviderFeature` members
+(``ACOUSTID``, ``BPM``, ``MOOD``, ``GENRE``, ``ISRC``, ``ARTIST_GENRES``,
+``YEAR``, ``MUSICBRAINZ``) live in :mod:`subshim.core.provider`; they are not
+in :data:`CAPABILITY_METHOD_MAP` (the ``MusicProvider`` map per ADR-0017), so
+a ``MusicProvider`` that declares one of them still fails its existing load
+check ("no mapped method").
 """
 
 from __future__ import annotations
@@ -55,6 +55,10 @@ ENRICHER_CAPABILITY_MAP: dict[ProviderFeature, list[str]] = {
     ProviderFeature.BPM: ["enrich"],
     ProviderFeature.MOOD: ["enrich"],
     ProviderFeature.GENRE: ["enrich"],
+    ProviderFeature.ISRC: ["enrich"],
+    ProviderFeature.ARTIST_GENRES: ["enrich"],
+    ProviderFeature.YEAR: ["enrich"],
+    ProviderFeature.MUSICBRAINZ: ["enrich"],
 }
 
 ENRICHER_FEATURES: frozenset[ProviderFeature] = frozenset(ENRICHER_CAPABILITY_MAP)
@@ -65,6 +69,17 @@ ENRICHER_PATCH_KEYS: dict[ProviderFeature, frozenset[str]] = {
     ProviderFeature.BPM: frozenset({"bpm"}),
     ProviderFeature.MOOD: frozenset({"mood"}),
     ProviderFeature.GENRE: frozenset({"genre"}),
+    ProviderFeature.ISRC: frozenset({"isrc"}),
+    ProviderFeature.ARTIST_GENRES: frozenset({"artist_genres"}),
+    ProviderFeature.YEAR: frozenset({"year"}),
+    ProviderFeature.MUSICBRAINZ: frozenset(
+        {
+            "musicbrainz_trackid",
+            "musicbrainz_albumid",
+            "musicbrainz_artistid",
+            "musicbrainz_albumartistid",
+        }
+    ),
 }
 
 

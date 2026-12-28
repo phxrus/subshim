@@ -35,9 +35,10 @@ and appears in the candidate registry.
 - `AudioSource` — audio access for fingerprinting and analysis enrichers.
 - `EnricherProvider` — ABC for enricher plugins.
 - `MetadataPatch` — the patch form of `TrackMetadata` plus the enrichment
-  fields (`bpm`, `mood`, `acoustid_id`, `acoustid_fingerprint`).
+  fields (`bpm`, `mood`, `genre`, `acoustid_id`, `acoustid_fingerprint`,
+  `isrc`, `artist_genres`, `year`, and the four `musicbrainz_*` IDs).
 - `ENRICHER_CAPABILITY_MAP` — maps each enricher feature to `["enrich"]`.
-- `ENRICHER_FEATURES` — frozenset of the four enricher features.
+- `ENRICHER_FEATURES` — frozenset of the eight enricher features.
 
 ### `AudioSource`
 
@@ -109,8 +110,8 @@ attributes from this contract.
 
 ### Enricher features and patch keys
 
-`ProviderFeature` gains four enricher-only members (existing members and values
-are unchanged):
+`ProviderFeature` gains eight enricher-only members (existing members and
+values are unchanged):
 
 | Feature | Patch keys | Meaning |
 |---|---|---|
@@ -118,10 +119,14 @@ are unchanged):
 | `BPM = "bpm"` | `bpm` | Tempo in beats per minute (`int`) |
 | `MOOD = "mood"` | `mood` | Mood label (`str`) |
 | `GENRE = "genre"` | `genre` | Genre label (`str`) |
+| `ISRC = "isrc"` | `isrc` | International Standard Recording Code (`str`) |
+| `ARTIST_GENRES = "artist_genres"` | `artist_genres` | Artist genre labels (`list[str]`) |
+| `YEAR = "year"` | `year` | Release year (`int`) |
+| `MUSICBRAINZ = "musicbrainz"` | `musicbrainz_trackid`, `musicbrainz_albumid`, `musicbrainz_artistid`, `musicbrainz_albumartistid` | MusicBrainz recording, release, artist and release-artist IDs |
 
 The new features are enricher-only: `CAPABILITY_METHOD_MAP` stays the
 `MusicProvider` map unchanged (per ADR-0017). A new
-`ENRICHER_CAPABILITY_MAP` in `core/enricher.py` maps each of the four features
+`ENRICHER_CAPABILITY_MAP` in `core/enricher.py` maps each of the eight features
 to `["enrich"]`, with `ENRICHER_FEATURES = frozenset(...)`.
 
 As a result:
@@ -141,8 +146,16 @@ value. It carries all `TrackMetadata` fields plus the enrichment fields:
 
 - `bpm: int | None`
 - `mood: str | None`
+- `genre: str | None`
 - `acoustid_id: str | None`
 - `acoustid_fingerprint: str | None`
+- `isrc: str | None`
+- `artist_genres: list[str] | None`
+- `year: int | None`
+- `musicbrainz_trackid: str | None`
+- `musicbrainz_albumid: str | None`
+- `musicbrainz_artistid: str | None`
+- `musicbrainz_albumartistid: str | None`
 
 The patch also includes `extra: dict[str, Any]` for free-form provider data.
 Only fields the enricher supplies should be set.
@@ -357,9 +370,10 @@ the contract, `enrich` return type, `requires_audio` skip, and idempotent
 1. Add an entry point in the `subshim.enrichers` group in your package's
    `[project.entry-points."subshim.enrichers"]`.
 2. Subclass `EnricherProvider`, declaring `id`, `name`, `capabilities`
-   (a `frozenset` of `ProviderFeature.ACOUSTID`/`BPM`/`MOOD`/`GENRE`), and
-   optionally `priority`, `rate_limited`, `refresh_interval_seconds`,
-   `requires_audio`.
+   (a `frozenset` of enricher `ProviderFeature` members such as
+   `ProviderFeature.ACOUSTID`, `BPM`, `MOOD`, `GENRE`, `ISRC`, `ARTIST_GENRES`,
+   `YEAR`, `MUSICBRAINZ`), and optionally `priority`, `rate_limited`,
+   `refresh_interval_seconds`, `requires_audio`.
 3. Implement `async def enrich(self, track, *, audio=None) -> MetadataPatch`
    returning a `MetadataPatch` with only the fields you supply (mapped to your
    declared capabilities); never mutate `track` or clear existing values with

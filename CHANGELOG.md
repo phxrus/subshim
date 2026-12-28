@@ -4,6 +4,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- Additive enricher features `ISRC`, `ARTIST_GENRES`, `YEAR` and `MUSICBRAINZ`
+  in `ProviderFeature`, `ENRICHER_CAPABILITY_MAP` and `ENRICHER_PATCH_KEYS`,
+  with `MUSICBRAINZ` covering `musicbrainz_trackid`, `musicbrainz_albumid`,
+  `musicbrainz_artistid` and `musicbrainz_albumartistid`. Enrichment patch
+  validation enforces declared feature patch keys, the pipeline merges fields
+  from multiple declared features in one patch, and the testkit plus API guard
+  cover the additive features without changing `PLUGIN_API_VERSION` or the
+  frozen enricher surface (item 179): PR #475.
+
 ## [1.7.0] - 2026-12-28
 
 ### Added

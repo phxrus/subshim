@@ -43,6 +43,13 @@ PATCH_FIELDS = (
     "bpm",
     "mood",
     "genre",
+    "isrc",
+    "artist_genres",
+    "year",
+    "musicbrainz_trackid",
+    "musicbrainz_albumid",
+    "musicbrainz_artistid",
+    "musicbrainz_albumartistid",
 )
 
 ENRICHMENT_SCHEMA_VERSION = 1
