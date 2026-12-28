@@ -424,3 +424,69 @@ async def test_update_playlist_forwards_standard_params(
         "remove_song_ids": ["old1"],
         "remove_song_indexes": [3, 1],
     }
+
+
+@pytest.mark.asyncio
+async def test_create_playlist_strips_own_provider_prefix(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider = _provider({})
+    captured: dict[str, Any] = {}
+
+    async def fake_create_playlist(name: str, song_ids: list[str]) -> dict[str, Any]:
+        captured["name"] = name
+        captured["song_ids"] = song_ids
+        return {"playlist": {"id": "pl-1", "name": name}}
+
+    monkeypatch.setattr(provider._api, "create_playlist", fake_create_playlist)
+
+    playlist = await provider.create_playlist(
+        "New", song_ids=["subsonic_upstream:tr-1", "tr-2", "other:tr-3"]
+    )
+
+    assert captured == {"name": "New", "song_ids": ["tr-1", "tr-2", "other:tr-3"]}
+    assert playlist.id == "subsonic_upstream:pl-1"
+
+
+@pytest.mark.asyncio
+async def test_update_playlist_strips_prefix_and_derives_remove_indexes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider = _provider({})
+    captured: dict[str, Any] = {}
+
+    async def fake_get_playlist(playlist_id: str) -> dict[str, Any]:
+        assert playlist_id == "pl1"
+        return {
+            "playlist": {
+                "id": "pl1",
+                "name": "P",
+                "entry": [
+                    {"id": "tr-1", "title": "One"},
+                    {"id": "tr-2", "title": "Two"},
+                    {"id": "tr-3", "title": "Three"},
+                ],
+            }
+        }
+
+    async def fake_update_playlist(playlist_id: str, **kwargs: Any) -> dict[str, Any]:
+        captured["playlist_id"] = playlist_id
+        captured.update(kwargs)
+        return {"status": "ok"}
+
+    monkeypatch.setattr(provider._api, "get_playlist", fake_get_playlist)
+    monkeypatch.setattr(provider._api, "update_playlist", fake_update_playlist)
+
+    await provider.update_playlist(
+        "pl1",
+        song_ids=["subsonic_upstream:new1"],
+        remove_song_ids=["subsonic_upstream:tr-1", "tr-3"],
+    )
+
+    assert captured == {
+        "playlist_id": "pl1",
+        "name": None,
+        "comment": None,
+        "song_ids": ["new1"],
+        "remove_song_indexes": [2, 0],
+    }

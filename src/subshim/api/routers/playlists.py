@@ -285,7 +285,9 @@ async def create_playlist(
     songId: list[str] | None = Query(None),  # noqa: B008 - Subsonic clients may omit songId; FastAPI default
 ) -> Response:
     registry = routes.get_provider_registry()
-    provider = registry.get_default()
+    provider = _get_playlist_provider(
+        registry, ProviderFeature.PLAYLISTS, "create_playlist"
+    )
     if provider is None:
         return _render_write_error("No provider available", f)
     if not _declares(provider, ProviderFeature.PLAYLISTS, "create_playlist"):
