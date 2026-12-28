@@ -849,69 +849,56 @@ Release facts:
 
 Next milestone: 1.8.0.
 
-## Milestone 1.8.0 - cross-provider artist aggregation + built-in MusicBrainz enricher - PLANNED
+## Release 1.8.0 - cross-provider artist aggregation + built-in MusicBrainz enricher - DONE
 
-Owner-approved scope decisions of 2026-12-28 are recorded in ADR-0034 and the
-ADR-0025 amendment. Item order is strict: 177 docs, 178 aggregation, 179
-additive features, 175 built-in MusicBrainz, 180 release.
+Scope from the owner-approved 1.8.0 plan (ADR-0034, the ADR-0025 amendment,
+items 175, 177, 178 and 179; strict planned item order 177 docs -> 178
+aggregation -> 179 additive features -> 175 built-in MusicBrainz -> 180
+release), all merged:
 
-Scope:
+- Item 177: accepted ADR-0034 for cross-provider `getArtists`/
+  `getAlbumArtists` aggregation through one shared helper, the owner-approved
+  ADR-0025 amendment for the built-in MusicBrainz `EnricherProvider` and
+  additive `ProviderFeature` members, and the 1.8.0 roadmap section; ADR-0033
+  text unchanged: PR #474
+- Item 178: `getArtists` and `getAlbumArtists` aggregate artist lists across
+  enabled+loaded providers with `search_target: true` in config order plus the
+  default provider (default-only fallback when no search target is configured),
+  with provider-qualified canonical IDs, exact canonical-ID dedupe (first
+  occurrence wins), per-provider albumartist role filter (no-roles full-list
+  fallback), failure isolation (partial results with warning, all-fail returns
+  the existing Subsonic error envelope), deterministic order, and no
+  cross-provider entity merge or new capability/config/cache/schema
+  (ADR-0034): PR #476
+- Item 179: additive enricher features `ISRC`, `ARTIST_GENRES`, `YEAR` and
+  `MUSICBRAINZ` in `ProviderFeature`, `ENRICHER_CAPABILITY_MAP` and
+  `ENRICHER_PATCH_KEYS`, per-feature patch merge and validation, testkit and
+  API guard coverage; `PLUGIN_API_VERSION` stays `"1"` and the frozen
+  enricher surface is unchanged (ADR-0025 amendment): PR #475
+- Item 175: built-in `MusicBrainzEnricher` `EnricherProvider`
+  (`subshim.enrichers.musicbrainz`, id `musicbrainz`, metadata-only, priority
+  100, 1 req/s throttle with serialized calls and 429 `Retry-After` backoff,
+  300 s negative cache, persistence only under `Track.extra["enrichment"]`);
+  legacy `MusicBrainzEnricher` replaced with no live migration (ADR-0025
+  amendment): PR #478
+- Item 184 (owner docs change): README banner image replaced with
+  `docs/assets/subshim-banner.svg` and the old JPEG removed: PR #477
 
-- **Item 177 (docs, this PR):** add accepted ADR-0034 cross-provider artist
-  aggregation; add the accepted ADR-0025 amendment for the built-in MusicBrainz
-  `EnricherProvider` and additive `ProviderFeature` members; add this 1.8.0
-  roadmap section. Docs-only: no code, no new dependencies. ADR-0033 is
-  already Accepted on main from PR #472 and its text stays unchanged.
-- **Item 178 (cross-provider artist aggregation):** implement ADR-0034 for
-  `getArtists` and `getAlbumArtists` through one shared helper. Participants
-  are enabled + loaded providers with `search_target: true` in config order
-  plus the default provider always included; fallback is default-only; no new
-  config key. No cross-provider entity merge; dedupe exact canonical artist id
-  only; same-name artists from different providers stay separate with
-  provider-qualified `<provider>:artist:<external>` ids. Per-provider role
-  filter for album artists (roles contains `albumartist` case-insensitively;
-  providers without roles metadata keep the 1.7.0 deviation). No new
-  capability gate/ABC/plugin method; call `get_all_artists`;
-  `NotImplementedError`/`UnsupportedOperation` treated as empty; no
-  `LIBRARY_TRACKS` requirement. Disabled/load-failed providers are not called;
-  runtime failures/timeouts/open breakers are skipped with a warning; partial
-  results return `status: ok`; only all-provider failure returns the existing
-  Subsonic error. Fan-out is bounded by the existing per-provider timeout
-  (search fan-out pattern); envelopes keep `artists`/`albumArtists`,
-  `ignoredArticles` (empty), and `index`; JSON default, XML, `.view`;
-  deterministic order letter -> casefolded name -> canonical id; per-request
-  fan-out with no new schema or cross-request cache; existing provider
-  cache/breaker unchanged; Subsonic 1.16.1; plugin_api v1.0 frozen; ADR-0021
-  pull-only.
-- **Item 179 (additive enricher features):** per ADR-0025 amendment add the
-  additive `ProviderFeature` members `ISRC`, `ARTIST_GENRES`, `YEAR`,
-  `MUSICBRAINZ` (one feature covering `musicbrainz_trackid`,
-  `musicbrainz_albumid`, `musicbrainz_artistid`, `musicbrainz_albumartistid`),
-  extend `ENRICHER_CAPABILITY_MAP` / `ENRICHER_FEATURES` /
-  `ENRICHER_PATCH_KEYS`, keep the guard additive only, and record the additive
-  entry in `docs/plugin-api/CHANGELOG.md`. `PLUGIN_API_VERSION` stays `"1"`;
-  `EnricherProvider`, `MetadataPatch`, and `AudioSource` stay unchanged.
-  `MetadataPatch` already carries `isrc`, `artist_genres`, `year`, and the
-  `musicbrainz_*` fields; verify this before coding and stop for the owner if
-  the frozen surface differs.
-- **Item 175 (built-in MusicBrainz enricher):** implement the built-in
-  `EnricherProvider` from the ADR-0025 amendment: id `musicbrainz`,
-  metadata-only (`requires_audio = false`), `priority = 100`,
-  `refresh_interval_seconds = 90 days`, `rate_limited = true` (1 request/s
-  pacing plus serialized calls and 429 `Retry-After` backoff). Configuration
-  uses `enrichment.enabled` as the master switch and
-  `enrichment.enrichers.musicbrainz.enabled` defaulting to `true`. Parity
-  includes the 75/100 match cutoff, recording lookup, artist genres, 300 s
-  negative cache, and failure isolation. `MetadataPatch` is persisted only
-  under `Track.extra["enrichment"]`; the legacy `MusicBrainzEnricher` class is
-  replaced (it is unwired, so there is no live data migration). Enrichment
-  consumers remain out of 1.8.0.
-- **Item 180 (release):** release prep (CHANGELOG + roadmap), tag, PyPI and
-  GitHub Release, post-tag release record, and clean-venv conformance gate,
-  following the 1.7.0 release process.
+Constraints: docs-only release prep, no new runtime dependencies, no
+transcoding/global non-goals; Subsonic API version stays 1.16.1, plugin_api
+v1.0 stays frozen (except the additive `ProviderFeature` members authorized
+by the ADR-0025 amendment); ADR-0034 and the ADR-0025 amendment accepted by
+the owner on 2026-12-28; 7/7 CI green on the reviewed heads.
 
-Non-goals / deferred from 1.8.0:
+Merge SHAs (actual merge order on main):
 
+- Item 177 ADR-0034 + ADR-0025 amendment + roadmap (#474): `6fa1bcc7d7985577dfad5f133443f794f8c70f8c`
+- Item 179 additive enricher features (#475): `87156c99d596cc774079cad5b721e26b0712ea01`
+- Item 178 cross-provider artist aggregation (#476): `a9c9f665ce911762ac16d1a131a4e8e51b70d1e9`
+- Item 184 README banner SVG (#477): `ec421202d4dea3df8ce2326abe784d64710a6b28`
+- Item 175 built-in MusicBrainz enricher (#478): `d127a711a9ebdaed85bae94c9d47c2caa9fe8105`
+
+Deferred / out of scope 1.8.0:
 - Aggregation for `getAlbumList`, `search` beyond existing behavior, and
   `getMusicDirectory`; disc/non-primary covers; native `getTopTracks`.
 - Cross-provider entity merge (collapsing same-name artists across providers).
@@ -922,11 +909,6 @@ Non-goals / deferred from 1.8.0:
 - plugin_api v1.0 breaking changes or a `PLUGIN_API_VERSION` bump; ADR-0021
   playlist sync stays pull-only; no new runtime dependencies and no
   transcoding/global non-goals.
-
-Constraints: Subsonic API version stays 1.16.1, plugin_api v1.0 stays frozen
-(except the additive `ProviderFeature` members authorized by the ADR-0025
-amendment), every PR runs the 7/7 CI checks, and releases happen only in item
-180.
 
 ## Non-goals (do not do without an ADR)
 
