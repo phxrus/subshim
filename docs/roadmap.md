@@ -910,6 +910,21 @@ Deferred / out of scope 1.8.0:
   playlist sync stays pull-only; no new runtime dependencies and no
   transcoding/global non-goals.
 
+Releases:
+
+- subshim v1.8.0 @ `ac9bcb5` (PyPI + GitHub Releases published 2026-12-28 local).
+
+Release facts:
+- Release-prep commit `ac9bcb5924f417e8ae8fa21424884f6ff79ad94d` (`docs: 1.8.0 release prep (CHANGELOG + roadmap) (#479)`, docs-only), merged on main; main CI 7/7 green on `ac9bcb59` (CI run `52277537816`, Benchmarks run `52277537871`).
+- Annotated tag `v1.8.0` tag object `8fbfe9c2b6c2846f8b5564ea87c9e17b4b2deec8`, target commit `ac9bcb5924f417e8ae8fa21424884f6ff79ad94d`, pushed once 2026-12-28 local.
+- GitHub Release v1.8.0 created with the CHANGELOG 1.8.0 section as body: https://github.com/phxrus/subshim/releases/tag/v1.8.0.
+- Release workflow run `52279292701` success and Release image workflow run `52279292657` success (both triggered by tag `v1.8.0`).
+- PyPI `subshim` 1.8.0 published: wheel `subshim-1.8.0-py3-none-any.whl` sha256 `3149f24a43455b0f76620c418b8d5375ae8670b49f9e7d23818b24e93d14bc73` (303501 bytes) + sdist `subshim-1.8.0.tar.gz` sha256 `44a914bd709ac36f236164047a6b465a836502e1afdb2fc639c72be2fa173d3c` (1117041 bytes); wheel METADATA Requires-Python `>=3.12`.
+- Clean-venv conformance gate: fresh CPython 3.12.14 venv, `subshim[testkit]==1.8.0` + `subshim-provider-yandex==0.6.3` from PyPI, empty temp dir; `pytest --conformance -q -o addopts=''` -> exit 0, 19 passed, 15 skipped (enricher conformance cases skipped: no enricher installed; provider-only gate).
+- 1.8.0 code items merged: 177 (#474), 179 (#475), 178 (#476), 175 (#478), direct docs item 184 (#477); release-prep PR #479. ADR-0034 accepted; ADR-0025 amended.
+
+Next milestone: not yet opened (owner decision).
+
 ## Non-goals (do not do without an ADR)
 
 - Pure proxy architecture: standalone remains the primary mode; gateway is a
