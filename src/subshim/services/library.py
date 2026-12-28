@@ -43,6 +43,13 @@ from subshim.services.dedupe import dedupe_tracks
 logger = structlog.get_logger()
 
 
+def _qualify_cover(provider_id: str, cover_url: str | None) -> str | None:
+    """Prefix a bare upstream cover ID with its provider so it routes back."""
+    if not cover_url or ":" in cover_url or "/" in cover_url:
+        return cover_url
+    return f"{provider_id}:{cover_url}"
+
+
 def mapping_to_track(mapping: TrackMapping, provider_id: str) -> Track:
     """Converts a TrackMapping from storage into a Track.
 
@@ -70,7 +77,7 @@ def mapping_to_track(mapping: TrackMapping, provider_id: str) -> Track:
         artist_genres=[],
         isrc=mapping.isrc,
         explicit=mapping.explicit,
-        cover_url=mapping.cover_url,
+        cover_url=_qualify_cover(mapping.provider, mapping.cover_url),
         bitrate=mapping.bitrate,
         codec=mapping.codec,
         downloaded_quality=downloaded_quality,
@@ -868,19 +875,39 @@ class LibraryService:
         return False
 
     async def get_indexes(
-        self, provider: MusicProvider | None = None
+        self,
+        provider: MusicProvider | None = None,
+        *,
+        music_folder_ids: Iterable[str] | None = None,
     ) -> list[ArtistIndex]:
         """Artist index (for getIndexes), grouped by first letter.
 
         Non-Latin letters and digits go to the "#" group. Name duplicates are
         collapsed. Provider errors are logged and an empty list is returned.
+        When ``music_folder_ids`` is provided, only matching registered
+        providers (music folder ids are provider ids) contribute.
         """
+        if music_folder_ids is not None:
+            wanted = set(music_folder_ids)
+            if wanted:
+                providers = [p for p in self._registry.all() if p.id in wanted]
+                if not providers:
+                    return []
+                artist_lists = await asyncio.gather(
+                    *(self._get_provider_index(p) for p in providers)
+                )
+                return self._group_artists(
+                    [artist for artists in artist_lists for artist in artists]
+                )
+
         provider = provider or self._registry.get_default()
         if not provider:
             return []
+        return self._group_artists(await self._get_provider_index(provider))
 
+    async def _get_provider_index(self, provider: MusicProvider) -> list[Artist]:
         try:
-            artists = cast(
+            return cast(
                 list[Artist],
                 await call_metadata(self._registry, provider, "get_all_artists"),
             )
@@ -888,19 +915,25 @@ class LibraryService:
             logger.warning("get_indexes_failed", provider=provider.id, error=str(exc))
             return []
 
-        return self._group_artists(artists)
-
-    def _artist_participants(self) -> list[MusicProvider]:
+    def _artist_participants(
+        self, music_folder_ids: Iterable[str] | None = None
+    ) -> list[MusicProvider]:
         """Providers that contribute to getArtists/getAlbumArtists (ADR-0034).
 
         Enabled and loaded ``search_target`` providers in registration order,
         plus the default provider always included in its registration order
         position. With no search-target provider this falls back to
         default-only; with no loaded provider it is empty.
+        When ``music_folder_ids`` is provided, the participants are restricted
+        to the registered providers whose id is in that set.
         """
         providers = self._registry.all()
         if not providers:
             return []
+        if music_folder_ids is not None:
+            wanted = set(music_folder_ids)
+            if wanted:
+                return [provider for provider in providers if provider.id in wanted]
         search_ids = {provider.id for provider in self._registry.search_targets()}
         default = self._registry.get_default()
         default_id = default.id if default is not None else None
@@ -910,24 +943,34 @@ class LibraryService:
             if provider.id in search_ids or provider.id == default_id
         ]
 
-    async def get_artists(self) -> list[ArtistIndex]:
+    async def get_artists(
+        self, *, music_folder_ids: Iterable[str] | None = None
+    ) -> list[ArtistIndex]:
         """Aggregated ID3 artist index (getArtists), grouped by first letter.
 
         Uses the shared cross-provider aggregation helper (ADR-0034).
         """
-        return await self._aggregated_artists(album_artists=False)
+        return await self._aggregated_artists(
+            album_artists=False, music_folder_ids=music_folder_ids
+        )
 
-    async def get_album_artists(self) -> list[ArtistIndex]:
+    async def get_album_artists(
+        self, *, music_folder_ids: Iterable[str] | None = None
+    ) -> list[ArtistIndex]:
         """Aggregated ID3 album artist index (getAlbumArtists).
 
         Applies the albumartist role filter per provider before the
         cross-provider merge. Providers that supply no ``roles`` metadata keep
         their full list (ADR-0033 section 5 deviation).
         """
-        return await self._aggregated_artists(album_artists=True)
+        return await self._aggregated_artists(
+            album_artists=True, music_folder_ids=music_folder_ids
+        )
 
-    async def _aggregated_artists(self, *, album_artists: bool) -> list[ArtistIndex]:
-        participants = self._artist_participants()
+    async def _aggregated_artists(
+        self, *, album_artists: bool, music_folder_ids: Iterable[str] | None = None
+    ) -> list[ArtistIndex]:
+        participants = self._artist_participants(music_folder_ids)
         if not participants:
             return []
 
@@ -1221,7 +1264,7 @@ class LibraryService:
             ),
             year=mapping.year,
             genre=mapping.genre,
-            cover_url=mapping.cover_url,
+            cover_url=_qualify_cover(mapping.provider, mapping.cover_url),
             track_count=mapping.track_count,
             duration_seconds=mapping.duration_seconds or 0,
         )
@@ -1232,7 +1275,7 @@ class LibraryService:
             id=f"{mapping.provider}:artist:{mapping.external_id}",
             provider=mapping.provider,
             name=mapping.name,
-            cover_url=mapping.cover_url,
+            cover_url=_qualify_cover(mapping.provider, mapping.cover_url),
             album_count=mapping.album_count,
             track_count=mapping.track_count,
         )
@@ -1321,6 +1364,34 @@ class LibraryService:
         if record is None:
             return
         if record.state != "tmp":
+            # Builds before patch29 promoted only the audio file, leaving the
+            # .lrc sidecar behind in downloads_dir. Heal it on the next
+            # star/rating call for that track.
+            if record.state == "persisted" and record.local_path:
+                _settings = get_settings()
+                _src_lrc = (
+                    Path(_settings.download.downloads_dir) / record.local_path
+                ).with_suffix(".lrc")
+                if _src_lrc.exists():
+                    _dst_lrc = (
+                        Path(_settings.download.persisted_dir) / record.local_path
+                    ).with_suffix(".lrc")
+                    try:
+                        _dst_lrc.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.move(str(_src_lrc), str(_dst_lrc))
+                        logger.info(
+                            "promote_lyrics_moved_late",
+                            provider=provider,
+                            external_id=external_id,
+                            to=str(_dst_lrc),
+                        )
+                    except OSError as exc:
+                        logger.warning(
+                            "promote_lyrics_move_failed",
+                            provider=provider,
+                            external_id=external_id,
+                            error=str(exc),
+                        )
             return
         if not record.local_path:
             return
@@ -1349,6 +1420,19 @@ class LibraryService:
 
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(src), str(dst))
+
+        # The .lrc sidecar is written next to the audio file; move it too.
+        src_lrc = src.with_suffix(".lrc")
+        if src_lrc.exists():
+            try:
+                shutil.move(str(src_lrc), str(dst.with_suffix(".lrc")))
+            except OSError as exc:
+                logger.warning(
+                    "promote_lyrics_move_failed",
+                    provider=provider,
+                    external_id=external_id,
+                    error=str(exc),
+                )
 
         record.state = "persisted"
         await self._storage.upsert(record)
