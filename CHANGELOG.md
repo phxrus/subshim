@@ -4,6 +4,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- `updatePlaylist` now accepts the standard Subsonic parameters
+  `songIdToAdd`, `songIndexToAdd`, `songIdToRemove` and `songIndexToRemove`
+  (repeated values supported). Legacy `songId` remains an alias for
+  `songIdToAdd`; the standard parameter wins when both are supplied. All
+  remove/add lists are forwarded in request order in one provider and
+  upstream call, so combined remove/add requests are deterministic at the
+  `updatePlaylist` boundary. The `update_playlist` provider contract gains
+  optional `song_indexes_to_add`, `remove_song_ids` and `remove_song_indexes`
+  keyword arguments; existing providers and clients keep their current add
+  behaviour. Index values must be non-negative integers; invalid indexes
+  return Subsonic error code 10 (item 170): PR #468
+  (feat/1.7.0-updateplaylist-remove-params).
+
 ## [1.6.4] - 2026-12-28
 
 ### Fixed

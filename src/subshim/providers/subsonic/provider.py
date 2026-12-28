@@ -262,10 +262,22 @@ class SubsonicUpstreamProvider(MusicProvider):
         name: str | None = None,
         comment: str | None = None,
         song_ids: list[str] | None = None,
+        song_indexes_to_add: list[int] | None = None,
+        remove_song_ids: list[str] | None = None,
+        remove_song_indexes: list[int] | None = None,
     ) -> None:
-        await self._api.update_playlist(
-            playlist_id, name=name, comment=comment, song_ids=song_ids
-        )
+        kwargs: dict[str, Any] = {
+            "name": name,
+            "comment": comment,
+            "song_ids": song_ids,
+        }
+        if song_indexes_to_add is not None:
+            kwargs["song_indexes_to_add"] = song_indexes_to_add
+        if remove_song_ids is not None:
+            kwargs["remove_song_ids"] = remove_song_ids
+        if remove_song_indexes is not None:
+            kwargs["remove_song_indexes"] = remove_song_indexes
+        await self._api.update_playlist(playlist_id, **kwargs)
 
     async def delete_playlist(self, playlist_id: str) -> None:
         await self._api.delete_playlist(playlist_id)

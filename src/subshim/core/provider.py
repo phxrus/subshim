@@ -288,8 +288,19 @@ class MusicProvider(ABC):
         name: str | None = None,
         comment: str | None = None,
         song_ids: list[str] | None = None,
+        song_indexes_to_add: list[int] | None = None,
+        remove_song_ids: list[str] | None = None,
+        remove_song_indexes: list[int] | None = None,
     ) -> None:
-        """Update a playlist; not supported by default."""
+        """Update a playlist; not supported by default.
+
+        ``song_ids`` and ``song_indexes_to_add`` are the songs to add by id
+        and, optionally, their 0-based target positions. ``remove_song_ids``
+        and ``remove_song_indexes`` remove songs by id and by 0-based
+        position. The client parameter lists are passed in request order with
+        duplicates preserved; when removals and additions share a request they
+        are passed together in one ``update_playlist`` call.
+        """
         raise NotImplementedError
 
     async def delete_playlist(self, playlist_id: str) -> None:

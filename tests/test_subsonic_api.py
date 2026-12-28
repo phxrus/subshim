@@ -976,7 +976,7 @@ async def test_get_playlist_request() -> None:
 
 @pytest.mark.asyncio
 async def test_update_playlist_with_song_ids() -> None:
-    """update_playlist: song_ids as a repeated songId parameter."""
+    """update_playlist: song_ids as repeated standard songIdToAdd params."""
 
     captured: dict[str, Any] = {}
 
@@ -992,8 +992,57 @@ async def test_update_playlist_with_song_ids() -> None:
 
     assert captured["method"] == "POST"
     body_text = captured["content"].decode()
-    assert "songId=s1" in body_text
-    assert "songId=s2" in body_text
+    assert "songIdToAdd=s1" in body_text
+    assert "songIdToAdd=s2" in body_text
+
+
+@pytest.mark.asyncio
+async def test_update_playlist_standard_add_remove_params() -> None:
+    """update_playlist forwards standard add/remove params in fixed order."""
+    from urllib.parse import parse_qsl
+
+    captured: dict[str, Any] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["method"] = request.method
+        captured["body"] = request.content.decode()
+        return _json_response({"subsonic-response": {"status": "ok"}})
+
+    transport = httpx.MockTransport(handler)
+    api = _make_api(transport)
+
+    await api.update_playlist(
+        "pl1",
+        song_ids=["new1", "new2"],
+        song_indexes_to_add=[0, 2],
+        remove_song_ids=["old1"],
+        remove_song_indexes=[3, 1],
+    )
+
+    assert captured["method"] == "POST"
+    pairs = parse_qsl(captured["body"], keep_blank_values=True)
+    update_pairs = [
+        (key, value)
+        for key, value in pairs
+        if key
+        in {
+            "playlistId",
+            "songIdToAdd",
+            "songIndexToAdd",
+            "songIdToRemove",
+            "songIndexToRemove",
+        }
+    ]
+    assert update_pairs == [
+        ("playlistId", "pl1"),
+        ("songIdToAdd", "new1"),
+        ("songIdToAdd", "new2"),
+        ("songIndexToAdd", "0"),
+        ("songIndexToAdd", "2"),
+        ("songIdToRemove", "old1"),
+        ("songIndexToRemove", "3"),
+        ("songIndexToRemove", "1"),
+    ]
 
 
 # --- close ---

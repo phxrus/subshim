@@ -426,8 +426,18 @@ class SubsonicAPI:
         name: str | None = None,
         comment: str | None = None,
         song_ids: list[str] | None = None,
+        song_indexes_to_add: list[int] | None = None,
+        remove_song_ids: list[str] | None = None,
+        remove_song_indexes: list[int] | None = None,
     ) -> dict[str, Any]:
-        """Update a playlist (updatePlaylist)."""
+        """Update a playlist (updatePlaylist).
+
+        Standard Subsonic updatePlaylist parameters are emitted in a fixed
+        order: ``songIdToAdd``, ``songIndexToAdd``, ``songIdToRemove``,
+        ``songIndexToRemove``. Each list preserves request order and
+        duplicates. A combined remove/add request is sent as one POST with
+        every parameter present.
+        """
         params: dict[str, Any] = {"playlistId": playlist_id}
         if name is not None:
             params["name"] = name
@@ -435,7 +445,16 @@ class SubsonicAPI:
             params["comment"] = comment
         if song_ids is not None:
             for sid in song_ids:
-                params.setdefault("songId", []).append(sid)
+                params.setdefault("songIdToAdd", []).append(sid)
+        if song_indexes_to_add is not None:
+            for index in song_indexes_to_add:
+                params.setdefault("songIndexToAdd", []).append(str(index))
+        if remove_song_ids is not None:
+            for sid in remove_song_ids:
+                params.setdefault("songIdToRemove", []).append(sid)
+        if remove_song_indexes is not None:
+            for index in remove_song_indexes:
+                params.setdefault("songIndexToRemove", []).append(str(index))
         return await self._request("updatePlaylist", params, http_method="POST")
 
     async def delete_playlist(self, playlist_id: str) -> dict[str, Any]:

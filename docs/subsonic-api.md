@@ -179,7 +179,7 @@ corresponding capability; otherwise the legacy behavior is kept.
 |`GET/POST /rest/getPlaylists`|—|List playlists.|
 |`GET/POST /rest/getPlaylist`|`id`|Playlist tracks.|
 |`GET/POST /rest/createPlaylist`|`name`, `songId*`|Create a playlist; returns the created `playlist` object with its `id`.|
-|`GET/POST /rest/updatePlaylist`|`playlistId`, `name`, `songId*`|Update a playlist.|
+|`GET/POST /rest/updatePlaylist`|`playlistId`, `name`, `comment`, `songIdToAdd*`, `songIndexToAdd*`, `songIdToRemove*`, `songIndexToRemove*`, legacy `songId*`|Update a playlist: rename/comment and add or remove songs by id or 0-based index.|
 |`GET/POST /rest/deletePlaylist`|`playlistId`|Delete a playlist.|
 |`GET /rest/star`|`id`, `albumId`, `artistId`|Add to favourites.|
 |`GET /rest/unstar`|`id`, `albumId`, `artistId`|Remove from favourites.|
@@ -192,6 +192,21 @@ Playlist methods are mounted both as `GET` and `POST` (Subsonic clients
 traditionally send them as `POST`). Every method also accepts the  
 `.view` suffix (for example, `getPlaylist.view`), handled by the same  
 handler.
+
+`updatePlaylist` accepts the standard repeated parameters `songIdToAdd` /
+`songIndexToAdd` for additions and `songIdToRemove` / `songIndexToRemove` for
+removals. The legacy `songId` parameter remains an alias for `songIdToAdd`;
+when both are supplied, `songIdToAdd` wins. Each list preserves request order
+and duplicates.
+
+All remove and add lists are forwarded in a single provider/upstream
+`updatePlaylist` request, in the fixed parameter order `songIdToAdd`,
+`songIndexToAdd`, `songIdToRemove`, `songIndexToRemove`; Subshim never merges,
+sorts, or drops values. A combined remove+add request is therefore
+deterministic at the Subshim wire boundary, and the selected provider/upstream
+applies its standard `updatePlaylist` semantics to the complete request.
+Indexes must be non-negative integers; a non-integer or negative index returns
+Subsonic error code 10.
 
 ### Lyrics
 
