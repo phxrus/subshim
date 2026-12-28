@@ -394,6 +394,38 @@ def test_route_get_similar_songs2_uses_songs2_field() -> None:
     routes.get_provider_registry = app._similar_songs_registry_restore
 
 
+@pytest.mark.parametrize(
+    ("path", "container", "other"),
+    [
+        ("getSimilarSongs", "similarSongs", "similarSongs2"),
+        ("getSimilarSongs.view", "similarSongs", "similarSongs2"),
+        ("similarSongs", "similarSongs", "similarSongs2"),
+        ("similarSongs.view", "similarSongs", "similarSongs2"),
+        ("getSimilarSongs2", "similarSongs2", "similarSongs"),
+        ("getSimilarSongs2.view", "similarSongs2", "similarSongs"),
+        ("similarSongs2", "similarSongs2", "similarSongs"),
+        ("similarSongs2.view", "similarSongs2", "similarSongs"),
+    ],
+)
+def test_similar_songs_aliases_reach_handler(
+    path: str, container: str, other: str
+) -> None:
+    """Both get-prefixed and no-get routes, with and without .view, hit the handler."""
+    app = _make_app_with_relay(OverridingProvider())
+    client = TestClient(app)
+    response = client.get(
+        f"/rest/{path}",
+        params={"id": "yandex:42", "count": 2, "f": "json", **GOOD},
+    )
+    assert response.status_code == 200
+    body = response.json()["subsonic-response"]
+    assert body["status"] == "ok"
+    assert other not in body
+    songs = body[container]["song"]
+    assert [song["id"] for song in songs] == ["yandex:100", "yandex:101"]
+    routes.get_provider_registry = app._similar_songs_registry_restore
+
+
 def _make_app_with_relay(provider: Any | None) -> Any:
     import subshim.api.main as main_module
 
