@@ -124,7 +124,8 @@ class LibraryService:
     def _resolve_provider(self, track_id: str) -> tuple[MusicProvider, str]:
         """Extracts the provider and external_id from a composite ID.
 
-        track_id format: "provider:external_id"
+        track_id format: "provider:external_id"; a canonical "song:" or
+        "track:" kind segment is stripped from the external id.
         """
         if ":" not in track_id:
             # Fallback: use the default provider
@@ -140,6 +141,10 @@ class LibraryService:
             return provider, track_id
 
         provider_id, external_id = track_id.split(":", 1)
+        for prefix in ("song:", "track:"):
+            if external_id.startswith(prefix):
+                external_id = external_id[len(prefix) :]
+                break
         provider = self._registry.get(provider_id)
         if not provider:
             raise ValueError(f"Provider not found: {provider_id}")

@@ -259,7 +259,9 @@ class StreamService:
         self._active_temp_paths: set[Path] = set()
         self._active_download_paths: set[Path] = set()
 
-    def _resolve_provider(self, track_id: str) -> tuple[MusicProvider, str]:
+    def _resolve_provider(
+        self, track_id: str, *, strip_track_kind: bool = True
+    ) -> tuple[MusicProvider, str]:
         if ":" not in track_id:
             provider = self._registry.get_default()
             if not provider:
@@ -272,6 +274,11 @@ class StreamService:
             )
             return provider, track_id
         provider_id, external_id = track_id.split(":", 1)
+        if strip_track_kind:
+            for prefix in ("song:", "track:"):
+                if external_id.startswith(prefix):
+                    external_id = external_id[len(prefix) :]
+                    break
         provider = self._registry.get(provider_id)
         if not provider:
             raise ValueError(f"Provider not found: {provider_id}")
@@ -573,15 +580,18 @@ class StreamService:
         3. Miss — query the provider, write the file and the record (with LRU eviction).
         4. `cover_cache_dir` is empty — proxy without caching.
 
-        Canonical entity IDs (``artist:<id>``, ``album:<id>``, ``song:<id>``
-        or ``track:<id>``) resolve to the entity's cover art ID before the
-        provider is called. Raw cover art IDs pass through unchanged.
+        Canonical entity IDs (``artist:<id>``, ``album:<id>``, ``song:<id>``,
+        ``track:<id>`` or ``playlist:<id>``) resolve to the entity's cover art
+        ID before the provider is called. Raw cover art IDs pass through
+        unchanged.
 
         Returns ``None`` when the provider has no cover for ``cover_id`` or
         the canonical entity does not exist or has no artwork.
         """
         try:
-            provider, external_id = self._resolve_provider(cover_id)
+            provider, external_id = self._resolve_provider(
+                cover_id, strip_track_kind=False
+            )
         except ValueError:
             logger.debug("cover_provider_not_found", cover_id=cover_id)
             return None
@@ -659,16 +669,17 @@ class StreamService:
     ) -> str | None:
         """Resolve a canonical entity ID to the provider's cover art ID.
 
-        ``artist:<id>``, ``album:<id>`` and ``song:<id>``/``track:<id>`` are
-        canonical Subshim entity IDs; their artwork ID comes from the entity's
-        ``cover_url``. A canonical song lookup that misses or has no
-        ``cover_url`` falls back to its kind-stripped external ID as raw
-        artwork. Raw cover art IDs (``ar-...``, ``al-...``, ``mf-...``,
-        ``pl-...``) pass through unchanged. Returns ``None`` when the entity
-        does not exist or has no cover art.
+        ``artist:<id>``, ``album:<id>``, ``playlist:<id>`` and
+        ``song:<id>``/``track:<id>`` are canonical Subshim entity IDs; their
+        artwork ID comes from the entity's ``cover_url``. A canonical song
+        lookup that misses or has no ``cover_url`` falls back to its
+        kind-stripped external ID as raw artwork. Raw cover art IDs
+        (``ar-...``, ``al-...``, ``mf-...``, ``pl-...``) pass through
+        unchanged. Returns ``None`` when the entity does not exist or has no
+        cover art.
         """
         kind, sep, raw_id = external_id.partition(":")
-        if not sep or kind not in {"artist", "album", "song", "track"}:
+        if not sep or kind not in {"artist", "album", "playlist", "song", "track"}:
             return external_id
 
         try:
@@ -682,6 +693,11 @@ class StreamService:
                     self._registry, provider, "get_album", raw_id
                 )
                 cover_url = cast(str | None, album.cover_url if album else None)
+            elif kind == "playlist":
+                playlist = await call_provider(
+                    self._registry, provider, "get_playlist", raw_id
+                )
+                cover_url = cast(str | None, playlist.cover_url if playlist else None)
             else:
                 track = await call_provider(
                     self._registry, provider, "get_track", raw_id

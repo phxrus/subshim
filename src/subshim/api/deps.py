@@ -138,9 +138,16 @@ def _resolve_track_id(track_id: str, storage: TrackIndex) -> tuple[str, str]:
     """Resolve track_id to (provider, external_id).
 
     Uses the default provider when the track_id has no provider prefix.
+    Canonical relayed ids (``<provider>:song:<raw>`` or
+    ``<provider>:track:<raw>``) have the kind segment stripped so providers
+    receive the raw external id.
     """
     if ":" in track_id:
         provider_id, external_id = track_id.split(":", 1)
+        for prefix in ("song:", "track:"):
+            if external_id.startswith(prefix):
+                external_id = external_id[len(prefix) :]
+                break
     else:
         # Get default provider from registry (via storage context or fallback)
         from subshim.api.main import get_provider_registry
