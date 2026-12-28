@@ -36,6 +36,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   Envelope identity normalization and degraded empty responses are unchanged;
   `getTopTracks` stays excluded as catch-all relay passthrough (item 172):
   PR #467.
+- Playlist IDs emitted by `getPlaylists`, `getPlaylist` and `createPlaylist`
+  use the canonical `<provider>:playlist:<external>` form. `getPlaylists`
+  keeps single-provider selection and does not merge providers. `getPlaylist`,
+  `updatePlaylist` and `deletePlaylist` route by the playlist-id provider
+  prefix (unqualified ids use the default provider), accept legacy
+  `<provider>:<external>` ids, strip an optional `playlist:` kind segment, and
+  gate playlist writes on the read-only `PLAYLISTS` capability plus an
+  overridden write method with no cross-provider fallback (item 174):
+  PR #470.
 
 ## [1.6.4] - 2026-12-28
 

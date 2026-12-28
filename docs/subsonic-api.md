@@ -210,6 +210,31 @@ applies its standard `updatePlaylist` semantics to the complete request.
 Indexes must be non-negative integers; a non-integer or negative index returns
 Subsonic error code 10.
 
+Playlist IDs emitted by `getPlaylists`, `getPlaylist` and `createPlaylist` use
+the canonical form `<provider>:playlist:<external>`. `getPlaylists` keeps its
+single-provider selection (the default provider when it declares `PLAYLISTS`
+and implements `get_playlists`, otherwise the first provider that does; an
+empty `playlists` envelope when none qualifies) and does not merge providers.
+`getPlaylist` routes by the provider prefix of `id` (first `:` split), and the
+selected provider must declare `PLAYLISTS` and implement `get_playlist`. An
+unqualified id routes to the default provider; legacy two-segment
+`<provider>:<external>` ids remain accepted; an optional `playlist:` kind
+segment is stripped before the provider call. An unknown provider prefix, a
+provider without the capability or method, and a missing playlist return error
+code 70 (`Playlist not found`).
+
+`updatePlaylist` (`playlistId`) and `deletePlaylist` (`id`) route by the
+playlist-id provider prefix with the same legacy, unqualified and kind-strip
+rules, and never write across providers. `createPlaylist` uses the default
+provider. Playlist writes require the selected provider to declare `PLAYLISTS`
+and override the write method; a provider without the capability or write
+override is never called, and the endpoint keeps the failed envelope with code
+0 and the existing `Create playlist failed: ...` / `Update playlist failed:
+...` / `Delete playlist failed: ...` message (`No provider available` when no
+provider exists). An unknown update/delete target returns error code 70
+(`Playlist not found`). `PLAYLISTS` remains read-only in plugin_api v1.0 and
+playlist sync (ADR-0021) stays pull-only.
+
 ### Lyrics
 
 |Method|Parameters|Description|

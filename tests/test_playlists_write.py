@@ -10,7 +10,12 @@ from fastapi.testclient import TestClient
 
 from subshim.api.main import get_app
 from subshim.core.models import Album, Artist, Playlist, Track
-from subshim.core.provider import MusicProvider, SearchResult
+from subshim.core.provider import (
+    MusicProvider,
+    ProviderFeature,
+    SearchResult,
+    UnsupportedOperation,
+)
 from subshim.providers.subsonic.api import SubsonicError
 
 
@@ -19,6 +24,7 @@ class StubProvider(MusicProvider):
 
     id = "stub"
     name = "Stub Provider"
+    capabilities = frozenset({ProviderFeature.PLAYLISTS})
 
     def __init__(self) -> None:
         self.created_playlists: list[dict[str, Any]] = []
@@ -61,8 +67,8 @@ class StubProvider(MusicProvider):
         self._playlist_counter += 1
         playlist_id = f"playlist_{self._playlist_counter}"
         playlist = Playlist(
-            id=f"stub:{playlist_id}",
-            provider="stub",
+            id=f"{self.id}:{playlist_id}",
+            provider=self.id,
             name=name,
             song_count=len(song_ids or []),
         )
@@ -165,7 +171,7 @@ def test_create_playlist(client: TestClient, stub_provider: StubProvider) -> Non
     data = resp.json()
     assert data["subsonic-response"]["status"] == "ok"
     playlist = data["subsonic-response"]["playlist"]
-    assert playlist["id"] == "stub:playlist_1"
+    assert playlist["id"] == "stub:playlist:playlist_1"
     assert playlist["name"] == "My Playlist"
     assert playlist["songCount"] == 2
 
@@ -295,13 +301,378 @@ def test_delete_playlist(client: TestClient, stub_provider: StubProvider) -> Non
     # First create the playlist
     create_resp = client.get("/rest/createPlaylist?name=To%20Delete")
     assert create_resp.status_code == 200
-    created_id = stub_provider.created_playlists[0]["playlist_id"]
+    created_id = create_resp.json()["subsonic-response"]["playlist"]["id"]
 
     # Now delete it
-    resp = client.get(f"/rest/deletePlaylist?id=stub:{created_id}")
+    resp = client.get(f"/rest/deletePlaylist?id={created_id}")
     assert resp.status_code == 200
     data = resp.json()
     assert data["subsonic-response"]["status"] == "ok"
 
     assert len(stub_provider.deleted_playlists) == 1
-    assert stub_provider.deleted_playlists[0] == created_id
+    assert stub_provider.deleted_playlists[0] == "playlist_1"
+
+
+class OtherStubProvider(StubProvider):
+    """Second capable provider for routing tests."""
+
+    id = "other"
+    name = "Other Stub Provider"
+
+
+class NoCapabilityProvider(StubProvider):
+    """Provider that implements playlist methods without PLAYLISTS."""
+
+    id = "nopl"
+    name = "No Playlists Provider"
+    capabilities = frozenset()
+
+
+class ReadOnlyPlaylistsProvider(MusicProvider):
+    """Provider that declares PLAYLISTS but only implements reads."""
+
+    id = "readonly"
+    name = "Read Only Playlists Provider"
+    capabilities = frozenset({ProviderFeature.PLAYLISTS})
+
+    async def search(self, query: str, *, limit: int = 20) -> list[Track]:
+        return []
+
+    async def get_track(self, track_id: str) -> Track | None:
+        return None
+
+    async def get_album(self, album_id: str) -> Album | None:
+        return None
+
+    async def get_artist(self, artist_id: str) -> Artist | None:
+        return None
+
+    async def get_playlists(self) -> list[Playlist]:
+        return []
+
+    async def get_playlist(self, playlist_id: str) -> Playlist | None:
+        return None
+
+    async def open_stream(self, track_id: str, *, quality: Any = None) -> Any:
+        raise NotImplementedError
+
+    async def get_cover(self, cover_id: str) -> bytes:
+        raise NotImplementedError
+
+    async def close(self) -> None:
+        pass
+
+
+class UnsupportedWritesProvider(StubProvider):
+    """Provider whose write overrides raise UnsupportedOperation."""
+
+    id = "unsupported"
+    name = "Unsupported Writes Provider"
+
+    async def create_playlist(
+        self, name: str, *, song_ids: list[str] | None = None
+    ) -> Playlist:
+        raise UnsupportedOperation("writes unsupported")
+
+    async def update_playlist(
+        self,
+        playlist_id: str,
+        *,
+        name: str | None = None,
+        comment: str | None = None,
+        song_ids: list[str] | None = None,
+        song_indexes_to_add: list[int] | None = None,
+        remove_song_ids: list[str] | None = None,
+        remove_song_indexes: list[int] | None = None,
+    ) -> None:
+        raise UnsupportedOperation("writes unsupported")
+
+    async def delete_playlist(self, playlist_id: str) -> None:
+        raise UnsupportedOperation("writes unsupported")
+
+
+def _use_registry(
+    monkeypatch: pytest.MonkeyPatch,
+    *providers: StubProvider | ReadOnlyPlaylistsProvider,
+) -> None:
+    from subshim.core.provider import ProviderRegistry
+
+    registry = ProviderRegistry()
+    for index, provider in enumerate(providers):
+        registry.register(provider, default=index == 0)
+    import subshim.api.routes as routes_module
+
+    monkeypatch.setattr(routes_module, "get_provider_registry", lambda: registry)
+
+
+def test_create_playlist_uses_default_without_capability_gate_fallback(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    incapable = NoCapabilityProvider()
+    other = OtherStubProvider()
+    _use_registry(monkeypatch, incapable, other)
+
+    resp = client.get("/rest/createPlaylist?name=New")
+
+    data = resp.json()["subsonic-response"]
+    assert data["status"] == "failed"
+    assert data["error"]["code"] == 0
+    assert data["error"]["message"].startswith("Create playlist failed:")
+    assert incapable.created_playlists == []
+    assert other.created_playlists == []
+
+
+def test_create_playlist_rejects_read_only_provider(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _use_registry(monkeypatch, ReadOnlyPlaylistsProvider())
+
+    resp = client.get("/rest/createPlaylist?name=New")
+
+    data = resp.json()["subsonic-response"]
+    assert data["status"] == "failed"
+    assert data["error"]["code"] == 0
+    assert data["error"]["message"].startswith("Create playlist failed:")
+
+
+@pytest.mark.parametrize(
+    ("path", "prefix"),
+    [
+        ("/rest/createPlaylist?name=New", "Create playlist failed:"),
+        (
+            "/rest/updatePlaylist?playlistId=unsupported:playlist:pl&name=New",
+            "Update playlist failed:",
+        ),
+        ("/rest/deletePlaylist?id=unsupported:playlist:pl", "Delete playlist failed:"),
+    ],
+)
+def test_playlist_writes_catch_unsupported_operation(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    prefix: str,
+) -> None:
+    _use_registry(monkeypatch, UnsupportedWritesProvider())
+
+    resp = client.get(path)
+
+    data = resp.json()["subsonic-response"]
+    assert data["status"] == "failed"
+    assert data["error"]["code"] == 0
+    assert data["error"]["message"] == f"{prefix} writes unsupported"
+
+
+def test_update_playlist_routes_by_provider_prefix(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    default = StubProvider()
+    default._playlists["pl-default"] = Playlist(
+        id="stub:pl-default", provider="stub", name="Default"
+    )
+    other = OtherStubProvider()
+    other._playlists["pl-other"] = Playlist(
+        id="other:pl-other", provider="other", name="Other"
+    )
+    _use_registry(monkeypatch, default, other)
+
+    resp = client.get(
+        "/rest/updatePlaylist?playlistId=other:playlist:pl-other&name=Renamed"
+    )
+
+    assert resp.json()["subsonic-response"]["status"] == "ok"
+    assert other.updated_playlists[-1]["playlist_id"] == "pl-other"
+    assert default.updated_playlists == []
+
+
+def test_update_playlist_legacy_id_routes_by_provider_prefix(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    default = StubProvider()
+    other = OtherStubProvider()
+    other._playlists["pl-other"] = Playlist(
+        id="other:pl-other", provider="other", name="Other"
+    )
+    _use_registry(monkeypatch, default, other)
+
+    resp = client.get("/rest/updatePlaylist?playlistId=other:pl-other&name=Renamed")
+
+    assert resp.json()["subsonic-response"]["status"] == "ok"
+    assert other.updated_playlists[-1]["playlist_id"] == "pl-other"
+    assert default.updated_playlists == []
+
+
+def test_update_playlist_unqualified_id_routes_default(
+    client: TestClient, stub_provider: StubProvider
+) -> None:
+    stub_provider._playlists["pl-1"] = Playlist(
+        id="stub:pl-1", provider="stub", name="Default"
+    )
+
+    resp = client.get("/rest/updatePlaylist?playlistId=pl-1&name=Renamed")
+
+    assert resp.json()["subsonic-response"]["status"] == "ok"
+    assert stub_provider.updated_playlists[-1]["playlist_id"] == "pl-1"
+
+
+def test_update_playlist_rejects_incapable_provider_without_fallback(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    default = StubProvider()
+    default._playlists["pl-default"] = Playlist(
+        id="stub:pl-default", provider="stub", name="Default"
+    )
+    incapable = NoCapabilityProvider()
+    _use_registry(monkeypatch, default, incapable)
+
+    resp = client.get("/rest/updatePlaylist?playlistId=nopl:playlist:pl-1&name=Renamed")
+
+    data = resp.json()["subsonic-response"]
+    assert data["status"] == "failed"
+    assert data["error"]["code"] == 0
+    assert data["error"]["message"].startswith("Update playlist failed:")
+    assert default.updated_playlists == []
+    assert incapable.updated_playlists == []
+
+
+def test_update_playlist_rejects_unknown_provider_prefix(
+    client: TestClient, stub_provider: StubProvider
+) -> None:
+    stub_provider._playlists["pl-1"] = Playlist(
+        id="stub:pl-1", provider="stub", name="Default"
+    )
+
+    resp = client.get(
+        "/rest/updatePlaylist?playlistId=other:playlist:pl-1&name=Renamed"
+    )
+
+    data = resp.json()["subsonic-response"]
+    assert data["status"] == "failed"
+    assert data["error"]["code"] == 70
+    assert data["error"]["message"] == "Playlist not found"
+    assert stub_provider.updated_playlists == []
+
+
+def test_update_playlist_rejects_read_only_provider(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _use_registry(monkeypatch, ReadOnlyPlaylistsProvider())
+
+    resp = client.get(
+        "/rest/updatePlaylist?playlistId=readonly:playlist:pl-1&name=Renamed"
+    )
+
+    data = resp.json()["subsonic-response"]
+    assert data["status"] == "failed"
+    assert data["error"]["code"] == 0
+    assert data["error"]["message"].startswith("Update playlist failed:")
+
+
+def test_delete_playlist_routes_by_provider_prefix(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    default = StubProvider()
+    other = OtherStubProvider()
+    other._playlists["pl-other"] = Playlist(
+        id="other:pl-other", provider="other", name="Other"
+    )
+    _use_registry(monkeypatch, default, other)
+
+    resp = client.get("/rest/deletePlaylist?id=other:playlist:pl-other")
+
+    assert resp.json()["subsonic-response"]["status"] == "ok"
+    assert other.deleted_playlists == ["pl-other"]
+    assert default.deleted_playlists == []
+
+
+def test_delete_playlist_legacy_id_routes_by_provider_prefix(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    default = StubProvider()
+    other = OtherStubProvider()
+    other._playlists["pl-other"] = Playlist(
+        id="other:pl-other", provider="other", name="Other"
+    )
+    _use_registry(monkeypatch, default, other)
+
+    resp = client.get("/rest/deletePlaylist?id=other:pl-other")
+
+    assert resp.json()["subsonic-response"]["status"] == "ok"
+    assert other.deleted_playlists == ["pl-other"]
+    assert default.deleted_playlists == []
+
+
+def test_delete_playlist_unqualified_id_routes_default(
+    client: TestClient, stub_provider: StubProvider
+) -> None:
+    stub_provider._playlists["pl-1"] = Playlist(
+        id="stub:pl-1", provider="stub", name="Default"
+    )
+
+    resp = client.get("/rest/deletePlaylist?id=pl-1")
+
+    assert resp.json()["subsonic-response"]["status"] == "ok"
+    assert stub_provider.deleted_playlists == ["pl-1"]
+
+
+def test_delete_playlist_rejects_incapable_provider_without_fallback(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    default = StubProvider()
+    default._playlists["pl-default"] = Playlist(
+        id="stub:pl-default", provider="stub", name="Default"
+    )
+    incapable = NoCapabilityProvider()
+    _use_registry(monkeypatch, default, incapable)
+
+    resp = client.get("/rest/deletePlaylist?id=nopl:playlist:pl-1")
+
+    data = resp.json()["subsonic-response"]
+    assert data["status"] == "failed"
+    assert data["error"]["code"] == 0
+    assert data["error"]["message"].startswith("Delete playlist failed:")
+    assert default.deleted_playlists == []
+    assert incapable.deleted_playlists == []
+
+
+def test_delete_playlist_rejects_unknown_provider_prefix(
+    client: TestClient, stub_provider: StubProvider
+) -> None:
+    resp = client.get("/rest/deletePlaylist?id=other:playlist:pl-1")
+
+    data = resp.json()["subsonic-response"]
+    assert data["status"] == "failed"
+    assert data["error"]["code"] == 70
+    assert data["error"]["message"] == "Playlist not found"
+    assert stub_provider.deleted_playlists == []
+
+
+def test_delete_playlist_unknown_target_returns_code_70(
+    client: TestClient, stub_provider: StubProvider
+) -> None:
+    resp = client.get("/rest/deletePlaylist?id=stub:playlist:missing")
+
+    data = resp.json()["subsonic-response"]
+    assert data["status"] == "failed"
+    assert data["error"]["code"] == 70
+    assert data["error"]["message"] == "Playlist not found"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/rest/createPlaylist?name=New",
+        "/rest/updatePlaylist?playlistId=pl-1&name=Renamed",
+        "/rest/deletePlaylist?id=pl-1",
+    ],
+)
+def test_playlist_writes_without_provider_report_no_provider_available(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    _use_registry(monkeypatch)
+
+    resp = client.get(path)
+
+    data = resp.json()["subsonic-response"]
+    assert data["status"] == "failed"
+    assert data["error"]["code"] == 0
+    assert data["error"]["message"] == "No provider available"

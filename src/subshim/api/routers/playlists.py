@@ -23,12 +23,14 @@ from subshim.api.models import (
     child_entry_from_track,
 )
 from subshim.core.circuit_breaker import CircuitOpenError, call_provider
-from subshim.core.models import Playlist
+from subshim.core.models import Playlist, canonical_entity_id
 from subshim.core.provider import MusicProvider, ProviderFeature, ProviderRegistry
 from subshim.core.singleflight import call_metadata
 from subshim.providers.subsonic.api import SubsonicError as SubsonicAPIError
 
 logger = structlog.get_logger(__name__)
+
+_PLAYLIST_KIND_PREFIX = "playlist:"
 
 
 def _parse_song_indexes(values: list[str] | None, param: str) -> list[int] | None:
@@ -57,7 +59,7 @@ router: APIRouter = APIRouter()
 async def _playlist_detail(playlist: Playlist) -> PlaylistDetail:
     hires = await routes.get_hires_map(playlist.entries)
     return PlaylistDetail(
-        id=playlist.id,
+        id=canonical_entity_id(playlist.id, "playlist"),
         name=playlist.name,
         comment=playlist.comment,
         owner=playlist.owner,
@@ -107,6 +109,53 @@ def _get_playlist_provider(
         if _declares(provider, feature, method):
             return provider
     return None
+
+
+def _split_playlist_id(raw_id: str) -> tuple[str | None, str]:
+    """Split a client playlist id into its provider prefix and external id.
+
+    Accepts canonical ``<provider>:playlist:<external>`` ids, legacy
+    ``<provider>:<external>`` ids and unqualified ``<external>`` ids.
+    """
+    provider_id, sep, remainder = raw_id.partition(":")
+    if not sep:
+        return None, raw_id
+    if remainder.startswith(_PLAYLIST_KIND_PREFIX):
+        remainder = remainder[len(_PLAYLIST_KIND_PREFIX) :]
+    return provider_id, remainder
+
+
+def _playlist_provider_for_id(
+    registry: ProviderRegistry, raw_id: str, method: str
+) -> tuple[MusicProvider | None, str]:
+    """Resolve the provider named by a playlist id and its external id.
+
+    A qualified id routes by its provider prefix without falling back to
+    another provider; an unqualified id routes to the default provider.
+    """
+    provider_id, external_id = _split_playlist_id(raw_id)
+    provider = (
+        registry.get_default() if provider_id is None else registry.get(provider_id)
+    )
+    if provider is None or not _declares(provider, ProviderFeature.PLAYLISTS, method):
+        return None, external_id
+    return provider, external_id
+
+
+def _unsupported_playlist_reason(provider: MusicProvider, method: str) -> str:
+    capabilities: object = getattr(provider, "capabilities", frozenset())
+    if (
+        not isinstance(capabilities, Iterable)
+        or ProviderFeature.PLAYLISTS not in capabilities
+    ):
+        return f"{provider.id}: playlists capability is not declared"
+    return f"{provider.id}: {method}() is not supported"
+
+
+def _render_write_error(message: str, f: str) -> Response:
+    return routes.render_response(
+        SubsonicErrorResponse(error=SubsonicError(code=0, message=message)), f
+    )
 
 
 def _render_playlists_error(message: str, f: str) -> Response:
@@ -161,7 +210,7 @@ async def get_playlists(
 
     entries = [
         PlaylistEntry(
-            id=playlist.id,
+            id=canonical_entity_id(playlist.id, "playlist"),
             name=playlist.name,
             comment=playlist.comment,
             owner=playlist.owner,
@@ -188,19 +237,17 @@ async def get_playlist(
     id: str = Query(...),
 ) -> Response:
     registry = routes.get_provider_registry()
-    provider = _get_playlist_provider(
-        registry, ProviderFeature.PLAYLISTS, "get_playlist"
-    )
+    provider, external_id = _playlist_provider_for_id(registry, id, "get_playlist")
     if provider is None:
+        provider_id, _ = _split_playlist_id(id)
         logger.warning(
             "playlists_provider_failed",
-            provider="none",
-            error="no provider declares playlists capability",
+            provider=provider_id or "none",
+            error="no capable provider for playlist id",
             error_type="NoProviderAvailable",
         )
         return _render_playlists_error("Playlist not found", f)
 
-    external_id = id.split(":", 1)[1] if ":" in id else id
     try:
         playlist = await call_metadata(registry, provider, "get_playlist", external_id)
     except CircuitOpenError as exc:
@@ -240,10 +287,11 @@ async def create_playlist(
     registry = routes.get_provider_registry()
     provider = registry.get_default()
     if provider is None:
-        return routes.render_response(
-            SubsonicErrorResponse(
-                error=SubsonicError(code=0, message="No provider available")
-            ),
+        return _render_write_error("No provider available", f)
+    if not _declares(provider, ProviderFeature.PLAYLISTS, "create_playlist"):
+        return _render_write_error(
+            "Create playlist failed: "
+            f"{_unsupported_playlist_reason(provider, 'create_playlist')}",
             f,
         )
 
@@ -293,16 +341,26 @@ async def update_playlist(
     songIndexToRemove: Annotated[list[str] | None, Query()] = None,
 ) -> Response:
     registry = routes.get_provider_registry()
-    provider = registry.get_default()
+    if registry.get_default() is None:
+        return _render_write_error("No provider available", f)
+    provider, external_id = _playlist_provider_for_id(
+        registry, playlistId, "update_playlist"
+    )
     if provider is None:
-        return routes.render_response(
-            SubsonicErrorResponse(
-                error=SubsonicError(code=0, message="No provider available")
-            ),
+        provider_id, _ = _split_playlist_id(playlistId)
+        if provider_id is not None and registry.get(provider_id) is None:
+            return _render_playlists_error("Playlist not found", f)
+        selected = (
+            registry.get_default() if provider_id is None else registry.get(provider_id)
+        )
+        if selected is None:
+            return _render_write_error("No provider available", f)
+        return _render_write_error(
+            "Update playlist failed: "
+            f"{_unsupported_playlist_reason(selected, 'update_playlist')}",
             f,
         )
 
-    external_id = playlistId.split(":", 1)[1] if ":" in playlistId else playlistId
     add_song_ids = songIdToAdd if songIdToAdd is not None else songId
     add_song_indexes = _parse_song_indexes(songIndexToAdd, "songIndexToAdd")
     remove_song_ids = songIdToRemove
@@ -365,16 +423,23 @@ async def delete_playlist(
     id: str = Query(...),
 ) -> Response:
     registry = routes.get_provider_registry()
-    provider = registry.get_default()
+    if registry.get_default() is None:
+        return _render_write_error("No provider available", f)
+    provider, external_id = _playlist_provider_for_id(registry, id, "delete_playlist")
     if provider is None:
-        return routes.render_response(
-            SubsonicErrorResponse(
-                error=SubsonicError(code=0, message="No provider available")
-            ),
+        provider_id, _ = _split_playlist_id(id)
+        if provider_id is not None and registry.get(provider_id) is None:
+            return _render_playlists_error("Playlist not found", f)
+        selected = (
+            registry.get_default() if provider_id is None else registry.get(provider_id)
+        )
+        if selected is None:
+            return _render_write_error("No provider available", f)
+        return _render_write_error(
+            "Delete playlist failed: "
+            f"{_unsupported_playlist_reason(selected, 'delete_playlist')}",
             f,
         )
-
-    external_id = id.split(":", 1)[1] if ":" in id else id
 
     try:
         await call_provider(registry, provider, "delete_playlist", external_id)
