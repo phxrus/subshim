@@ -1208,6 +1208,52 @@ With the package installed, the settings below work:
 - `SUBSHIM_YANDEX_INCLUDE_UNAVAILABLE` - include unavailable tracks (config
   `extra.include_unavailable`, or this env var; `true`/`"true"`/`1`)
 
+### KION provider (installed plugin)
+
+The `kion` provider ships in the external package `subshim-provider-kion`
+(`https://github.com/phxrus/subshim-provider-kion`), not in core. Install it
+alongside subshim:
+
+```bash
+pip install subshim-provider-kion
+```
+
+It registers the `kion` entry point
+(`kion = subshim_provider_kion.provider:KionProvider`) in the
+`subshim.providers` group. Configure it as an entry in `upstreams` with
+`type: kion`:
+
+```yaml
+upstreams:
+  - name: "kion"
+    type: "kion"
+    token: "your-kion-oauth-token"
+    default: true
+    extra:
+      base_url: "https://music.mts.ru/ya_proxy_api"
+      quality: "MP3_320"
+      include_unavailable: false
+```
+
+A `kion` upstream only resolves when the package is installed: without the
+`kion` entry point, a configured `kion` upstream fails at provider selection
+time — the service starts, but that upstream cannot be loaded. The default
+`base_url` is `https://music.mts.ru/ya_proxy_api`; the endpoint is unofficial
+and configurable.
+
+With the package installed, the settings below work:
+- `SUBSHIM_KION_OAUTH_TOKEN` - KION Music OAuth token (config `token`, or
+  this env var)
+- `SUBSHIM_KION_BASE_URL` - KION Music API base URL (config `extra.base_url`,
+  `base_url`, or `url`, or this env var; alias `SUBSHIM_PROVIDER_KION__URL`;
+  default `https://music.mts.ru/ya_proxy_api`)
+- `SUBSHIM_KION_QUALITY` - default audio quality (config `extra.quality`, or
+  this env var; a named core quality such as `MP3_320`; default `MP3_320`;
+  unknown names are rejected when the provider is constructed)
+- `SUBSHIM_KION_INCLUDE_UNAVAILABLE` - include unavailable tracks (config
+  `extra.include_unavailable`, or this env var; `true`/`"true"`/`1`/`yes`;
+  default false)
+
 **Plugin API handshake.** Core declares `PLUGIN_API_VERSION = "1"`. A
 community provider package must declare exactly one `Provides-Extra` extra named
 `subshim-plugin-api-<PLUGIN_API_VERSION>`. A package declaring a different
