@@ -9,10 +9,13 @@ the error text, and other enrichers (and providers) still load.
 
 from __future__ import annotations
 
+import importlib
 import importlib.metadata
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
+from functools import partial
 from typing import Any
 
 from subshim.core.enricher import EnricherProvider, check_enricher_capabilities
@@ -26,6 +29,14 @@ from subshim.core.provider import PLUGIN_API_VERSION, ProviderFeature
 logger = logging.getLogger(__name__)
 
 _ENRICHER_GROUP = "subshim.enrichers"
+
+# Built-in enrichers shipped with core, registered explicitly rather than via
+# the ``subshim.enrichers`` entry-point group so plugin discovery/conformance
+# only sees externally installed enrichers. Source uses the core distribution
+# name (``subshim#<name>``) matching built-in provider entries.
+_BUILTIN_ENRICHERS: tuple[tuple[str, str], ...] = (
+    ("musicbrainz", "subshim.enrichers.musicbrainz:MusicBrainzEnricher"),
+)
 
 
 class EnricherCandidateStatus(str, Enum):  # noqa: UP042 - keeps Enum.__str__
@@ -101,23 +112,30 @@ class EnricherCandidateRegistry:
         seen_ids: set[str] = set()
 
         ensure_plugins_dir_on_sys_path()
+        for name, target in _BUILTIN_ENRICHERS:
+            self._load_candidate(
+                name=name,
+                source=f"subshim#{name}",
+                declared=None,
+                loader=partial(_load_builtin_enricher, target),
+                seen_ids=seen_ids,
+            )
+
         for entry_point in importlib.metadata.entry_points(group=_ENRICHER_GROUP):
             _builtin, declared, reason = classify_entry_point(entry_point)
             dist = entry_point.dist
             dist_name = dist.metadata.get("Name") if dist is not None else None
             source = f"{dist_name or 'unknown'}#{entry_point.name}"
 
-            candidate = EnricherCandidate(
-                name=entry_point.name,
-                source=source,
-                declared_plugin_api=declared,
-                status=EnricherCandidateStatus.PENDING,
-            )
-            self.register_candidate(candidate)
-
             if reason is not None:
-                candidate.status = EnricherCandidateStatus.SKIPPED
-                candidate.reason = reason
+                candidate = EnricherCandidate(
+                    name=entry_point.name,
+                    source=source,
+                    declared_plugin_api=declared,
+                    status=EnricherCandidateStatus.SKIPPED,
+                    reason=reason,
+                )
+                self.register_candidate(candidate)
                 logger.warning(
                     "enricher_skipped enricher=%s reason=%s declared=%s expected=%s",
                     entry_point.name,
@@ -133,69 +151,89 @@ class EnricherCandidateRegistry:
                     logger.debug("plugin_metrics_failed", exc_info=True)
                 continue
 
-            try:
-                enricher_class = entry_point.load()
-
-                # Validate the capabilities the enricher declares.
-                check_enricher_capabilities(enricher_class)
-
-                enricher_id = getattr(enricher_class, "id", None)
-                if not enricher_id or enricher_id in seen_ids:
-                    candidate.status = EnricherCandidateStatus.FAILED
-                    candidate.reason = (
-                        "missing_id" if not enricher_id else "duplicate_id"
-                    )
-                    candidate.error = (
-                        f"Enricher id {enricher_id!r} is missing or already registered "
-                        f"(entry point {entry_point.name})"
-                    )
-                    logger.error(
-                        "enricher_%s enricher=%s id=%s",
-                        candidate.reason,
-                        entry_point.name,
-                        enricher_id,
-                    )
-                    continue
-                instance: EnricherProvider = enricher_class()
-                seen_ids.add(enricher_id)
-
-                # Class default priority; E3 config override applied below.
-                priority = getattr(enricher_class, "priority", 100)
-                enabled = True
-
-                candidate.id = enricher_id
-                candidate.declared_capabilities = list(
-                    getattr(enricher_class, "capabilities", set()) or set()
-                )
-                candidate.priority = priority
-                candidate.enabled = enabled
-                candidate.status = EnricherCandidateStatus.LOADED
-                self._instances[candidate.name] = instance
-                logger.info(
-                    "enricher_loaded enricher=%s id=%s", entry_point.name, enricher_id
-                )
-                try:
-                    metrics = get_metrics()
-                    if metrics.enabled:
-                        metrics.record_plugin_load(group="enricher", state="loaded")
-                except Exception:  # pragma: no cover - metrics never affect behavior
-                    logger.debug("plugin_metrics_failed", exc_info=True)
-                continue
-
-            except Exception as exc:  # noqa: BLE001 - load isolation, no crash
-                candidate.status = EnricherCandidateStatus.FAILED
-                candidate.reason = "load_failed"
-                candidate.error = str(exc)
-                logger.error(
-                    "enricher_load_failed enricher=%s error=%s",
-                    entry_point.name,
-                    exc,
-                )
+            self._load_candidate(
+                name=entry_point.name,
+                source=source,
+                declared=declared,
+                loader=entry_point.load,
+                seen_ids=seen_ids,
+            )
 
         # Config resolution: apply per-enricher enabled/priority overrides from
         # enrichment.enrichers.<id> to loaded enrichers, and warn about config
         # ids that match no installed enricher.
         self._apply_config_overrides(settings)
+
+    def _load_candidate(
+        self,
+        *,
+        name: str,
+        source: str,
+        declared: str | None,
+        loader: Callable[[], Any],
+        seen_ids: set[str],
+    ) -> None:
+        """Load, validate, and instantiate one enricher candidate."""
+        candidate = EnricherCandidate(
+            name=name,
+            source=source,
+            declared_plugin_api=declared,
+            status=EnricherCandidateStatus.PENDING,
+        )
+        self.register_candidate(candidate)
+        try:
+            enricher_class = loader()
+
+            # Validate the capabilities the enricher declares.
+            check_enricher_capabilities(enricher_class)
+
+            enricher_id = getattr(enricher_class, "id", None)
+            if not enricher_id or enricher_id in seen_ids:
+                candidate.status = EnricherCandidateStatus.FAILED
+                candidate.reason = "missing_id" if not enricher_id else "duplicate_id"
+                candidate.error = (
+                    f"Enricher id {enricher_id!r} is missing or already registered "
+                    f"(entry point {name})"
+                )
+                logger.error(
+                    "enricher_%s enricher=%s id=%s",
+                    candidate.reason,
+                    name,
+                    enricher_id,
+                )
+                return
+            instance: EnricherProvider = enricher_class()
+            seen_ids.add(enricher_id)
+
+            # Class default priority; E3 config override applied below.
+            priority = getattr(enricher_class, "priority", 100)
+            enabled = True
+
+            candidate.id = enricher_id
+            candidate.declared_capabilities = list(
+                getattr(enricher_class, "capabilities", set()) or set()
+            )
+            candidate.priority = priority
+            candidate.enabled = enabled
+            candidate.status = EnricherCandidateStatus.LOADED
+            self._instances[candidate.name] = instance
+            logger.info("enricher_loaded enricher=%s id=%s", name, enricher_id)
+            try:
+                metrics = get_metrics()
+                if metrics.enabled:
+                    metrics.record_plugin_load(group="enricher", state="loaded")
+            except Exception:  # pragma: no cover - metrics never affect behavior
+                logger.debug("plugin_metrics_failed", exc_info=True)
+
+        except Exception as exc:  # noqa: BLE001 - load isolation, no crash
+            candidate.status = EnricherCandidateStatus.FAILED
+            candidate.reason = "load_failed"
+            candidate.error = str(exc)
+            logger.error(
+                "enricher_load_failed enricher=%s error=%s",
+                name,
+                exc,
+            )
 
     def _apply_config_overrides(self, settings: Any = None) -> None:
         """Apply E3 per-enricher config overrides to loaded enrichers.
@@ -238,3 +276,10 @@ class EnricherCandidateRegistry:
             priority = getattr(enricher_cfg, "priority", None)
             if priority is not None:
                 loaded_candidate.priority = priority
+
+
+def _load_builtin_enricher(target: str) -> Any:
+    """Resolve a built-in ``module:attribute`` target."""
+    module_name, _, attribute = target.partition(":")
+    module = importlib.import_module(module_name)
+    return getattr(module, attribute)

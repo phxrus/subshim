@@ -12,7 +12,7 @@ import importlib.metadata
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from unittest.mock import MagicMock
 
 import pytest
@@ -23,6 +23,7 @@ from subshim.core.enricher_registry import EnricherCandidate
 from subshim.core.models import Track
 from subshim.core.provider import ProviderFeature
 from subshim.core.storage import TrackIndex, TrackMapping
+from subshim.enrichers.musicbrainz import MusicBrainzEnricher
 from subshim.services.enrichment_service import (
     _PRELOAD_PAGE_SIZE,
     EnrichmentService,
@@ -154,10 +155,16 @@ def _make_enricher_entry_point(name: str, load_return: Any) -> Any:
     return ep
 
 
-def _make_settings(enabled: bool = True) -> Any:
-    """Build Settings with enrichment.enabled toggled."""
+def _make_settings(enabled: bool = True, *, enable_builtin: bool = False) -> Any:
+    """Build Settings with enrichment.enabled toggled.
+
+    ``enable_builtin=False`` disables the default-enabled built-in
+    ``musicbrainz`` enricher so tests can isolate entry-point enrichers.
+    """
     s = load_config(allow_missing=True)
     s.enrichment.enabled = enabled
+    if not enable_builtin:
+        s.enrichment.enrichers["musicbrainz"] = EnricherConfig(enabled=False)
     return s
 
 
@@ -230,13 +237,13 @@ def _sample_enrichment(*, refresh_after: datetime | None = None) -> dict[str, An
 async def test_start_no_enrichers_no_runner(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """With no enricher entry points, start() creates no runner."""
+    """With no enabled enrichers, start() creates no runner."""
     _patch_enricher_entry_points(monkeypatch, [])
 
     storage = await _make_storage(tmp_path)
     try:
         service = EnrichmentService(storage)
-        await service.start(_make_settings(enabled=True))
+        await service.start(_make_settings(enabled=True, enable_builtin=False))
 
         assert service._enabled is True
         assert service._runner is None
@@ -301,6 +308,194 @@ async def test_start_loads_enabled_enrichers(
 
 
 @pytest.mark.asyncio
+async def test_builtin_musicbrainz_loaded_by_default_without_entry_points(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Built-in musicbrainz loads with no installed enricher entry points."""
+    _patch_enricher_entry_points(monkeypatch, [])
+    settings = _make_settings(enabled=True, enable_builtin=True)
+
+    storage = await _make_storage(tmp_path)
+    try:
+        service = EnrichmentService(storage)
+        await service.start(settings)
+
+        assert service._runner is not None
+        assert [e.id for e in service._enrichers] == ["musicbrainz"]
+        assert service._enrichers[0].priority == 100
+        assert service._enrichers[0].rate_limited is True
+        assert service._enrichers[0].requires_audio is False
+        banner = service.enricher_banner_entries
+        assert len(banner) == 1
+        name, version, status = banner[0]
+        assert (name, status) == ("musicbrainz", "loaded")
+        assert version is not None
+    finally:
+        await storage.close()
+
+
+@pytest.mark.asyncio
+async def test_builtin_musicbrainz_config_disable_and_priority_override(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """enrichment.enrichers.musicbrainz disables it or overrides priority."""
+    _patch_enricher_entry_points(monkeypatch, [])
+
+    storage = await _make_storage(tmp_path)
+    try:
+        disabled_settings = _make_settings(enabled=True, enable_builtin=False)
+        service = EnrichmentService(storage)
+        await service.start(disabled_settings)
+        assert service._runner is None
+        assert service._enrichers == []
+        assert [(n, st) for n, _, st in service.enricher_banner_entries] == [
+            ("musicbrainz", "disabled")
+        ]
+        await service.close()
+
+        priority_settings = _make_settings(enabled=True, enable_builtin=True)
+        priority_settings.enrichment.enrichers["musicbrainz"] = EnricherConfig(
+            enabled=True, priority=7
+        )
+        service = EnrichmentService(storage)
+        await service.start(priority_settings)
+        try:
+            assert service._runner is not None
+            assert [e.id for e in service._enrichers] == ["musicbrainz"]
+            assert service._enrichers[0].priority == 7
+        finally:
+            await service.close()
+    finally:
+        await storage.close()
+
+
+@pytest.mark.asyncio
+async def test_builtin_musicbrainz_persists_only_extra_enrichment(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Built-in provider persists fields/sources under Track.extra["enrichment"]."""
+    import httpx
+
+    _patch_enricher_entry_points(monkeypatch, [])
+    storage = await _make_storage(tmp_path)
+    await storage.upsert(_make_mapping())
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith("/artist/artist-mbid"):
+            return httpx.Response(
+                200,
+                json={
+                    "id": "artist-mbid",
+                    "genres": [{"name": "Rock"}],
+                },
+                request=request,
+            )
+        if path.endswith("/recording/rec-mbid"):
+            return httpx.Response(
+                200,
+                json={
+                    "id": "rec-mbid",
+                    "isrc": "ABC123456789",
+                    "first-release-year": 2020,
+                    "artist-credit": [{"artist": {"id": "artist-mbid"}}],
+                    "releases": [
+                        {
+                            "id": "release-mbid",
+                            "artist-credit": [{"artist": {"id": "albumartist-mbid"}}],
+                            "first-release-year": 2020,
+                        }
+                    ],
+                },
+                request=request,
+            )
+        return httpx.Response(
+            200,
+            json={"recordings": [{"id": "rec-mbid", "score": 95}]},
+            request=request,
+        )
+
+    service = EnrichmentService(storage)
+    await service.start(_make_settings(enabled=True, enable_builtin=True))
+    try:
+        provider = cast("MusicBrainzEnricher", service._enrichers[0])
+        provider._transport = httpx.MockTransport(handler)
+        provider._min_interval_seconds = 0.0
+
+        await service.enrich_track("test:t1")
+        assert service._background_tasks
+        await asyncio.gather(*list(service._background_tasks))
+        for _ in range(20):
+            stored = await storage.get("test", "t1")
+            if (
+                stored is not None
+                and stored.extra is not None
+                and stored.extra.get("enrichment")
+            ):
+                break
+            await asyncio.sleep(0.05)
+
+        assert stored is not None
+        assert stored.extra is not None
+        assert set(stored.extra) == {"enrichment"}
+        enrichment = stored.extra["enrichment"]
+        assert enrichment["version"] == 1
+        assert enrichment["fields"] == {
+            "isrc": "ABC123456789",
+            "year": 2020,
+            "musicbrainz_trackid": "rec-mbid",
+            "musicbrainz_albumid": "release-mbid",
+            "musicbrainz_artistid": "artist-mbid",
+            "musicbrainz_albumartistid": "albumartist-mbid",
+            "artist_genres": ["Rock"],
+        }
+        assert set(enrichment["sources"]) == set(enrichment["fields"])
+        for source in enrichment["sources"].values():
+            assert source["enricher"] == "musicbrainz"
+            assert "enriched_at" in source
+            assert "refresh_after" in source
+        # The legacy explicit track columns are untouched.
+        assert stored.title == "Song"
+        assert stored.artist == "Artist"
+    finally:
+        await service.close()
+        await storage.close()
+
+
+@pytest.mark.asyncio
+async def test_builtin_musicbrainz_failure_leaves_track_untouched(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Upstream failures leave Track.extra untouched via the service/runner."""
+    import httpx
+
+    _patch_enricher_entry_points(monkeypatch, [])
+    storage = await _make_storage(tmp_path)
+    await storage.upsert(_make_mapping())
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, json={"error": "boom"}, request=request)
+
+    service = EnrichmentService(storage)
+    await service.start(_make_settings(enabled=True, enable_builtin=True))
+    try:
+        provider = cast("MusicBrainzEnricher", service._enrichers[0])
+        provider._transport = httpx.MockTransport(handler)
+        provider._min_interval_seconds = 0.0
+
+        await service.enrich_track("test:t1")
+        await asyncio.gather(*list(service._background_tasks))
+        await asyncio.sleep(0.1)
+
+        stored = await storage.get("test", "t1")
+        assert stored is not None
+        assert not stored.extra
+    finally:
+        await service.close()
+        await storage.close()
+
+
+@pytest.mark.asyncio
 async def test_config_disabled_enricher_not_loaded(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -311,7 +506,7 @@ async def test_config_disabled_enricher_not_loaded(
         [_make_enricher_entry_point("disabled", _DisabledEnricher)],
     )
 
-    settings = _make_settings(enabled=True)
+    settings = _make_settings(enabled=True, enable_builtin=False)
     settings.enrichment.enrichers["disabled"] = EnricherConfig(enabled=False)
 
     storage = await _make_storage(tmp_path)
@@ -352,7 +547,7 @@ async def test_enricher_banner_entries_disabled_mark(
         monkeypatch,
         [_make_enricher_entry_point("disabled", _DisabledEnricher)],
     )
-    settings = _make_settings(enabled=True)
+    settings = _make_settings(enabled=True, enable_builtin=False)
     settings.enrichment.enrichers["disabled"] = EnricherConfig(enabled=False)
 
     storage = await _make_storage(tmp_path)
@@ -361,7 +556,10 @@ async def test_enricher_banner_entries_disabled_mark(
         await service.start(settings)
 
         entries = service.enricher_banner_entries
-        assert entries == [("disabled", None, "disabled")]
+        assert [(n, st) for n, _, st in entries] == [
+            ("musicbrainz", "disabled"),
+            ("disabled", "disabled"),
+        ]
     finally:
         await storage.close()
 
@@ -379,10 +577,13 @@ async def test_enricher_banner_entries_loaded_mark(
     storage = await _make_storage(tmp_path)
     try:
         service = EnrichmentService(storage)
-        await service.start(_make_settings(enabled=True))
+        await service.start(_make_settings(enabled=True, enable_builtin=False))
 
         entries = service.enricher_banner_entries
-        assert entries == [("fast", None, "loaded")]
+        assert [(n, st) for n, _, st in entries] == [
+            ("musicbrainz", "disabled"),
+            ("fast", "loaded"),
+        ]
     finally:
         await storage.close()
 
@@ -508,7 +709,7 @@ async def test_enricher_instance_failure_isolated(
     storage = await _make_storage(tmp_path)
     try:
         service = EnrichmentService(storage)
-        await service.start(_make_settings(enabled=True))
+        await service.start(_make_settings(enabled=True, enable_builtin=False))
 
         # The bad enricher failed to instantiate; no runner created.
         assert service._runner is None
@@ -521,7 +722,10 @@ async def test_enricher_instance_failure_isolated(
         assert candidate.reason == "load_failed"
         assert candidate.error is not None
         assert "cannot construct" in candidate.error
-        assert service.enricher_banner_entries == [("bad", None, "failed")]
+        assert [(n, st) for n, _, st in service.enricher_banner_entries] == [
+            ("musicbrainz", "disabled"),
+            ("bad", "failed"),
+        ]
     finally:
         await storage.close()
 
@@ -542,13 +746,14 @@ async def test_enricher_instance_failure_leaves_healthy_sibling_loaded(
     storage = await _make_storage(tmp_path)
     try:
         service = EnrichmentService(storage)
-        await service.start(_make_settings(enabled=True))
+        await service.start(_make_settings(enabled=True, enable_builtin=False))
 
         assert service._runner is not None
         assert [e.id for e in service._enrichers] == ["fast"]
-        assert set(service.enricher_banner_entries) == {
-            ("bad", None, "failed"),
-            ("fast", None, "loaded"),
+        assert {(n, st) for n, _, st in service.enricher_banner_entries} == {
+            ("musicbrainz", "disabled"),
+            ("bad", "failed"),
+            ("fast", "loaded"),
         }
     finally:
         await storage.close()

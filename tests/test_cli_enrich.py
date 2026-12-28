@@ -128,19 +128,18 @@ def _make_settings(
         UpstreamConfig,
     )
 
+    configured = {
+        key: EnricherConfig.model_validate(value)
+        for key, value in (enrichers or {}).items()
+    }
+    configured.setdefault("musicbrainz", EnricherConfig(enabled=False))
     return Settings(
         upstreams=[
             UpstreamConfig(name="test", type="local", url=str(tmp_path)),
         ],
         clients=[ClientConfig(username="u", password="p")],
         storage=StorageConfig(sqlite_path=str(tmp_path / "library.db")),
-        enrichment=EnrichmentConfig(
-            enabled=enabled,
-            enrichers={
-                key: EnricherConfig.model_validate(value)
-                for key, value in (enrichers or {}).items()
-            },
-        ),
+        enrichment=EnrichmentConfig(enabled=enabled, enrichers=configured),
     )
 
 
@@ -236,7 +235,13 @@ def test_enrich_no_enabled_enrichers_exits_nonzero(
     cls, state = _make_enricher("fast", patch=MetadataPatch(bpm=120))
     _patch_settings(
         monkeypatch,
-        _make_settings(tmp_path, enrichers={"fast": {"enabled": False}}),
+        _make_settings(
+            tmp_path,
+            enrichers={
+                "fast": {"enabled": False},
+                "musicbrainz": {"enabled": False},
+            },
+        ),
     )
     _patch_entry_points(monkeypatch, [_make_entry_point("fast", cls)])
     _seed(tmp_path, _mapping())

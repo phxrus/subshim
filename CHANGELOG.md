@@ -5,6 +5,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- Built-in `MusicBrainzEnricher` provider (`subshim.enrichers.musicbrainz`) registered by the core enricher registry as `musicbrainz` (default enabled when `enrichment.enabled` is true, priority 100, metadata-only). It provides MusicBrainz recording/release/artist IDs, ISRC, year and artist genres through the existing enrichment pipeline, with a 1 req/s throttle, HTTP 429 rate-limit propagation for runner backoff, 300 s negative caching, and persistence only under `Track.extra["enrichment"]` (item 175): PR #478.
 - Additive enricher features `ISRC`, `ARTIST_GENRES`, `YEAR` and `MUSICBRAINZ`
   in `ProviderFeature`, `ENRICHER_CAPABILITY_MAP` and `ENRICHER_PATCH_KEYS`,
   with `MUSICBRAINZ` covering `musicbrainz_trackid`, `musicbrainz_albumid`,

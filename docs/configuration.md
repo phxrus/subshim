@@ -1288,11 +1288,11 @@ tagging:
 ---
 ## Metadata enrichment (`enrichment`)
 
-Runtime metadata enrichment is performed by `EnricherProvider` plugins discovered from the `subshim.enrichers` entry-point group and implementing the `EnricherProvider` contract (`core/enricher.py`). See [docs/plugin-api/enricher.md](plugin-api/enricher.md) for the authoring guide, capabilities, and where enriched data is stored (`Track.extra["enrichment"]`).
+Runtime metadata enrichment is performed by `EnricherProvider` implementations. Core includes the built-in `musicbrainz` provider (`subshim.enrichers.musicbrainz.MusicBrainzEnricher`, registered internally as `subshim#musicbrainz`), and external plugins are discovered from the `subshim.enrichers` entry-point group. See [docs/plugin-api/enricher.md](plugin-api/enricher.md) for the authoring guide, capabilities, and where enriched data is stored (`Track.extra["enrichment"]`).
 
 The catalog of built-in and external enrichers is in [docs/enrichers.md](enrichers.md).
 
-The legacy pre-plugin `subshim.services.enrichment.MusicBrainzEnricher` component is unwired at runtime: core does not instantiate or call it, and `enrichment.enabled` does not run it. It is not an `EnricherProvider` and does not fill enrichment fields; migrating it to the plugin API is a separate follow-up (ADR-0025).
+The built-in `musicbrainz` provider is enabled by default when `enrichment.enabled` is true. It is metadata-only (`requires_audio: false`), declares `ISRC`, `ARTIST_GENRES`, `YEAR` and `MUSICBRAINZ` capabilities at priority `100`, throttles MusicBrainz requests to one per second, raises HTTP 429 as a rate-limit error for runner backoff, and negative-caches misses and upstream failures for 300 seconds. Opt out with `enrichment.enrichers.musicbrainz.enabled: false`; override its priority under the same mapping.
 
 The feature is off by default (`enrichment.enabled: false`). When disabled, no enricher is instantiated and no enrichment calls are made.
 
