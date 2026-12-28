@@ -3,6 +3,33 @@
 Baseline: 2026-12-12, `main` at `4ddc0ed` — `ruff check`, `ruff format --check`,
 `mypy` and `pytest -q` are green (459 passed).
 
+### 2026-12-28 — core subshim 1.7.0 released
+
+Facts:
+- Release 1.7.0 (unified ID scheme, items 170-174 merged) tagged `v1.7.0`
+  on 2026-12-28. Release-prep commit
+  `5b0e7d6a2285b583e79cde63483d7116bae5333f`
+  (`docs: 1.7.0 release prep (CHANGELOG + roadmap + ADR-0033) (#472)`,
+  docs-only); main CI 7/7 green.
+- Annotated tag `v1.7.0` tag object
+  `36e90a5c5b4b14daa7db3774e673b5c4cd6b8640` on
+  `5b0e7d6a2285b583e79cde63483d7116bae5333f`, pushed once 2026-12-28 local.
+- GitHub Release v1.7.0 created:
+  https://github.com/phxrus/subshim/releases/tag/v1.7.0.
+- Release workflow and Release image workflow success on target `5b0e7d6`.
+- PyPI `subshim` 1.7.0 published: wheel
+  `subshim-1.7.0-py3-none-any.whl` sha256
+  `6480f2c6c35722c84c818d879f40c37cbc3d335446b35bca27e02fd933b2cf5d`
+  (300628 bytes) + sdist `subshim-1.7.0.tar.gz` sha256
+  `5dc7fc49e4ae4cfa71a0968ed302a3c626b58bc64a175bfb8067eb7a9db5908a`
+  (1372734 bytes); wheel METADATA Requires-Python >=3.12.
+- Clean-venv conformance gate: fresh CPython 3.12.14 venv (uv-managed),
+  `subshim[testkit]==1.7.0` + `subshim-provider-yandex==0.6.3` from PyPI,
+  empty temp dir; `pytest --conformance -v -o addopts=''` -> exit 0, 19
+  passed, 15 skipped (enricher conformance cases skipped: no enricher
+  installed; provider-only gate).
+- Next: 1.8.0.
+
 ### 2026-12-28 — core subshim 1.6.4 released
 
 Facts:
