@@ -339,6 +339,16 @@ class ArtistsResponse(SubsonicResponseBase):
     artists: Indexes
 
 
+# --- Album artists (ID3 index) ---
+class AlbumArtists(BaseModel):
+    ignoredArticles: str = ""
+    index: list[IndexEntry]
+
+
+class AlbumArtistsResponse(SubsonicResponseBase):
+    albumArtists: AlbumArtists
+
+
 # --- Random Songs ---
 class RandomSongsResponse(SubsonicResponseBase):
     randomSongs: RandomSongs

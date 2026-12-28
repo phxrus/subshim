@@ -38,6 +38,7 @@ extension are recorded in
 | Authenticate | `GET /rest/authenticate` | native | supported | unknown | unknown | unknown | unknown |
 | Indexes | `GET /rest/getIndexes` | native | supported | unknown | unknown | unknown | unknown |
 | Artists | `GET /rest/getArtists` | native | supported | unknown | unknown | unknown | unknown |
+| Album artists | `GET /rest/getAlbumArtists` | native | supported | unknown | unknown | unknown | unknown |
 | Music directory | `GET /rest/getMusicDirectory` | native | supported | unknown | unknown | unknown | unknown |
 | Album | `GET /rest/getAlbum` | native | supported | unknown | unknown | unknown | unknown |
 | Artist | `GET /rest/getArtist` | native | supported | unknown | unknown | unknown | unknown |
