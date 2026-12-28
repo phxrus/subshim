@@ -16,6 +16,7 @@ from subshim.core.config import (
 )
 from subshim.core.storage import TrackIndex, TrackMapping
 from subshim.services.library import LibraryService
+from subshim.services.stream import StreamService
 from subshim.storage.sqlite import SQLiteTrackIndex
 
 
@@ -245,3 +246,178 @@ async def test_star_track_not_downloaded_does_not_download(
     storage.upsert.assert_not_awaited()
     assert not (tmp_path / "downloads").exists()
     assert not (tmp_path / "persisted").exists()
+
+
+@pytest.mark.asyncio
+async def test_starred_promotes_lyrics_sidecar_too(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _install_settings(monkeypatch, tmp_path)
+    storage = _storage(_mapping(state="tmp", starred=True, rating=0))
+    src = tmp_path / "downloads" / "a" / "b.flac"
+    src.parent.mkdir(parents=True)
+    src.write_bytes(b"audio")
+    src_lrc = src.with_suffix(".lrc")
+    src_lrc.write_text("[00:01.00] Hello\n", encoding="utf-8")
+    svc = _service(storage)
+
+    await svc.promote_if_needed("mock", "1")
+
+    dst = tmp_path / "persisted" / "a" / "b.flac"
+    assert dst.exists()
+    assert not src.exists()
+    assert not src_lrc.exists()
+    dst_lrc = dst.with_suffix(".lrc")
+    assert dst_lrc.exists()
+    assert dst_lrc.read_text(encoding="utf-8") == "[00:01.00] Hello\n"
+
+
+@pytest.mark.asyncio
+async def test_persisted_record_late_heals_stray_lyrics(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _install_settings(monkeypatch, tmp_path)
+    storage = _storage(_mapping(state="persisted", starred=True, rating=0))
+    persisted = tmp_path / "persisted" / "a" / "b.flac"
+    persisted.parent.mkdir(parents=True)
+    persisted.write_bytes(b"audio")
+    stray = tmp_path / "downloads" / "a" / "b.lrc"
+    stray.parent.mkdir(parents=True)
+    stray.write_text("[00:02.00] Late\n", encoding="utf-8")
+    svc = _service(storage)
+
+    await svc.promote_if_needed("mock", "1")
+
+    target = persisted.with_suffix(".lrc")
+    assert target.exists()
+    assert target.read_text(encoding="utf-8") == "[00:02.00] Late\n"
+    assert not stray.exists()
+    assert persisted.exists()
+    storage.upsert.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_stream_resolve_local_file_late_heals_stray_lyrics(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _install_settings(monkeypatch, tmp_path)
+    persisted = tmp_path / "persisted" / "a" / "b.flac"
+    persisted.parent.mkdir(parents=True)
+    persisted.write_bytes(b"audio")
+    stray = tmp_path / "downloads" / "a" / "b.lrc"
+    stray.parent.mkdir(parents=True)
+    stray.write_text("[00:03.00] Stream\n", encoding="utf-8")
+    svc = StreamService(MagicMock(), MagicMock())
+
+    resolved = await svc._resolve_local_file("a/b.flac")
+
+    assert resolved == persisted
+    target = persisted.with_suffix(".lrc")
+    assert target.exists()
+    assert target.read_text(encoding="utf-8") == "[00:03.00] Stream\n"
+    assert not stray.exists()
+
+
+@pytest.mark.asyncio
+async def test_promoted_record_late_heal_oserror_logs_warning(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _install_settings(monkeypatch, tmp_path)
+    storage = _storage(_mapping(state="persisted", starred=True, rating=0))
+    persisted = tmp_path / "persisted" / "a" / "b.flac"
+    persisted.parent.mkdir(parents=True)
+    persisted.write_bytes(b"audio")
+    stray = tmp_path / "downloads" / "a" / "b.lrc"
+    stray.parent.mkdir(parents=True)
+    stray.write_text("lyrics", encoding="utf-8")
+    import shutil as shutil_mod
+
+    def fail_move(src: str, dst: str) -> None:
+        raise OSError("move failed")
+
+    monkeypatch.setattr(shutil_mod, "move", fail_move)
+    svc = _service(storage)
+
+    await svc.promote_if_needed("mock", "1")
+
+    assert stray.exists()
+    assert not persisted.with_suffix(".lrc").exists()
+
+
+@pytest.mark.asyncio
+async def test_promote_lyrics_oserror_keeps_audio_promoted(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _install_settings(monkeypatch, tmp_path)
+    storage = _storage(_mapping(state="tmp", starred=True, rating=0))
+    src = tmp_path / "downloads" / "a" / "b.flac"
+    src.parent.mkdir(parents=True)
+    src.write_bytes(b"audio")
+    src_lrc = src.with_suffix(".lrc")
+    src_lrc.write_text("lyrics", encoding="utf-8")
+    import shutil as shutil_mod
+
+    real_move = shutil_mod.move
+
+    def flaky_move(src_arg: str, dst_arg: str) -> str:
+        if str(src_arg).endswith(".lrc"):
+            raise OSError("sidecar move failed")
+        return real_move(src_arg, dst_arg)
+
+    monkeypatch.setattr(shutil_mod, "move", flaky_move)
+    svc = _service(storage)
+
+    await svc.promote_if_needed("mock", "1")
+
+    assert (tmp_path / "persisted" / "a" / "b.flac").exists()
+    assert not src.exists()
+    assert src_lrc.exists()
+    assert storage.get.return_value.state == "persisted"
+
+
+@pytest.mark.asyncio
+async def test_stream_resolve_local_file_removes_duplicate_stray_lyrics(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _install_settings(monkeypatch, tmp_path)
+    persisted = tmp_path / "persisted" / "a" / "b.flac"
+    persisted.parent.mkdir(parents=True)
+    persisted.write_bytes(b"audio")
+    target = persisted.with_suffix(".lrc")
+    target.write_text("persisted lyrics", encoding="utf-8")
+    stray = tmp_path / "downloads" / "a" / "b.lrc"
+    stray.parent.mkdir(parents=True)
+    stray.write_text("stale lyrics", encoding="utf-8")
+    svc = StreamService(MagicMock(), MagicMock())
+
+    resolved = await svc._resolve_local_file("a/b.flac")
+
+    assert resolved == persisted
+    assert not stray.exists()
+    assert target.read_text(encoding="utf-8") == "persisted lyrics"
+
+
+@pytest.mark.asyncio
+async def test_stream_resolve_local_file_lyrics_oserror_logs_warning(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _install_settings(monkeypatch, tmp_path)
+    persisted = tmp_path / "persisted" / "a" / "b.flac"
+    persisted.parent.mkdir(parents=True)
+    persisted.write_bytes(b"audio")
+    stray = tmp_path / "downloads" / "a" / "b.lrc"
+    stray.parent.mkdir(parents=True)
+    stray.write_text("lyrics", encoding="utf-8")
+    import shutil as shutil_mod
+
+    def fail_move(src: str, dst: str) -> None:
+        raise OSError("move failed")
+
+    monkeypatch.setattr(shutil_mod, "move", fail_move)
+    svc = StreamService(MagicMock(), MagicMock())
+
+    resolved = await svc._resolve_local_file("a/b.flac")
+
+    assert resolved == persisted
+    assert stray.exists()
+    assert not persisted.with_suffix(".lrc").exists()
