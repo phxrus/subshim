@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.metadata
 import json
 import logging
+import re
 import shutil
 import subprocess
 import sys
@@ -67,6 +68,13 @@ def _json_events(output: str) -> list[dict[str, Any]]:
     return [json.loads(line) for line in output.splitlines() if line.startswith("{")]
 
 
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[a-zA-Z]")
+
+
+def _plain(text: str) -> str:
+    return _ANSI_RE.sub("", text)
+
+
 def _write_config(tmp_path: Path, logging_yaml: str = "") -> Path:
     path = tmp_path / "config.yaml"
     path.write_text(
@@ -113,7 +121,9 @@ def test_env_debug_level_produces_debug_logs(
     configure_logging(settings.logging)
     structlog.get_logger("subshim.tests").debug("debug_visible", provider="p")
 
-    events = _json_events(capsys.readouterr().out)
+    output = capsys.readouterr().out
+    assert "\x1b[" not in output
+    events = _json_events(output)
     assert any(
         event["event"] == "debug_visible" and event["level"] == "debug"
         for event in events
@@ -503,7 +513,7 @@ def test_console_format_renders_r3_line(
     line = _console_line(output, "upstream request failed")
 
     assert not line.lstrip().startswith("{")
-    assert " INFO relay upstream request failed" in line
+    assert "\x1b[32mINFO\x1b[0m relay upstream request failed" in line
     assert "service=subshim" not in line  # console has no service=subshim (JSON only)
     assert "env=test" in line
     assert "dur=7.7ms" in line
@@ -592,7 +602,7 @@ def test_console_level_names_are_four_char_padded(
     relay.error("e", extra={"c": "x"})
     relay.critical("c", extra={"c": "x"})
 
-    output = capsys.readouterr().out
+    output = _plain(capsys.readouterr().out)
     levels = set()
     for line in output.splitlines():
         parts = line.split()
@@ -644,14 +654,23 @@ def test_console_keeps_colors_when_stdout_not_tty(
     line = _console_line(output, "console_event")
     assert not line.lstrip().startswith("{")
     assert "provider=p" in line
-    assert line.startswith("\x1b[32m")
-    assert output.count("\x1b[") >= 2
+    assert "\x1b[32mINFO\x1b[0m" in line
+    assert line.count("\x1b[") == 2
+    assert "\x1b[" not in line.split("\x1b[0m", 1)[1]
 
     structlog.get_logger("subshim.tests").error("error_event", provider="p")
     output = capsys.readouterr().out
     error_line = _console_line(output, "error_event")
-    assert error_line.startswith("\x1b[31m")
-    assert error_line.endswith("\x1b[0m")
+    assert "\x1b[31mERR \x1b[0m" in error_line
+    assert "\x1b[" not in error_line.split("\x1b[0m", 1)[1]
+
+    # Empty NO_COLOR keeps colors on (only non-empty NO_COLOR disables them).
+    monkeypatch.setenv("NO_COLOR", "")
+    configure_logging(LoggingConfig(level="debug", format="console", suppress=[]))
+    structlog.get_logger("subshim.tests").info("empty_no_color_event", provider="p")
+    output = capsys.readouterr().out
+    empty_no_color_line = _console_line(output, "empty_no_color_event")
+    assert "\x1b[32mINFO\x1b[0m" in empty_no_color_line
 
     monkeypatch.setenv("NO_COLOR", "1")
     configure_logging(LoggingConfig(level="debug", format="console", suppress=[]))
@@ -659,6 +678,37 @@ def test_console_keeps_colors_when_stdout_not_tty(
     output = capsys.readouterr().out
     assert "\x1b[" not in output
     assert "no_color_event" in output
+
+
+def test_console_colorizes_only_level_label_for_all_five_levels(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    configure_logging(LoggingConfig(level="debug", format="console", suppress=[]))
+    relay = logging.getLogger("subshim.relay")
+    cases = [
+        (relay.debug, "DBG ", "36"),
+        (relay.info, "INFO", "32"),
+        (relay.warning, "WARN", "33"),
+        (relay.error, "ERR ", "31"),
+        (relay.critical, "CRIT", "1;31"),
+    ]
+    for log_fn, _label, _code in cases:
+        log_fn("msg", extra={"k": 1})
+
+    lines = [line for line in capsys.readouterr().out.splitlines() if "msg" in line]
+    assert len(lines) == 5
+    for line, (_, label, code) in zip(lines, cases, strict=True):
+        colored = f"\x1b[{code}m{label}\x1b[0m"
+        assert colored in line
+        assert line.count("\x1b[") == 2  # one SGR open + one reset
+        before, after = line.split(colored, 1)
+        assert "\x1b[" not in before
+        assert "\x1b[" not in after
+        assert after.startswith(" relay msg")
+        assert "k=1" in after
+    # Unknown level names are left uncolored.
+    assert _colorize("bogus", "BOGU") == "BOGU"
 
 
 def _test_settings(**overrides: Any) -> Settings:
@@ -1059,7 +1109,7 @@ def test_console_renderer_covers_all_value_shapes() -> None:
 
 
 def test_console_renderer_drops_fixed_fields() -> None:
-    renderer = _ConsoleRenderer(colors=True)
+    renderer = _ConsoleRenderer(colors=False)
     event = {
         "timestamp": "2026-12-23 09:37:46.312",
         "level": "debug",
@@ -1074,7 +1124,10 @@ def test_console_renderer_drops_fixed_fields() -> None:
     assert "env=test" in line
 
 
-def test_console_renderer_exception_and_colorize() -> None:
+def test_console_renderer_exception_and_colorize(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("NO_COLOR", raising=False)
     renderer = _ConsoleRenderer(colors=True)
     event = {
         "timestamp": "2026-12-23 09:37:46.312",
@@ -1087,13 +1140,14 @@ def test_console_renderer_exception_and_colorize() -> None:
     assert "ValueError: bad" in line
     lines = line.splitlines()
     # The ERROR line is colored; the raw traceback lines are left uncolored.
-    assert lines[0].startswith("\x1b[31m") and lines[0].endswith("\x1b[0m")
+    assert "\x1b[31mERR \x1b[0m" in lines[0]
+    assert lines[0].count("\x1b[") == 2
+    assert "\x1b[" not in lines[0].split("\x1b[0m", 1)[1]
     assert lines[1] == "Traceback..."
     assert lines[2] == "ValueError: bad"
-    # colorize directly: error -> red
-    colored = _colorize("error", "hi there")
-    assert colored.startswith("\x1b[31m") and colored.endswith("\x1b[0m")
-    assert "hi there" in colored
+    # colorize directly: error -> red, wrapping only the given label
+    assert _colorize("error", "ERR ") == "\x1b[31mERR \x1b[0m"
+    assert _colorize("critical", "CRIT") == "\x1b[1;31mCRIT\x1b[0m"
 
 
 def test_no_color_disables_color() -> None:
@@ -1721,7 +1775,7 @@ def test_startup_banner_emits_commit_line(
         providers=[],
         enrichers=[],
     )
-    output = capsys.readouterr().out
+    output = _plain(capsys.readouterr().out)
     assert "INFO startup" in output
     assert "commit  value=abc1234" in output
 

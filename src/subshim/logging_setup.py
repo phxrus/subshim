@@ -13,9 +13,11 @@ Two renderers (R1):
 
   ``LEVEL`` is a 4-char padded name (``DBG ``/``INFO``/``WARN``/``ERR ``/``CRIT``),
   ``component`` is the last logger segment, fields are sorted by name and
-  values containing spaces, ``=``, ``&`` or quotes are double-quoted. ANSI
-  colors are always emitted except when ``NO_COLOR`` is set (owner decision:
-  colors stay on for non-TTY ``docker logs``/Portainer/filters too).
+  values containing spaces, ``=``, ``&`` or quotes are double-quoted. Only the
+  level label is ANSI-colored (DBG cyan, INFO green, WARN yellow, ERR red,
+  CRIT bold red); the rest of the line stays plain. Colors are always emitted
+  except when ``NO_COLOR`` is set (owner decision: colors stay on for non-TTY
+  ``docker logs``/Portainer/filters too).
 * ``json``: one JSON object per line, existing field names unchanged
   plus ``level`` and ``timestamp``.
 """
@@ -458,12 +460,12 @@ class _ConsoleRenderer:
                 out_key = "failures"
             parts.append(f"{out_key}={_format_console_value(key, value)}")
 
+        if self._colors:
+            level = _colorize(level_name, level)
         line = f"{timestamp} {level} {component} {message}"
         if parts:
             line += f"  {' '.join(parts)}"
 
-        if self._colors:
-            line = _colorize(level_name, line)
         if exc:
             # R4: the ERROR line carries the message and fields; the traceback
             # follows as raw lines (no key=value wrapper, not colored) so it
@@ -540,21 +542,23 @@ def _no_color() -> bool:
     return os.environ.get("NO_COLOR", "") != ""
 
 
-def _colorize(level: str, line: str) -> str:
-    """Wrap the line in the level's ANSI color escape (on unless NO_COLOR)."""
+def _colorize(level: str, text: str) -> str:
+    """Wrap ``text`` (the 4-char level label) in the level's ANSI color."""
     codes = {
-        "debug": "\x1b[36m",
-        "dbg": "\x1b[36m",
-        "info": "\x1b[32m",
-        "warn": "\x1b[33m",
-        "warning": "\x1b[33m",
-        "err": "\x1b[31m",
-        "error": "\x1b[31m",
-        "crit": "\x1b[31m",
-        "critical": "\x1b[31m",
+        "debug": "36",
+        "dbg": "36",
+        "info": "32",
+        "warn": "33",
+        "warning": "33",
+        "err": "31",
+        "error": "31",
+        "crit": "1;31",
+        "critical": "1;31",
     }
-    code = codes.get(level.strip().lower(), "\x1b[0m")
-    return f"{code}{line}\x1b[0m"
+    code = codes.get(level.strip().lower())
+    if code is None:
+        return text
+    return f"\x1b[{code}m{text}\x1b[0m"
 
 
 class _SubshimStreamHandler(logging.StreamHandler):  # type: ignore[type-arg]
