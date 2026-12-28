@@ -868,19 +868,39 @@ class LibraryService:
         return False
 
     async def get_indexes(
-        self, provider: MusicProvider | None = None
+        self,
+        provider: MusicProvider | None = None,
+        *,
+        music_folder_ids: Iterable[str] | None = None,
     ) -> list[ArtistIndex]:
         """Artist index (for getIndexes), grouped by first letter.
 
         Non-Latin letters and digits go to the "#" group. Name duplicates are
         collapsed. Provider errors are logged and an empty list is returned.
+        When ``music_folder_ids`` is provided, only matching registered
+        providers (music folder ids are provider ids) contribute.
         """
+        if music_folder_ids is not None:
+            wanted = set(music_folder_ids)
+            if wanted:
+                providers = [p for p in self._registry.all() if p.id in wanted]
+                if not providers:
+                    return []
+                artist_lists = await asyncio.gather(
+                    *(self._get_provider_index(p) for p in providers)
+                )
+                return self._group_artists(
+                    [artist for artists in artist_lists for artist in artists]
+                )
+
         provider = provider or self._registry.get_default()
         if not provider:
             return []
+        return self._group_artists(await self._get_provider_index(provider))
 
+    async def _get_provider_index(self, provider: MusicProvider) -> list[Artist]:
         try:
-            artists = cast(
+            return cast(
                 list[Artist],
                 await call_metadata(self._registry, provider, "get_all_artists"),
             )
@@ -888,19 +908,25 @@ class LibraryService:
             logger.warning("get_indexes_failed", provider=provider.id, error=str(exc))
             return []
 
-        return self._group_artists(artists)
-
-    def _artist_participants(self) -> list[MusicProvider]:
+    def _artist_participants(
+        self, music_folder_ids: Iterable[str] | None = None
+    ) -> list[MusicProvider]:
         """Providers that contribute to getArtists/getAlbumArtists (ADR-0034).
 
         Enabled and loaded ``search_target`` providers in registration order,
         plus the default provider always included in its registration order
         position. With no search-target provider this falls back to
         default-only; with no loaded provider it is empty.
+        When ``music_folder_ids`` is provided, the participants are restricted
+        to the registered providers whose id is in that set.
         """
         providers = self._registry.all()
         if not providers:
             return []
+        if music_folder_ids is not None:
+            wanted = set(music_folder_ids)
+            if wanted:
+                return [provider for provider in providers if provider.id in wanted]
         search_ids = {provider.id for provider in self._registry.search_targets()}
         default = self._registry.get_default()
         default_id = default.id if default is not None else None
@@ -910,24 +936,34 @@ class LibraryService:
             if provider.id in search_ids or provider.id == default_id
         ]
 
-    async def get_artists(self) -> list[ArtistIndex]:
+    async def get_artists(
+        self, *, music_folder_ids: Iterable[str] | None = None
+    ) -> list[ArtistIndex]:
         """Aggregated ID3 artist index (getArtists), grouped by first letter.
 
         Uses the shared cross-provider aggregation helper (ADR-0034).
         """
-        return await self._aggregated_artists(album_artists=False)
+        return await self._aggregated_artists(
+            album_artists=False, music_folder_ids=music_folder_ids
+        )
 
-    async def get_album_artists(self) -> list[ArtistIndex]:
+    async def get_album_artists(
+        self, *, music_folder_ids: Iterable[str] | None = None
+    ) -> list[ArtistIndex]:
         """Aggregated ID3 album artist index (getAlbumArtists).
 
         Applies the albumartist role filter per provider before the
         cross-provider merge. Providers that supply no ``roles`` metadata keep
         their full list (ADR-0033 section 5 deviation).
         """
-        return await self._aggregated_artists(album_artists=True)
+        return await self._aggregated_artists(
+            album_artists=True, music_folder_ids=music_folder_ids
+        )
 
-    async def _aggregated_artists(self, *, album_artists: bool) -> list[ArtistIndex]:
-        participants = self._artist_participants()
+    async def _aggregated_artists(
+        self, *, album_artists: bool, music_folder_ids: Iterable[str] | None = None
+    ) -> list[ArtistIndex]:
+        participants = self._artist_participants(music_folder_ids)
         if not participants:
             return []
 
