@@ -29,7 +29,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   external or artwork ID; unknown providers resolve to no artwork without
   fallback. HTTP 404/code 70 behavior for missing artwork and HTTP 200 error
   envelopes for network or unexpected upstream errors are unchanged (item
-  173): PR #TBD (feat/1.7.0-getcoverart-prefix).
+  173): PR #471 (feat/1.7.0-getcoverart-prefix).
 - Relayed `getSimilarSongs`/`getSimilarSongs2` fallback and `getTopSongs`
   rewrite `song` entity IDs (`id`, `artistId`, `albumId`) to canonical
   `<subsonic_upstream>:<kind>:<external>` client IDs and `coverArt` to
