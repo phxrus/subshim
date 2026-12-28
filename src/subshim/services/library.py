@@ -43,6 +43,13 @@ from subshim.services.dedupe import dedupe_tracks
 logger = structlog.get_logger()
 
 
+def _qualify_cover(provider_id: str, cover_url: str | None) -> str | None:
+    """Prefix a bare upstream cover ID with its provider so it routes back."""
+    if not cover_url or ":" in cover_url or "/" in cover_url:
+        return cover_url
+    return f"{provider_id}:{cover_url}"
+
+
 def mapping_to_track(mapping: TrackMapping, provider_id: str) -> Track:
     """Converts a TrackMapping from storage into a Track.
 
@@ -70,7 +77,7 @@ def mapping_to_track(mapping: TrackMapping, provider_id: str) -> Track:
         artist_genres=[],
         isrc=mapping.isrc,
         explicit=mapping.explicit,
-        cover_url=mapping.cover_url,
+        cover_url=_qualify_cover(mapping.provider, mapping.cover_url),
         bitrate=mapping.bitrate,
         codec=mapping.codec,
         downloaded_quality=downloaded_quality,
@@ -1221,7 +1228,7 @@ class LibraryService:
             ),
             year=mapping.year,
             genre=mapping.genre,
-            cover_url=mapping.cover_url,
+            cover_url=_qualify_cover(mapping.provider, mapping.cover_url),
             track_count=mapping.track_count,
             duration_seconds=mapping.duration_seconds or 0,
         )
@@ -1232,7 +1239,7 @@ class LibraryService:
             id=f"{mapping.provider}:artist:{mapping.external_id}",
             provider=mapping.provider,
             name=mapping.name,
-            cover_url=mapping.cover_url,
+            cover_url=_qualify_cover(mapping.provider, mapping.cover_url),
             album_count=mapping.album_count,
             track_count=mapping.track_count,
         )
