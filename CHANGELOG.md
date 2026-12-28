@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-28
+
 ### Added
 - Built-in `MusicBrainzEnricher` provider (`subshim.enrichers.musicbrainz`) registered by the core enricher registry as `musicbrainz` (default enabled when `enrichment.enabled` is true, priority 100, metadata-only). It provides MusicBrainz recording/release/artist IDs, ISRC, year and artist genres through the existing enrichment pipeline, with a 1 req/s throttle, HTTP 429 rate-limit propagation for runner backoff, 300 s negative caching, and persistence only under `Track.extra["enrichment"]` (item 175): PR #478.
 - Additive enricher features `ISRC`, `ARTIST_GENRES`, `YEAR` and `MUSICBRAINZ`
@@ -27,6 +29,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   existing Subsonic `status: failed` envelope (code 0) with HTTP 200. No new
   capability, provider ABC method or cache; envelopes/JSON/XML/`.view` are
   unchanged (ADR-0034, item 178): PR #476
+
+### Changed
+- ADR/docs for 1.8.0 (item 177): accepted ADR-0034 for cross-provider
+  `getArtists`/`getAlbumArtists` aggregation through one shared helper and the
+  owner-approved ADR-0025 amendment for the built-in MusicBrainz
+  `EnricherProvider` plus additive `ProviderFeature` members `ISRC`,
+  `ARTIST_GENRES`, `YEAR` and `MUSICBRAINZ`; added the 1.8.0 roadmap section
+  (ADR-0033 text unchanged): PR #474
+- README banner image replaced with `docs/assets/subshim-banner.svg` and the
+  old JPEG removed (item 184): PR #477
 
 ## [1.7.0] - 2026-12-28
 
