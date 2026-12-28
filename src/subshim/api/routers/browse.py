@@ -97,10 +97,18 @@ def _index_entries(indexes_data: list[ArtistIndex]) -> list[IndexEntry]:
     ]
 
 
-async def _index_snapshot(library: LibraryService) -> tuple[list[IndexEntry], str]:
-    """Load the single-provider getIndexes list and last-modified concurrently."""
+def _music_folder_ids(values: list[str] | None) -> list[str] | None:
+    """Normalize repeated musicFolderId query params; empty means absent."""
+    ids = [value.strip() for value in (values or []) if value.strip()]
+    return ids or None
+
+
+async def _index_snapshot(
+    library: LibraryService, music_folder_ids: list[str] | None
+) -> tuple[list[IndexEntry], str]:
+    """Load the getIndexes list and last-modified concurrently."""
     indexes, last_modified = await asyncio.gather(
-        library.get_indexes(),
+        library.get_indexes(music_folder_ids=music_folder_ids),
         library.get_library_last_modified(),
     )
     return (
@@ -109,10 +117,12 @@ async def _index_snapshot(library: LibraryService) -> tuple[list[IndexEntry], st
     )
 
 
-async def _artists_snapshot(library: LibraryService) -> tuple[list[IndexEntry], str]:
+async def _artists_snapshot(
+    library: LibraryService, music_folder_ids: list[str] | None
+) -> tuple[list[IndexEntry], str]:
     """Load the aggregated artist index and last-modified time concurrently."""
     indexes, last_modified = await asyncio.gather(
-        library.get_artists(),
+        library.get_artists(music_folder_ids=music_folder_ids),
         library.get_library_last_modified(),
     )
     return (
@@ -139,10 +149,12 @@ async def get_indexes(
     f: str = Depends(routes.get_format),
     client: str = Depends(get_current_client),
     ifModifiedSince: str | None = Query(None),
-    musicFolderId: str | None = Query(None),
+    musicFolderId: list[str] | None = Query(None),  # noqa: B008 - repeated Subsonic param
 ) -> Response:
     library = routes.get_library()
-    index_entries, last_modified = await _index_snapshot(library)
+    index_entries, last_modified = await _index_snapshot(
+        library, _music_folder_ids(musicFolderId)
+    )
     return routes.render_response(
         IndexesResponse(
             indexes=Indexes(lastModified=last_modified, index=index_entries)
@@ -158,11 +170,13 @@ async def get_artists(
     request: Request,
     f: str = Depends(routes.get_format),
     client: str = Depends(get_current_client),
-    musicFolderId: str | None = Query(None),
+    musicFolderId: list[str] | None = Query(None),  # noqa: B008 - repeated Subsonic param
 ) -> Response:
     library = routes.get_library()
     try:
-        index_entries, last_modified = await _artists_snapshot(library)
+        index_entries, last_modified = await _artists_snapshot(
+            library, _music_folder_ids(musicFolderId)
+        )
     except ProviderUnavailableError as exc:
         logger.warning("get_artists_failed", error=str(exc))
         return _provider_unavailable_response(f)
@@ -181,11 +195,13 @@ async def get_album_artists(
     request: Request,
     f: str = Depends(routes.get_format),
     client: str = Depends(get_current_client),
-    musicFolderId: str | None = Query(None),
+    musicFolderId: list[str] | None = Query(None),  # noqa: B008 - repeated Subsonic param
 ) -> Response:
     library = routes.get_library()
     try:
-        indexes = await library.get_album_artists()
+        indexes = await library.get_album_artists(
+            music_folder_ids=_music_folder_ids(musicFolderId)
+        )
     except ProviderUnavailableError as exc:
         logger.warning("get_album_artists_failed", error=str(exc))
         return _provider_unavailable_response(f)

@@ -246,10 +246,19 @@ class SubsonicUpstreamProvider(MusicProvider):
         raw = resp.get("playlist")
         return to_playlist(raw, self.id) if raw else None
 
+    def _external_ids(self, song_ids: list[str] | None) -> list[str] | None:
+        """Drop this provider's own prefix from client track ids."""
+        if song_ids is None:
+            return None
+        prefix = f"{self.id}:"
+        return [
+            sid[len(prefix) :] if sid.startswith(prefix) else sid for sid in song_ids
+        ]
+
     async def create_playlist(
         self, name: str, *, song_ids: list[str] | None = None
     ) -> Playlist:
-        resp = await self._api.create_playlist(name, song_ids or [])
+        resp = await self._api.create_playlist(name, self._external_ids(song_ids) or [])
         raw = resp.get("playlist")
         if raw is None:
             raise ValueError("Playlist not returned from API")
@@ -266,15 +275,34 @@ class SubsonicUpstreamProvider(MusicProvider):
         remove_song_ids: list[str] | None = None,
         remove_song_indexes: list[int] | None = None,
     ) -> None:
+        if remove_song_ids:
+            prefix = f"{self.id}:"
+            wanted = {
+                sid[len(prefix) :] if sid.startswith(prefix) else sid
+                for sid in remove_song_ids
+            }
+            playlist = await self.get_playlist(playlist_id)
+            derived = [
+                index
+                for index, entry in enumerate(playlist.entries if playlist else [])
+                if (
+                    entry.id[len(prefix) :] if entry.id.startswith(prefix) else entry.id
+                )
+                in wanted
+            ]
+            derived.reverse()
+            if derived:
+                remove_song_indexes = derived + (remove_song_indexes or [])
+                remove_song_ids = None
         kwargs: dict[str, Any] = {
             "name": name,
             "comment": comment,
-            "song_ids": song_ids,
+            "song_ids": self._external_ids(song_ids),
         }
         if song_indexes_to_add is not None:
             kwargs["song_indexes_to_add"] = song_indexes_to_add
         if remove_song_ids is not None:
-            kwargs["remove_song_ids"] = remove_song_ids
+            kwargs["remove_song_ids"] = self._external_ids(remove_song_ids)
         if remove_song_indexes is not None:
             kwargs["remove_song_indexes"] = remove_song_indexes
         await self._api.update_playlist(playlist_id, **kwargs)

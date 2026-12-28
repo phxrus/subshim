@@ -60,7 +60,11 @@ def _media_error(prefix: str, exc: Exception) -> SubsonicError:
         # path is leaked to the client.
         return SubsonicError(code=70, message="Local file not found", status_code=404)
     error = str(exc)
-    return SubsonicError(code=0, message=f"{prefix}: {error or type(exc).__name__}")
+    return SubsonicError(
+        code=0,
+        message=f"{prefix}: {error or type(exc).__name__}",
+        status_code=502,
+    )
 
 
 def _cover_error(code: int, message: str) -> SubsonicError:
@@ -103,17 +107,39 @@ async def stream(
             quality = Quality.LOW
 
     range_header = request.headers.get("Range")
-    try:
-        handle = await stream_service.open_stream(
-            id, quality=quality, range_header=range_header
-        )
-    except RangeNotSatisfiableError as exc:
-        headers = (
-            {"Content-Range": f"bytes */{exc.total}"} if exc.total is not None else None
-        )
-        return Response(status_code=416, headers=headers)
-    except Exception as exc:  # noqa: BLE001 - API layer must never crash the request
-        raise _media_error("Stream failed", exc) from exc
+    handle = None
+    failure: Exception | None = None
+    for attempt in range(2):
+        try:
+            handle = await stream_service.open_stream(
+                id, quality=quality, range_header=range_header
+            )
+            break
+        except RangeNotSatisfiableError as exc:
+            headers = (
+                {"Content-Range": f"bytes */{exc.total}"}
+                if exc.total is not None
+                else None
+            )
+            return Response(status_code=416, headers=headers)
+        except Exception as exc:  # noqa: BLE001 - API layer must never crash the request
+            # Expected provider errors and missing files are final; a bare
+            # connection failure to the signed CDN url is transient - retry once.
+            if (
+                upstream_error(exc) is not None
+                or isinstance(exc, FileNotFoundError)
+                or attempt == 1
+            ):
+                raise _media_error("Stream failed", exc) from exc
+            failure = exc
+            logger.warning(
+                "stream_open_retry",
+                track_id=id,
+                error=str(exc) or type(exc).__name__,
+            )
+            await asyncio.sleep(0.5)
+    if handle is None:
+        raise _media_error("Stream failed", failure or RuntimeError("stream failed"))
 
     status_code = int(getattr(handle, "status_code", 200))
     logger.debug("stream_started", track_id=id, range=range_header, status=status_code)
