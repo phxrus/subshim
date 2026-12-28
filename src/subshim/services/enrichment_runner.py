@@ -266,24 +266,31 @@ class EnrichmentRunner:
             fields = {k: v for k, v in fields.items() if k not in claimed_fields}
             if not fields:
                 continue
-            cap_feature = self._primary_feature(enricher, fields)
-            if cap_feature is None:
+            fields_by_feature: dict[ProviderFeature, dict[str, Any]] = {}
+            for field_name, value in fields.items():
+                feature = FIELD_TO_FEATURE.get(field_name)
+                if feature is not None:
+                    fields_by_feature.setdefault(feature, {})[field_name] = value
+            if not fields_by_feature:
                 continue
             now = datetime.now(UTC)
-            enriched = merge_patch(
-                {
-                    "fields": merged,
-                    "sources": sources,
-                    "version": ENRICHMENT_SCHEMA_VERSION,
-                },
-                fields,
-                enricher_id=enricher_id,
-                capability_feature=cap_feature,
-                now=now,
-                refresh_interval_seconds=enricher.refresh_interval_seconds,
-            )
-            merged = enriched["fields"]
-            sources = enriched["sources"]
+            for cap_feature in sorted(
+                fields_by_feature, key=lambda feature: feature.value
+            ):
+                enriched = merge_patch(
+                    {
+                        "fields": merged,
+                        "sources": sources,
+                        "version": ENRICHMENT_SCHEMA_VERSION,
+                    },
+                    fields_by_feature[cap_feature],
+                    enricher_id=enricher_id,
+                    capability_feature=cap_feature,
+                    now=now,
+                    refresh_interval_seconds=enricher.refresh_interval_seconds,
+                )
+                merged = enriched["fields"]
+                sources = enriched["sources"]
             claimed_fields.update(fields.keys())
 
         result.patch = {
@@ -468,24 +475,3 @@ class EnrichmentRunner:
     @staticmethod
     def _capabilities(enricher: EnricherProvider) -> frozenset[ProviderFeature]:
         return getattr(enricher, "capabilities", frozenset())
-
-    # ------------------------------------------------------------------ #
-    # Internal: merge helpers
-    # ------------------------------------------------------------------ #
-
-    @staticmethod
-    def _primary_feature(
-        enricher: EnricherProvider, fields: dict[str, Any]
-    ) -> ProviderFeature | None:
-        """Return the capability feature whose patch keys cover ``fields``."""
-        caps = EnrichmentRunner._capabilities(enricher)
-        for cap_feature in caps:
-            allowed = ENRICHER_PATCH_KEYS.get(cap_feature, frozenset())
-            if fields and all(k in allowed for k in fields):
-                return cap_feature
-        # Fall back to FIELD_TO_FEATURE for single-field patches.
-        for field_name in fields:
-            fallback = FIELD_TO_FEATURE.get(field_name)
-            if fallback is not None and fallback in caps:
-                return fallback
-        return None

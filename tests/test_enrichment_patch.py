@@ -24,6 +24,8 @@ from subshim.core.provider import ProviderFeature
 from subshim.services.enrichment import (
     ENRICHMENT_KEY,
     ENRICHMENT_SCHEMA_VERSION,
+    FIELD_TO_FEATURE,
+    PATCH_FIELDS,
     _is_json_compatible,
     merge_candidates,
     merge_patch,
@@ -76,13 +78,20 @@ def test_validate_patch_returns_empty_for_empty_patch() -> None:
     assert out == {}
 
 
-def test_validate_patch_all_four_features() -> None:
+def test_validate_patch_all_eight_features() -> None:
     patch = _patch(
         bpm=120,
         mood="happy",
         acoustid_id="acoustid:abc",
         acoustid_fingerprint="fp:123",
         genre="rock",
+        isrc="USRC17607839",
+        artist_genres=["rock", "electronic"],
+        year=2020,
+        musicbrainz_trackid="track-mbid",
+        musicbrainz_albumid="album-mbid",
+        musicbrainz_artistid="artist-mbid",
+        musicbrainz_albumartistid="album-artist-mbid",
     )
     out = validate_patch(patch, ENRICHER_FEATURES)
     assert out == {
@@ -91,7 +100,44 @@ def test_validate_patch_all_four_features() -> None:
         "acoustid_id": "acoustid:abc",
         "acoustid_fingerprint": "fp:123",
         "genre": "rock",
+        "isrc": "USRC17607839",
+        "artist_genres": ["rock", "electronic"],
+        "year": 2020,
+        "musicbrainz_trackid": "track-mbid",
+        "musicbrainz_albumid": "album-mbid",
+        "musicbrainz_artistid": "artist-mbid",
+        "musicbrainz_albumartistid": "album-artist-mbid",
     }
+
+
+def test_validate_patch_drops_undeclared_new_feature_fields() -> None:
+    """Declared capabilities gate the new feature patch keys."""
+    patch = _patch(
+        isrc="USRC17607839",
+        artist_genres=["rock"],
+        year=2020,
+        musicbrainz_trackid="track-mbid",
+        musicbrainz_albumid="album-mbid",
+        musicbrainz_artistid="artist-mbid",
+        musicbrainz_albumartistid="album-artist-mbid",
+    )
+    assert validate_patch(patch, frozenset({ProviderFeature.ISRC})) == {
+        "isrc": "USRC17607839"
+    }
+    assert validate_patch(patch, frozenset({ProviderFeature.ARTIST_GENRES})) == {
+        "artist_genres": ["rock"]
+    }
+    assert validate_patch(patch, frozenset({ProviderFeature.YEAR})) == {"year": 2020}
+    assert validate_patch(patch, frozenset({ProviderFeature.MUSICBRAINZ})) == {
+        "musicbrainz_trackid": "track-mbid",
+        "musicbrainz_albumid": "album-mbid",
+        "musicbrainz_artistid": "artist-mbid",
+        "musicbrainz_albumartistid": "album-artist-mbid",
+    }
+
+
+def test_patch_fields_covers_every_mapped_patch_key() -> None:
+    assert set(PATCH_FIELDS) == set(FIELD_TO_FEATURE)
 
 
 # ---------------------------------------------------------------------------

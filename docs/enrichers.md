@@ -28,8 +28,9 @@ validated by enricher conformance. Migrating it to the plugin API is deferred to
 External enrichers are ordinary Python packages implementing the plugin_api v1.0
 `EnricherProvider` contract and registering in the `subshim.enrichers`
 entry-point group (with the `subshim-plugin-api-1` extra). They declare
-capabilities from `ACOUSTID`, `BPM`, `MOOD`, and `GENRE`, plus optional
-`priority`, `rate_limited`, `refresh_interval_seconds`, and `requires_audio`.
+capabilities from `ACOUSTID`, `BPM`, `MOOD`, `GENRE`, `ISRC`, `ARTIST_GENRES`,
+`YEAR`, and `MUSICBRAINZ`, plus optional `priority`, `rate_limited`,
+`refresh_interval_seconds`, and `requires_audio`.
 Authoring details: [docs/plugin-api/enricher.md](plugin-api/enricher.md).
 
 There is no published third-party enricher list yet. The public scaffold is

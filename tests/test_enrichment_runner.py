@@ -741,7 +741,7 @@ class _WrongCapabilityEnricher(EnricherProvider):
         self, track: Track, *, audio: AudioSource | None = None
     ) -> MetadataPatch:
         # Returns bpm, which maps to ProviderFeature.BPM via FIELD_TO_FEATURE,
-        # but the enricher only declares GENRE -> _primary_feature returns None.
+        # but the enricher only declares GENRE, so validation drops it.
         return MetadataPatch(bpm=120)
 
 
@@ -754,6 +754,58 @@ async def test_unknown_capability_feature_skipped() -> None:
     result = await runner.enrich(track, enrichers=[_WrongCapabilityEnricher()])
     assert result.ok
     assert result.patch["fields"] == {}  # nothing merged
+    await runner.close()
+
+
+class _MultiFeatureEnricher(EnricherProvider):
+    id = "multifeature"
+    name = "MultiFeature"
+    capabilities = frozenset(
+        {
+            ProviderFeature.ISRC,
+            ProviderFeature.ARTIST_GENRES,
+            ProviderFeature.YEAR,
+            ProviderFeature.MUSICBRAINZ,
+        }
+    )
+    rate_limited = False
+
+    async def enrich(
+        self, track: Track, *, audio: AudioSource | None = None
+    ) -> MetadataPatch:
+        return MetadataPatch(
+            isrc="USRC17607839",
+            artist_genres=["rock"],
+            year=2020,
+            musicbrainz_trackid="track-mbid",
+            musicbrainz_albumid="album-mbid",
+            musicbrainz_artistid="artist-mbid",
+            musicbrainz_albumartistid="album-artist-mbid",
+        )
+
+
+@pytest.mark.asyncio
+async def test_enrich_merges_patch_fields_across_declared_features() -> None:
+    """A single enricher may return fields from several declared features."""
+    get, set_, _ = _storage()
+    runner = EnrichmentRunner(get_enrichment=get, set_enrichment=set_)
+    track = _make_track()
+    result = await runner.enrich(track, enrichers=[_MultiFeatureEnricher()])
+    assert result.ok
+    assert result.patch["fields"] == {
+        "isrc": "USRC17607839",
+        "artist_genres": ["rock"],
+        "year": 2020,
+        "musicbrainz_trackid": "track-mbid",
+        "musicbrainz_albumid": "album-mbid",
+        "musicbrainz_artistid": "artist-mbid",
+        "musicbrainz_albumartistid": "album-artist-mbid",
+    }
+    assert set(result.patch["sources"]) == set(result.patch["fields"])
+    assert all(
+        source["enricher"] == "multifeature"
+        for source in result.patch["sources"].values()
+    )
     await runner.close()
 
 
