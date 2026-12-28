@@ -1031,7 +1031,7 @@ def test_media_error_paths_log_client_error(
 
     response = client.get(path)
 
-    assert response.status_code == 200
+    assert response.status_code == 502
     assert response.json()["subsonic-response"]["status"] == "failed"
     events = _json_events(capsys.readouterr().out)
     errors = [event for event in events if event["event"] == "client_error"]
