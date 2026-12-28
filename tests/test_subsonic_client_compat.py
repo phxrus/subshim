@@ -627,7 +627,7 @@ def test_create_playlist_returns_created_playlist(client: TestClient) -> None:
     body = response.json()["subsonic-response"]
     assert body["status"] == "ok"
     playlist = body["playlist"]
-    assert playlist["id"] == "subsonic_upstream:pl-9"
+    assert playlist["id"] == "subsonic_upstream:playlist:pl-9"
     assert playlist["name"] == "New Mix"
     assert playlist["songCount"] == 1
     assert playlist["entry"][0]["id"] == SONG_ID

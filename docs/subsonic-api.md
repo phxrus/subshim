@@ -88,6 +88,7 @@ Relayed responses (`getScanStatus`, `getArtistInfo2`, `getAlbumInfo2`, legacy `g
 |`GET /rest/getMusicFolders`|—|List of "music folders" (in Subshim: the list of upstreams).|
 |`GET /rest/getIndexes`|`ifModifiedSince` (optional)|Artist index grouped by first letter (`A`–`Z`; non-Latin and digits go into `#`). `lastModified` reflects the upstream last scan time when available.|
 |`GET /rest/getArtists`|`musicFolderId` (optional)|ID3 artist index (`artists.index[].artist`), same grouping as `getIndexes`, with the same `lastModified` value.|
+|`GET /rest/getAlbumArtists`|`musicFolderId` (optional)|ID3 album artist index (`albumArtists.index[].artist`), same grouping and artist record fields as `getArtists`, plus `albumArtists.ignoredArticles` (empty string: no leading-article grouping). Keeps artists whose `roles` contains `albumartist` (case-insensitive); providers that supply no `roles` metadata return the same list as `getArtists`. Answers from the selected/default provider only (cross-provider aggregation deferred to 1.8.0).|
 |`GET /rest/getMusicDirectory`|`id` (required)|Contents of a folder/album/artist by ID. Accepts canonical IDs and raw upstream artist/album IDs.|
 |`GET /rest/getAlbum`|`id` (required)|Album info plus track list.|
 |`GET /rest/getArtist`|`id` (required)|Artist info plus albums.|
@@ -101,8 +102,9 @@ Relayed responses (`getScanStatus`, `getArtistInfo2`, `getAlbumInfo2`, legacy `g
 
 Artist records returned in `getIndexes` (`indexes.index[].artist[]`),
 `getArtists` (`artists.index[].artist[]`), `search3` (`searchResult3.artist[]`),
-`getMusicDirectory` when the directory is an artist (`directory`), and
-`getArtist` (`artist`) carry the Subsonic/OpenSubsonic artist fields:
+`getAlbumArtists` (`albumArtists.index[].artist[]`), `getMusicDirectory` when
+the directory is an artist (`directory`), and `getArtist` (`artist`) carry the
+Subsonic/OpenSubsonic artist fields:
 `id`, `name`, `coverArt`, `albumCount`, `roles`, `sortName`, `musicBrainzId`
 and `artistImageUrl`. `coverArt` is the same value `getArtist` returns for the
 artist. The fields come from the provider's list payload (for example upstream
@@ -207,6 +209,31 @@ deterministic at the Subshim wire boundary, and the selected provider/upstream
 applies its standard `updatePlaylist` semantics to the complete request.
 Indexes must be non-negative integers; a non-integer or negative index returns
 Subsonic error code 10.
+
+Playlist IDs emitted by `getPlaylists`, `getPlaylist` and `createPlaylist` use
+the canonical form `<provider>:playlist:<external>`. `getPlaylists` keeps its
+single-provider selection (the default provider when it declares `PLAYLISTS`
+and implements `get_playlists`, otherwise the first provider that does; an
+empty `playlists` envelope when none qualifies) and does not merge providers.
+`getPlaylist` routes by the provider prefix of `id` (first `:` split), and the
+selected provider must declare `PLAYLISTS` and implement `get_playlist`. An
+unqualified id routes to the default provider; legacy two-segment
+`<provider>:<external>` ids remain accepted; an optional `playlist:` kind
+segment is stripped before the provider call. An unknown provider prefix, a
+provider without the capability or method, and a missing playlist return error
+code 70 (`Playlist not found`).
+
+`updatePlaylist` (`playlistId`) and `deletePlaylist` (`id`) route by the
+playlist-id provider prefix with the same legacy, unqualified and kind-strip
+rules, and never write across providers. `createPlaylist` uses the default
+provider. Playlist writes require the selected provider to declare `PLAYLISTS`
+and override the write method; a provider without the capability or write
+override is never called, and the endpoint keeps the failed envelope with code
+0 and the existing `Create playlist failed: ...` / `Update playlist failed:
+...` / `Delete playlist failed: ...` message (`No provider available` when no
+provider exists). An unknown update/delete target returns error code 70
+(`Playlist not found`). `PLAYLISTS` remains read-only in plugin_api v1.0 and
+playlist sync (ADR-0021) stays pull-only.
 
 ### Lyrics
 

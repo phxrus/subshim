@@ -17,6 +17,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   behaviour. Index values must be non-negative integers; invalid indexes
   return Subsonic error code 10 (item 170): PR #468
   (feat/1.7.0-updateplaylist-remove-params).
+- Native `getAlbumArtists` endpoint (`GET /rest/getAlbumArtists` and `.view`,
+  JSON and XML) returning `albumArtists` with `ignoredArticles` (empty string)
+  and the ID3 `index` of album artists; built from `get_all_artists` for the
+  selected/default provider only (no cross-provider aggregation, deferred to
+  1.8.0), keeps artists whose `roles` contains `albumartist`
+  case-insensitively, and returns the same list as `getArtists` when a
+  provider supplies no `roles` metadata (ADR-0033 section 5, item 171):
+  PR #469
 
 ### Changed
 - `getCoverArt` resolves its `id` by splitting at the first `:` into provider
@@ -39,6 +47,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   Envelope identity normalization and degraded empty responses are unchanged;
   `getTopTracks` stays excluded as catch-all relay passthrough (item 172):
   PR #467.
+- Playlist IDs emitted by `getPlaylists`, `getPlaylist` and `createPlaylist`
+  use the canonical `<provider>:playlist:<external>` form. `getPlaylists`
+  keeps single-provider selection and does not merge providers. `getPlaylist`,
+  `updatePlaylist` and `deletePlaylist` route by the playlist-id provider
+  prefix (unqualified ids use the default provider), accept legacy
+  `<provider>:<external>` ids, strip an optional `playlist:` kind segment, and
+  gate playlist writes on the read-only `PLAYLISTS` capability plus an
+  overridden write method with no cross-provider fallback (item 174):
+  PR #470.
 
 ## [1.6.4] - 2026-12-28
 

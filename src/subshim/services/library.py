@@ -890,6 +890,40 @@ class LibraryService:
 
         return self._group_artists(artists)
 
+    async def get_album_artists(
+        self, provider: MusicProvider | None = None
+    ) -> list[ArtistIndex]:
+        """Album artist index (for getAlbumArtists), grouped by first letter.
+
+        Built from ``get_all_artists`` for the selected or default provider
+        only (no cross-provider aggregation in 1.7.0). Keeps artists whose
+        ``roles`` contains ``"albumartist"`` case-insensitively; artists with
+        no ``roles`` metadata are kept, so a provider that supplies no roles
+        returns the same list as ``get_indexes`` (ADR-0033 section 5).
+        """
+        provider = provider or self._registry.get_default()
+        if not provider:
+            return []
+
+        try:
+            artists = cast(
+                list[Artist],
+                await call_metadata(self._registry, provider, "get_all_artists"),
+            )
+        except Exception as exc:  # noqa: BLE001 - one provider's index failure must not abort indexing
+            logger.warning(
+                "get_album_artists_failed", provider=provider.id, error=str(exc)
+            )
+            return []
+
+        filtered = [
+            artist
+            for artist in artists
+            if not artist.roles
+            or any(role.casefold() == "albumartist" for role in artist.roles)
+        ]
+        return self._group_artists(filtered)
+
     async def get_library_last_modified(
         self, provider: MusicProvider | None = None
     ) -> str | None:
