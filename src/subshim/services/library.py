@@ -1321,6 +1321,34 @@ class LibraryService:
         if record is None:
             return
         if record.state != "tmp":
+            # Builds before patch29 promoted only the audio file, leaving the
+            # .lrc sidecar behind in downloads_dir. Heal it on the next
+            # star/rating call for that track.
+            if record.state == "persisted" and record.local_path:
+                _settings = get_settings()
+                _src_lrc = (
+                    Path(_settings.download.downloads_dir) / record.local_path
+                ).with_suffix(".lrc")
+                if _src_lrc.exists():
+                    _dst_lrc = (
+                        Path(_settings.download.persisted_dir) / record.local_path
+                    ).with_suffix(".lrc")
+                    try:
+                        _dst_lrc.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.move(str(_src_lrc), str(_dst_lrc))
+                        logger.info(
+                            "promote_lyrics_moved_late",
+                            provider=provider,
+                            external_id=external_id,
+                            to=str(_dst_lrc),
+                        )
+                    except OSError as exc:
+                        logger.warning(
+                            "promote_lyrics_move_failed",
+                            provider=provider,
+                            external_id=external_id,
+                            error=str(exc),
+                        )
             return
         if not record.local_path:
             return
@@ -1349,6 +1377,19 @@ class LibraryService:
 
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(src), str(dst))
+
+        # The .lrc sidecar is written next to the audio file; move it too.
+        src_lrc = src.with_suffix(".lrc")
+        if src_lrc.exists():
+            try:
+                shutil.move(str(src_lrc), str(dst.with_suffix(".lrc")))
+            except OSError as exc:
+                logger.warning(
+                    "promote_lyrics_move_failed",
+                    provider=provider,
+                    external_id=external_id,
+                    error=str(exc),
+                )
 
         record.state = "persisted"
         await self._storage.upsert(record)
