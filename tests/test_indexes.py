@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from subshim.core.models import Album, Artist, Quality, StreamHandle, Track
 from subshim.core.provider import MusicProvider, ProviderRegistry
-from subshim.services.library import LibraryService
+from subshim.services.library import LibraryService, ProviderUnavailableError
 
 
 class FakeProvider(MusicProvider):
@@ -254,14 +254,21 @@ async def test_album_artists_keeps_no_role_artists_alongside_roles() -> None:
     assert names == ["Album Artist", "Empty Roles", "No Roles"]
 
 
-async def test_album_artists_uses_selected_provider_only() -> None:
-    """No cross-provider merge: selected/default provider answers alone."""
+async def test_album_artists_aggregates_all_participants() -> None:
+    """Album artists are aggregated across search-target providers."""
 
     class FallbackProvider(FakeProvider):
         id = "fake_fallback"
 
     fallback = FallbackProvider(
-        [_artist_with_roles("Fallback Album Artist", ["albumartist"])]
+        [
+            Artist(
+                id="fake_fallback:Fallback Album Artist",
+                provider="fake_fallback",
+                name="Fallback Album Artist",
+                roles=["albumartist"],
+            )
+        ]
     )
     default = FakeProvider(
         [_artist_with_roles("Default Album Artist", ["albumartist"])]
@@ -271,14 +278,15 @@ async def test_album_artists_uses_selected_provider_only() -> None:
     registry.register(default, default=True)
     library = LibraryService(registry, MagicMock())
 
-    default_indexes = await library.get_album_artists()
-    fallback_indexes = await library.get_album_artists(fallback)
+    indexes = await library.get_album_artists()
 
-    assert [a.name for idx in default_indexes for a in idx.artists] == [
-        "Default Album Artist"
+    assert [a.name for idx in indexes for a in idx.artists] == [
+        "Default Album Artist",
+        "Fallback Album Artist",
     ]
-    assert [a.name for idx in fallback_indexes for a in idx.artists] == [
-        "Fallback Album Artist"
+    assert [a.id for idx in indexes for a in idx.artists] == [
+        "fake:Default Album Artist",
+        "fake_fallback:Fallback Album Artist",
     ]
 
 
@@ -292,7 +300,7 @@ async def test_album_artists_without_provider_returns_empty() -> None:
     assert await library.get_album_artists() == []
 
 
-async def test_album_artists_provider_error_returns_empty(
+async def test_album_artists_all_providers_fail(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import subshim.services.library as library_module
@@ -302,7 +310,8 @@ async def test_album_artists_provider_error_returns_empty(
 
     library = _library(FakeProvider(error=RuntimeError("upstream down")))
 
-    assert await library.get_album_artists() == []
+    with pytest.raises(ProviderUnavailableError):
+        await library.get_album_artists()
     logger.warning.assert_called_once()
 
 

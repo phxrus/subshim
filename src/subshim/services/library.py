@@ -890,39 +890,128 @@ class LibraryService:
 
         return self._group_artists(artists)
 
-    async def get_album_artists(
-        self, provider: MusicProvider | None = None
-    ) -> list[ArtistIndex]:
-        """Album artist index (for getAlbumArtists), grouped by first letter.
+    def _artist_participants(self) -> list[MusicProvider]:
+        """Providers that contribute to getArtists/getAlbumArtists (ADR-0034).
 
-        Built from ``get_all_artists`` for the selected or default provider
-        only (no cross-provider aggregation in 1.7.0). Keeps artists whose
-        ``roles`` contains ``"albumartist"`` case-insensitively; artists with
-        no ``roles`` metadata are kept, so a provider that supplies no roles
-        returns the same list as ``get_indexes`` (ADR-0033 section 5).
+        Enabled and loaded ``search_target`` providers in registration order,
+        plus the default provider always included in its registration order
+        position. With no search-target provider this falls back to
+        default-only; with no loaded provider it is empty.
         """
-        provider = provider or self._registry.get_default()
-        if not provider:
+        providers = self._registry.all()
+        if not providers:
+            return []
+        search_ids = {provider.id for provider in self._registry.search_targets()}
+        default = self._registry.get_default()
+        default_id = default.id if default is not None else None
+        return [
+            provider
+            for provider in providers
+            if provider.id in search_ids or provider.id == default_id
+        ]
+
+    async def get_artists(self) -> list[ArtistIndex]:
+        """Aggregated ID3 artist index (getArtists), grouped by first letter.
+
+        Uses the shared cross-provider aggregation helper (ADR-0034).
+        """
+        return await self._aggregated_artists(album_artists=False)
+
+    async def get_album_artists(self) -> list[ArtistIndex]:
+        """Aggregated ID3 album artist index (getAlbumArtists).
+
+        Applies the albumartist role filter per provider before the
+        cross-provider merge. Providers that supply no ``roles`` metadata keep
+        their full list (ADR-0033 section 5 deviation).
+        """
+        return await self._aggregated_artists(album_artists=True)
+
+    async def _aggregated_artists(self, *, album_artists: bool) -> list[ArtistIndex]:
+        participants = self._artist_participants()
+        if not participants:
             return []
 
+        outcomes = await asyncio.gather(
+            *(
+                self._fetch_artist_list(provider, album_artists=album_artists)
+                for provider in participants
+            ),
+            return_exceptions=True,
+        )
+
+        merged: list[Artist] = []
+        seen: set[str] = set()
+        failures: list[str] = []
+        for provider, outcome in zip(participants, outcomes, strict=True):
+            if isinstance(outcome, BaseException):
+                failures.append(provider.id)
+                continue
+            for artist in outcome:
+                canonical_id = canonical_entity_id(artist.id, "artist")
+                if canonical_id in seen:
+                    continue
+                seen.add(canonical_id)
+                merged.append(artist)
+
+        self._raise_if_all_failed(failures, len(participants))
+        return self._group_aggregated_artists(merged)
+
+    async def _fetch_artist_list(
+        self, provider: MusicProvider, *, album_artists: bool
+    ) -> list[Artist]:
+        timeout = self._registry.timeout_for(provider.id)
         try:
             artists = cast(
                 list[Artist],
-                await call_metadata(self._registry, provider, "get_all_artists"),
+                await call_metadata_timed(
+                    self._registry,
+                    provider,
+                    "get_all_artists",
+                    timeout=timeout,
+                ),
             )
-        except Exception as exc:  # noqa: BLE001 - one provider's index failure must not abort indexing
-            logger.warning(
-                "get_album_artists_failed", provider=provider.id, error=str(exc)
-            )
+        except NotImplementedError:
+            # A provider without artist listing support contributes an empty
+            # list rather than being treated as a failure (ADR-0034 section 3).
             return []
+        except Exception as exc:  # noqa: BLE001 - one provider's failure is skipped
+            logger.warning(
+                "get_artists_provider_failed",
+                provider=provider.id,
+                error=str(exc) or type(exc).__name__,
+                error_type=type(exc).__name__,
+            )
+            raise
 
-        filtered = [
+        if not album_artists:
+            return artists
+        return [
             artist
             for artist in artists
             if not artist.roles
             or any(role.casefold() == "albumartist" for role in artist.roles)
         ]
-        return self._group_artists(filtered)
+
+    @staticmethod
+    def _group_aggregated_artists(artists: list[Artist]) -> list[ArtistIndex]:
+        """Group aggregated artists by first letter with ADR-0034 ordering."""
+        groups: dict[str, list[Artist]] = {}
+        for artist in artists:
+            first = artist.name.strip()[:1].upper()
+            letter = first if first.isascii() and first.isalpha() else "#"
+            groups.setdefault(letter, []).append(artist)
+
+        indexes: list[ArtistIndex] = []
+        for name in sorted(groups):
+            group = sorted(
+                groups[name],
+                key=lambda a: (
+                    a.name.casefold(),
+                    canonical_entity_id(a.id, "artist"),
+                ),
+            )
+            indexes.append(ArtistIndex(name=name, artists=group))
+        return indexes
 
     async def get_library_last_modified(
         self, provider: MusicProvider | None = None
