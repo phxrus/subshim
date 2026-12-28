@@ -80,6 +80,15 @@ def _artist(name: str, artist_id: str | None = None) -> Artist:
     )
 
 
+def _artist_with_roles(name: str, roles: list[str] | None) -> Artist:
+    return Artist(
+        id=f"fake:{name}",
+        provider="fake",
+        name=name,
+        roles=roles,
+    )
+
+
 def _metadata_artist() -> Artist:
     return Artist(
         id="fake:Aphex Twin",
@@ -187,6 +196,113 @@ async def test_provider_error_returns_empty(
     library = _library(FakeProvider(error=RuntimeError("upstream down")))
 
     assert await library.get_indexes() == []
+    logger.warning.assert_called_once()
+
+
+async def test_album_artists_filters_role_case_insensitively() -> None:
+    """Keeps artists whose roles contain albumartist, grouped like indexes."""
+    library = _library(
+        FakeProvider(
+            [
+                _artist_with_roles("Aphex Twin", ["albumartist", "artist"]),
+                _artist_with_roles("Björk", ["AlbumArtist"]),
+                _artist_with_roles("2Pac", ["artist", "maincredit"]),
+                _artist_with_roles("Other", ["arranger"]),
+            ]
+        )
+    )
+
+    indexes = await library.get_album_artists()
+
+    assert [idx.name for idx in indexes] == ["A", "B"]
+    assert [a.name for a in indexes[0].artists] == ["Aphex Twin"]
+    assert [a.name for a in indexes[1].artists] == ["Björk"]
+
+
+@pytest.mark.parametrize("roles", [None, []])
+async def test_album_artists_without_roles_matches_indexes(
+    roles: list[str] | None,
+) -> None:
+    """No roles metadata → the same list as getIndexes (ADR-0033 deviation)."""
+    library = _library(
+        FakeProvider(
+            [
+                _artist_with_roles("Aphex Twin", roles),
+                _artist_with_roles("Björk", roles),
+            ]
+        )
+    )
+
+    assert await library.get_album_artists() == await library.get_indexes()
+
+
+async def test_album_artists_keeps_no_role_artists_alongside_roles() -> None:
+    library = _library(
+        FakeProvider(
+            [
+                _artist_with_roles("No Roles", None),
+                _artist_with_roles("Empty Roles", []),
+                _artist_with_roles("Album Artist", ["albumartist"]),
+                _artist_with_roles("Track Artist", ["artist"]),
+            ]
+        )
+    )
+
+    indexes = await library.get_album_artists()
+
+    names = [a.name for idx in indexes for a in idx.artists]
+    assert names == ["Album Artist", "Empty Roles", "No Roles"]
+
+
+async def test_album_artists_uses_selected_provider_only() -> None:
+    """No cross-provider merge: selected/default provider answers alone."""
+
+    class FallbackProvider(FakeProvider):
+        id = "fake_fallback"
+
+    fallback = FallbackProvider(
+        [_artist_with_roles("Fallback Album Artist", ["albumartist"])]
+    )
+    default = FakeProvider(
+        [_artist_with_roles("Default Album Artist", ["albumartist"])]
+    )
+    registry = ProviderRegistry()
+    registry.register(fallback)
+    registry.register(default, default=True)
+    library = LibraryService(registry, MagicMock())
+
+    default_indexes = await library.get_album_artists()
+    fallback_indexes = await library.get_album_artists(fallback)
+
+    assert [a.name for idx in default_indexes for a in idx.artists] == [
+        "Default Album Artist"
+    ]
+    assert [a.name for idx in fallback_indexes for a in idx.artists] == [
+        "Fallback Album Artist"
+    ]
+
+
+async def test_album_artists_empty_library() -> None:
+    assert await _library(FakeProvider()).get_album_artists() == []
+
+
+async def test_album_artists_without_provider_returns_empty() -> None:
+    library = LibraryService(ProviderRegistry(), MagicMock())
+
+    assert await library.get_album_artists() == []
+
+
+async def test_album_artists_provider_error_returns_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import subshim.services.library as library_module
+
+    logger = MagicMock()
+    monkeypatch.setattr(library_module, "logger", logger)
+
+    library = _library(FakeProvider(error=RuntimeError("upstream down")))
+
+    assert await library.get_album_artists() == []
     logger.warning.assert_called_once()
 
 
@@ -448,3 +564,97 @@ def test_default_get_all_artists_uses_search_all() -> None:
 
     artists = asyncio.run(MusicProvider.get_all_artists(SearchOnlyProvider()))
     assert [a.name for a in artists] == ["Aphex Twin"]
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/rest/getAlbumArtists", "/rest/getAlbumArtists.view"],
+)
+def test_router_get_album_artists_filters_and_groups(
+    app: FastAPI, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """GET /rest/getAlbumArtists returns album artists in the albumArtists shape."""
+    import subshim.api.routes as routes_module
+
+    library = _library(
+        FakeProvider(
+            [
+                _metadata_artist(),
+                _artist("Minimal"),
+                _artist_with_roles("Only Track Artist", ["artist"]),
+                _artist_with_roles("Case Album Artist", ["AlbumArtist"]),
+            ]
+        )
+    )
+    monkeypatch.setattr(routes_module, "get_library", lambda: library)
+
+    response = TestClient(app).get(path)
+
+    assert response.status_code == 200
+    data = response.json()["subsonic-response"]
+    assert data["status"] == "ok"
+    album_artists = data["albumArtists"]
+    assert set(album_artists) == {"ignoredArticles", "index"}
+    assert album_artists["ignoredArticles"] == ""
+    entries = {
+        entry["name"]: entry
+        for index in album_artists["index"]
+        for entry in index["artist"]
+    }
+    assert entries["Aphex Twin"] == _METADATA_ENTRY
+    assert entries["Minimal"] == {
+        "id": "fake:artist:Minimal",
+        "name": "Minimal",
+        "albumCount": 0,
+    }
+    assert entries["Case Album Artist"]["roles"] == ["AlbumArtist"]
+    assert "Only Track Artist" not in entries
+    assert [index["name"] for index in album_artists["index"]] == ["A", "C", "M"]
+
+
+def test_router_get_album_artists_returns_same_list_as_get_artists_without_roles(
+    app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No roles metadata → getAlbumArtists mirrors getArtists."""
+    import subshim.api.routes as routes_module
+
+    library = _library(FakeProvider([_artist("Aphex Twin"), _artist("Björk")]))
+    monkeypatch.setattr(routes_module, "get_library", lambda: library)
+
+    client = TestClient(app)
+    artists = client.get("/rest/getArtists").json()["subsonic-response"]["artists"]
+    album_artists = client.get("/rest/getAlbumArtists").json()["subsonic-response"][
+        "albumArtists"
+    ]
+
+    assert album_artists["ignoredArticles"] == ""
+    assert album_artists["index"] == artists["index"]
+
+
+@pytest.mark.parametrize("response_format", ["json", "xml"])
+def test_router_get_album_artists_formats(
+    app: FastAPI, monkeypatch: pytest.MonkeyPatch, response_format: str
+) -> None:
+    import subshim.api.routes as routes_module
+
+    library = _library(FakeProvider([_metadata_artist()]))
+    monkeypatch.setattr(routes_module, "get_library", lambda: library)
+
+    response = TestClient(app).get(
+        "/rest/getAlbumArtists.view", params={"f": response_format}
+    )
+
+    assert response.status_code == 200
+    if response_format == "xml":
+        root = ET.fromstring(response.content)  # noqa: S314 - server XML
+        assert root.find("albumArtists") is not None
+        assert (root.findtext("albumArtists/ignoredArticles") or "") == ""
+        assert root.findtext("albumArtists/index/artist/id") == (
+            "fake:artist:Aphex Twin"
+        )
+        assert root.findtext("albumArtists/index/artist/name") == "Aphex Twin"
+        assert root.findtext("albumArtists/index/artist/roles") == "albumartist"
+    else:
+        data = response.json()["subsonic-response"]
+        assert data["albumArtists"]["ignoredArticles"] == ""
+        assert data["albumArtists"]["index"][0]["artist"][0] == _METADATA_ENTRY
