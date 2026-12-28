@@ -71,7 +71,18 @@ def live_server(
     # Rebuild the app after the config above is in place.
     import subshim.api.main as main_module
 
-    monkeypatch.setattr(main_module, "_app", None)
+    # Reset cached services alongside the app so the live server uses the
+    # local provider registry created for this fixture, not one left over from
+    # an earlier test in the same process.
+    for name in (
+        "_app",
+        "_provider_registry",
+        "_storage",
+        "_library_service",
+        "_stream_service",
+        "_enrichment_service",
+    ):
+        monkeypatch.setattr(main_module, name, None)
     app = main_module.get_app()
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
