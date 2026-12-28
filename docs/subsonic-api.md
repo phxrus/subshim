@@ -496,21 +496,36 @@ synthesized for remote-only tracks.
 - Returns a binary image (`image/jpeg`, `image/png`).
 - Headers: `Content-Type`, `Content-Length`,  
     `Cache-Control: public, max-age=31536000`.
-- Accepts raw cover art IDs (`ar-...`, `al-...`, `mf-...`, `pl-...`, with or
-  without the upstream hash) and canonical entity IDs: canonical artist and
-  album IDs (`<provider>:artist:<up>`, `<provider>:album:<up>`) resolve
-  through `getArtist`/`getAlbum` to the entity's `coverArt` ID before the
-  image is fetched, and song IDs (`<provider>:<song>`, `<provider>:song:<up>`)
-  resolve to their artwork or pass through to the provider.
+- The `id` is split at the first `:` into a provider prefix and a remainder.
+  The remainder is treated as a canonical entity ID only when it starts with
+  `artist:`, `album:`, `song:` or `track:`; any other colons stay part of the
+  external or artwork ID. Resolution order:
+  1. `<provider>:<kind>:<external>` resolves the entity through
+     `get_artist`/`get_album`/`get_track` and passes the entity's `cover_url`
+     (with any provider prefix stripped) to the provider's `get_cover`.
+  2. `<provider>:<raw-artwork>` passes the remainder unchanged to the
+     provider's `get_cover`; this includes raw IDs (`ar-...`, `al-...`,
+     `mf-...`, `pl-...`, with or without the upstream hash) and relayed
+     `<provider>:<artwork-id>` values.
+  3. An unqualified raw ID (no `:`) routes to the default provider and is
+     passed unchanged.
+  4. When a canonical `song`/`track` entity lookup misses or the entity has
+     no `cover_url`, its kind-stripped external ID is tried as raw artwork;
+     if that returns nothing, the artwork is unavailable.
+- An unknown provider prefix resolves to no artwork and does not fall back to
+  another provider.
 - Song `coverArt` values are unified to the hashless `mf-<id>` form on every
     song-bearing endpoint (album songs, random songs, music-directory children,
     starred songs, genre songs, playlist entries, search results and `getSong`).
     `getCoverArt` continues to accept both `mf-<id>` and the hashed
     `mf-<id>_<hash>` form unchanged, as well as canonical entity IDs.
-- When the ID is unknown, the canonical entity does not exist, or the entity
-  has no cover art, the endpoint answers **HTTP 404** with the Subsonic error
-  envelope (`code: 70`). Successful covers keep HTTP 200 and the headers
-  above.
+- When the ID is unknown, the provider is unknown, the canonical entity does
+  not exist or has no cover art, the provider returns `None`, or upstream
+  artwork is missing (Subsonic code 70 or upstream HTTP 404/410), the endpoint
+  answers **HTTP 404** with the Subsonic error envelope (`code: 70`) in the
+  requested format (JSON by default, XML with `f=xml`). Successful covers
+  keep HTTP 200 and the headers above. Network and unexpected upstream errors
+  keep HTTP 200 with the Subsonic error envelope.
 
 ---
 
