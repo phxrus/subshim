@@ -27,7 +27,7 @@ from subshim.core.circuit_breaker import (
 )
 from subshim.core.config import UpstreamConfig, load_config
 from subshim.core.models import Album, Artist, Quality, StreamHandle, Track
-from subshim.core.provider import MusicProvider, ProviderRegistry
+from subshim.core.provider import MusicProvider, ProviderFeature, ProviderRegistry
 from subshim.core.singleflight import call_metadata
 from subshim.services.library import LibraryService, ProviderUnavailableError
 
@@ -445,8 +445,8 @@ async def test_playlists_get_playlists_circuit_open(
     # Stub _get_playlist_provider to return our provider.
     monkeypatch.setattr(
         playlists_module,
-        "_get_playlist_provider",
-        lambda registry, feature, method: _Provider(),
+        "_playlist_provider_for_id",
+        lambda registry, raw_id, method: (_Provider(), "123"),
     )
 
     # Stub call_metadata to raise CircuitOpenError.
@@ -529,11 +529,30 @@ async def test_playlists_create_playlist_circuit_open(
 
     class _Provider:
         id = "test"
+        capabilities = frozenset({ProviderFeature.PLAYLISTS})
+
+        async def create_playlist(self, *args: object, **kwargs: object) -> None:
+            return None
+
+        async def update_playlist(self, *args: object, **kwargs: object) -> None:
+            return None
+
+        async def delete_playlist(self, *args: object, **kwargs: object) -> None:
+            return None
 
     monkeypatch.setattr(
         routes_module,
         "get_provider_registry",
-        lambda: type("R", (), {"get_default": lambda self: _Provider()})(),
+        lambda: type(
+            "R",
+            (),
+            {
+                "get_default": lambda self: _Provider(),
+                "get": lambda self, provider_id: (
+                    _Provider() if provider_id == "test" else None
+                ),
+            },
+        )(),
     )
 
     async def _raise_circuit_open(*args: object, **kwargs: object) -> None:
@@ -560,11 +579,30 @@ async def test_playlists_update_playlist_circuit_open(
 
     class _Provider:
         id = "test"
+        capabilities = frozenset({ProviderFeature.PLAYLISTS})
+
+        async def create_playlist(self, *args: object, **kwargs: object) -> None:
+            return None
+
+        async def update_playlist(self, *args: object, **kwargs: object) -> None:
+            return None
+
+        async def delete_playlist(self, *args: object, **kwargs: object) -> None:
+            return None
 
     monkeypatch.setattr(
         routes_module,
         "get_provider_registry",
-        lambda: type("R", (), {"get_default": lambda self: _Provider()})(),
+        lambda: type(
+            "R",
+            (),
+            {
+                "get_default": lambda self: _Provider(),
+                "get": lambda self, provider_id: (
+                    _Provider() if provider_id == "test" else None
+                ),
+            },
+        )(),
     )
 
     async def _raise_circuit_open(*args: object, **kwargs: object) -> None:
@@ -591,11 +629,30 @@ async def test_playlists_delete_playlist_circuit_open(
 
     class _Provider:
         id = "test"
+        capabilities = frozenset({ProviderFeature.PLAYLISTS})
+
+        async def create_playlist(self, *args: object, **kwargs: object) -> None:
+            return None
+
+        async def update_playlist(self, *args: object, **kwargs: object) -> None:
+            return None
+
+        async def delete_playlist(self, *args: object, **kwargs: object) -> None:
+            return None
 
     monkeypatch.setattr(
         routes_module,
         "get_provider_registry",
-        lambda: type("R", (), {"get_default": lambda self: _Provider()})(),
+        lambda: type(
+            "R",
+            (),
+            {
+                "get_default": lambda self: _Provider(),
+                "get": lambda self, provider_id: (
+                    _Provider() if provider_id == "test" else None
+                ),
+            },
+        )(),
     )
 
     async def _raise_circuit_open(*args: object, **kwargs: object) -> None:
