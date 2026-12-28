@@ -547,6 +547,20 @@ can fall back to the canonical ID. Raw upstream IDs and other provider
 prefixes pass through unchanged, and unknown IDs keep the upstream error
 (code 70).
 
+Relayed `getSimilarSongs`/`getSimilarSongs2` fallback and `getTopSongs`
+follow the same ADR-0033 ID rewrite. Before forwarding, canonical
+`subsonic_upstream` request IDs lose both the provider prefix and the kind
+segment (`subsonic_upstream:artist:<id>` and
+`subsonic_upstream:song:<id>` reach the upstream as `<id>`); the
+`getSimilarSongs` relay fallback also keeps stripping a non-`subsonic_upstream`
+provider prefix as before. Relayed `song` entries rewrite `id`, `artistId`
+and `albumId` to `<subsonic_upstream>:<kind>:<external>` and `coverArt` to
+`<subsonic_upstream>:<artwork-id>` in the hashless `mf-<id>` form; empty ID
+fields and empty `coverArt` are omitted and the `-1` sentinel is preserved.
+Response envelope identity normalization and degraded empty responses are
+unchanged. `getTopTracks` is not implemented and remains catch-all relay
+passthrough.
+
 ---
 
 ## Authentication
