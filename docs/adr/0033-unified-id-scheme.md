@@ -1,6 +1,6 @@
 # ADR-0033: Unified ID scheme (1.7.0)
 
-Status: Proposed (pending owner approval)
+Status: Accepted
 Date: 2026-12-27
 Deciders: owner (item 169)
 Related: docs/adr/0007-provider-selection.md; docs/adr/0021-playlist-sync.md;

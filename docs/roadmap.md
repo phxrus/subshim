@@ -777,6 +777,64 @@ Release facts:
 - PyPI `subshim` 1.6.4 published: wheel `subshim-1.6.4-py3-none-any.whl` sha256 `ff65d516f9cad4e293837e6eb4626197cf4e6fac57535a6fca0697ba26a2c833` (297344 bytes) + sdist `subshim-1.6.4.tar.gz` sha256 `47f173ee45374e227235727009fb799ac300de24e9102e007aaa478e53e537d1` (1358051 bytes); wheel METADATA Name `subshim`, Version `1.6.4`, Requires-Python `>=3.12`.
 - Clean-venv conformance gate: fresh CPython 3.12.14 venv (uv), `subshim[testkit]==1.6.4` + `subshim-provider-yandex==0.6.3` from PyPI, empty temp dir; `pytest --conformance -v -o addopts=''` -> exit 0, 19 passed, 15 skipped (enricher conformance cases skipped: no enricher installed; provider-only gate).
 
+## Release 1.7.0 - unified ID scheme - DONE
+
+Tagged as `v1.7.0` on 2026-12-28.
+
+Scope from the owner-approved 1.7.0 unified ID scheme plan (ADR-0033,
+items 170-174), all merged:
+
+- Item 170: `updatePlaylist` accepts the standard `songIdToAdd`,
+  `songIndexToAdd`, `songIdToRemove` and `songIndexToRemove` parameters
+  (repeated values supported; legacy `songId` alias kept); remove/add lists
+  forward in request order in one provider/upstream call, the
+  `update_playlist` provider contract gains optional index/remove keyword
+  arguments, and invalid indexes return Subsonic error code 10: PR #468
+- Item 171: native `getAlbumArtists` endpoint (JSON and XML) returning
+  `albumArtists` with `ignoredArticles` and ID3 `index`, built from
+  `get_all_artists` for the selected/default provider only, filtering
+  artists whose `roles` contains `albumartist` case-insensitively and
+  falling back to the `getArtists` list when no `roles` metadata exists
+  (ADR-0033 section 5): PR #469
+- Item 172: relayed `getSimilarSongs`/`getSimilarSongs2` fallback rewrites
+  `song` entity IDs (`id`, `artistId`, `albumId`) to canonical
+  `<subsonic_upstream>:<kind>:<external>` IDs and `coverArt` to
+  `<subsonic_upstream>:<artwork-id>` in hashless `mf-<id>` form, and strips
+  the provider prefix plus kind segment from canonical request IDs;
+  `getTopTracks` stays excluded as catch-all relay passthrough: PR #467
+- Item 173: `getCoverArt` resolves its `id` by splitting at the first `:`
+  into provider prefix and remainder — canonical `<provider>:<kind>:<external>`
+  entities resolve through `get_artist`/`get_album`/`get_track` to
+  `cover_url`, qualified raw artwork IDs pass the remainder to
+  `get_cover`, unqualified raw IDs route to the default provider, and a
+  canonical track lookup miss falls back to the kind-stripped external ID
+  (ADR-0033 section 4): PR #471
+- Item 174: playlist IDs from `getPlaylists`, `getPlaylist` and
+  `createPlaylist` use canonical `<provider>:playlist:<external>` form;
+  `getPlaylist`, `updatePlaylist` and `deletePlaylist` route by the
+  playlist-id provider prefix (unqualified ids use the default provider),
+  accept legacy `<provider>:<external>` ids, strip an optional `playlist:`
+  kind segment, and gate writes on the read-only `PLAYLISTS` capability
+  plus an overridden write method with no cross-provider fallback:
+  PR #470
+
+Constraints: docs-only release prep, no new runtime dependencies, no new
+providers or non-goals; ADR-0033 accepted by the owner on 2026-12-27;
+7/7 CI green on the reviewed heads.
+
+Merge SHAs:
+
+- `updatePlaylist` standard params (#468): `2f5211b370bb728a07b3172f9ad5367c43ab249a`
+- Relayed similar/top songs canonical IDs (#467): `5881bc53d2c3787575b48e804290bec94d1e984b`
+- Native `getAlbumArtists` (#469): `bc41c11746a8de9f24da509d46ebef3fe8525d29`
+- Playlist canonical IDs + provider routing (#470): `65310be35a9c21d5e8745261ab8fea678a8bfb39`
+- `getCoverArt` provider qualification (#471): `53345a918cc4c2af61bc5360674ed33281264e3e`
+
+Deferred / out of scope 1.7.0:
+- Cross-provider `getAlbumArtists` aggregation deferred to 1.8.0.
+- `getTopTracks` stays excluded from relayed canonical ID rewriting.
+- No transcoding/non-goals.
+
 ## Non-goals (do not do without an ADR)
 
 - Pure proxy architecture: standalone remains the primary mode; gateway is a
