@@ -210,6 +210,7 @@ upstream `bitRate` parameter; `LOSSLESS` means no transcoding.
 | Provider | Package | Version | Capabilities declared | Notes |
 |---|---|---|---|---|
 | Yandex Music | `subshim-provider-yandex` | `0.6.3` | `SEARCH`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`, `STREAM`, `COVER_ART`, `LIBRARY_TRACKS`, `PLAYLISTS`, `STARRED`, `LYRICS` | External package; OAuth token via `SUBSHIM_YANDEX_OAUTH_TOKEN` |
+| KION Music | `subshim-provider-kion` | `0.2.0` | `SEARCH`, `SEARCH_OFFSETS`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`, `STREAM`, `COVER_ART`, `LIBRARY_TRACKS`, `PLAYLISTS`, `STARRED`, `LYRICS` | External package; OAuth token via `SUBSHIM_KION_OAUTH_TOKEN`; KION Plus required for lossless |
 | Example (template) | `subshim-provider-example` | `0.1.0` | `SEARCH`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`, `STREAM`, `COVER_ART` | Reference scaffold from the template repo; offline, bundled media |
 
 ### Yandex Music (`yandex`, `subshim-provider-yandex==0.6.3`)
@@ -233,6 +234,46 @@ no `yandex` entry point, so a `yandex` upstream cannot be loaded at provider
 selection time (the service starts, but that upstream fails to load).
 
 Source: https://github.com/phxrus/subshim-provider-yandex
+
+### KION Music (`kion`, `subshim-provider-kion==0.2.0`)
+
+Installed separately:
+
+```bash
+pip install subshim-provider-kion==0.2.0
+```
+
+It registers the `kion` entry point
+(`kion = subshim_provider_kion.provider:KionProvider`) in the
+`subshim.providers` group and declares the capabilities listed in the table
+above. It talks to KION Music through the `yandex-music` client pointed at the
+KION proxy base URL (default `https://music.mts.ru/ya_proxy_api`; the endpoint
+is unofficial and configurable). Settings (config or env):
+
+- `SUBSHIM_KION_OAUTH_TOKEN` — KION Music OAuth token (config `token`)
+- `SUBSHIM_KION_BASE_URL` — KION API base URL (config `extra.base_url`/`base_url`/`url`), default `https://music.mts.ru/ya_proxy_api`; alias `SUBSHIM_PROVIDER_KION__URL`
+- `SUBSHIM_KION_QUALITY` — default stream quality, default `MP3_320`
+- `SUBSHIM_KION_INCLUDE_UNAVAILABLE` — include unavailable tracks (`true`/`"true"`/`1`/`yes`)
+
+Configure an upstream of `type: kion`, for example:
+
+```yaml
+upstreams:
+  - name: "kion"
+    type: "kion"
+    token: "your-kion-oauth-token"
+    default: true
+    extra:
+      base_url: "https://music.mts.ru/ya_proxy_api"
+      quality: "MP3_320"
+      include_unavailable: false
+```
+
+Without the package installed there is no `kion` entry point, so a `kion`
+upstream cannot be loaded at provider selection time (the service starts, but
+that upstream fails to load).
+
+Source: https://github.com/phxrus/subshim-provider-kion
 
 ### Community provider template
 
