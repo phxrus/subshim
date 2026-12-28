@@ -13,6 +13,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   from multiple declared features in one patch, and the testkit plus API guard
   cover the additive features without changing `PLUGIN_API_VERSION` or the
   frozen enricher surface (item 179): PR #475.
+- `getArtists` and `getAlbumArtists` now aggregate artist lists across every
+  enabled+loaded provider with `search_target: true` in config order plus the
+  default provider (fallback default-only when no search-target provider is
+  configured). No cross-provider merging: same-name artists stay separate with
+  provider-qualified canonical IDs, only exact canonical IDs deduplicate
+  (first occurrence wins), and ordering is letter, casefolded name, canonical
+  ID. The albumartist role filter runs per provider before the merge, keeping
+  the no-roles full-list fallback. Provider `NotImplementedError` contributes
+  an empty list; timeouts, open circuit breakers and errors are skipped with a
+  warning while partial results succeed, and all-provider failure returns the
+  existing Subsonic `status: failed` envelope (code 0) with HTTP 200. No new
+  capability, provider ABC method or cache; envelopes/JSON/XML/`.view` are
+  unchanged (ADR-0034, item 178): PR #476
 
 ## [1.7.0] - 2026-12-28
 
