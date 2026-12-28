@@ -1,0 +1,273 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 400" width="1280" height="400" fill="none">
+  <defs>
+    <radialGradient id="center-glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#f97316" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#0d1117" stop-opacity="0" />
+    </radialGradient>
+
+    <linearGradient id="icon-grad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fb923c" />
+      <stop offset="100%" stop-color="#ea580c" />
+    </linearGradient>
+
+    <filter id="glow-orange" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="3" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+
+    <filter id="glow-cyan" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="3" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+
+    <style>
+      .title {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+        font-weight: 700;
+        font-size: 38px;
+        fill: #f0f6fc;
+        letter-spacing: -0.5px;
+      }
+      .subtitle {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+        font-weight: 400;
+        font-size: 15px;
+        fill: #8b949e;
+      }
+      .card-header {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+        font-weight: 600;
+        font-size: 14px;
+        fill: #e6edf3;
+      }
+      .pill-text {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+        font-weight: 500;
+        font-size: 13px;
+        fill: #c9d1d9;
+      }
+      .pill-muted {
+        fill: #8b949e;
+      }
+      .hub-title {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+        font-weight: 700;
+        font-size: 19px;
+        fill: #ffffff;
+      }
+      .mono-tag {
+        font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+        font-size: 11.5px;
+        fill: #e6edf3;
+      }
+      .contract-text {
+        font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+        font-size: 11px;
+        fill: #fdba74;
+      }
+
+      /* Анимация бегущего импульса по линиям */
+      .pulse-orange {
+        stroke: #fb923c;
+        stroke-width: 2.2;
+        stroke-linecap: round;
+        stroke-dasharray: 28 240;
+        animation: flow 3.2s linear infinite;
+      }
+      .pulse-cyan {
+        stroke: #38bdf8;
+        stroke-width: 2.2;
+        stroke-linecap: round;
+        stroke-dasharray: 28 240;
+        animation: flow 3.2s linear infinite;
+      }
+
+      .d1 { animation-delay: 0s; }
+      .d2 { animation-delay: -0.7s; }
+      .d3 { animation-delay: -1.4s; }
+      .d4 { animation-delay: -2.1s; }
+      .d5 { animation-delay: -2.8s; }
+
+      /* Мягкая пульсация рамки центрального модуля */
+      .hub-border {
+        animation: pulseBorder 4s ease-in-out infinite;
+      }
+
+      @keyframes flow {
+        0% { stroke-dashoffset: 268; }
+        100% { stroke-dashoffset: 0; }
+      }
+
+      @keyframes pulseBorder {
+        0%, 100% { stroke-opacity: 0.65; }
+        50% { stroke-opacity: 1; }
+      }
+    </style>
+  </defs>
+
+  <rect width="1280" height="400" rx="12" fill="#0d1117" />
+  <rect width="1280" height="400" rx="12" fill="url(#dot-grid)" />
+  <ellipse cx="640" cy="245" rx="340" ry="170" fill="url(#center-glow)" />
+
+  <text x="64" y="64" class="title">Subshim</text>
+  <text x="64" y="90" class="subtitle">A thin shim between Subsonic clients and music providers</text>
+
+  <g transform="translate(64, 120)">
+    <rect width="310" height="248" rx="12" fill="#161b22" fill-opacity="0.85" stroke="#30363d" stroke-width="1" />
+
+    <path d="M22 28v-4a7 7 0 0 1 14 0v4M20 28a2 2 0 0 1 2-2h1v6h-1a2 2 0 0 1-2-2v-2zm16 0a2 2 0 0 0-2-2h-1v6h1a2 2 0 0 0 2-2v-2z" stroke="#8b949e" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="46" y="31" class="card-header">Subsonic Clients</text>
+
+    <g transform="translate(16, 48)">
+      <!-- 1. Symfonium -->
+      <rect width="278" height="32" rx="7" fill="#0d1117" stroke="#21262d" />
+      <text x="16" y="21" class="pill-text">♫  Symfonium</text>
+      <circle cx="278" cy="16" r="3" fill="#f97316" />
+
+      <!-- 2. Feishin -->
+      <g transform="translate(0, 38)">
+        <rect width="278" height="32" rx="7" fill="#0d1117" stroke="#21262d" />
+        <text x="16" y="21" class="pill-text">♫  Feishin</text>
+        <circle cx="278" cy="16" r="3" fill="#f97316" />
+      </g>
+
+      <!-- 3. DSub -->
+      <g transform="translate(0, 76)">
+        <rect width="278" height="32" rx="7" fill="#0d1117" stroke="#21262d" />
+        <text x="16" y="21" class="pill-text">📱 DSub</text>
+        <circle cx="278" cy="16" r="3" fill="#f97316" />
+      </g>
+
+      <!-- 4. substreamer -->
+      <g transform="translate(0, 114)">
+        <rect width="278" height="32" rx="7" fill="#0d1117" stroke="#21262d" />
+        <text x="16" y="21" class="pill-text">♫  substreamer</text>
+        <circle cx="278" cy="16" r="3" fill="#f97316" />
+      </g>
+
+      <!-- 5. Your Client -->
+      <g transform="translate(0, 152)">
+        <rect width="278" height="32" rx="7" fill="#0d1117" stroke="#21262d" stroke-dasharray="3 3" />
+        <text x="16" y="21" class="pill-text pill-muted">+  Your Client</text>
+        <circle cx="278" cy="16" r="3" fill="#8b949e" />
+      </g>
+    </g>
+  </g>
+
+  <!-- ==================== (CLIENTS -> SUBSHIM) ==================== -->
+  <g>
+    <path d="M 358 184 C 435 184, 445 232, 515 232" stroke="#f97316" stroke-opacity="0.25" stroke-width="1.5" />
+    <path d="M 358 222 C 435 222, 445 238, 515 238" stroke="#f97316" stroke-opacity="0.25" stroke-width="1.5" />
+    <path d="M 358 260 C 435 260, 445 244, 515 244" stroke="#f97316" stroke-opacity="0.25" stroke-width="1.5" />
+    <path d="M 358 298 C 435 298, 445 250, 515 250" stroke="#f97316" stroke-opacity="0.25" stroke-width="1.5" />
+    <path d="M 358 336 C 435 336, 445 256, 515 256" stroke="#f97316" stroke-opacity="0.2" stroke-width="1.5" />
+
+    <path d="M 358 184 C 435 184, 445 232, 515 232" class="pulse-orange d1" filter="url(#glow-orange)" />
+    <path d="M 358 222 C 435 222, 445 238, 515 238" class="pulse-orange d2" filter="url(#glow-orange)" />
+    <path d="M 358 260 C 435 260, 445 244, 515 244" class="pulse-orange d3" filter="url(#glow-orange)" />
+    <path d="M 358 298 C 435 298, 445 250, 515 250" class="pulse-orange d4" filter="url(#glow-orange)" />
+    <path d="M 358 336 C 435 336, 445 256, 515 256" class="pulse-orange d5" filter="url(#glow-orange)" />
+  </g>
+
+  <!-- ==================== SUBSHIM ==================== -->
+  <g transform="translate(515, 114)">
+    <rect width="250" height="260" rx="14" fill="#161b22" stroke="#f97316" stroke-width="1.6" class="hub-border" />
+
+    <rect x="-5" y="114" width="10" height="32" rx="3" fill="#f97316" />
+    <rect x="245" y="114" width="10" height="32" rx="3" fill="#38bdf8" />
+
+    <rect x="103" y="18" width="44" height="36" rx="9" fill="url(#icon-grad)" />
+    <path d="M125 26l11 5.5-11 5.5-11-5.5L125 26zm0 9l11 5.5-11 5.5-11-5.5 11-5.5z" fill="#ffffff" />
+
+    <text x="125" y="76" text-anchor="middle" class="hub-title">Subshim</text>
+
+    <g transform="translate(24, 90)">
+      <rect width="202" height="24" rx="5" fill="#0d1117" stroke="#30363d" />
+      <text x="101" y="16" text-anchor="middle" class="mono-tag">Subsonic /rest/* API</text>
+
+      <g transform="translate(0, 30)">
+        <rect width="202" height="24" rx="5" fill="#0d1117" stroke="#30363d" />
+        <text x="101" y="16" text-anchor="middle" class="mono-tag">SQLite Indexing</text>
+      </g>
+
+      <g transform="translate(0, 60)">
+        <rect width="202" height="24" rx="5" fill="#0d1117" stroke="#30363d" />
+        <text x="101" y="16" text-anchor="middle" class="mono-tag">Cover Art Cache</text>
+      </g>
+
+      <g transform="translate(0, 90)">
+        <rect width="202" height="24" rx="5" fill="#0d1117" stroke="#30363d" />
+        <text x="101" y="16" text-anchor="middle" class="mono-tag">Path Templates</text>
+      </g>
+
+      <g transform="translate(0, 120)">
+        <rect width="202" height="22" rx="5" fill="#1c1512" stroke="#f97316" stroke-opacity="0.45" />
+        <text x="101" y="14" text-anchor="middle" class="contract-text">Provider Contract</text>
+      </g>
+    </g>
+  </g>
+
+  <!-- ==================== (SUBSHIM -> SOURCES) ==================== -->
+  <g>
+    <path d="M 765 232 C 835 232, 845 184, 922 184" stroke="#38bdf8" stroke-opacity="0.25" stroke-width="1.5" />
+    <path d="M 765 238 C 835 238, 845 222, 922 222" stroke="#38bdf8" stroke-opacity="0.25" stroke-width="1.5" />
+    <path d="M 765 244 C 835 244, 845 260, 922 260" stroke="#38bdf8" stroke-opacity="0.25" stroke-width="1.5" />
+    <path d="M 765 250 C 835 250, 845 298, 922 298" stroke="#38bdf8" stroke-opacity="0.25" stroke-width="1.5" />
+    <path d="M 765 256 C 835 256, 845 336, 922 336" stroke="#38bdf8" stroke-opacity="0.2" stroke-width="1.5" />
+
+    <path d="M 765 232 C 835 232, 845 184, 922 184" class="pulse-cyan d1" filter="url(#glow-cyan)" />
+    <path d="M 765 238 C 835 238, 845 222, 922 222" class="pulse-cyan d2" filter="url(#glow-cyan)" />
+    <path d="M 765 244 C 835 244, 845 260, 922 260" class="pulse-cyan d3" filter="url(#glow-cyan)" />
+    <path d="M 765 250 C 835 250, 845 298, 922 298" class="pulse-cyan d4" filter="url(#glow-cyan)" />
+    <path d="M 765 256 C 835 256, 845 336, 922 336" class="pulse-cyan d5" filter="url(#glow-cyan)" />
+  </g>
+
+  <!-- ==================== MUSIC PROVIDERS ==================== -->
+  <g transform="translate(906, 120)">
+    <rect width="310" height="248" rx="12" fill="#161b22" fill-opacity="0.85" stroke="#30363d" stroke-width="1" />
+
+    <path d="M20 26a5 5 0 0 1 9.6-1.4A4.5 4.5 0 0 1 32 33H21a4 4 0 0 1-1-7z" stroke="#8b949e" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="46" y="31" class="card-header">Music Providers</text>
+
+    <g transform="translate(16, 48)">
+      <!-- 1. Local FS -->
+      <rect width="278" height="32" rx="7" fill="#0d1117" stroke="#21262d" />
+      <text x="16" y="21" class="pill-text">🗂  Local Filesystem</text>
+      <circle cx="278" cy="16" r="3" fill="#38bdf8" />
+
+      <!-- 2. Subsonic Upstream -->
+      <g transform="translate(0, 38)">
+        <rect width="278" height="32" rx="7" fill="#0d1117" stroke="#21262d" />
+        <text x="16" y="21" class="pill-text">♫  Subsonic Upstream</text>
+        <circle cx="278" cy="16" r="3" fill="#38bdf8" />
+      </g>
+
+      <!-- 3. Jellyfin -->
+      <g transform="translate(0, 76)">
+        <rect width="278" height="32" rx="7" fill="#0d1117" stroke="#21262d" />
+        <text x="16" y="21" class="pill-text">🎬 Jellyfin</text>
+        <circle cx="278" cy="16" r="3" fill="#38bdf8" />
+      </g>
+
+      <!-- 4. Plex -->
+      <g transform="translate(0, 114)">
+        <rect width="278" height="32" rx="7" fill="#0d1117" stroke="#21262d" />
+        <text x="16" y="21" class="pill-text">▶  Plex</text>
+        <circle cx="278" cy="16" r="3" fill="#38bdf8" />
+      </g>
+
+      <!-- 5. Your Provider -->
+      <g transform="translate(0, 152)">
+        <rect width="278" height="32" rx="7" fill="#0d1117" stroke="#21262d" stroke-dasharray="3 3" />
+        <text x="16" y="21" class="pill-text pill-muted">+  Your Provider</text>
+        <circle cx="278" cy="16" r="3" fill="#8b949e" />
+      </g>
+    </g>
+  </g>
+</svg>
