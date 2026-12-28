@@ -24,7 +24,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   1.8.0), keeps artists whose `roles` contains `albumartist`
   case-insensitively, and returns the same list as `getArtists` when a
   provider supplies no `roles` metadata (ADR-0033 section 5, item 171):
-  PR #
+  PR #469
 
 ## [1.6.4] - 2026-12-28
 
