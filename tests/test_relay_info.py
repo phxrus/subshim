@@ -146,6 +146,144 @@ def test_upstream_to_canonical_artist_id(value: str, expected: str) -> None:
 
 
 @pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("subsonic_upstream:artist:ar-1", "ar-1"),
+        ("subsonic_upstream:track:tr-1", "tr-1"),
+        ("subsonic_upstream:raw-1", "raw-1"),
+        ("yandex:42", "42"),
+        ("yandex:artist:42", "artist:42"),
+        ("42", "42"),
+        ("", ""),
+    ],
+)
+def test_relay_fallback_request_id(value: str, expected: str) -> None:
+    assert relay_info.relay_fallback_request_id(value) == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "kind", "expected"),
+    [
+        ("tr-1", "song", "subsonic_upstream:song:tr-1"),
+        ("ar-1", "artist", "subsonic_upstream:artist:ar-1"),
+        ("al-1", "album", "subsonic_upstream:album:al-1"),
+        ("-1", "artist", "-1"),
+        ("", "artist", ""),
+        (
+            "subsonic_upstream:song:tr-1",
+            "song",
+            "subsonic_upstream:song:tr-1",
+        ),
+    ],
+)
+def test_upstream_to_canonical_entity_id(value: str, kind: str, expected: str) -> None:
+    assert relay_info.upstream_to_canonical_entity_id(value, kind) == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("mf-1_0123456789abcdef", "subsonic_upstream:mf-1"),
+        ("mf-1", "subsonic_upstream:mf-1"),
+        ("ar-2", "subsonic_upstream:ar-2"),
+        ("-1", "-1"),
+        ("", ""),
+        ("subsonic_upstream:ar-2", "subsonic_upstream:ar-2"),
+    ],
+)
+def test_upstream_to_canonical_cover_art(value: str, expected: str) -> None:
+    assert relay_info.upstream_to_canonical_cover_art(value) == expected
+
+
+def test_translate_song_list_response_handles_single_song_and_missing_fields() -> None:
+    payload = {
+        "subsonic-response": {
+            "status": "ok",
+            "topSongs": {
+                "song": {
+                    "id": "tr-2",
+                    "title": "Only an ID",
+                }
+            },
+        }
+    }
+    result = relay_info.translate_song_list_response(
+        "topSongs", "json", json.dumps(payload).encode()
+    )
+    assert result is not None
+    song = json.loads(result)["subsonic-response"]["topSongs"]["song"]
+    assert song == {"id": "subsonic_upstream:song:tr-2", "title": "Only an ID"}
+
+
+def test_translate_song_list_response_handles_xml_child_elements() -> None:
+    body = b"""<subsonic-response status="ok" version="1.16.1">
+      <topSongs>
+        <song>
+          <id>tr-1</id>
+          <artistId>subsonic_upstream:artist:ar-1</artistId>
+          <albumId></albumId>
+          <coverArt>mf-1_0123456789abcdef</coverArt>
+        </song>
+      </topSongs>
+    </subsonic-response>"""
+    result = relay_info.translate_song_list_response("topSongs", "xml", body)
+    assert result is not None
+    root = ET.fromstring(result)  # noqa: S314 - server-generated XML
+    song = root.find("topSongs/song")
+    assert song is not None
+    assert song.findtext("id") == "subsonic_upstream:song:tr-1"
+    assert song.findtext("artistId") == "subsonic_upstream:artist:ar-1"
+    assert song.find("albumId") is None
+    assert song.findtext("coverArt") == "subsonic_upstream:mf-1"
+
+
+def test_translate_song_list_response_returns_none_without_changes_or_payload() -> None:
+    assert (
+        relay_info.translate_song_list_response("topSongs", "json", b"not json") is None
+    )
+    assert (
+        relay_info.translate_song_list_response(
+            "topSongs", "json", b'{"subsonic-response":{"status":"ok"}}'
+        )
+        is None
+    )
+    assert (
+        relay_info.translate_song_list_response(
+            "topSongs", "json", b'{"subsonic-response":{"topSongs":{}}}'
+        )
+        is None
+    )
+    unchanged_json = (
+        b'{"subsonic-response":{"topSongs":{"song":[{"id":"-1","artistId":"-1"}]}}}'
+    )
+    assert (
+        relay_info.translate_song_list_response("topSongs", "json", unchanged_json)
+        is None
+    )
+    assert relay_info.translate_song_list_response("topSongs", "other", b"") is None
+    assert (
+        relay_info.translate_song_list_response("topSongs", "xml", b"<not xml") is None
+    )
+    assert (
+        relay_info.translate_song_list_response("topSongs", "xml", b"<other/>") is None
+    )
+    assert (
+        relay_info.translate_song_list_response(
+            "topSongs", "xml", b'<subsonic-response status="ok"/>'
+        )
+        is None
+    )
+    unchanged_xml = (
+        b'<subsonic-response status="ok"><topSongs><song id="-1" '
+        b'artistId="-1"/></topSongs></subsonic-response>'
+    )
+    assert (
+        relay_info.translate_song_list_response("topSongs", "xml", unchanged_xml)
+        is None
+    )
+
+
+@pytest.mark.parametrize(
     ("path", "query", "expected"),
     [
         (
@@ -195,6 +333,50 @@ def test_translate_info_query_preserves_other_encoding() -> None:
     assert pairs == [("id", "ar:1"), ("x", "a b"), ("flag", "")]
     assert "x=a%20b" in translated
     assert "flag" in translated
+
+
+@pytest.mark.parametrize(
+    ("path", "query", "expected"),
+    [
+        (
+            "getTopSongs",
+            "artist=subsonic_upstream%3Aartist%3Aar-1&f=json",
+            "artist=ar-1&f=json",
+        ),
+        (
+            "getTopSongs.view",
+            "artist=subsonic_upstream%3Atrack%3Atr-1&count=5",
+            "artist=tr-1&count=5",
+        ),
+        (
+            "getTopSongs",
+            "artist=yandex%3Aartist%3A1",
+            "artist=yandex%3Aartist%3A1",
+        ),
+        (
+            "getTopSongs",
+            "id=subsonic_upstream%3Aartist%3Aar-1",
+            "id=ar-1",
+        ),
+        (
+            "getSimilarSongs",
+            "id=subsonic_upstream%3Aartist%3Aar-1&count=10",
+            "id=ar-1&count=10",
+        ),
+        (
+            "getSimilarSongs2.view",
+            "id=subsonic_upstream%3Asong%3Atr-1",
+            "id=tr-1",
+        ),
+        (
+            "getSong",
+            "id=subsonic_upstream%3Asong%3Atr-1",
+            "id=subsonic_upstream%3Asong%3Atr-1",
+        ),
+    ],
+)
+def test_translate_relay_query(path: str, query: str, expected: str) -> None:
+    assert relay_info.translate_relay_query(path, query) == expected
 
 
 @pytest.mark.parametrize(
@@ -590,6 +772,104 @@ async def test_relay_xml_artist_info_is_translated(
     entries = root.findall(f"{ns}artistInfo2/{ns}similarArtist")
     assert entries[0].get("id") == "subsonic_upstream:artist:ar-2"
     assert entries[0].get("coverArt") == "ar-2"
+
+
+_TOP_SONGS_JSON = {
+    "subsonic-response": {
+        "status": "ok",
+        "version": "1.16.1",
+        "type": "subsonic",
+        "serverVersion": "0.65.0",
+        "topSongs": {
+            "song": [
+                {
+                    "id": "tr-1",
+                    "title": "Top One",
+                    "artistId": "ar-1",
+                    "albumId": "al-1",
+                    "coverArt": "mf-1_0123456789abcdef",
+                },
+                {
+                    "id": "-1",
+                    "title": "Unknown",
+                    "artistId": "-1",
+                    "albumId": "",
+                    "coverArt": "",
+                },
+            ]
+        },
+    }
+}
+
+_TOP_SONGS_XML = b"""<?xml version="1.0" encoding="UTF-8"?>
+<subsonic-response xmlns="http://subsonic.org/restapi" status="ok"
+ version="1.16.1" type="subsonic" serverVersion="0.65.0">
+  <topSongs>
+    <song id="tr-1" title="Top One" artistId="ar-1" albumId="al-1"
+     coverArt="mf-1_0123456789abcdef"/>
+    <song id="-1" title="Unknown" artistId="-1" coverArt=""/>
+  </topSongs>
+</subsonic-response>
+"""
+
+
+async def test_relay_top_songs_rewrites_ids_and_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    state = _Stub(json.dumps(_TOP_SONGS_JSON).encode("utf-8"))
+    _patch(monkeypatch, state)
+
+    response = await relay_module.relay(
+        _request(
+            "getTopSongs",
+            "artist=subsonic_upstream%3Aartist%3Aar-1&f=json",
+        ),
+        "getTopSongs",
+    )
+
+    assert state.requests[0].url.params["artist"] == "ar-1"
+    assert state.requests[0].url.params["f"] == "json"
+    envelope = json.loads(await _body(response))["subsonic-response"]
+    assert envelope["type"] == "subshim"
+    assert envelope["serverVersion"] == subshim.__version__
+    songs = envelope["topSongs"]["song"]
+    assert songs[0]["id"] == "subsonic_upstream:song:tr-1"
+    assert songs[0]["artistId"] == "subsonic_upstream:artist:ar-1"
+    assert songs[0]["albumId"] == "subsonic_upstream:album:al-1"
+    assert songs[0]["coverArt"] == "subsonic_upstream:mf-1"
+    assert songs[1]["id"] == "-1"
+    assert songs[1]["artistId"] == "-1"
+    assert "albumId" not in songs[1]
+    assert "coverArt" not in songs[1]
+
+
+async def test_relay_top_songs_rewrites_xml_ids_and_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    state = _Stub(_TOP_SONGS_XML, headers={"content-type": "application/xml"})
+    _patch(monkeypatch, state)
+
+    response = await relay_module.relay(
+        _request(
+            "getTopSongs.view",
+            "artist=subsonic_upstream%3Aartist%3Aar-1&f=xml",
+        ),
+        "getTopSongs.view",
+    )
+
+    assert state.requests[0].url.params["artist"] == "ar-1"
+    root = ET.fromstring(bytes(response.body))  # noqa: S314 - test parses server XML
+    ns = "{http://subsonic.org/restapi}"
+    assert root.get("type") == "subshim"
+    assert root.get("serverVersion") == subshim.__version__
+    songs = root.findall(f"{ns}topSongs/{ns}song")
+    assert songs[0].get("id") == "subsonic_upstream:song:tr-1"
+    assert songs[0].get("artistId") == "subsonic_upstream:artist:ar-1"
+    assert songs[0].get("albumId") == "subsonic_upstream:album:al-1"
+    assert songs[0].get("coverArt") == "subsonic_upstream:mf-1"
+    assert songs[1].get("id") == "-1"
+    assert songs[1].get("artistId") == "-1"
+    assert songs[1].get("coverArt") is None
 
 
 @pytest.mark.parametrize(

@@ -26,6 +26,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   provider supplies no `roles` metadata (ADR-0033 section 5, item 171):
   PR #469
 
+### Changed
+- Relayed `getSimilarSongs`/`getSimilarSongs2` fallback and `getTopSongs`
+  rewrite `song` entity IDs (`id`, `artistId`, `albumId`) to canonical
+  `<subsonic_upstream>:<kind>:<external>` client IDs and `coverArt` to
+  `<subsonic_upstream>:<artwork-id>` in the hashless `mf-<id>` form, and
+  strip the `subsonic_upstream:` provider prefix plus kind segment from
+  canonical request IDs before forwarding (fixing the kind-segment leak).
+  Envelope identity normalization and degraded empty responses are unchanged;
+  `getTopTracks` stays excluded as catch-all relay passthrough (item 172):
+  PR #467.
+
 ## [1.6.4] - 2026-12-28
 
 ### Fixed

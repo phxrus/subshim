@@ -1,4 +1,4 @@
-"""ID translation for relayed artist/album info endpoints (ADR-0027).
+"""ID translation for relayed Subsonic endpoints (ADR-0027, ADR-0033).
 
 The relay forwards these endpoints to the configured Subsonic upstream. Native
 endpoints hand out canonical subshim IDs (``subsonic_upstream:artist:<up>``,
@@ -6,7 +6,10 @@ endpoints hand out canonical subshim IDs (``subsonic_upstream:artist:<up>``,
 IDs. Request IDs are rewritten before the call and the canonical form is
 restored on ``artistInfo2.similarArtist[]`` entries in the response. Legacy
 ``getArtistInfo`` / ``getAlbumInfo`` calls use the upstream Info2 endpoints and
-synthesize legacy response keys/fields with raw upstream IDs.
+synthesize legacy response keys/fields with raw upstream IDs. The
+``getSimilarSongs`` / ``getSimilarSongs2`` relay fallback and ``getTopSongs``
+strip canonical request IDs and rewrite relayed ``song`` entries to canonical
+client IDs (ADR-0033).
 """
 
 from __future__ import annotations
@@ -22,6 +25,7 @@ from xml.parsers.expat import ExpatError
 import structlog
 
 from subshim import __version__
+from subshim.api.models import normalize_song_cover_art
 
 logger = structlog.get_logger()
 
@@ -37,6 +41,16 @@ _LEGACY_INFO2_ENDPOINTS = {
 }
 _ARTIST_INFO_ENDPOINT = "getArtistInfo2"
 _CANONICAL_ID_KINDS = ("artist", "album", "song", "track")
+_SONG_LIST_ENDPOINTS = {
+    "getSimilarSongs": "similarSongs",
+    "getSimilarSongs2": "similarSongs2",
+    "getTopSongs": "topSongs",
+}
+_SONG_ENTITY_FIELDS = (
+    ("id", "song"),
+    ("artistId", "artist"),
+    ("albumId", "album"),
+)
 
 
 def endpoint_name(path: str) -> str:
@@ -65,6 +79,21 @@ def canonical_to_upstream_id(value: str) -> str:
     return rest or value
 
 
+def relay_fallback_request_id(value: str) -> str:
+    """Map a ``getSimilarSongs`` request ID to the upstream relay ID.
+
+    ``subsonic_upstream`` canonical IDs lose both the provider prefix and the
+    kind segment. Other provider prefixes keep the existing fallback behavior:
+    the provider prefix is stripped and the remainder is sent unchanged.
+    """
+    if value.startswith(f"{RELAYED_PROVIDER_ID}:"):
+        return canonical_to_upstream_id(value)
+    _, sep, rest = value.partition(":")
+    if not sep:
+        return value
+    return rest or value
+
+
 def upstream_to_canonical_artist_id(value: str) -> str:
     """Map a raw upstream artist ID to its canonical subshim artist ID.
 
@@ -78,6 +107,59 @@ def upstream_to_canonical_artist_id(value: str) -> str:
     return f"{RELAYED_PROVIDER_ID}:artist:{value}"
 
 
+def upstream_to_canonical_entity_id(value: str, kind: str) -> str:
+    """Map a raw upstream entity ID to its canonical client ID.
+
+    Empty IDs, the ``-1`` sentinel and IDs that already carry the
+    ``subsonic_upstream`` provider prefix are returned unchanged.
+    """
+    if not value or value == "-1":
+        return value
+    if value.startswith(f"{RELAYED_PROVIDER_ID}:"):
+        return value
+    return f"{RELAYED_PROVIDER_ID}:{kind}:{value}"
+
+
+def upstream_to_canonical_cover_art(value: str) -> str:
+    """Map a raw upstream artwork ID to its canonical client artwork ID.
+
+    The upstream artwork ID is normalized to the ADR-0027 item 9 hashless
+    ``mf-<id>`` form before the relaying provider prefix is added. Empty IDs,
+    the ``-1`` sentinel and IDs that already carry the ``subsonic_upstream``
+    provider prefix are returned unchanged.
+    """
+    if not value or value == "-1":
+        return value
+    normalized = normalize_song_cover_art(value) or value
+    if normalized.startswith(f"{RELAYED_PROVIDER_ID}:"):
+        return normalized
+    return f"{RELAYED_PROVIDER_ID}:{normalized}"
+
+
+def _translate_query_param(
+    query: str,
+    name: str,
+    translate: Callable[[str], str],
+) -> str:
+    """Rewrite one query parameter, preserving the other pairs byte-for-byte."""
+    if not query:
+        return query
+    parts = query.split("&")
+    changed = False
+    for index, part in enumerate(parts):
+        if not part:
+            continue
+        raw_key, sep, raw_value = part.partition("=")
+        if not sep or unquote_plus(raw_key) != name:
+            continue
+        value = unquote_plus(raw_value)
+        translated = translate(value)
+        if translated != value:
+            parts[index] = f"{raw_key}={quote_plus(translated, safe='')}"
+            changed = True
+    return "&".join(parts) if changed else query
+
+
 def translate_info_query(path: str, query: str) -> str:
     """Rewrite the ``id`` query parameter for the relayed info endpoints.
 
@@ -87,20 +169,27 @@ def translate_info_query(path: str, query: str) -> str:
     """
     if endpoint_name(path) not in _INFO_ENDPOINTS or not query:
         return query
-    parts = query.split("&")
-    changed = False
-    for index, part in enumerate(parts):
-        if not part:
-            continue
-        raw_key, sep, raw_value = part.partition("=")
-        if not sep or unquote_plus(raw_key) != "id":
-            continue
-        value = unquote_plus(raw_value)
-        translated = canonical_to_upstream_id(value)
-        if translated != value:
-            parts[index] = f"{raw_key}={quote_plus(translated, safe='')}"
-            changed = True
-    return "&".join(parts) if changed else query
+    return _translate_query_param(query, "id", canonical_to_upstream_id)
+
+
+def translate_relay_query(path: str, query: str) -> str:
+    """Rewrite canonical IDs in the query before relaying to the upstream.
+
+    Info endpoints translate ``id``; ``getSimilarSongs`` and
+    ``getSimilarSongs2`` translate ``id``; ``getTopSongs`` translates
+    ``artist`` and ``id``. Other endpoints and other provider prefixes pass
+    through unchanged.
+    """
+    endpoint = endpoint_name(path)
+    if endpoint in _INFO_ENDPOINTS or endpoint in {
+        "getSimilarSongs",
+        "getSimilarSongs2",
+    }:
+        return _translate_query_param(query, "id", canonical_to_upstream_id)
+    if endpoint == "getTopSongs":
+        query = _translate_query_param(query, "artist", canonical_to_upstream_id)
+        return _translate_query_param(query, "id", canonical_to_upstream_id)
+    return query
 
 
 def upstream_info_path(path: str) -> str:
@@ -131,11 +220,13 @@ def is_artist_info_endpoint(path: str) -> bool:
 
 
 def translate_info_response(path: str, kind: str, body: bytes) -> bytes | None:
-    """Apply the response rewrite for a relayed info endpoint.
+    """Apply the response rewrite for a relayed endpoint.
 
     ``getArtistInfo2`` canonicalizes ``similarArtist[]`` IDs; legacy
     ``getArtistInfo``/``getAlbumInfo`` synthesize the legacy wrapper key and
-    field shape from the Info2 payload while keeping raw upstream IDs.
+    field shape from the Info2 payload while keeping raw upstream IDs;
+    ``getSimilarSongs``/``getSimilarSongs2``/``getTopSongs`` rewrite song
+    entity and artwork IDs to canonical client IDs (ADR-0033).
     """
     endpoint = endpoint_name(path)
     if endpoint == _ARTIST_INFO_ENDPOINT:
@@ -144,7 +235,147 @@ def translate_info_response(path: str, kind: str, body: bytes) -> bytes | None:
         return translate_legacy_artist_info_response(kind, body)
     if endpoint == "getAlbumInfo":
         return translate_legacy_album_info_response(kind, body)
+    container = _SONG_LIST_ENDPOINTS.get(endpoint)
+    if container is not None:
+        return translate_song_list_response(container, kind, body)
     return None
+
+
+def _translate_song_entry_json(entry: dict[str, Any]) -> bool:
+    changed = False
+    for field, entity_kind in _SONG_ENTITY_FIELDS:
+        if field not in entry:
+            continue
+        raw_value = entry[field]
+        if raw_value in ("", None):
+            del entry[field]
+            changed = True
+        elif isinstance(raw_value, str):
+            translated = upstream_to_canonical_entity_id(raw_value, entity_kind)
+            if translated != raw_value:
+                entry[field] = translated
+                changed = True
+    if "coverArt" in entry:
+        raw_cover = entry["coverArt"]
+        if raw_cover in ("", None):
+            del entry["coverArt"]
+            changed = True
+        elif isinstance(raw_cover, str):
+            translated = upstream_to_canonical_cover_art(raw_cover)
+            if translated != raw_cover:
+                entry["coverArt"] = translated
+                changed = True
+    return changed
+
+
+def _translate_song_entry_element(entry: Element) -> bool:
+    changed = False
+    for field, entity_kind in _SONG_ENTITY_FIELDS:
+        changed = (
+            _translate_element_field(
+                entry,
+                field,
+                _entity_id_translator(entity_kind),
+            )
+            or changed
+        )
+    changed = (
+        _translate_element_field(entry, "coverArt", upstream_to_canonical_cover_art)
+        or changed
+    )
+    return changed
+
+
+def _entity_id_translator(kind: str) -> Callable[[str], str]:
+    def translate(value: str) -> str:
+        return upstream_to_canonical_entity_id(value, kind)
+
+    return translate
+
+
+def _translate_element_field(
+    entry: Element,
+    field: str,
+    translate: Callable[[str], str],
+) -> bool:
+    if entry.hasAttribute(field):
+        raw_value = entry.getAttribute(field)
+        if raw_value == "":
+            entry.removeAttribute(field)
+            return True
+        translated = translate(raw_value)
+        if translated != raw_value:
+            entry.setAttribute(field, translated)
+            return True
+        return False
+    child = _first_child(entry, field)
+    if child is None:
+        return False
+    raw_value = _element_text(child)
+    if raw_value == "":
+        entry.removeChild(child)
+        return True
+    translated = translate(raw_value)
+    if translated != raw_value:
+        _set_element_text(child, translated)
+        return True
+    return False
+
+
+def translate_song_list_response(
+    container_key: str, kind: str, body: bytes
+) -> bytes | None:
+    """Rewrite ``song`` entries of a relayed song-list endpoint response."""
+    if kind == "json":
+        return _translate_song_list_json(container_key, body)
+    if kind == "xml":
+        return _translate_song_list_xml(container_key, body)
+    return None
+
+
+def _translate_song_list_json(container_key: str, body: bytes) -> bytes | None:
+    payload = _parse_json_envelope(body)
+    if payload is None:
+        return None
+    envelope = payload["subsonic-response"]
+    container = envelope.get(container_key)
+    if not isinstance(container, dict):
+        return None
+    raw_songs = container.get("song")
+    if isinstance(raw_songs, dict):
+        entries: list[Any] = [raw_songs]
+    elif isinstance(raw_songs, list):
+        entries = raw_songs
+    else:
+        return None
+    changed = False
+    for entry in entries:
+        if isinstance(entry, dict) and _translate_song_entry_json(entry):
+            changed = True
+    if not changed:
+        return None
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode(
+        "utf-8"
+    )
+
+
+def _translate_song_list_xml(container_key: str, body: bytes) -> bytes | None:
+    document = _parse_xml_document(body)
+    if document is None:
+        return None
+    root = document.documentElement
+    if root is None:
+        return None
+    container = _first_child(root, container_key)
+    if container is None:
+        return None
+    changed = False
+    for entry in _child_elements(container, "song"):
+        if _translate_song_entry_element(entry):
+            changed = True
+    if not changed:
+        return None
+    return _serialize_xml(document)
 
 
 def translate_artist_info_response(kind: str, body: bytes) -> bytes | None:

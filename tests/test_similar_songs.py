@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from typing import Any
 from unittest.mock import MagicMock
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+import subshim
 from subshim.api import routes
 from subshim.api.main import get_app
 from subshim.api.models import (
@@ -276,6 +279,103 @@ def test_route_subsonic_upstream_prefix_stripped() -> None:
     assert "id=0lw7QivjAw2AsnDp3obiJG" in captured["query"]
     assert "subsonic_upstream:" not in captured["query"]
     routes.get_provider_registry = app._similar_songs_registry_restore
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "container"),
+    [
+        ("getSimilarSongs", "similarSongs"),
+        ("getSimilarSongs2", "similarSongs2"),
+    ],
+)
+def test_relay_fallback_rejects_kind_leak_and_roundtrips_ids(
+    monkeypatch: pytest.MonkeyPatch,
+    endpoint: str,
+    container: str,
+) -> None:
+    """Canonical request IDs lose provider+kind; relayed songs gain canonical IDs."""
+    from subshim.api.routers import relay as relay_module
+    from subshim.core.config import UpstreamConfig
+
+    app = _make_app_with_relay(None)
+    client = TestClient(app)
+    upstream = UpstreamConfig(
+        name="navidrome",
+        type="subsonic",
+        url="http://navidrome.test:4533",
+    )
+    captured: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.update(request.url.params)
+        payload = {
+            "subsonic-response": {
+                "status": "ok",
+                "version": "1.16.1",
+                "type": "subsonic",
+                "serverVersion": "0.65.0",
+                container: {
+                    "song": [
+                        {
+                            "id": "tr-1",
+                            "title": "Similar One",
+                            "artistId": "ar-1",
+                            "albumId": "al-1",
+                            "coverArt": "mf-1_0123456789abcdef",
+                        },
+                        {
+                            "id": "-1",
+                            "title": "Unknown",
+                            "artistId": "-1",
+                            "albumId": "",
+                            "coverArt": "",
+                        },
+                    ]
+                },
+            }
+        }
+        return httpx.Response(
+            200,
+            headers={"content-type": "application/json"},
+            content=json.dumps(payload).encode(),
+        )
+
+    monkeypatch.setattr(relay_module, "_select_upstream", lambda: upstream)
+    monkeypatch.setattr(
+        relay_module,
+        "create_relay_client",
+        lambda timeout: httpx.AsyncClient(
+            transport=httpx.MockTransport(handler),
+            timeout=httpx.Timeout(timeout),
+            follow_redirects=False,
+        ),
+    )
+
+    response = client.get(
+        f"/rest/{endpoint}",
+        params={
+            "id": "subsonic_upstream:song:tr-1",
+            "count": 2,
+            "f": "json",
+            **GOOD,
+        },
+    )
+    routes.get_provider_registry = app._similar_songs_registry_restore
+
+    assert response.status_code == 200
+    assert captured["id"] == "tr-1"
+    body = response.json()["subsonic-response"]
+    assert body["type"] == "subshim"
+    assert body["serverVersion"] == subshim.__version__
+    songs = body[container]["song"]
+    assert songs[0]["id"] == "subsonic_upstream:song:tr-1"
+    assert songs[0]["artistId"] == "subsonic_upstream:artist:ar-1"
+    assert songs[0]["albumId"] == "subsonic_upstream:album:al-1"
+    assert songs[0]["coverArt"] == "subsonic_upstream:mf-1"
+    assert songs[1]["id"] == "-1"
+    assert songs[1]["artistId"] == "-1"
+    assert "albumId" not in songs[1]
+    assert "coverArt" not in songs[1]
 
 
 def test_route_get_similar_songs2_uses_songs2_field() -> None:

@@ -27,8 +27,8 @@ from subshim.api.relay_info import (
     endpoint_name,
     normalize_envelope,
     response_kind,
-    translate_info_query,
     translate_info_response,
+    translate_relay_query,
     upstream_info_path,
 )
 from subshim.core.circuit_breaker import (
@@ -458,7 +458,7 @@ async def relay(request: Request, path: str) -> Response:
         upstream,
         get_settings().server.request_timeout,
     )
-    query = translate_info_query(
+    query = translate_relay_query(
         path,
         _relay_query(request.url.query, upstream, mode),
     )
