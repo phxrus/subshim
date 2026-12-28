@@ -43,6 +43,13 @@ from subshim.services.dedupe import dedupe_tracks
 logger = structlog.get_logger()
 
 
+def _qualify_cover(provider_id: str, cover_url: str | None) -> str | None:
+    """Prefix a bare upstream cover ID with its provider so it routes back."""
+    if not cover_url or ":" in cover_url or "/" in cover_url:
+        return cover_url
+    return f"{provider_id}:{cover_url}"
+
+
 def mapping_to_track(mapping: TrackMapping, provider_id: str) -> Track:
     """Converts a TrackMapping from storage into a Track.
 
@@ -70,7 +77,7 @@ def mapping_to_track(mapping: TrackMapping, provider_id: str) -> Track:
         artist_genres=[],
         isrc=mapping.isrc,
         explicit=mapping.explicit,
-        cover_url=mapping.cover_url,
+        cover_url=_qualify_cover(mapping.provider, mapping.cover_url),
         bitrate=mapping.bitrate,
         codec=mapping.codec,
         downloaded_quality=downloaded_quality,
@@ -1257,7 +1264,7 @@ class LibraryService:
             ),
             year=mapping.year,
             genre=mapping.genre,
-            cover_url=mapping.cover_url,
+            cover_url=_qualify_cover(mapping.provider, mapping.cover_url),
             track_count=mapping.track_count,
             duration_seconds=mapping.duration_seconds or 0,
         )
@@ -1268,7 +1275,7 @@ class LibraryService:
             id=f"{mapping.provider}:artist:{mapping.external_id}",
             provider=mapping.provider,
             name=mapping.name,
-            cover_url=mapping.cover_url,
+            cover_url=_qualify_cover(mapping.provider, mapping.cover_url),
             album_count=mapping.album_count,
             track_count=mapping.track_count,
         )
@@ -1357,6 +1364,34 @@ class LibraryService:
         if record is None:
             return
         if record.state != "tmp":
+            # Builds before patch29 promoted only the audio file, leaving the
+            # .lrc sidecar behind in downloads_dir. Heal it on the next
+            # star/rating call for that track.
+            if record.state == "persisted" and record.local_path:
+                _settings = get_settings()
+                _src_lrc = (
+                    Path(_settings.download.downloads_dir) / record.local_path
+                ).with_suffix(".lrc")
+                if _src_lrc.exists():
+                    _dst_lrc = (
+                        Path(_settings.download.persisted_dir) / record.local_path
+                    ).with_suffix(".lrc")
+                    try:
+                        _dst_lrc.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.move(str(_src_lrc), str(_dst_lrc))
+                        logger.info(
+                            "promote_lyrics_moved_late",
+                            provider=provider,
+                            external_id=external_id,
+                            to=str(_dst_lrc),
+                        )
+                    except OSError as exc:
+                        logger.warning(
+                            "promote_lyrics_move_failed",
+                            provider=provider,
+                            external_id=external_id,
+                            error=str(exc),
+                        )
             return
         if not record.local_path:
             return
@@ -1385,6 +1420,19 @@ class LibraryService:
 
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(src), str(dst))
+
+        # The .lrc sidecar is written next to the audio file; move it too.
+        src_lrc = src.with_suffix(".lrc")
+        if src_lrc.exists():
+            try:
+                shutil.move(str(src_lrc), str(dst.with_suffix(".lrc")))
+            except OSError as exc:
+                logger.warning(
+                    "promote_lyrics_move_failed",
+                    provider=provider,
+                    external_id=external_id,
+                    error=str(exc),
+                )
 
         record.state = "persisted"
         await self._storage.upsert(record)
