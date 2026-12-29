@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import datetime
-from collections.abc import Iterable
 
+import structlog
 from fastapi import APIRouter, Depends, Query, Request, Response
 
 from subshim.api import routes
@@ -19,17 +19,17 @@ from subshim.api.models import (
     RandomSongsResponse,
     SongsByGenre,
     SongsByGenreResponse,
+    SubsonicErrorResponse,
     album_entry_from_album,
     child_entry_from_track,
 )
-from subshim.core.provider import (
-    MusicProvider,
-    ProviderFeature,
-    listing_providers,
-)
+from subshim.api.models import SubsonicError as SubsonicErrorPayload
+from subshim.core.provider import listing_providers
 from subshim.core.singleflight import call_metadata
+from subshim.services.library import ProviderUnavailableError
 
 router: APIRouter = APIRouter()
+logger = structlog.get_logger()
 
 DEFAULT_BY_YEAR_FROM = 2000
 
@@ -46,18 +46,6 @@ ALBUM_LIST_TYPES = frozenset(
         "byYear",
     }
 )
-
-
-def _declares(provider: MusicProvider, feature: ProviderFeature, method: str) -> bool:
-    """Return whether *provider* declares *feature* and defines *method*."""
-    capabilities: object = getattr(provider, "capabilities", frozenset())
-    if not isinstance(capabilities, Iterable) or feature not in capabilities:
-        return False
-    base_method = getattr(MusicProvider, method, None)
-    provider_method = getattr(type(provider), method, None)
-    if provider_method is not None and provider_method is not base_method:
-        return True
-    return method in getattr(provider, "__dict__", {})
 
 
 def _resolve_year_bounds(from_year: int | None, to_year: int | None) -> tuple[int, int]:
@@ -94,43 +82,24 @@ async def _album_list_entries(
     resolved_to: int | None = None
     if list_type == "byYear":
         resolved_from, resolved_to = _resolve_year_bounds(from_year, to_year)
-    registry = routes.get_provider_registry()
-    albums = []
-    for provider in listing_providers(registry, "get_album_list"):
-        if list_type == "byYear":
-            if _declares(
-                provider, ProviderFeature.ALBUM_LIST_BY_YEAR, "get_album_list_by_year"
-            ):
-                albums = await call_metadata(
-                    registry,
-                    provider,
-                    "get_album_list_by_year",
-                    from_year=resolved_from,
-                    to_year=resolved_to,
-                    size=size,
-                    offset=offset,
-                )
-            else:
-                albums = await call_metadata(
-                    registry,
-                    provider,
-                    "get_album_list",
-                    "byYear",
-                    size=size,
-                    offset=offset,
-                )
-        else:
-            albums = await call_metadata(
-                registry,
-                provider,
-                "get_album_list",
-                list_type,
-                size=size,
-                offset=offset,
-            )
-        if albums:
-            break
+    albums = await routes.get_library().get_album_list(
+        list_type,
+        size=size,
+        offset=offset,
+        from_year=resolved_from,
+        to_year=resolved_to,
+    )
     return [album_entry_from_album(album) for album in albums]
+
+
+def _provider_unavailable_response(f: str) -> Response:
+    """Return the existing provider-unavailable Subsonic error envelope."""
+    return routes.render_response(
+        SubsonicErrorResponse(
+            error=SubsonicErrorPayload(code=0, message="No search provider available")
+        ),
+        f,
+    )
 
 
 # --- Album List ---
@@ -147,9 +116,13 @@ async def get_album_list(
     fromYear: int | None = Query(None),
     toYear: int | None = Query(None),
 ) -> Response:
-    entries = await _album_list_entries(
-        type, size, offset, from_year=fromYear, to_year=toYear
-    )
+    try:
+        entries = await _album_list_entries(
+            type, size, offset, from_year=fromYear, to_year=toYear
+        )
+    except ProviderUnavailableError as exc:
+        logger.warning("get_album_list_failed", error=str(exc))
+        return _provider_unavailable_response(f)
     return routes.render_response(
         AlbumListResponse(albumList=AlbumList(album=entries)), f
     )
@@ -168,9 +141,13 @@ async def get_album_list2(
     fromYear: int | None = Query(None),
     toYear: int | None = Query(None),
 ) -> Response:
-    entries = await _album_list_entries(
-        type, size, offset, from_year=fromYear, to_year=toYear
-    )
+    try:
+        entries = await _album_list_entries(
+            type, size, offset, from_year=fromYear, to_year=toYear
+        )
+    except ProviderUnavailableError as exc:
+        logger.warning("get_album_list_failed", error=str(exc))
+        return _provider_unavailable_response(f)
     return routes.render_response(
         AlbumList2Response(albumList2=AlbumList(album=entries)), f
     )

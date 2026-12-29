@@ -69,48 +69,78 @@ extension are recorded in
 | getLyricsBySongId | `GET /rest/getLyricsBySongId` | native | supported | unknown | unknown | unknown | unknown |
 | .lrc sidecar | `.lrc` written next to a downloaded track | native | supported | unknown | unknown | unknown | unknown |
 
-## Artist aggregation (`getArtists`, `getAlbumArtists`)
+## Cross-provider aggregation (ADR-0034)
 
-`getArtists` and `getAlbumArtists` aggregate artist lists across every
-enabled+loaded provider with `search_target: true` (in config order) plus the
-default provider, which is always included in its registration-order position.
-With no search-target provider the response falls back to the default provider
-only. `getIndexes` remains single-provider. No cross-provider merging is
-performed: same-name artists from different providers (or with different
-external IDs) remain separate entries with provider-qualified canonical IDs
-(`<provider>:artist:<external>`), and only exact duplicate canonical IDs are
-dropped (first occurrence wins). Ordering is by index letter (`#`, then
-`A`–`Z`), then casefolded artist name, then canonical ID. A provider that
-reports `NotImplementedError`/`UnsupportedOperation` contributes an empty
-artist list; timeouts, open circuit breakers and runtime errors are skipped
-with a warning and partial results are returned. If every participant fails,
-both endpoints return the existing Subsonic `status: failed` envelope (code 0)
-with HTTP 200. Response envelopes, JSON/XML formats and `.view` aliases are
-unchanged.
+`getArtists`, `getAlbumArtists`, `getIndexes`, `search`/`search2`/`search3`
+and `getAlbumList`/`getAlbumList2` share one participant set: every
+enabled+loaded provider with `search_target: true` in configuration order,
+plus the default provider always included in its registration-order position.
+When no provider has `search_target: true`, the response falls back to the
+default provider only; when no provider is loaded, the existing no-provider
+behavior is kept (empty result or existing error envelope per endpoint).
+Disabled or load-failed providers are not registered and are never called.
+Participation is concurrent with each provider's existing per-provider
+timeout through the existing metadata path (singleflight, negative cache,
+circuit breaker unchanged). A provider that reports
+`NotImplementedError`/`UnsupportedOperation` contributes an empty result;
+timeouts, open circuit breakers and runtime errors are skipped with a warning
+and partial results are returned with `status: ok`. When every participant
+fails, the endpoint returns the existing Subsonic `status: failed` envelope
+(code 0, HTTP 200) used for provider unavailability.
+
+- **Artists** (`getArtists`, `getAlbumArtists`, `getIndexes`): no
+  cross-provider merging: same-name artists from different providers (or with
+  different external IDs) remain separate entries with provider-qualified
+  canonical IDs (`<provider>:artist:<external>`), and only exact duplicate
+  canonical IDs are dropped (first occurrence wins). Ordering is by index
+  letter (`#`, then `A`–`Z`), then casefolded artist name, then canonical ID.
+  `getIndexes` skips failing providers with a warning and returns an empty
+  index when all fail (no failed envelope).
+- **Album lists** (`getAlbumList`, `getAlbumList2`): replace the old serial
+  first-non-empty fallback. The same `size` and `offset` are forwarded to
+  every participant; results merge in participant order, preserve each
+  participant's order, dedupe by exact canonical album ID (first occurrence
+  wins) and truncate to `size`. `type=random` merges each participant's
+  random slice the same way. A non-default provider without
+  `search_target: true` no longer contributes even if it overrides
+  `get_album_list`. Pagination is exact for a single participant and
+  approximate with several (same precedent as ADR-0026 search). `byYear`
+  forwarding is per participant (see below). `type=byGenre` stays an
+  unconditional empty list and unknown types return code 10.
+- **Search** (`search`, `search2`, `search3`): the default provider is now
+  always included even when `search_target: false`, and with no search-target
+  provider the default provider serves search instead of returning an empty
+  result. Per-provider offsets, retry-once behavior, track dedupe,
+  artist/album merge and truncation to requested counts are unchanged.
+
+Response envelopes, JSON/XML formats and `.view` aliases are unchanged.
 
 ## Search offsets and album-list year filtering
 
 `search3`/`search2` per-type offsets (`songOffset`, `artistOffset`,
 `albumOffset`) and `getAlbumList`/`getAlbumList2` `byYear` bounds (`fromYear`,
-`toYear`) are forwarded only when the selected provider declares the
-corresponding ADR-0026 capability (`SEARCH_OFFSETS` or
+`toYear`) are forwarded per participant only when that participant declares
+the corresponding ADR-0026 capability (`SEARCH_OFFSETS` or
 `ALBUM_LIST_BY_YEAR`). Providers without the capability keep the legacy
-behavior: search returns the first page with `status: ok` and offsets ignored,
-and `byYear` requests ignore the bounds. Clients must not treat repeated
-search pages or unfiltered `byYear` results as complete data unless the
-configured provider advertises the capability. `getAlbumList` and
-`getAlbumList2` accept `type=highest` and forward it to the provider's album
-list.
+behavior for their slice: search returns the first page with `status: ok` and
+offsets ignored, and `byYear` requests ignore the bounds. Clients must not
+treat repeated search pages or unfiltered `byYear` results as complete data
+unless the configured providers advertise the capability. `getAlbumList` and
+`getAlbumList2` accept `type=highest` and forward it to each participant's
+album list.
 
 ### D-01: `byGenre` returns empty list (no blanket catch)
 
 `getAlbumList`/`getAlbumList2` with `type=byGenre` returns an empty album
-list (`status: ok`, `album: []`) without calling the configured provider.
+list (`status: ok`, `album: []`) without calling any provider.
 `byGenre` is not in the provider's album list types, so no provider is
 expected to implement it. The empty list is returned unconditionally — it is
 not a `try`/`except` that would swallow real provider errors from `local` or
 `subsonic_upstream`. Other list types (e.g. `byYear`, `newest`) still call
-the provider and propagate any `SubsonicError` it raises.
+the participants with the ADR-0034 failure isolation: partial failures return
+`status: ok`, and when every participant fails the endpoint returns the
+existing `status: failed` envelope (code 0) instead of propagating a provider
+`SubsonicError`.
 
 | Client | Endpoint | subshim (server) | Note |
 |---|---|---|---|
@@ -128,6 +158,29 @@ the provider and propagate any `SubsonicError` it raises.
 | Client | Endpoint | subshim (server) | Navidrome | Note |
 |---|---|---|---|---|
 | Navidrome reference | `type=byYear&fromYear=-1&toYear=2022` | code=10 "Invalid parameter fromYear: year must be non-negative" | ok, 10 albums | Intentional compatibility deviation per CHANGELOG 1.0.2 |
+
+## `getMusicDirectory` stays single-provider
+
+`getMusicDirectory` does not aggregate across providers and keeps its existing
+single-provider routing: a provider-prefixed ID (`<provider>:...`) resolves to
+that provider, an unprefixed ID resolves to the default provider, and provider
+roots and virtual folders are provider-scoped
+([ADR-0007](adr/0007-provider-selection.md) §1/§2,
+[ADR-0035](adr/0035-virtual-provider-folders.md)). There is no global root ID
+and no cross-provider directory merge; adding one would invent a
+client-visible ID/routing contract and is not contract-safe without an
+owner-approved change. The old wording in ADR-0007 §3 that mentions fan-out
+for `search3`/`getMusicDirectory` is recorded as an open discrepancy and the
+ADR is not edited here.
+
+## Disc and non-primary covers
+
+Disc and non-primary covers are unsupported/out of scope (ADR-0033 §4). The
+core models, provider contract and response schema carry one `cover_url` per
+entity and expose only a single primary `coverArt` ID; there is no disc-keyed
+cover metadata or provider method. Supporting them would need an
+owner-approved additive provider/cover contract and response-schema change;
+no duck-typed hook or invented cover ID scheme is added.
 
 
 ## Similar-songs radio

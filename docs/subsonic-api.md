@@ -86,15 +86,15 @@ Relayed responses (`getScanStatus`, `getArtistInfo2`, `getAlbumInfo2`, legacy `g
 |Method|Parameters|Description|
 |---|---|---|
 |`GET /rest/getMusicFolders`|—|List of "music folders" (in Subshim: the list of upstreams).|
-|`GET /rest/getIndexes`|`ifModifiedSince` (optional)|Artist index grouped by first letter (`A`–`Z`; non-Latin and digits go into `#`). `lastModified` reflects the upstream last scan time when available.|
+|`GET /rest/getIndexes`|`ifModifiedSince` (optional)|Artist index grouped by first letter (`A`–`Z`; non-Latin and digits go into `#`). `lastModified` reflects the upstream last scan time when available. Aggregates across the same ADR-0034 participants as `getArtists`; provider errors are skipped with a warning and all-fail returns an empty index.|
 |`GET /rest/getArtists`|`musicFolderId` (optional)|ID3 artist index (`artists.index[].artist`), same grouping as `getIndexes`, with the same `lastModified` value. Aggregated across every enabled+loaded provider with `search_target: true` in config order plus the default provider always included (fallback default-only when no provider is a search target). Same-name artists stay separate with provider-qualified canonical IDs; only identical canonical IDs are deduplicated (first occurrence in participant order). Ordering is letter (`#`, `A`–`Z`), then casefolded name, then canonical ID. Provider timeouts, open circuit breakers and errors are skipped with a warning (partial results returned); when all participants fail the endpoint returns the Subsonic `status: failed` envelope with code 0.|
 |`GET /rest/getAlbumArtists`|`musicFolderId` (optional)|ID3 album artist index (`albumArtists.index[].artist`), same aggregation, grouping, deduplication, ordering and failure semantics as `getArtists`, plus `albumArtists.ignoredArticles` (empty string: no leading-article grouping). The albumartist role filter runs per provider before the merge: keeps artists whose `roles` contains `albumartist` (case-insensitive), and providers that supply no `roles` metadata keep their full list (same list as `getArtists`).|
-|`GET /rest/getMusicDirectory`|`id` (required)|Contents of a folder/album/artist by ID. Accepts canonical IDs and raw upstream artist/album IDs.|
+|`GET /rest/getMusicDirectory`|`id` (required)|Contents of a folder/album/artist by ID. Strictly single-provider: provider-prefixed IDs route to that provider, unprefixed IDs to the default provider, provider roots and virtual folders are provider-scoped, and there is no global root or cross-provider aggregation (see `getMusicDirectory` below). Accepts canonical IDs and raw upstream artist/album IDs.|
 |`GET /rest/getAlbum`|`id` (required)|Album info plus track list.|
 |`GET /rest/getArtist`|`id` (required)|Artist info plus albums.|
 |`GET /rest/getSong`|`id` (required)|Song metadata (`song`).|
-|`GET /rest/getAlbumList`|`type` (`newest`, `random`, `frequent`, `recent`, `alphabeticalByName`, `alphabeticalByArtist`, `highest`, `starred`, `byYear`), `size`, `offset`, `fromYear`, `toYear`|Album lists (`albumList`).|
-|`GET /rest/getAlbumList2`|`type` (`newest`, `random`, `frequent`, `recent`, `alphabeticalByName`, `alphabeticalByArtist`, `highest`, `starred`, `byYear`), `size`, `offset`, `fromYear`, `toYear`|Album lists in ID3 format (`albumList2`, OpenSubsonic).|
+|`GET /rest/getAlbumList`|`type` (`newest`, `random`, `frequent`, `recent`, `alphabeticalByName`, `alphabeticalByArtist`, `highest`, `starred`, `byYear`), `size`, `offset`, `fromYear`, `toYear`|Album lists (`albumList`). Aggregated across the ADR-0034 participants (enabled+loaded `search_target: true` providers in config order plus the default provider always included; default-only fallback when no search target; empty list when no provider is loaded). The same `size`/`offset` (and resolved `byYear` bounds) are forwarded to every participant concurrently under its per-provider timeout and failure isolation. Results merge in participant order, dedupe by exact canonical album ID (first occurrence wins), and truncate to `size`; `type=random` merges each participant's random slice the same way. `NotImplementedError`/`UnsupportedOperation` from a participant counts as empty; partial failures return `status: ok` with a warning; all participants failing returns the existing `status: failed` envelope (code 0).|
+|`GET /rest/getAlbumList2`|`type` (`newest`, `random`, `frequent`, `recent`, `alphabeticalByName`, `alphabeticalByArtist`, `highest`, `starred`, `byYear`), `size`, `offset`, `fromYear`, `toYear`|Album lists in ID3 format (`albumList2`, OpenSubsonic), with the same aggregation, forwarding, merge, dedupe, truncation and failure semantics as `getAlbumList`.|
 |`GET /rest/getRandomSongs`|`size`, `genre`, `fromYear`, `toYear`, `musicFolderId`|Random tracks.|
 |`GET /rest/getSongsByGenre`|`genre`, `count`, `offset`|Tracks by genre.|
 |`GET /rest/getSimilarSongs`|`id` (required), `count` (optional)|Tracks similar to a track, returned in `similarSongs` (or `similarSongs2`). Native when the provider declares `ProviderFeature.SIMILAR_SONGS` and defines `get_similar_songs`; otherwise relays to upstream. Returns empty envelope with HTTP 200 when no provider/upstream handles it.|
@@ -121,6 +121,15 @@ scanned folders.
 |`GET /rest/search2`|`query`, `offset`, `limit`, `songOffset`, `artistOffset`, `albumOffset`, `artistCount`, `albumCount`, `songCount`|Legacy search (`searchResult2`, same results as search3).|
 |`GET /rest/search`|`query`, `offset`, `limit`|Legacy search (`searchResult`, same results as search3).|
 
+All three search endpoints use the ADR-0034 participants (enabled+loaded
+`search_target: true` providers in config order plus the default provider
+always included; default-only fallback when no search target; empty result
+when no provider is loaded). A participant that raises
+`NotImplementedError`/`UnsupportedOperation` contributes an empty result;
+timeouts, open circuit breakers and runtime errors are skipped with a warning
+and partial results return `status: ok`; when all participants fail the
+endpoint returns the existing `status: failed` envelope (code 0) with HTTP 200.
+
 Every endpoint returns the response key named after it: `getAlbumList` →
 `albumList`, `getAlbumList2` → `albumList2`, `search3` → `searchResult3`,
 `search2` → `searchResult2`, `search` → `searchResult`. See
@@ -129,8 +138,9 @@ Every endpoint returns the response key named after it: `getAlbumList` →
 ### Search offsets and album-list year bounds
 
 Per [ADR-0026](adr/0026-provider-search-offsets-and-year-filter.md), these
-parameters are forwarded only when the selected provider declares the
-corresponding capability; otherwise the legacy behavior is kept.
+parameters are forwarded per participant only when that participant declares
+the corresponding capability; otherwise the legacy behavior is kept for that
+participant.
 
 - `search3` and `search2` accept `songOffset`, `artistOffset` and
   `albumOffset` (non-negative integers, default `0`). The legacy `offset` and
@@ -139,15 +149,16 @@ corresponding capability; otherwise the legacy behavior is kept.
   win. `/rest/search` maps its `offset` / `limit` to `song_offset` /
   `song_count` (artist and album offsets are `0`). Negative or non-integer
   offsets and counts return Subsonic error code 10.
-- When a search-target provider declares `ProviderFeature.SEARCH_OFFSETS`
+- When a participating provider declares `ProviderFeature.SEARCH_OFFSETS`
   (`search_page`), Subshim forwards all per-type counts and offsets (still
   under the per-provider timeout and failure isolation). Otherwise it calls
   the legacy `search_all` without offsets: the request succeeds with
   `status: ok`, the first page is returned, and a client that increases
-  `songOffset` receives the same page again. With multiple search-target
+  `songOffset` receives the same page again. With multiple participating
   providers, every capable target receives the same offsets and results are
   merged in priority order, deduplicated and truncated; exact pagination is
-  guaranteed only for a single search target.
+  guaranteed only for a single participant (approximate with multiple
+  participants, same precedent as ADR-0026).
 - `getAlbumList` and `getAlbumList2` accept `type=highest` and, for
   `type=byYear`, optional `fromYear` / `toYear` integers. Non-integer values
   and negative years return Subsonic error code 10. When a bound is omitted
@@ -155,11 +166,15 @@ corresponding capability; otherwise the legacy behavior is kept.
   values including `0` are passed through, and `fromYear > toYear` is passed
   through unchanged (OpenSubsonic reverse chronological ordering). Bounds are
   ignored for `type` values other than `byYear`.
-- When the default provider declares `ProviderFeature.ALBUM_LIST_BY_YEAR`
-  (`get_album_list_by_year`), the resolved bounds, `size` and `offset` are
-  forwarded. Otherwise Subshim calls
-  `get_album_list("byYear", size=size, offset=offset)` and ignores the bounds,
-  returning `status: ok`.
+- For `type=byYear`, each participant that declares
+  `ProviderFeature.ALBUM_LIST_BY_YEAR` (`get_album_list_by_year`) receives the
+  resolved bounds, `size` and `offset`; every other participant is called via
+  `get_album_list("byYear", size=size, offset=offset)` and ignores the bounds.
+  The same `size` and `offset` are forwarded to every participant, so album
+  list pagination is exact for a single participant and approximate with
+  several participants (merge in participant order, dedupe by exact canonical
+  album ID, truncate to `size`). `type=random` merges each participant's
+  random slice the same way.
 
 ### Stream / Download
 
@@ -424,6 +439,15 @@ Grouping:
 
 ### getMusicDirectory
 
+`getMusicDirectory` is strictly single-provider and does not aggregate across
+providers. Provider-prefixed IDs (`<provider>:...`) route to that provider
+([ADR-0007](adr/0007-provider-selection.md) §1/§2), unprefixed IDs route to the
+default provider, and provider roots and virtual folders are provider-scoped
+([ADR-0035](adr/0035-virtual-provider-folders.md)). There is no global root ID
+and no cross-provider entity merge or directory fan-out: inventing a global
+root or merging directories across providers would change the client-visible
+ID and routing contract and requires an owner-approved contract change.
+
 ```json
 {
   "subsonic-response": {
@@ -555,6 +579,12 @@ Subsonic song objects.
      if that returns nothing, the artwork is unavailable.
 - An unknown provider prefix resolves to no artwork and does not fall back to
   another provider.
+- Only one primary `coverArt` per entity is supported: the core models,
+  provider contract and response schema carry a single `cover_url`, with no
+  disc-keyed or non-primary cover metadata or method (ADR-0033 §4). Disc and
+  non-primary covers are unsupported/out of scope pending an owner-approved
+  additive provider/cover contract; no substitute hook or invented cover ID
+  scheme exists.
 - Song `coverArt` values are unified to the hashless `mf-<id>` form on every
     song-bearing endpoint (album songs, random songs, music-directory children,
     starred songs, genre songs, playlist entries, search results and `getSong`).

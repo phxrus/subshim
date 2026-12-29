@@ -14,6 +14,7 @@ from subshim.core.provider import (
     ProviderFeature,
     ProviderRegistry,
     SearchResult,
+    UnsupportedOperation,
 )
 from subshim.services.library import LibraryService, ProviderUnavailableError
 from subshim.storage.sqlite import SQLiteTrackIndex
@@ -316,12 +317,106 @@ async def test_search_ignores_non_search_targets(library: LibraryService) -> Non
     assert [t.id for t in tracks] == ["on:1"]
 
 
-async def test_search_with_no_targets_returns_empty(library: LibraryService) -> None:
+async def test_search_with_no_search_target_uses_default(
+    library: LibraryService,
+) -> None:
     library._registry = _registry(
         (FakeProvider("off", tracks=[_track("off", 1)]), False, None),
     )
 
+    assert [t.id for t in await library.search("q")] == ["off:1"]
+
+
+async def test_search_includes_default_when_not_search_target(
+    library: LibraryService,
+) -> None:
+    default = FakeProvider("default", tracks=[_track("default", 1)])
+    other = FakeProvider("other", tracks=[_track("other", 1)])
+    registry = ProviderRegistry()
+    registry.register(default, default=True, search_target=False)
+    registry.register(other, search_target=True)
+    library._registry = registry
+
+    tracks = await library.search("q")
+
+    assert [t.id for t in tracks] == ["default:1", "other:1"]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [NotImplementedError("no search"), UnsupportedOperation("no search")],
+)
+async def test_search_unsupported_provider_counts_as_empty(
+    library: LibraryService, error: Exception
+) -> None:
+    library._registry = _registry(
+        (FakeProvider("unsupported", error=error), True, None),
+        (FakeProvider("ok", tracks=[_track("ok", 1)]), True, None),
+    )
+
+    assert [t.id for t in await library.search("q")] == ["ok:1"]
+
+
+async def test_search_all_with_no_search_target_uses_default(
+    library: LibraryService,
+) -> None:
+    library._registry = _registry(
+        (FakeProvider("off", tracks=[_track("off", 1)]), False, None),
+    )
+
+    result = await library.search_all("q")
+
+    assert [t.id for t in result.tracks] == ["off:1"]
+
+
+async def test_search_all_includes_default_when_not_search_target(
+    library: LibraryService,
+) -> None:
+    default = FakeProvider("default", tracks=[_track("default", 1)])
+    other = FakeProvider("other", tracks=[_track("other", 1)])
+    registry = ProviderRegistry()
+    registry.register(default, default=True, search_target=False)
+    registry.register(other, search_target=True)
+    library._registry = registry
+
+    result = await library.search_all("q")
+
+    assert [t.id for t in result.tracks] == ["default:1", "other:1"]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [NotImplementedError("no search"), UnsupportedOperation("no search")],
+)
+async def test_search_all_unsupported_provider_counts_as_empty(
+    library: LibraryService, error: Exception
+) -> None:
+    library._registry = _registry(
+        (FakeProvider("unsupported", error=error), True, None),
+        (FakeProvider("ok", tracks=[_track("ok", 1)]), True, None),
+    )
+
+    result = await library.search_all("q")
+
+    assert [t.id for t in result.tracks] == ["ok:1"]
+
+
+async def test_only_unsupported_providers_return_empty_not_error(
+    library: LibraryService,
+) -> None:
+    library._registry = _registry(
+        (
+            FakeProvider("unsupported", error=NotImplementedError("no search")),
+            True,
+            None,
+        ),
+    )
+
     assert await library.search("q") == []
+    result = await library.search_all("q")
+    assert result.tracks == []
+    assert result.artists == []
+    assert result.albums == []
 
 
 async def test_search_all_merges_with_limits(library: LibraryService) -> None:

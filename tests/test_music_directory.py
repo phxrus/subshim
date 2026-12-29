@@ -227,6 +227,32 @@ async def test_get_music_directory_bare_provider_id_returns_artists() -> None:
 
 
 @pytest.mark.asyncio
+async def test_get_music_directory_stays_single_provider() -> None:
+    first = _FakeProvider()
+    first.id = "first"
+    first.get_all_artists = AsyncMock(return_value=[])
+    second = _FakeProvider()
+    second.id = "second"
+    second.get_all_artists = AsyncMock(return_value=[])
+    registry = ProviderRegistry()
+    registry.register(first, default=True, search_target=True)  # type: ignore[arg-type]
+    registry.register(second, default=False, search_target=True)  # type: ignore[arg-type]
+    service = LibraryService(registry, storage=MagicMock())
+
+    album_dir = await service.get_music_directory("second:album:1")
+    root_dir = await service.get_music_directory("second")
+
+    assert album_dir is not None
+    assert album_dir.id == "second:album:1"
+    assert root_dir is not None
+    assert root_dir.id == "second"
+    second.get_album.assert_awaited_once_with("1")
+    second.get_all_artists.assert_awaited_once_with()
+    first.get_album.assert_not_awaited()
+    first.get_all_artists.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_get_music_directory_root_uses_provider_folder_tree() -> None:
     provider = _FolderProvider()
     provider.get_folder = AsyncMock(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import datetime
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -17,8 +18,10 @@ from subshim.core.provider import (
     ProviderFeature,
     ProviderRegistry,
     StreamHandle,
+    UnsupportedOperation,
 )
 from subshim.providers.subsonic.models import to_album
+from subshim.services.library import LibraryService
 
 
 @pytest.fixture
@@ -59,6 +62,19 @@ def _album(album_id: str, title: str) -> Album:
     )
 
 
+def _patch_services(
+    monkeypatch: pytest.MonkeyPatch, registry: ProviderRegistry
+) -> None:
+    import subshim.api.routes as routes_module
+
+    monkeypatch.setattr(routes_module, "get_provider_registry", lambda: registry)
+    monkeypatch.setattr(
+        routes_module,
+        "get_library",
+        lambda: LibraryService(registry, MagicMock()),
+    )
+
+
 @pytest.fixture
 def provider(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     """Mock default provider returning two albums."""
@@ -70,20 +86,14 @@ def provider(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
 
     registry = ProviderRegistry()
     registry.register(provider)
-
-    import subshim.api.routes as routes_module
-
-    monkeypatch.setattr(routes_module, "get_provider_registry", lambda: registry)
+    _patch_services(monkeypatch, registry)
     return provider
 
 
 def _register_provider(monkeypatch: pytest.MonkeyPatch, provider: MagicMock) -> None:
     registry = ProviderRegistry()
     registry.register(provider)
-
-    import subshim.api.routes as routes_module
-
-    monkeypatch.setattr(routes_module, "get_provider_registry", lambda: registry)
+    _patch_services(monkeypatch, registry)
 
 
 class _ClassYearProvider(MusicProvider):
@@ -308,10 +318,7 @@ def test_by_year_forwards_to_class_defined_method(
     provider = _ClassYearProvider()
     registry = ProviderRegistry()
     registry.register(provider)
-
-    import subshim.api.routes as routes_module
-
-    monkeypatch.setattr(routes_module, "get_provider_registry", lambda: registry)
+    _patch_services(monkeypatch, registry)
 
     response = client.get(
         "/rest/getAlbumList2",
@@ -356,9 +363,7 @@ def test_album_list_falls_through_empty_provider(
     registry = ProviderRegistry()
     registry.register(empty, default=True)
     registry.register(second, default=False)
-    import subshim.api.routes as routes_module
-
-    monkeypatch.setattr(routes_module, "get_provider_registry", lambda: registry)
+    _patch_services(monkeypatch, registry)
 
     response = client.get(path)
 
@@ -469,3 +474,373 @@ def test_to_album_without_songs_uses_album_fields() -> None:
     assert album.duration_seconds == 1234
     assert album.title == "No Songs"
     assert album.tracks == []
+
+
+def _mock_album_provider(
+    provider_id: str,
+    albums: list[Album] | None = None,
+    *,
+    error: Exception | None = None,
+) -> MagicMock:
+    provider = MagicMock(spec=MusicProvider)
+    provider.id = provider_id
+    if error is not None:
+        provider.get_album_list = AsyncMock(side_effect=error)
+    else:
+        provider.get_album_list = AsyncMock(return_value=list(albums or []))
+    return provider
+
+
+@pytest.mark.parametrize(
+    ("path", "container"),
+    [
+        ("/rest/getAlbumList", "albumList"),
+        ("/rest/getAlbumList2", "albumList2"),
+    ],
+)
+def test_album_list_uses_adr0034_participants_in_order(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    container: str,
+) -> None:
+    target = _mock_album_provider("target", [_album("t1", "Target Album")])
+    excluded = _mock_album_provider("excluded", [_album("x1", "Excluded Album")])
+    default = _mock_album_provider("default", [_album("d1", "Default Album")])
+    unregistered = _mock_album_provider("unregistered", [_album("u1", "Unlisted")])
+
+    registry = ProviderRegistry()
+    registry.register(target, default=False, search_target=True)
+    registry.register(excluded, default=False, search_target=False)
+    registry.register(default, default=True, search_target=False)
+    _patch_services(monkeypatch, registry)
+
+    response = client.get(path)
+
+    assert response.status_code == 200
+    body = response.json()["subsonic-response"]
+    assert body["status"] == "ok"
+    assert [a["name"] for a in body[container]["album"]] == [
+        "Target Album",
+        "Default Album",
+    ]
+    target.get_album_list.assert_awaited_once_with("newest", size=10, offset=0)
+    default.get_album_list.assert_awaited_once_with("newest", size=10, offset=0)
+    excluded.get_album_list.assert_not_awaited()
+    unregistered.get_album_list.assert_not_awaited()
+
+
+def test_album_list_default_only_fallback(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    default = _mock_album_provider("default", [_album("d1", "Default Album")])
+    registry = ProviderRegistry()
+    registry.register(default, default=True, search_target=False)
+    _patch_services(monkeypatch, registry)
+
+    response = client.get("/rest/getAlbumList")
+
+    assert response.status_code == 200
+    body = response.json()["subsonic-response"]
+    assert body["status"] == "ok"
+    assert [a["name"] for a in body["albumList"]["album"]] == ["Default Album"]
+    default.get_album_list.assert_awaited_once_with("newest", size=10, offset=0)
+
+
+def test_album_list_no_provider_returns_empty(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_services(monkeypatch, ProviderRegistry())
+
+    response = client.get("/rest/getAlbumList")
+
+    assert response.status_code == 200
+    body = response.json()["subsonic-response"]
+    assert body["status"] == "ok"
+    assert body["albumList"]["album"] == []
+
+
+@pytest.mark.parametrize(
+    ("path", "container"),
+    [
+        ("/rest/getAlbumList", "albumList"),
+        ("/rest/getAlbumList2", "albumList2"),
+    ],
+)
+def test_album_list_merges_dedupes_and_truncates(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    container: str,
+) -> None:
+    first = _mock_album_provider(
+        "first", [_album("a1", "First"), _album("a2", "Second")]
+    )
+    second = _mock_album_provider(
+        "second", [_album("a2", "Duplicate"), _album("b1", "Third")]
+    )
+    registry = ProviderRegistry()
+    registry.register(first, default=True, search_target=True)
+    registry.register(second, default=False, search_target=True)
+    _patch_services(monkeypatch, registry)
+
+    response = client.get(path, params={"size": 3, "offset": 1})
+
+    assert response.status_code == 200
+    body = response.json()["subsonic-response"]
+    assert body["status"] == "ok"
+    assert [a["name"] for a in body[container]["album"]] == [
+        "First",
+        "Second",
+        "Third",
+    ]
+    first.get_album_list.assert_awaited_once_with("newest", size=3, offset=1)
+    second.get_album_list.assert_awaited_once_with("newest", size=3, offset=1)
+
+
+def test_album_list_truncates_to_size(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = _mock_album_provider("first", [_album("a1", "A1"), _album("a2", "A2")])
+    second = _mock_album_provider("second", [_album("b1", "B1"), _album("b2", "B2")])
+    registry = ProviderRegistry()
+    registry.register(first, default=True, search_target=True)
+    registry.register(second, default=False, search_target=True)
+    _patch_services(monkeypatch, registry)
+
+    response = client.get("/rest/getAlbumList2", params={"size": 2, "offset": 1})
+
+    assert response.status_code == 200
+    body = response.json()["subsonic-response"]
+    assert body["status"] == "ok"
+    assert [a["name"] for a in body["albumList2"]["album"]] == ["A1", "A2"]
+    first.get_album_list.assert_awaited_once_with("newest", size=2, offset=1)
+    second.get_album_list.assert_awaited_once_with("newest", size=2, offset=1)
+
+
+def test_album_list_random_merges_participant_slices(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = _mock_album_provider("first", [_album("a1", "A1"), _album("a2", "A2")])
+    second = _mock_album_provider(
+        "second", [_album("a2", "Duplicate"), _album("b1", "B1")]
+    )
+    registry = ProviderRegistry()
+    registry.register(first, default=True, search_target=True)
+    registry.register(second, default=False, search_target=True)
+    _patch_services(monkeypatch, registry)
+
+    response = client.get(
+        "/rest/getAlbumList", params={"type": "random", "size": 3, "offset": 0}
+    )
+
+    assert response.status_code == 200
+    body = response.json()["subsonic-response"]
+    assert body["status"] == "ok"
+    assert [a["name"] for a in body["albumList"]["album"]] == ["A1", "A2", "B1"]
+    first.get_album_list.assert_awaited_once_with("random", size=3, offset=0)
+    second.get_album_list.assert_awaited_once_with("random", size=3, offset=0)
+
+
+def test_album_list_fans_out_concurrently(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    active = 0
+    max_active = 0
+
+    def _fetcher(title: str) -> Any:
+        async def fetch(*args: Any, **kwargs: Any) -> list[Album]:
+            nonlocal active, max_active
+            active += 1
+            max_active = max(max_active, active)
+            await asyncio.sleep(0.02)
+            active -= 1
+            return [_album(title, title)]
+
+        return fetch
+
+    first = MagicMock(spec=MusicProvider)
+    first.id = "first"
+    first.get_album_list = AsyncMock(side_effect=_fetcher("a1"))
+    second = MagicMock(spec=MusicProvider)
+    second.id = "second"
+    second.get_album_list = AsyncMock(side_effect=_fetcher("b1"))
+    registry = ProviderRegistry()
+    registry.register(first, default=True, search_target=True)
+    registry.register(second, default=False, search_target=True)
+    _patch_services(monkeypatch, registry)
+
+    response = client.get("/rest/getAlbumList")
+
+    assert response.status_code == 200
+    assert response.json()["subsonic-response"]["status"] == "ok"
+    assert max_active == 2
+
+
+def test_album_list_partial_failure_returns_ok(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    broken = _mock_album_provider("broken", error=RuntimeError("boom"))
+    ok = _mock_album_provider("ok", [_album("ok1", "OK Album")])
+    registry = ProviderRegistry()
+    registry.register(broken, default=True, search_target=True)
+    registry.register(ok, default=False, search_target=True)
+    _patch_services(monkeypatch, registry)
+
+    response = client.get("/rest/getAlbumList")
+
+    assert response.status_code == 200
+    body = response.json()["subsonic-response"]
+    assert body["status"] == "ok"
+    assert [a["name"] for a in body["albumList"]["album"]] == ["OK Album"]
+
+
+def test_album_list_provider_timeout_is_skipped(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def slow(*args: Any, **kwargs: Any) -> list[Album]:
+        await asyncio.sleep(0.5)
+        return [_album("slow1", "Slow Album")]
+
+    slow_provider = MagicMock(spec=MusicProvider)
+    slow_provider.id = "slow"
+    slow_provider.get_album_list = AsyncMock(side_effect=slow)
+    fast = _mock_album_provider("fast", [_album("fast1", "Fast Album")])
+    registry = ProviderRegistry()
+    registry.register(fast, default=True, search_target=True)
+    registry.register(slow_provider, default=False, search_target=True, timeout=0.01)
+    _patch_services(monkeypatch, registry)
+
+    response = client.get("/rest/getAlbumList")
+
+    assert response.status_code == 200
+    body = response.json()["subsonic-response"]
+    assert body["status"] == "ok"
+    assert [a["name"] for a in body["albumList"]["album"]] == ["Fast Album"]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [NotImplementedError("no album list"), UnsupportedOperation("no album list")],
+)
+def test_album_list_unsupported_provider_counts_as_empty(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+) -> None:
+    unsupported = _mock_album_provider("unsupported", error=error)
+    ok = _mock_album_provider("ok", [_album("ok1", "OK Album")])
+    registry = ProviderRegistry()
+    registry.register(unsupported, default=True, search_target=True)
+    registry.register(ok, default=False, search_target=True)
+    _patch_services(monkeypatch, registry)
+
+    response = client.get("/rest/getAlbumList")
+
+    assert response.status_code == 200
+    body = response.json()["subsonic-response"]
+    assert body["status"] == "ok"
+    assert [a["name"] for a in body["albumList"]["album"]] == ["OK Album"]
+
+
+def test_album_list_only_unsupported_providers_returns_empty_ok(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = _mock_album_provider("first", error=NotImplementedError("no list"))
+    second = _mock_album_provider("second", error=UnsupportedOperation("no list"))
+    registry = ProviderRegistry()
+    registry.register(first, default=True, search_target=True)
+    registry.register(second, default=False, search_target=True)
+    _patch_services(monkeypatch, registry)
+
+    response = client.get("/rest/getAlbumList")
+
+    assert response.status_code == 200
+    body = response.json()["subsonic-response"]
+    assert body["status"] == "ok"
+    assert body["albumList"]["album"] == []
+
+
+@pytest.mark.parametrize("path", ["/rest/getAlbumList", "/rest/getAlbumList2"])
+def test_album_list_all_fail_returns_failed_envelope(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+) -> None:
+    first = _mock_album_provider("first", error=RuntimeError("first failed"))
+    second = _mock_album_provider("second", error=TimeoutError("second timed out"))
+    registry = ProviderRegistry()
+    registry.register(first, default=True, search_target=True)
+    registry.register(second, default=False, search_target=True)
+    _patch_services(monkeypatch, registry)
+
+    response = client.get(path)
+
+    assert response.status_code == 200
+    body = response.json()["subsonic-response"]
+    assert body["status"] == "failed"
+    assert body["error"]["code"] == 0
+    assert body["error"]["message"] == "No search provider available"
+
+
+def test_album_list_by_year_mixed_capabilities(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    year = MagicMock()
+    year.id = "year"
+    year.capabilities = frozenset({ProviderFeature.ALBUM_LIST_BY_YEAR})
+    year.get_album_list = AsyncMock(return_value=[_album("legacy", "Legacy Album")])
+    year.get_album_list_by_year = AsyncMock(
+        return_value=[_album("year1", "Year Album")]
+    )
+    plain = _mock_album_provider("plain", [_album("plain1", "Plain Album")])
+    registry = ProviderRegistry()
+    registry.register(year, default=True, search_target=True)
+    registry.register(plain, default=False, search_target=True)
+    _patch_services(monkeypatch, registry)
+
+    response = client.get(
+        "/rest/getAlbumList2",
+        params={
+            "type": "byYear",
+            "fromYear": 1990,
+            "toYear": 1999,
+            "size": 4,
+            "offset": 2,
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()["subsonic-response"]
+    assert body["status"] == "ok"
+    assert [a["name"] for a in body["albumList2"]["album"]] == [
+        "Year Album",
+        "Plain Album",
+    ]
+    year.get_album_list_by_year.assert_awaited_once_with(
+        from_year=1990, to_year=1999, size=4, offset=2
+    )
+    year.get_album_list.assert_not_awaited()
+    plain.get_album_list.assert_awaited_once_with("byYear", size=4, offset=2)
+
+
+@pytest.mark.parametrize(
+    ("path", "container"),
+    [
+        ("/rest/getAlbumList", "albumList"),
+        ("/rest/getAlbumList2", "albumList2"),
+    ],
+)
+def test_album_list_bygenre_returns_empty_without_provider_call(
+    client: TestClient,
+    provider: MagicMock,
+    path: str,
+    container: str,
+) -> None:
+    response = client.get(path, params={"type": "byGenre"})
+
+    assert response.status_code == 200
+    body = response.json()["subsonic-response"]
+    assert body["status"] == "ok"
+    assert body[container]["album"] == []
+    provider.get_album_list.assert_not_awaited()
