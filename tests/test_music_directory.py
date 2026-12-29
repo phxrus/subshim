@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from structlog.testing import capture_logs
 
 from subshim.api.main import get_app
 from subshim.core.models import Album, Artist, Directory, Track
@@ -69,6 +70,12 @@ class _FakeProvider:
         self.search_all = AsyncMock()
         self.get_track = AsyncMock(return_value=_make_track())
         self.open_stream = AsyncMock()
+
+
+class _FolderProvider(_FakeProvider):
+    def __init__(self) -> None:
+        super().__init__()
+        self.get_folder = AsyncMock(return_value=None)
 
 
 @pytest.mark.asyncio
@@ -220,6 +227,122 @@ async def test_get_music_directory_bare_provider_id_returns_artists() -> None:
 
 
 @pytest.mark.asyncio
+async def test_get_music_directory_root_uses_provider_folder_tree() -> None:
+    provider = _FolderProvider()
+    provider.get_folder = AsyncMock(
+        return_value={
+            "name": "Yandex Music",
+            "folders": [
+                {"id": "waves", "name": "My Waves"},
+                {"id": "catalog", "name": "Catalog"},
+                {"id": "collection", "name": "Collection"},
+                {"id": "history", "name": "History"},
+            ],
+            "tracks": [],
+            "albums": [],
+        }
+    )
+    registry = ProviderRegistry()
+    registry.register(provider, default=True)  # type: ignore[arg-type]
+    service = LibraryService(registry, storage=MagicMock())
+
+    directory = await service.get_music_directory("mock")
+
+    assert directory is not None
+    assert directory.id == "mock"
+    assert directory.name == "Yandex Music"
+    assert [d.id for d in directory.subdirectories] == [
+        "mock:folder:waves",
+        "mock:folder:catalog",
+        "mock:folder:collection",
+        "mock:folder:history",
+    ]
+    assert all(d.parent == "mock" for d in directory.subdirectories)
+    assert directory.children == []
+    provider.get_folder.assert_awaited_once_with("root")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("node", "name", "folder_child"),
+    [
+        ("waves", "My Waves", ("wave:user:1", "My Wave")),
+        ("collection", "Collection", ("collection:likes", "Liked")),
+        ("history", "History", None),
+    ],
+)
+async def test_get_music_directory_folder_node_returns_children(
+    node: str, name: str, folder_child: tuple[str, str] | None
+) -> None:
+    provider = _FolderProvider()
+    track = _make_track()
+    album = _make_album()
+    data: dict[str, object] = {
+        "name": name,
+        "folders": (
+            [{"id": folder_child[0], "name": folder_child[1]}] if folder_child else []
+        ),
+        "tracks": [track],
+        "albums": [album],
+    }
+    provider.get_folder = AsyncMock(return_value=data)
+    registry = ProviderRegistry()
+    registry.register(provider, default=True)  # type: ignore[arg-type]
+    service = LibraryService(registry, storage=MagicMock())
+
+    directory = await service.get_music_directory(f"mock:folder:{node}")
+
+    assert directory is not None
+    assert directory.id == f"mock:folder:{node}"
+    assert directory.name == name
+    assert directory.children == [track]
+    expected_ids = ["mock:album:1"]
+    if folder_child:
+        expected_ids.insert(0, f"mock:folder:{folder_child[0]}")
+    assert [d.id for d in directory.subdirectories] == expected_ids
+    folder_dirs = [d for d in directory.subdirectories if ":folder:" in d.id]
+    if folder_child:
+        assert folder_dirs[0].name == folder_child[1]
+        assert folder_dirs[0].parent == directory.id
+    album_dirs = [d for d in directory.subdirectories if ":album:" in d.id]
+    assert len(album_dirs) == 1
+    assert album_dirs[0].name == "Test Album"
+    assert album_dirs[0].artist == "Test Artist"
+    assert album_dirs[0].parent == directory.id
+    provider.get_folder.assert_awaited_once_with(node)
+
+
+@pytest.mark.asyncio
+async def test_get_music_directory_unknown_folder_returns_none() -> None:
+    provider = _FolderProvider()
+    provider.get_folder = AsyncMock(return_value=None)
+    registry = ProviderRegistry()
+    registry.register(provider, default=True)  # type: ignore[arg-type]
+    service = LibraryService(registry, storage=MagicMock())
+
+    assert await service.get_music_directory("mock:folder:missing") is None
+
+
+@pytest.mark.asyncio
+async def test_get_music_directory_folder_exception_logs_warning_returns_none() -> None:
+    provider = _FolderProvider()
+    provider.get_folder = AsyncMock(side_effect=RuntimeError("upstream down"))
+    registry = ProviderRegistry()
+    registry.register(provider, default=True)  # type: ignore[arg-type]
+    service = LibraryService(registry, storage=MagicMock())
+
+    with capture_logs() as logs:
+        directory = await service.get_music_directory("mock:folder:waves")
+
+    assert directory is None
+    warnings = [entry for entry in logs if entry["event"] == "folder_lookup_failed"]
+    assert len(warnings) == 1
+    assert warnings[0]["provider"] == "mock"
+    assert warnings[0]["node"] == "waves"
+    assert "upstream down" in warnings[0]["error"]
+
+
+@pytest.mark.asyncio
 async def test_get_music_directory_unknown_id_returns_none() -> None:
     provider = _FakeProvider()
     registry = ProviderRegistry()
@@ -268,6 +391,38 @@ def app() -> FastAPI:
 @pytest.fixture
 def client(app: FastAPI) -> TestClient:
     return TestClient(app)
+
+
+@pytest.mark.parametrize(
+    "folder_result",
+    [None, RuntimeError("upstream down")],
+    ids=["unknown-node", "get-folder-error"],
+)
+def test_get_music_directory_folder_failure_http_returns_code_70(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    folder_result: object,
+) -> None:
+    provider = _FolderProvider()
+    if isinstance(folder_result, Exception):
+        provider.get_folder = AsyncMock(side_effect=folder_result)
+    else:
+        provider.get_folder = AsyncMock(return_value=folder_result)
+    registry = ProviderRegistry()
+    registry.register(provider, default=True)  # type: ignore[arg-type]
+    service = LibraryService(registry, storage=MagicMock())
+
+    import subshim.api.routes as routes_module
+
+    monkeypatch.setattr(routes_module, "get_library", lambda: service)
+
+    response = client.get("/rest/getMusicDirectory?id=mock:folder:missing")
+
+    assert response.status_code == 200
+    data = response.json()["subsonic-response"]
+    assert data["status"] == "failed"
+    assert data["error"]["code"] == 70
+    assert data["error"]["message"] == "Directory not found"
 
 
 def test_get_music_directory_artist_http_renders_album_children(

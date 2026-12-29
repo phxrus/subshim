@@ -1,5 +1,23 @@
 # Plugin API changelog
 
+## plugin_api v1.0 (additive, unchanged major) — 2026-12-29 (subshim 1.8.1)
+
+Optional provider virtual folders (ADR-0035, owner directive 2026-12-29).
+`PLUGIN_API_VERSION` stays `"1"` and the `MusicProvider` ABC is unchanged:
+existing providers and plugins keep loading and behaving unchanged.
+
+- A provider may define the optional async `get_folder(node_id)` method
+  returning `{"name": str, "folders": [{"id", "name"}], "tracks": [Track],
+  "albums": [Album]}` (or `None`). The service detects it with
+  `getattr`/`callable`; it is not added to the ABC, `ProviderFeature` or
+  `CAPABILITY_METHOD_MAP`.
+- `getMusicDirectory` for `<provider>` / `<provider>:root` uses the provider's
+  `root` node when `get_folder` is present, and `<provider>:folder:<node>`
+  resolves folder nodes. Providers without `get_folder` keep the existing
+  artist-list root behavior.
+- A `get_folder` exception logs the structured warning `folder_lookup_failed`
+  and returns no directory (Subsonic error 70, never HTTP 500).
+
 ## plugin_api v1.0 (additive, unchanged major) — 2026-12-28 (subshim 1.8.0)
 
 Additive enricher features for ISRC, artist genres, year and MusicBrainz IDs
