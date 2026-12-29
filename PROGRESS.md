@@ -3,6 +3,48 @@
 Baseline: 2026-12-12, `main` at `4ddc0ed` — `ruff check`, `ruff format --check`,
 `mypy` and `pytest -q` are green (459 passed).
 
+### 2026-12-30 — core subshim 1.9.0 released + 1.10.0 milestone opened
+
+Facts:
+- 1.9.0 release record: annotated tag `v1.9.0` on
+  `b5d37a55df379fae6139e87e5e93f77eb5aaf888`; main CI 7/7 green including
+  `windows`; Release workflow run 52617536195 success; Release image
+  workflow run 52617536620 success; GitHub Release
+  https://github.com/phxrus/subshim/releases/tag/v1.9.0.
+- PyPI `subshim` 1.9.0 published: wheel
+  `subshim-1.9.0-py3-none-any.whl` sha256
+  `af7e3fadc502a535964fe690b94b18e7943ab4a05a7d735ef3b1317a7d1c9cd4`
+  (310404 bytes), sdist `subshim-1.9.0.tar.gz` sha256
+  `3d0b679e1673d2bc876648c0925ab416eb644aeef2d770c502d1c36ae7ea60a5`
+  (1153250 bytes).
+- Candidate gate (item 229 PASS): clean-venv conformance 20 passed / 24
+  skipped with yandex 0.6.5 + kion 0.2.2; deployment smoke OK.
+- Owner sign-off e2333 on candidate `b5d37a55`: smoke 15 PASS / 0 FAIL;
+  live checks passed: D-2/D-3/D-5/D-8/D-9/D-10, p29/p33 lyrics
+  promote/heal, p26/p27/p28 playlist writes, #502 aggregation
+  search2/search3 + getAlbumList/2 all 7 types + getMusicDirectory
+  single-provider, #501 in-process mapping + tag writer on real mp3
+  (idempotent) + HTTP contour no null noise; logs 225 info / 16 warning /
+  0 error.
+- Open observations (recorded as backlog items, not blockers):
+  (a) cross-provider duplicate albums from yandex/kion with the same
+  external-id; canonical-id dedupe does not collapse them;
+  (b) `musicFolderId` ignored in `search3` and
+  `getAlbumList`/`getAlbumList2` while `getArtists`/`getIndexes` honor it
+  (predates 1.8.1);
+  (c) `similarSongs2` returns `<provider>:song:<raw>` ids that
+  `createPlaylist`/`updatePlaylist` silently drop (Navidrome), since 1.8.1;
+  (d) enrichment live e2e not verified (`musicbrainz.org` unreachable from
+  the container, `SUBSHIM_ENRICHMENT__ENABLED` unset on the stand;
+  in-process covered);
+  (e) `getTopTracks` relay -> Navidrome 404 unchanged (187 STOP, owner
+  decision pending: `getTopSongs` vs separate ADR).
+- Milestone 1.10.0 "Zvuk provider" approved by owner (chat + item 231) and
+  started in parallel: new repo phxrus/subshim-provider-zvuk created
+  (initial commit 2978f9a); Developer implementing MVP; Advisor conditions:
+  no core pins/docs for Zvuk until v1.9.0 tagged (now satisfied), provider
+  releases/pins after provider MVP. Scope recorded in `docs/roadmap.md`.
+
 ### 2026-12-29 — core subshim 1.9.0 code complete (release candidate)
 
 Facts:

@@ -1083,10 +1083,11 @@ Verification / status:
   (1140481 bytes).
 - Next milestone: 1.9.0 opened below.
 
-## Milestone 1.9.0 - enrichment consumers, extended aggregation, getTopTracks feasibility - IN PROGRESS (release candidate)
+## Milestone 1.9.0 - enrichment consumers, extended aggregation, getTopTracks feasibility - DONE
 
-Status: IN PROGRESS / release candidate — code complete on main; not released
-(tag `v1.9.0`, owner smoke/sign-off and conformance gate pending owner).
+Status: released and closed. Tag `v1.9.0` was cut on
+`b5d37a55df379fae6139e87e5e93f77eb5aaf888` on 2026-12-30 local; 1.9.0 is
+tagged, published on PyPI, and released on GitHub.
 
 Goal: expose the 1.8.0 enrichment data to tag writers and Subsonic clients,
 extend cross-provider aggregation beyond artists, and gate native
@@ -1120,25 +1121,6 @@ Merge SHAs:
 - 185 (#501): `bcd7d65a83a4a971ae0fe885f1df718ec938e416`
 - 186 (#502): `dedf59696f3a1584b850af4358b18cabe21ecfde`
 
-Open owner questions:
-
-- Item 187: confirm whether the client need is standard `getTopSongs` (stays
-  relayed degraded) or a separate ADR/scope for native ranking.
-- Global pagination across multiple aggregation participants is approximate
-  for `getAlbumList`/`getAlbumList2` (ADR-0026 precedent); confirm accepted.
-- ADR-0007 §3 wording about `search3`/`getMusicDirectory` fan-out remains a
-  documented discrepancy (`docs/compatibility.md` records `getMusicDirectory`
-  as single-provider per ADR-0007 §1/§2 and ADR-0035; ADR text unchanged).
-- Disc and non-primary covers are documented out of scope (one primary
-  `coverArt` per entity; would need an owner-approved additive
-  provider/cover contract).
-
-Remaining steps:
-
-- Conformance gate on the 1.9.0 release candidate.
-- Owner smoke test and sign-off.
-- Tag `v1.9.0` and release (owner-owned; 1.9.0 is not released).
-
 Guardrails / non-goals:
 
 - Subsonic API version stays 1.16.1; plugin_api v1.0 stays frozen unless an
@@ -1148,6 +1130,76 @@ Guardrails / non-goals:
 - No new runtime dependencies; no transcoding; no out-of-scope refactoring.
 - Item 187 stops at the feasibility gate if the frozen provider API is
   insufficient.
+
+Open observations / post-1.9.0 backlog (recorded as backlog items, not
+blockers):
+
+- Cross-provider duplicate albums from yandex/kion with the same external-id;
+  canonical-id dedupe does not collapse them.
+- `musicFolderId` is ignored in `search3` and `getAlbumList`/`getAlbumList2`
+  while `getArtists`/`getIndexes` honor it (predates 1.8.1).
+- `similarSongs2` returns `<provider>:song:<raw>` ids that
+  `createPlaylist`/`updatePlaylist` silently drop (Navidrome), since 1.8.1.
+- Enrichment live e2e not verified (`musicbrainz.org` unreachable from the
+  container, `SUBSHIM_ENRICHMENT__ENABLED` unset on the stand; in-process
+  coverage exists).
+- `getTopTracks` relay -> Navidrome 404 unchanged (187 STOP, owner decision
+  pending: `getTopSongs` vs a separate ADR).
+
+Verification / status:
+
+- Main CI on `b5d37a55df379fae6139e87e5e93f77eb5aaf888`: 7/7 green including
+  `windows`.
+- Release: annotated tag `v1.9.0` on
+  `b5d37a55df379fae6139e87e5e93f77eb5aaf888`; GitHub Release
+  https://github.com/phxrus/subshim/releases/tag/v1.9.0; Release workflow
+  run `52617536195` success and Release image workflow run `52617536620`
+  success.
+- PyPI `subshim` 1.9.0 published: wheel
+  `subshim-1.9.0-py3-none-any.whl` sha256
+  `af7e3fadc502a535964fe690b94b18e7943ab4a05a7d735ef3b1317a7d1c9cd4`
+  (310404 bytes), sdist `subshim-1.9.0.tar.gz` sha256
+  `3d0b679e1673d2bc876648c0925ab416eb644aeef2d770c502d1c36ae7ea60a5`
+  (1153250 bytes).
+- Candidate gate (item 229 PASS): clean-venv conformance 20 passed / 24
+  skipped with yandex 0.6.5 + kion 0.2.2; deployment smoke OK.
+- Owner sign-off e2333 on candidate `b5d37a55`: smoke 15 PASS / 0 FAIL;
+  live checks passed: D-2/D-3/D-5/D-8/D-9/D-10, p29/p33 lyrics
+  promote/heal, p26/p27/p28 playlist writes, #502 aggregation
+  search2/search3 + getAlbumList/2 all 7 types + getMusicDirectory
+  single-provider, #501 in-process mapping + tag writer on real mp3
+  (idempotent) + HTTP contour no null noise; logs 225 info / 16 warning /
+  0 error.
+- Next milestone: 1.10.0 opened below.
+
+## Milestone 1.10.0 - Zvuk provider - IN PROGRESS
+
+Status: IN PROGRESS. Opened 2026-12-30 after the 1.9.0 release; approved by
+the owner (chat + item 231) and started in parallel.
+
+Approved scope:
+
+- New external repo `phxrus/subshim-provider-zvuk` created from the provider
+  template (initial commit `2978f9a`); Developer implementing the MVP.
+- Provider id `zvuk`; library `zvuk-music[async]==0.6.6`.
+- Auth: `SUBSHIM_ZVUK_TOKEN` (manual token, no OAuth/QR in MVP).
+- Capabilities: SEARCH / GET_TRACK / GET_ALBUM / GET_ARTIST / STREAM (high
+  MP3 320 default, mid fallback, FLAC opt-in non-DRM only, audio/mp4) /
+  COVER_ART / LYRICS / PLAYLISTS read.
+- Conditional capabilities requiring live verification before declaration:
+  SEARCH_OFFSETS (per-type offsets/counts), LIBRARY_TRACKS
+  (`get_all_artists` hierarchy), STARRED (`get_starred`+`star`+`unstar`),
+  playlist writes (disposable target only).
+- Rate limits: 5 req/s + 429 cooldown; 418 -> provider unavailable, no retry.
+- No core contract changes.
+- Advisor conditions: no core pins/docs for Zvuk until `v1.9.0` tagged (now
+  satisfied); provider releases/pins after provider MVP.
+
+Gates:
+
+- MVP PR + provider CI/conformance.
+- Owner live smoke.
+- Provider 0.1.0 release + core pins/docs PR.
 
 ## Non-goals (do not do without an ADR)
 

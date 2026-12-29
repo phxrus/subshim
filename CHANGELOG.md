@@ -4,7 +4,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [1.9.0] - unreleased
+## [1.9.0] - 2026-12-30
 
 ### Added
 - Enrichment consumers read `Track.extra["enrichment"]` only (ADR-0025
