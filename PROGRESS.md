@@ -3,6 +3,46 @@
 Baseline: 2026-12-12, `main` at `4ddc0ed` — `ruff check`, `ruff format --check`,
 `mypy` and `pytest -q` are green (459 passed).
 
+### 2026-12-29 — core subshim 1.8.1 released + 1.9.0 opened
+
+Facts:
+- 1.8.1 release record: annotated tag `v1.8.1` tag object
+  `2ffe3d6d1fb0f7873392261e6117f01c8f8894a4` on
+  `63e34322ba47c7866dd5d4133264f636b044d4e2`
+  (`docs: refresh 1.8.1 release-prep docs after regression fixes (#499)`);
+  GitHub Release https://github.com/phxrus/subshim/releases/tag/v1.8.1;
+  Release workflow run 52545968279 success; Release image workflow run
+  52545968361 success.
+- PyPI `subshim` 1.8.1 published: wheel sha256
+  `bf9a0a3d249c0a1c4069dfa3a9b379c6f0d5b52e6aaf60153549b3f3440ab5b2`
+  (307926 bytes), sdist sha256
+  `7c56303657381f18b289129f9ef728c09bfdd2d11b594ba760001266163cd580`
+  (1140481 bytes). Released provider pins: `subshim-provider-yandex` 0.6.5
+  and `subshim-provider-kion` 0.2.2 (PR #497).
+- Candidate gate (item 223): main CI 7/7 green including `windows`;
+  clean-venv conformance 20 passed / 24 skipped with yandex 0.6.5 + kion
+  0.2.2; deployment smoke OK.
+- Owner sign-off on 1.8.1 confirmed 2026-12-29: smoke 15 PASS / 0 FAIL
+  (16th conditional `getAlbum` kion skipped because kion albums are absent
+  from search3 album results); live checks passed (D-2/D-3/D-5/D-8/D-9/D-10,
+  p19/p29/p30/p33, playlist writes, Range 206). The 1.8.0 milestone is
+  closed by the 1.8.1 patch release.
+- 1.9.0 opened in `docs/roadmap.md`: scope items 185 (enrichment consumers
+  reading `Track.extra["enrichment"]`: signed-off exposure tags
+  `TXXX:MUSICBRAINZ_TRACKID`/`TXXX:MUSICBRAINZ_ALBUMID`/`TSRC`/`DATE`/`GENRE`
+  multiple and Subsonic `openSubsonic.musicBrainzId`/`isrc`/`genres`),
+  186 (extend ADR-0034 aggregation to `getAlbumList`/`search`/
+  `getMusicDirectory` plus disc/non-primary covers; no artist merge; no new
+  config keys/ABC/capabilities/response schemas/artist cache; additive
+  contract changes require owner), 187 (native `getTopTracks` on the frozen
+  provider API: read-only feasibility gate first, stop if new
+  ABC/capability/config/response schema/artist cache needed); order
+  185 -> 186 -> 187; status IN PROGRESS with 185 dispatched.
+- Defensive notes: D-6 (multipart/size) remains deferred to a separate
+  ADR/later decision. KION albums absent from search3 album listing (the
+  cause of the skipped conditional 16th smoke check `getAlbum`) is recorded
+  as a backlog observation.
+
 ### 2026-12-29 — core subshim 1.8.x fix wave merged (1.8.1 release prep)
 
 Facts:
