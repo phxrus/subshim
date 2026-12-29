@@ -525,6 +525,226 @@ def test_missing_file(tmp_path: Path) -> None:
         apply_tags(tmp_path / "missing.mp3", _metadata())
 
 
+def _enrichment(fields: dict[str, Any], **overrides: Any) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "enrichment": {
+            "version": 1,
+            "fields": fields,
+            "sources": {
+                "musicbrainz_trackid": {"enricher": "musicbrainz"},
+            },
+        }
+    }
+    payload["enrichment"].update(overrides)
+    return payload
+
+
+@pytest.mark.parametrize("fmt", ["mp3", "ogg", "opus", "flac", "m4a", "m4b", "mp4"])
+def test_enrichment_fields_written_to_tags(
+    audio_files: dict[str, Path], fmt: str
+) -> None:
+    """Enriched values are additive signed-off tags, with multi-value GENRE."""
+    path = audio_files[fmt]
+    meta = TrackMetadata(
+        title="Enriched",
+        artist="Enriched Artist",
+        extra=_enrichment(
+            {
+                "musicbrainz_trackid": "mb-track",
+                "musicbrainz_albumid": "mb-album",
+                "isrc": "USMB12345678",
+                "year": 2024,
+                "artist_genres": ["Rock", "Alternative"],
+                "genre": "Not Exposed",
+            }
+        ),
+    )
+    apply_tags(path, meta, embed_cover=False)
+
+    tags = _load(path)
+    if fmt == "mp3":
+        assert _read_id3_txxx(tags, "MUSICBRAINZ_TRACKID") == ["mb-track"]
+        assert _read_id3_txxx(tags, "MUSICBRAINZ_ALBUMID") == ["mb-album"]
+        assert _read(tags, "TSRC") == "USMB12345678"
+        assert _read(tags, "TDRC") == "2024"
+        assert list(tags["TCON"].text) == ["Rock", "Alternative"]
+    elif fmt in {"m4a", "m4b", "mp4"}:
+        assert _read_mp4_freeform(
+            tags, "----:com.apple.iTunes:MUSICBRAINZ_TRACKID"
+        ) == ["mb-track"]
+        assert _read_mp4_freeform(
+            tags, "----:com.apple.iTunes:MUSICBRAINZ_ALBUMID"
+        ) == ["mb-album"]
+        assert _read_mp4_freeform(tags, "----:com.apple.iTunes:ISRC") == [
+            "USMB12345678"
+        ]
+        assert _read(tags, "DATE") == "2024"
+        assert _read(tags, "GENRE") == ["Rock", "Alternative"]
+    else:
+        assert _read(tags, "MUSICBRAINZ_TRACKID") == "mb-track"
+        assert _read(tags, "MUSICBRAINZ_ALBUMID") == "mb-album"
+        assert _read(tags, "ISRC") == "USMB12345678"
+        assert _read(tags, "DATE") == "2024"
+        assert _read(tags, "GENRE") == ["Rock", "Alternative"]
+
+
+@pytest.mark.parametrize("fmt", ["mp3", "ogg", "flac", "m4a"])
+def test_missing_or_invalid_enrichment_leaves_tags_unchanged(
+    audio_files: dict[str, Path], fmt: str
+) -> None:
+    path = audio_files[fmt]
+    meta = TrackMetadata(
+        title="Plain",
+        artist="Plain Artist",
+        extra={"enrichment": {"version": 2, "fields": [], "sources": []}},
+    )
+    apply_tags(path, meta, embed_cover=False)
+
+    tags = _load(path)
+    if fmt == "mp3":
+        assert tags.get("TCON") is None
+        assert tags.get("TSRC") is None
+        assert tags.get("TDRC") is None
+        assert tags.get("TXXX:MUSICBRAINZ_TRACKID") is None
+    elif fmt == "m4a":
+        assert tags.get("©gen") is None
+        assert tags.get("©day") is None
+        assert tags.get("----:com.apple.iTunes:ISRC") is None
+        assert tags.get("----:com.apple.iTunes:MUSICBRAINZ_TRACKID") is None
+    else:
+        assert tags.get("GENRE") is None
+        assert tags.get("ISRC") is None
+        assert tags.get("DATE") is None
+        assert tags.get("MUSICBRAINZ_TRACKID") is None
+
+
+@pytest.mark.parametrize("fmt", ["mp3", "flac", "m4a"])
+def test_malformed_partial_enrichment_isolated(
+    audio_files: dict[str, Path], fmt: str
+) -> None:
+    path = audio_files[fmt]
+    meta = TrackMetadata(
+        title="Partial",
+        artist="Partial Artist",
+        extra=_enrichment(
+            {
+                "musicbrainz_trackid": 123,
+                "musicbrainz_albumid": "  ",
+                "isrc": "USVALID12345",
+                "year": "not-a-year",
+                "artist_genres": ["Rock", 7, " Alternative ", ""],
+            }
+        ),
+    )
+    apply_tags(path, meta, embed_cover=False)
+
+    tags = _load(path)
+    if fmt == "mp3":
+        assert _read(tags, "TSRC") == "USVALID12345"
+        assert list(tags["TCON"].text) == ["Rock", "Alternative"]
+        assert tags.get("TDRC") is None
+        assert tags.get("TXXX:MUSICBRAINZ_TRACKID") is None
+        assert tags.get("TXXX:MUSICBRAINZ_ALBUMID") is None
+    elif fmt == "m4a":
+        assert _read_mp4_freeform(tags, "----:com.apple.iTunes:ISRC") == [
+            "USVALID12345"
+        ]
+        assert _read(tags, "GENRE") == ["Rock", "Alternative"]
+        assert tags.get("©day") is None
+        assert tags.get("----:com.apple.iTunes:MUSICBRAINZ_TRACKID") is None
+    else:
+        assert _read(tags, "ISRC") == "USVALID12345"
+        assert _read(tags, "GENRE") == ["Rock", "Alternative"]
+        assert tags.get("DATE") is None
+        assert tags.get("MUSICBRAINZ_TRACKID") is None
+
+
+@pytest.mark.parametrize("fmt", ["mp3", "ogg", "flac", "m4a"])
+def test_explicit_fields_take_precedence_over_enrichment(
+    audio_files: dict[str, Path], fmt: str
+) -> None:
+    path = audio_files[fmt]
+    meta = TrackMetadata(
+        title="Explicit",
+        artist="Explicit Artist",
+        year=1999,
+        genre="Provider Genre",
+        isrc="PROVIDERISRC",
+        artist_genres=["Provider Genre"],
+        musicbrainz_trackid="provider-track",
+        musicbrainz_albumid="provider-album",
+        extra=_enrichment(
+            {
+                "musicbrainz_trackid": "enriched-track",
+                "musicbrainz_albumid": "enriched-album",
+                "isrc": "ENRICHEDISRC",
+                "year": 2024,
+                "artist_genres": ["Enriched Genre"],
+                "genre": "Enriched Genre",
+            }
+        ),
+    )
+    apply_tags(path, meta, embed_cover=False)
+
+    tags = _load(path)
+    if fmt == "mp3":
+        assert _read(tags, "TDRC") == "1999"
+        assert _read(tags, "TCON") == "Provider Genre"
+        assert _read(tags, "TSRC") == "PROVIDERISRC"
+        assert _read_id3_txxx(tags, "MUSICBRAINZ_TRACKID") == ["provider-track"]
+        assert _read_id3_txxx(tags, "MUSICBRAINZ_ALBUMID") == ["provider-album"]
+        assert _read_id3_txxx(tags, "ARTIST_GENRES") == ["Provider Genre"]
+    elif fmt == "m4a":
+        assert _read_mp4_freeform(
+            tags, "----:com.apple.iTunes:MUSICBRAINZ_TRACKID"
+        ) == ["provider-track"]
+        assert _read_mp4_freeform(
+            tags, "----:com.apple.iTunes:MUSICBRAINZ_ALBUMID"
+        ) == ["provider-album"]
+        assert _read_mp4_freeform(tags, "----:com.apple.iTunes:ISRC") == [
+            "PROVIDERISRC"
+        ]
+        assert _read(tags, "DATE") == "1999"
+        assert _read(tags, "GENRE") == "Provider Genre"
+        assert _read_mp4_freeform(tags, "----:com.apple.iTunes:ARTIST_GENRES") == [
+            "Provider Genre"
+        ]
+    else:
+        assert _read(tags, "MUSICBRAINZ_TRACKID") == "provider-track"
+        assert _read(tags, "MUSICBRAINZ_ALBUMID") == "provider-album"
+        assert _read(tags, "ISRC") == "PROVIDERISRC"
+        assert _read(tags, "DATE") == "1999"
+        assert _read(tags, "GENRE") == "Provider Genre"
+        assert _read(tags, "ARTIST_GENRES") == "Provider Genre"
+
+
+@pytest.mark.parametrize("fmt", ["mp3", "flac", "m4a"])
+def test_explicit_artist_genres_suppresses_enriched_genre(
+    audio_files: dict[str, Path], fmt: str
+) -> None:
+    path = audio_files[fmt]
+    meta = TrackMetadata(
+        title="Explicit Artist Genres",
+        artist="Artist",
+        artist_genres=["Provider Genre"],
+        extra=_enrichment({"artist_genres": ["Enriched Genre"]}),
+    )
+    apply_tags(path, meta, embed_cover=False)
+
+    tags = _load(path)
+    if fmt == "mp3":
+        assert tags.get("TCON") is None
+        assert _read_id3_txxx(tags, "ARTIST_GENRES") == ["Provider Genre"]
+    elif fmt == "m4a":
+        assert tags.get("©gen") is None
+        assert _read_mp4_freeform(tags, "----:com.apple.iTunes:ARTIST_GENRES") == [
+            "Provider Genre"
+        ]
+    else:
+        assert tags.get("GENRE") is None
+        assert _read(tags, "ARTIST_GENRES") == "Provider Genre"
+
+
 def test_track_number_without_total(tmp_path: Path) -> None:
     meta = _metadata()
     meta.track_number = 5

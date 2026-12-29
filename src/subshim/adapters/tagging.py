@@ -48,11 +48,13 @@ from mutagen.mp4 import MP4, MP4Cover
 from mutagen.oggopus import OggOpus
 from mutagen.oggvorbis import OggVorbis
 
+from subshim.core.enrichment_consumer import EnrichmentValues, read_enrichment_values
 from subshim.core.models import TrackMetadata
 
 SUPPORTED_SUFFIXES = {".mp3", ".ogg", ".opus", ".flac", ".m4a", ".m4b", ".mp4"}
 
 _MP4_COPYRIGHT = "\xa9"
+_EMPTY_ENRICHMENT = EnrichmentValues()
 
 
 def apply_tags(
@@ -79,21 +81,50 @@ def apply_tags(
     if suffix not in SUPPORTED_SUFFIXES:
         raise ValueError(f"unsupported format: {suffix}")
 
+    enrichment = read_enrichment_values(metadata.extra)
     if suffix == ".mp3":
         _write_id3(
-            path, metadata, embed_cover, cover_bytes, cover_max_size, r128, lyrics
+            path,
+            metadata,
+            embed_cover,
+            cover_bytes,
+            cover_max_size,
+            r128,
+            lyrics,
+            enrichment,
         )
     elif suffix in {".ogg", ".opus"}:
         _write_vorbis(
-            path, metadata, embed_cover, cover_bytes, cover_max_size, r128, lyrics
+            path,
+            metadata,
+            embed_cover,
+            cover_bytes,
+            cover_max_size,
+            r128,
+            lyrics,
+            enrichment,
         )
     elif suffix == ".flac":
         _write_flac(
-            path, metadata, embed_cover, cover_bytes, cover_max_size, r128, lyrics
+            path,
+            metadata,
+            embed_cover,
+            cover_bytes,
+            cover_max_size,
+            r128,
+            lyrics,
+            enrichment,
         )
     else:
         _write_mp4(
-            path, metadata, embed_cover, cover_bytes, cover_max_size, r128, lyrics
+            path,
+            metadata,
+            embed_cover,
+            cover_bytes,
+            cover_max_size,
+            r128,
+            lyrics,
+            enrichment,
         )
 
 
@@ -200,6 +231,7 @@ def _write_id3(
     cover_max_size: int,
     r128: float | None = None,
     lyrics: str | None = None,
+    enrichment: EnrichmentValues = _EMPTY_ENRICHMENT,
 ) -> None:
     """ID3v2.4 tags for .mp3."""
     try:
@@ -241,17 +273,34 @@ def _write_id3(
         )
         tags.delall("TPOS")
         tags.add(TPOS(text=[value]))
-    if metadata.year is not None:
+    year = metadata.year if metadata.year is not None else enrichment.year
+    if year is not None:
         tags.delall("TDRC")
-        tags.add(TDRC(text=[str(metadata.year)]))
+        tags.add(TDRC(text=[str(year)]))
     genre = _text(metadata.genre)
     if genre:
         tags.delall("TCON")
         tags.add(TCON(text=[genre]))
-    isrc = _text(metadata.isrc)
+    elif not metadata.artist_genres and enrichment.artist_genres:
+        tags.delall("TCON")
+        tags.add(TCON(text=list(enrichment.artist_genres)))
+    isrc = _text(metadata.isrc) or enrichment.isrc
     if isrc:
         tags.delall("TSRC")
         tags.add(TSRC(text=[isrc]))
+    if enrichment.has_tag_values:
+        mb_trackid = (
+            _text(metadata.musicbrainz_trackid) or enrichment.musicbrainz_trackid
+        )
+        if mb_trackid:
+            tags.delall("TXXX:MUSICBRAINZ_TRACKID")
+            tags.add(TXXX(encoding=3, desc="MUSICBRAINZ_TRACKID", text=[mb_trackid]))
+        mb_albumid = (
+            _text(metadata.musicbrainz_albumid) or enrichment.musicbrainz_albumid
+        )
+        if mb_albumid:
+            tags.delall("TXXX:MUSICBRAINZ_ALBUMID")
+            tags.add(TXXX(encoding=3, desc="MUSICBRAINZ_ALBUMID", text=[mb_albumid]))
     if metadata.explicit is not None:
         tags.delall("TXXX:EXPLICIT")
         tags.add(
@@ -287,6 +336,7 @@ def _write_vorbis(
     cover_max_size: int,
     r128: float | None = None,
     lyrics: str | None = None,
+    enrichment: EnrichmentValues = _EMPTY_ENRICHMENT,
 ) -> None:
     """Vorbis comment tags for .ogg/.opus."""
     if path.suffix.lower() == ".opus":
@@ -294,7 +344,7 @@ def _write_vorbis(
     else:
         tags = OggVorbis(path)
 
-    _vorbis_fields(tags, metadata, r128, lyrics)
+    _vorbis_fields(tags, metadata, r128, lyrics, enrichment)
 
     if embed_cover and cover_bytes and len(cover_bytes) <= cover_max_size:
         picture = Picture()
@@ -315,10 +365,11 @@ def _write_flac(
     cover_max_size: int,
     r128: float | None = None,
     lyrics: str | None = None,
+    enrichment: EnrichmentValues = _EMPTY_ENRICHMENT,
 ) -> None:
     """Vorbis comment + Picture tags for .flac."""
     tags = FLAC(path)
-    _vorbis_fields(tags, metadata, r128, lyrics)
+    _vorbis_fields(tags, metadata, r128, lyrics, enrichment)
 
     if embed_cover and cover_bytes and len(cover_bytes) <= cover_max_size:
         picture = Picture()
@@ -334,6 +385,7 @@ def _vorbis_fields(
     metadata: TrackMetadata,
     r128: float | None = None,
     lyrics: str | None = None,
+    enrichment: EnrichmentValues = _EMPTY_ENRICHMENT,
 ) -> None:
     """Common Vorbis comment fields (for ogg/opus/flac)."""
     title = _text(metadata.title)
@@ -356,14 +408,28 @@ def _vorbis_fields(
         tags["DISCNUMBER"] = [str(metadata.disc_number)]
     if metadata.total_discs is not None:
         tags["TOTALDISCS"] = [str(metadata.total_discs)]
-    if metadata.year is not None:
-        tags["DATE"] = [str(metadata.year)]
+    year = metadata.year if metadata.year is not None else enrichment.year
+    if year is not None:
+        tags["DATE"] = [str(year)]
     genre = _text(metadata.genre)
     if genre:
         tags["GENRE"] = [genre]
-    isrc = _text(metadata.isrc)
+    elif not metadata.artist_genres and enrichment.artist_genres:
+        tags["GENRE"] = list(enrichment.artist_genres)
+    isrc = _text(metadata.isrc) or enrichment.isrc
     if isrc:
         tags["ISRC"] = [isrc]
+    if enrichment.has_tag_values:
+        mb_trackid = (
+            _text(metadata.musicbrainz_trackid) or enrichment.musicbrainz_trackid
+        )
+        if mb_trackid:
+            tags["MUSICBRAINZ_TRACKID"] = [mb_trackid]
+        mb_albumid = (
+            _text(metadata.musicbrainz_albumid) or enrichment.musicbrainz_albumid
+        )
+        if mb_albumid:
+            tags["MUSICBRAINZ_ALBUMID"] = [mb_albumid]
     if metadata.explicit is not None:
         tags["EXPLICIT"] = ["1" if metadata.explicit else "0"]
     if metadata.artist_genres:
@@ -381,6 +447,7 @@ def _write_mp4(
     cover_max_size: int,
     r128: float | None = None,
     lyrics: str | None = None,
+    enrichment: EnrichmentValues = _EMPTY_ENRICHMENT,
 ) -> None:
     """MP4 atoms for .m4a/.m4b/.mp4."""
     tags = MP4(path)
@@ -403,15 +470,34 @@ def _write_mp4(
     if metadata.disc_number is not None:
         total = metadata.total_discs if metadata.total_discs is not None else 0
         tags["disk"] = [(metadata.disc_number, total)]
-    if metadata.year is not None:
-        tags[f"{_MP4_COPYRIGHT}day"] = [str(metadata.year)]
+    year = metadata.year if metadata.year is not None else enrichment.year
+    if year is not None:
+        tags[f"{_MP4_COPYRIGHT}day"] = [str(year)]
     genre = _text(metadata.genre)
     if genre:
         tags[f"{_MP4_COPYRIGHT}gen"] = [genre]
+    elif not metadata.artist_genres and enrichment.artist_genres:
+        tags[f"{_MP4_COPYRIGHT}gen"] = list(enrichment.artist_genres)
     if metadata.explicit is not None:
         tags["rtng"] = [1 if metadata.explicit else 0]
-    if metadata.isrc:
-        tags["----:com.apple.iTunes:ISRC"] = [metadata.isrc.encode("utf-8")]
+    isrc = metadata.isrc or enrichment.isrc
+    if isrc:
+        tags["----:com.apple.iTunes:ISRC"] = [isrc.encode("utf-8")]
+    if enrichment.has_tag_values:
+        mb_trackid = (
+            _text(metadata.musicbrainz_trackid) or enrichment.musicbrainz_trackid
+        )
+        if mb_trackid:
+            tags["----:com.apple.iTunes:MUSICBRAINZ_TRACKID"] = [
+                mb_trackid.encode("utf-8")
+            ]
+        mb_albumid = (
+            _text(metadata.musicbrainz_albumid) or enrichment.musicbrainz_albumid
+        )
+        if mb_albumid:
+            tags["----:com.apple.iTunes:MUSICBRAINZ_ALBUMID"] = [
+                mb_albumid.encode("utf-8")
+            ]
     if metadata.artist_genres:
         tags["----:com.apple.iTunes:ARTIST_GENRES"] = [
             str(g).encode("utf-8") for g in metadata.artist_genres

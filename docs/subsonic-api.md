@@ -483,6 +483,20 @@ Relayed upstream/Subsonic proxy responses are untouched: existing keys and
 values are neither stripped nor rewritten, and no Hi-Res fields are
 synthesized for remote-only tracks.
 
+Song objects also include three optional additive OpenSubsonic fields when
+valid enrichment data is present in `Track.extra["enrichment"]` (ADR-0025):
+
+| Field | Meaning |
+|---|---|
+| `musicBrainzId` | MusicBrainz recording ID from `musicbrainz_trackid` |
+| `isrc` | International Standard Recording Code from `isrc` |
+| `genres` | array of artist genre labels from `artist_genres` |
+
+Explicit `Track`/provider fields take precedence over enrichment for the same
+field. Malformed, partial, or absent enrichment never breaks responses; fields
+with no value are omitted. Enrichment `genre` and `year` are not exposed in
+Subsonic song objects.
+
 ### search3
 
 ```json

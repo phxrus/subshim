@@ -160,6 +160,24 @@ value. It carries all `TrackMetadata` fields plus the enrichment fields:
 The patch also includes `extra: dict[str, Any]` for free-form provider data.
 Only fields the enricher supplies should be set.
 
+## Consumer mapping
+
+Enriched values stay in `Track.extra["enrichment"]`; consumers read only that
+namespace and validate its `version`, `fields`, and `sources` contract (ADR-0025).
+Explicit `Track`/provider fields take precedence, and invalid or partial
+enrichment is ignored without breaking tag writing or Subsonic responses.
+
+Signed-off consumers:
+
+- Tag writer: `musicbrainz_trackid` -> `TXXX:MUSICBRAINZ_TRACKID` (and format
+  equivalents), `musicbrainz_albumid` -> `TXXX:MUSICBRAINZ_ALBUMID`,
+  `isrc` -> `TSRC`/`ISRC`, `year` -> `TDRC`/`DATE`/`©day`, and
+  `artist_genres` -> multi-value `GENRE`/`TCON` when explicit genre fields are
+  absent. See [docs/tag-mapping.md](../tag-mapping.md#enrichment-tags).
+- Subsonic song entries: additive `musicBrainzId` (recording MBID), `isrc`, and
+  `genres` (from `artist_genres`). Enrichment `genre` and `year` are not exposed
+  in Subsonic responses. See [docs/subsonic-api.md](../subsonic-api.md).
+
 ## Discovery and load isolation
 
 Enrichers are discovered from entry points in the `subshim.enrichers` group and
