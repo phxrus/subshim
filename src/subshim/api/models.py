@@ -7,6 +7,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from subshim import __version__
+from subshim.core.enrichment_consumer import read_enrichment_values
 from subshim.core.models import Album, Artist, HiresInfo, Track, canonical_entity_id
 
 _SONG_COVER_ART_HASH_RE = re.compile(
@@ -160,6 +161,9 @@ class ChildEntry(BaseModel):
     starred: str | None = None
     albumName: str | None = None
     artistName: str | None = None
+    musicBrainzId: str | None = None
+    isrc: str | None = None
+    genres: list[str] | None = None
 
 
 def normalize_song_cover_art(cover_art: str | None) -> str | None:
@@ -187,6 +191,21 @@ def child_entry_from_track(
     hires: HiresInfo | None = None,
 ) -> ChildEntry:
     """Map an internal track to a Subsonic ``ChildEntry``."""
+    enrichment = read_enrichment_values(track.extra)
+    musicbrainz_id: str | None = None
+    isrc: str | None = None
+    genres: list[str] | None = None
+    if enrichment.has_subsonic_values:
+        musicbrainz_id = _optional_text(track.musicbrainz_trackid) or (
+            enrichment.musicbrainz_trackid
+        )
+        isrc = _optional_text(track.isrc) or enrichment.isrc
+        explicit_genres = _clean_genres(track.artist_genres)
+        genres = (
+            list(explicit_genres) if explicit_genres else list(enrichment.artist_genres)
+        )
+        if not genres:
+            genres = None
     return ChildEntry(
         id=track.id,
         title=track.title,
@@ -218,6 +237,24 @@ def child_entry_from_track(
             else None
         ),
         starred=starred,
+        musicBrainzId=musicbrainz_id,
+        isrc=isrc,
+        genres=genres,
+    )
+
+
+def _optional_text(value: str | None) -> str | None:
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    return value or None
+
+
+def _clean_genres(values: list[str] | None) -> tuple[str, ...]:
+    if not values:
+        return ()
+    return tuple(
+        text for value in values if (text := _optional_text(value)) is not None
     )
 
 

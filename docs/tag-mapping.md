@@ -39,6 +39,27 @@ duplicate frames (TXXX, `----`, and so on).
 - Cover art is embedded from the cache (`cover_url` -> downloaded file).
   Maximum size is controlled by `tagging.cover_max_size` in the config.
 
+### Enrichment tags
+
+When `Track.extra["enrichment"]` contains valid schema version 1 data
+(`fields` and `sources` maps per ADR-0025), the tag writer also reads
+enrichment values. Explicit `Track`/provider fields always take precedence;
+enrichment fills only fields missing from the track metadata. Invalid or
+malformed enrichment is ignored without failing tag writing.
+
+| Enrichment field | MP3 | FLAC/OGG | M4A |
+|---|---|---|---|
+| `musicbrainz_trackid` | TXXX:MUSICBRAINZ_TRACKID | MUSICBRAINZ_TRACKID | `----:com.apple.iTunes:MUSICBRAINZ_TRACKID` |
+| `musicbrainz_albumid` | TXXX:MUSICBRAINZ_ALBUMID | MUSICBRAINZ_ALBUMID | `----:com.apple.iTunes:MUSICBRAINZ_ALBUMID` |
+| `isrc` | TSRC | ISRC | `----:com.apple.iTunes:ISRC` |
+| `year` | TDRC | DATE | ©day |
+| `artist_genres` | TCON (multiple text values) | GENRE (multiple values) | ©gen (multiple values) |
+
+`artist_genres` is written as a multi-value `GENRE` only when neither an
+explicit `genre` nor explicit `artist_genres` is present; explicit
+`artist_genres` keeps its existing `ARTIST_GENRES` mapping and suppresses the
+enriched value. Enrichment `genre` is not consumed.
+
 ---
 
 ## Additional tags (written only if a value is present)
@@ -51,8 +72,8 @@ duplicate frames (TXXX, `----`, and so on).
 | `bpm` | TBPM | BPM | tmpo | BPM |
 | `mood` | TMOO | MOOD | `----:com.apple.iTunes:MOOD` | MOOD |
 | `comment` | COMM | COMMENT | ©cmt | COMMENT |
-| `musicbrainz_trackid` | TXXX:MusicBrainz Track Id | MUSICBRAINZ_TRACKID | `----:com.apple.iTunes:MusicBrainz Track Id` | MUSICBRAINZ_TRACKID |
-| `musicbrainz_albumid` | TXXX:MusicBrainz Album Id | MUSICBRAINZ_ALBUMID | `----:com.apple.iTunes:MusicBrainz Album Id` | MUSICBRAINZ_ALBUMID |
+| `musicbrainz_trackid` | TXXX:MUSICBRAINZ_TRACKID | MUSICBRAINZ_TRACKID | `----:com.apple.iTunes:MUSICBRAINZ_TRACKID` | MUSICBRAINZ_TRACKID |
+| `musicbrainz_albumid` | TXXX:MUSICBRAINZ_ALBUMID | MUSICBRAINZ_ALBUMID | `----:com.apple.iTunes:MUSICBRAINZ_ALBUMID` | MUSICBRAINZ_ALBUMID |
 | `musicbrainz_artistid` | TXXX:MusicBrainz Artist Id | MUSICBRAINZ_ARTISTID | `----:com.apple.iTunes:MusicBrainz Artist Id` | MUSICBRAINZ_ARTISTID |
 | `musicbrainz_albumartistid` | TXXX:MusicBrainz Album Artist Id | MUSICBRAINZ_ALBUMARTISTID | `----:com.apple.iTunes:MusicBrainz Album Artist Id` | MUSICBRAINZ_ALBUMARTISTID |
 | `acoustid_fingerprint` | TXXX:Acoustid Fingerprint | ACOUSTID_FINGERPRINT | `----:com.apple.iTunes:Acoustid Fingerprint` | ACOUSTID_FINGERPRINT |
@@ -272,8 +293,8 @@ class TagWriter:
         # MusicBrainz, AcoustID, etc. — if present in meta.extra
         extra = meta.extra or {}
         mapping = {
-            "musicbrainz_trackid": "MusicBrainz Track Id",
-            "musicbrainz_albumid": "MusicBrainz Album Id",
+            "musicbrainz_trackid": "MUSICBRAINZ_TRACKID",
+            "musicbrainz_albumid": "MUSICBRAINZ_ALBUMID",
             "musicbrainz_artistid": "MusicBrainz Artist Id",
             "musicbrainz_albumartistid": "MusicBrainz Album Artist Id",
             "acoustid_fingerprint": "Acoustid Fingerprint",
