@@ -22,7 +22,11 @@ from subshim.api.models import (
     album_entry_from_album,
     child_entry_from_track,
 )
-from subshim.core.provider import MusicProvider, ProviderFeature
+from subshim.core.provider import (
+    MusicProvider,
+    ProviderFeature,
+    listing_providers,
+)
 from subshim.core.singleflight import call_metadata
 
 router: APIRouter = APIRouter()
@@ -91,40 +95,41 @@ async def _album_list_entries(
     if list_type == "byYear":
         resolved_from, resolved_to = _resolve_year_bounds(from_year, to_year)
     registry = routes.get_provider_registry()
-    provider = registry.get_default()
-    if provider is None:
-        return []
-    if list_type == "byYear":
-        if _declares(
-            provider, ProviderFeature.ALBUM_LIST_BY_YEAR, "get_album_list_by_year"
-        ):
-            albums = await call_metadata(
-                registry,
-                provider,
-                "get_album_list_by_year",
-                from_year=resolved_from,
-                to_year=resolved_to,
-                size=size,
-                offset=offset,
-            )
+    albums = []
+    for provider in listing_providers(registry, "get_album_list"):
+        if list_type == "byYear":
+            if _declares(
+                provider, ProviderFeature.ALBUM_LIST_BY_YEAR, "get_album_list_by_year"
+            ):
+                albums = await call_metadata(
+                    registry,
+                    provider,
+                    "get_album_list_by_year",
+                    from_year=resolved_from,
+                    to_year=resolved_to,
+                    size=size,
+                    offset=offset,
+                )
+            else:
+                albums = await call_metadata(
+                    registry,
+                    provider,
+                    "get_album_list",
+                    "byYear",
+                    size=size,
+                    offset=offset,
+                )
         else:
             albums = await call_metadata(
                 registry,
                 provider,
                 "get_album_list",
-                "byYear",
+                list_type,
                 size=size,
                 offset=offset,
             )
-    else:
-        albums = await call_metadata(
-            registry,
-            provider,
-            "get_album_list",
-            list_type,
-            size=size,
-            offset=offset,
-        )
+        if albums:
+            break
     return [album_entry_from_album(album) for album in albums]
 
 
@@ -185,9 +190,9 @@ async def get_random_songs(
     musicFolderId: str | None = Query(None),
 ) -> Response:
     registry = routes.get_provider_registry()
-    provider = registry.get_default()
-    tracks = (
-        await call_metadata(
+    tracks = []
+    for provider in listing_providers(registry, "get_random_songs"):
+        tracks = await call_metadata(
             registry,
             provider,
             "get_random_songs",
@@ -196,9 +201,8 @@ async def get_random_songs(
             from_year=fromYear,
             to_year=toYear,
         )
-        if provider is not None
-        else []
-    )
+        if tracks:
+            break
     hires = await routes.get_hires_map(tracks)
     return routes.render_response(
         RandomSongsResponse(
@@ -222,9 +226,9 @@ async def get_songs_by_genre(
     offset: int = Query(0),
 ) -> Response:
     registry = routes.get_provider_registry()
-    provider = registry.get_default()
-    tracks = (
-        await call_metadata(
+    tracks = []
+    for provider in listing_providers(registry, "get_songs_by_genre"):
+        tracks = await call_metadata(
             registry,
             provider,
             "get_songs_by_genre",
@@ -232,9 +236,8 @@ async def get_songs_by_genre(
             count=count,
             offset=offset,
         )
-        if provider is not None
-        else []
-    )
+        if tracks:
+            break
     hires = await routes.get_hires_map(tracks)
     return routes.render_response(
         SongsByGenreResponse(

@@ -487,7 +487,7 @@ def test_artist_lists_include_metadata_without_n_plus_one(
     body = client.get(f"/rest/{endpoint}").json()["subsonic-response"]
 
     artist = body[container]["index"][0]["artist"][0]
-    assert artist["coverArt"] == "ar-1"
+    assert artist["coverArt"] == "subsonic_upstream:ar-1"
     assert artist["albumCount"] == 1
     assert artist["roles"] == ["albumartist", "artist", "maincredit"]
     assert artist["sortName"] == "Coltrane, John"
@@ -502,7 +502,7 @@ def test_search3_artist_includes_metadata(client: TestClient) -> None:
     ]
 
     artist = body["searchResult3"]["artist"][0]
-    assert artist["coverArt"] == "ar-1"
+    assert artist["coverArt"] == "subsonic_upstream:ar-1"
     assert artist["roles"] == ["albumartist", "artist", "maincredit"]
     assert artist["sortName"] == "Coltrane, John"
     assert artist["musicBrainzId"] == "mbid-coltrane"
@@ -516,7 +516,7 @@ def test_get_music_directory_artist_includes_directory_metadata(
         "subsonic-response"
     ]["directory"]
 
-    assert directory["coverArt"] == "ar-1"
+    assert directory["coverArt"] == "subsonic_upstream:ar-1"
     assert directory["albumCount"] == 1
     assert directory["roles"] == ["albumartist", "artist", "maincredit"]
     assert directory["sortName"] == "Coltrane, John"
@@ -1082,7 +1082,7 @@ def test_song_cover_art_is_hashless_across_endpoints(
             for part in json_path:
                 value = value[part]
             cover_art = value
-        assert cover_art == SONG_COVER, endpoint
+        assert cover_art == f"subsonic_upstream:{SONG_COVER}", endpoint
 
 
 @pytest.mark.parametrize("cover_id", [SONG_COVER, SONG_COVER_HASHED])

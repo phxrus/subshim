@@ -199,6 +199,38 @@ async def test_provider_error_returns_empty(
     logger.warning.assert_called_once()
 
 
+async def test_get_indexes_aggregates_all_artist_providers() -> None:
+    first = FakeProvider([_artist("Alpha")])
+    first.id = "first"  # type: ignore[misc]
+    second = FakeProvider([_artist("Beta")])
+    second.id = "second"  # type: ignore[misc]
+    registry = ProviderRegistry()
+    registry.register(first, default=True)
+    registry.register(second, default=False)
+    library = LibraryService(registry, MagicMock())
+
+    indexes = await library.get_indexes()
+
+    assert sorted(a.name for idx in indexes for a in idx.artists) == ["Alpha", "Beta"]
+    single = await library.get_indexes(first)
+    assert [a.name for idx in single for a in idx.artists] == ["Alpha"]
+
+
+async def test_get_indexes_keeps_working_provider_on_error() -> None:
+    failing = FakeProvider([], error=RuntimeError("upstream down"))
+    failing.id = "failing"  # type: ignore[misc]
+    healthy = FakeProvider([_artist("Beta")])
+    healthy.id = "healthy"  # type: ignore[misc]
+    registry = ProviderRegistry()
+    registry.register(failing, default=True)
+    registry.register(healthy, default=False)
+    library = LibraryService(registry, MagicMock())
+
+    indexes = await library.get_indexes()
+
+    assert [a.name for idx in indexes for a in idx.artists] == ["Beta"]
+
+
 async def test_album_artists_filters_role_case_insensitively() -> None:
     """Keeps artists whose roles contain albumartist, grouped like indexes."""
     library = _library(

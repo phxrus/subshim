@@ -29,6 +29,7 @@ __all__ = [
     "SearchResult",
     "StreamHandle",
     "UnsupportedOperation",
+    "listing_providers",
 ]
 
 # Artist limit for the default get_all_artists implementation.
@@ -545,3 +546,26 @@ class ProviderRegistry:
         self._default_id = None
         if provider_ids:
             self.breaker_registry.drop_providers(provider_ids)
+
+
+def listing_providers(registry: ProviderRegistry, method: str) -> list[MusicProvider]:
+    """Providers to query for a library listing endpoint.
+
+    The default provider comes first; the remaining providers are appended
+    only when they override *method*, so a provider without a native library
+    (Yandex) does not shadow one that has it (subsonic upstream).
+    """
+    default = registry.get_default()
+    ordered: list[MusicProvider] = []
+    if default is not None:
+        ordered.append(default)
+    base = getattr(MusicProvider, method, None)
+    for provider in registry.all():
+        if provider is default:
+            continue
+        impl = getattr(type(provider), method, None)
+        if (impl is not None and impl is not base) or method in getattr(
+            provider, "__dict__", {}
+        ):
+            ordered.append(provider)
+    return ordered

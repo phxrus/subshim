@@ -940,7 +940,9 @@ class LibraryService:
         """Artist index (for getIndexes), grouped by first letter.
 
         Non-Latin letters and digits go to the "#" group. Name duplicates are
-        collapsed. Provider errors are logged and an empty list is returned.
+        collapsed. When no provider is passed, artists are aggregated across
+        all artist-listing providers. Provider errors are logged and an empty
+        list is returned.
         When ``music_folder_ids`` is provided, only matching registered
         providers (music folder ids are provider ids) contribute.
         """
@@ -950,17 +952,25 @@ class LibraryService:
                 providers = [p for p in self._registry.all() if p.id in wanted]
                 if not providers:
                     return []
-                artist_lists = await asyncio.gather(
-                    *(self._get_provider_index(p) for p in providers)
-                )
                 return self._group_artists(
-                    [artist for artists in artist_lists for artist in artists]
+                    await self._collect_provider_artists(providers)
                 )
 
-        provider = provider or self._registry.get_default()
-        if not provider:
+        if provider is not None:
+            providers = [provider]
+        else:
+            providers = self._artist_participants()
+        if not providers:
             return []
-        return self._group_artists(await self._get_provider_index(provider))
+        return self._group_artists(await self._collect_provider_artists(providers))
+
+    async def _collect_provider_artists(
+        self, providers: Iterable[MusicProvider]
+    ) -> list[Artist]:
+        artist_lists = await asyncio.gather(
+            *(self._get_provider_index(provider) for provider in providers)
+        )
+        return [artist for artists in artist_lists for artist in artists]
 
     async def _get_provider_index(self, provider: MusicProvider) -> list[Artist]:
         try:

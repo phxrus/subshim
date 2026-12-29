@@ -201,6 +201,39 @@ def test_get_playlists_falls_back_to_non_default_provider(
     default_mock.get_playlists.assert_not_awaited()
 
 
+def test_get_playlists_merges_all_capable_providers(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    default_mock = MagicMock(spec=MusicProvider)
+    default_mock.id = "default"
+    default_mock.capabilities = frozenset({ProviderFeature.PLAYLISTS})
+    default_mock.get_playlists = AsyncMock(return_value=[_playlist()])
+
+    other_mock = MagicMock(spec=MusicProvider)
+    other_mock.id = "other"
+    other_mock.capabilities = frozenset({ProviderFeature.PLAYLISTS})
+    other_mock.get_playlists = AsyncMock(
+        return_value=[Playlist(id="other:pl-2", provider="other", name="Other Mix")]
+    )
+
+    registry = ProviderRegistry()
+    registry.register(default_mock, default=True)
+    registry.register(other_mock, default=False)
+    import subshim.api.routes as routes_module
+
+    monkeypatch.setattr(routes_module, "get_provider_registry", lambda: registry)
+
+    response = client.get("/rest/getPlaylists")
+
+    assert response.status_code == 200
+    data = response.json()["subsonic-response"]
+    assert data["status"] == "ok"
+    playlists = data["playlists"]["playlist"]
+    assert [item["name"] for item in playlists] == ["My Mix", "Other Mix"]
+    default_mock.get_playlists.assert_awaited_once()
+    other_mock.get_playlists.assert_awaited_once()
+
+
 def test_get_playlist_disabled_default_returns_error_not_500(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
