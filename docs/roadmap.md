@@ -929,7 +929,8 @@ with the 187 feasibility gate), not yet opened or dispatched.
 ## Release 1.8.1 - 1.8.x handoff fixes - RELEASE CANDIDATE
 
 Status: 1.8.x fix wave for the owner 1.8.0 handoff package (item 196) is
-merged on main. The 1.8.1 release candidate is pending conformance/smoke
+merged on main, followed by the post-candidate regression fixes
+#495/#496/#497/#498. The 1.8.1 release candidate is pending conformance/smoke
 gate and owner smoke/sign-off and tag/release; 1.8.1 is not tagged or
 released.
 
@@ -938,7 +939,8 @@ Scope (all merged on main):
 - D-11: register no-`get` alias routes `/rest/similarSongs`,
   `/rest/similarSongs.view`, `/rest/similarSongs2` and
   `/rest/similarSongs2.view` for the in-process similar-songs handlers:
-  PR #483
+  PR #483; relay the canonical get-prefixed upstream path (preserving
+  `.view`) when the provider lacks `SIMILAR_SONGS`: PR #495
 - p19: qualify bare cached cover ids (`mf-…`, `al-…`, `ar-…`) with the
   mapping's provider prefix when converting persisted mappings to core
   models: PR #484
@@ -969,13 +971,37 @@ Scope (all merged on main):
 - D-4: startup warns once about provider-specific `SUBSHIM_<TYPE>_*` env
   vars set without a matching upstream, naming only env var keys and the
   actual registration paths: PR #492
+- p31: `getMusicDirectory` resolves optional provider virtual folders via the
+  duck-typed async `get_folder(node_id)` method (`<provider>`/`<provider>:root`
+  and `<provider>:folder:<node>`; folders, albums and tracks mapped to
+  directories/children; `folder_lookup_failed` logs and Subsonic error 70 on
+  failure; ABC/`PLUGIN_API_VERSION` unchanged; providers without `get_folder`
+  keep the artist-list root): ADR-0035, `docs/plugin-api/CHANGELOG.md`,
+  PR #496
+- Provider pins/docs updated for yandex `0.6.5` and kion `0.2.2` in CI
+  conformance and docs (`configuration.md`, `deployment.md`, `faq.md`,
+  `getting-started.md`, `migration-from-octo-fiesta.md`, `providers.md`):
+  Yandex `SIMILAR_SONGS`, virtual folders and personal playlists; KION
+  `SIMILAR_SONGS`/`get_similar_songs` with minimum `subshim>=1.3.0`:
+  PR #497
+- p25: cross-provider listings: `getIndexes` aggregates artist indexes across
+  artist-listing providers (with `musicFolderId` filtering),
+  `getAlbumList`/`getAlbumList2`/`getRandomSongs`/`getSongsByGenre` fall
+  through providers overriding the listing method when earlier providers
+  return empty, `getPlaylists` merges all playlist-capable providers (one
+  failing provider no longer hides the rest; circuit-open envelope only when
+  no playlists are collected), `subsonic_upstream` cover ids are prefixed
+  `<provider>:` and hash-suffixed `mf-<id>_<hash>` normalization preserves a
+  provider qualifier: PR #498
 - Post-1.8.0 docs: README banner SVG update (#481); KION provider and
   `SUBSHIM_KION_*` documentation (item 194, #482)
 
 Constraints: bug/spec fixes only; no contract, ABC, plugin API, config
-schema or response-schema changes; no new runtime dependencies; ADR-0033
-and ADR-0034 identity unchanged; 7/7 CI green on the reviewed heads
-including `windows`.
+schema or response-schema breaking changes; additive optional
+`get_folder` contract in ADR-0035 leaves the `MusicProvider` ABC and
+plugin_api v1.0 unchanged; no new runtime dependencies; ADR-0033 and
+ADR-0034 identity unchanged; 7/7 CI green on the reviewed heads including
+`windows`.
 
 Merge SHAs:
 
@@ -991,30 +1017,43 @@ Merge SHAs:
 - Lyrics sidecar promote/heal (#490): `c2278f19e0536917f7930382ba5f6f790e2c203f`
 - Canonical ids + playlist cover kind (#491): `29547065f4de871d4cbd484e651e11007632a6e4`
 - Provider env startup warning (#492): `97ef8ba73ddde3eb3008542e1517f84576732f1c`
+- 1.8.1 release prep docs (#493): `963c48208f55efcc2c7d1a5e03a9b6165c0e9012`
+- Provider pins yandex 0.6.4 + kion 0.2.1 (#494): `9b0c9bb8cfead666183f8b96d3e75d65981edd63`
+- Similar-songs alias canonical relay (#495): `143b587adf427f76292b175aafc6b1217f5b250c`
+- Provider virtual folders in getMusicDirectory (#496): `2064ea2e433f58867bfa1b539e6562b083a82686`
+- Provider pins/docs yandex 0.6.5 + kion 0.2.2 (#497): `d7db577f546576c37f785e506d378a45ff379534`
+- Cross-provider listings + cover prefixing (#498): `81627621ce671bf87c811d14cab647541891c06e`
 
 External provider repositories:
 - phxrus/subshim-provider-yandex: D-1 chart fallback merged (#54,
   `439da4cee3aa08309dcdc1cfe635e8876d6efce2`); release prep 0.6.4 merged
   (#55, `c50339cb3b0f3d24449c40c78c092b90a16af519`); tag `v0.6.4` released
   (Release workflow run 52417797390 success, PyPI 0.6.4 published,
-  https://github.com/phxrus/subshim-provider-yandex/releases/tag/v0.6.4).
+  https://github.com/phxrus/subshim-provider-yandex/releases/tag/v0.6.4);
+  p32 virtual folders + personal playlists merged (#56,
+  `49263b741c935b4ae153452fea09dfc4134e5240`), release prep 0.6.5 merged
+  (#57, `0471c58c88109b371feb412dfbd96c4d8176008e`); tag `v0.6.5` released
+  (Release workflow run 52507121564 success, PyPI 0.6.5 published,
+  https://github.com/phxrus/subshim-provider-yandex/releases/tag/v0.6.5).
 - phxrus/subshim-provider-kion: p35 signed file-info stream + artist albums
   merged (#4, `75898d72b5e671d474a43ded5bd902d7d0547d84`); p34 search
   `limit=`/empty-query/chart fallback merged (#5,
   `067842c6ef9ab56191b7c5a34afafd24bc4e59b7`); release prep 0.2.1 merged
   (#6, `397aea936525be9562da889533d03272f93cf656`); tag `v0.2.1` released
   (Release workflow run 52418296790 success, PyPI 0.2.1 published,
-  https://github.com/phxrus/subshim-provider-kion/releases/tag/v0.2.1).
-- Core provider pins/docs for yandex 0.6.4 and kion 0.2.1 are a separate
-  follow-up PR in progress (not merged yet), not part of this release-prep
-  PR.
+  https://github.com/phxrus/subshim-provider-kion/releases/tag/v0.2.1);
+  p34 `SIMILAR_SONGS`/`get_similar_songs` merged (#7,
+  `53f5297be3e133f27bcdff6588809b8f8595af83`), release prep 0.2.2 merged
+  (#8, `e3badcee9d591f2c8e0b0b6321fbaf0c549de190`), minimum `subshim>=1.3.0`;
+  tag `v0.2.2` released (Release workflow run 52510772439 success, PyPI
+  0.2.2 published,
+  https://github.com/phxrus/subshim-provider-kion/releases/tag/v0.2.2).
+- Core provider pins/docs updated to yandex 0.6.5 and kion 0.2.2 (#497),
+  superseding the 0.6.4/0.2.1 follow-up (#494); merged, not part of the
+  release-prep docs PR.
 
 Deferred / out of scope 1.8.x:
 - D-6 (Range/size behavior): deferred to a separate ADR/later decision.
-- p25 cross-provider listings: overlaps item 186 (1.9.0).
-- p31/p32 provider `get_folder` virtual folders: deferred (new provider
-  contract requires architecture/owner decision).
-- p34 `SIMILAR_SONGS` feature part: deferred.
 - D-7: closed as not-a-bug (404 for missing covers is correct).
 - D-8, D-9, D-10: already fixed on main (v1.6.1 / v1.5.1), awaiting owner
   live re-check before closing.
@@ -1023,7 +1062,8 @@ Verification / status:
 - Per-PR CI: 7/7 green on each reviewed head including `windows`.
 - Pending: release conformance gate (`subshim[testkit]` + provider
   packages), smoke, and owner smoke/sign-off on the 1.8.1 release
-  candidate; 1.8.1 is not yet tagged or released.
+  candidate (updated after the post-candidate regression fixes #495-#498);
+  1.8.1 is not yet tagged or released.
 - Next milestone: 1.9.0 planned (items 185, 186, 187; order 185 -> 186 ->
   187 with the 187 feasibility gate), not yet opened or dispatched.
 
