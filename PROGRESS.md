@@ -15,16 +15,25 @@ Facts:
   playlist cover kind), #492 (D-4 provider env startup warning). Post-1.8.0
   docs on main: #481 (README banner SVG), #482 (item 194 KION provider docs).
 - Core PR gates: CI 7/7 green on each reviewed head including `windows`.
-- External provider fixes: phxrus/subshim-provider-yandex #54 merged (D-1
-  `get_all_artists` chart fallback, merge `439da4c`); release prep #55
-  (0.6.4) open. phxrus/subshim-provider-kion #4 merged (p35 signed
-  file-info stream + artist albums, merge `75898d7`), #5 merged (p34 search
-  `limit=`/empty-query/chart fallback, merge `067842c`); release prep #6
-  (0.2.1) open. Provider release tags pending.
+- External provider releases: phxrus/subshim-provider-yandex #54 merged (D-1
+  `get_all_artists` chart fallback, merge `439da4c`), release prep #55
+  merged (`c50339cb3b0f3d24449c40c78c092b90a16af519`); tag `v0.6.4`
+  released (Release workflow run 52417797390 success, PyPI 0.6.4
+  published, GitHub Release
+  https://github.com/phxrus/subshim-provider-yandex/releases/tag/v0.6.4).
+  phxrus/subshim-provider-kion #4 merged (p35 signed file-info stream +
+  artist albums, merge `75898d7`), #5 merged (p34 search
+  `limit=`/empty-query/chart fallback, merge `067842c`), release prep #6
+  merged (`397aea936525be9562da889533d03272f93cf656`); tag `v0.2.1`
+  released (Release workflow run 52418296790 success, PyPI 0.2.1
+  published, GitHub Release
+  https://github.com/phxrus/subshim-provider-kion/releases/tag/v0.2.1).
 - Pending gates: release conformance gate (`subshim[testkit]` + providers),
-  smoke, and owner smoke/sign-off on the 1.8.1 release candidate.
+  smoke, and owner smoke/sign-off on the 1.8.1 release candidate; 1.8.1 is
+  not yet tagged or released.
 - Core provider pin/docs follow-up (yandex 0.6.4, kion 0.2.1) is a separate
-  PR; `docs/providers.md` was not touched by this release-prep PR.
+  PR in progress (not merged yet); `docs/providers.md` was not touched by
+  this release-prep PR.
 - Deferred/out of scope: D-6 (Range/size; separate ADR/later decision); p25
   (overlaps item 186), p31/p32 (provider `get_folder` virtual folders),
   p34 `SIMILAR_SONGS` feature.

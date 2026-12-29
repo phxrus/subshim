@@ -929,8 +929,9 @@ with the 187 feasibility gate), not yet opened or dispatched.
 ## Release 1.8.1 - 1.8.x handoff fixes - RELEASE CANDIDATE
 
 Status: 1.8.x fix wave for the owner 1.8.0 handoff package (item 196) is
-merged on main. The 1.8.1 release candidate is pending owner smoke/sign-off
-and tag/release; 1.8.1 is not tagged or released.
+merged on main. The 1.8.1 release candidate is pending conformance/smoke
+gate and owner smoke/sign-off and tag/release; 1.8.1 is not tagged or
+released.
 
 Scope (all merged on main):
 
@@ -993,15 +994,20 @@ Merge SHAs:
 
 External provider repositories:
 - phxrus/subshim-provider-yandex: D-1 chart fallback merged (#54,
-  `439da4cee3aa08309dcdc1cfe635e8876d6efce2`); release prep 0.6.4 (#55)
-  open; release tag pending.
+  `439da4cee3aa08309dcdc1cfe635e8876d6efce2`); release prep 0.6.4 merged
+  (#55, `c50339cb3b0f3d24449c40c78c092b90a16af519`); tag `v0.6.4` released
+  (Release workflow run 52417797390 success, PyPI 0.6.4 published,
+  https://github.com/phxrus/subshim-provider-yandex/releases/tag/v0.6.4).
 - phxrus/subshim-provider-kion: p35 signed file-info stream + artist albums
   merged (#4, `75898d72b5e671d474a43ded5bd902d7d0547d84`); p34 search
   `limit=`/empty-query/chart fallback merged (#5,
-  `067842c6ef9ab56191b7c5a34afafd24bc4e59b7`); release prep 0.2.1 (#6)
-  open; release tag pending.
+  `067842c6ef9ab56191b7c5a34afafd24bc4e59b7`); release prep 0.2.1 merged
+  (#6, `397aea936525be9562da889533d03272f93cf656`); tag `v0.2.1` released
+  (Release workflow run 52418296790 success, PyPI 0.2.1 published,
+  https://github.com/phxrus/subshim-provider-kion/releases/tag/v0.2.1).
 - Core provider pins/docs for yandex 0.6.4 and kion 0.2.1 are a separate
-  follow-up PR, not part of this release-prep PR.
+  follow-up PR in progress (not merged yet), not part of this release-prep
+  PR.
 
 Deferred / out of scope 1.8.x:
 - D-6 (Range/size behavior): deferred to a separate ADR/later decision.
@@ -1017,7 +1023,7 @@ Verification / status:
 - Per-PR CI: 7/7 green on each reviewed head including `windows`.
 - Pending: release conformance gate (`subshim[testkit]` + provider
   packages), smoke, and owner smoke/sign-off on the 1.8.1 release
-  candidate; tag/release not yet created.
+  candidate; 1.8.1 is not yet tagged or released.
 - Next milestone: 1.9.0 planned (items 185, 186, 187; order 185 -> 186 ->
   187 with the 187 feasibility gate), not yet opened or dispatched.
 
