@@ -430,10 +430,12 @@ async def _similar_songs(
         items.append(("id", relay_fallback_request_id(item_id)))
         scope = dict(request.scope)
         scope["query_string"] = urlencode(items).encode("utf-8")
-        return await relay(
-            StarletteRequest(scope, request.receive),
-            request.url.path.removeprefix("/rest/"),
-        )
+        # Upstreams only implement the get-prefixed endpoints, so the no-get
+        # aliases must relay the canonical path (keeping a .view suffix).
+        path = "getSimilarSongs2" if field == "similarSongs2" else "getSimilarSongs"
+        if request.url.path.endswith(".view"):
+            path = f"{path}.view"
+        return await relay(StarletteRequest(scope, request.receive), path)
     tracks: list[Track] = []
     if provider is None:
         return routes.render_response(
