@@ -11,6 +11,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `/rest/similarSongs.view`, `/rest/similarSongs2` and
   `/rest/similarSongs2.view` now reach the in-process similar-songs handlers
   instead of falling into the catch-all relay (D-11): PR #483.
+- No-`get` similar-songs aliases relay the canonical get-prefixed upstream
+  path (`/rest/getSimilarSongs` / `/rest/getSimilarSongs2`, preserving
+  `.view`) when the provider lacks `SIMILAR_SONGS`, so the alias fallback
+  behaves identically to the get-prefixed routes instead of relaying a
+  nonexistent upstream path (HTTP 404 / code 70 `relay_upstream_error`)
+  (D-11 follow-up): PR #495.
 - Qualify bare cached cover ids (`mf-…`, `al-…`, `ar-…`) with the mapping's
   provider prefix when converting persisted mappings to core models, so
   `getCoverArt` resolves them on the right provider; already-qualified ids,
@@ -52,11 +58,43 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   affected provider types and the actual registration paths (`config.yaml`
   `upstreams`, `SUBSHIM_UPSTREAMS` JSON and flat `SUBSHIM_UPSTREAM_*`)
   (D-4): PR #492.
+- `getMusicDirectory` resolves optional provider virtual folders: a provider
+  exposing async `get_folder(node_id)` drives `<provider>`/`<provider>:root`
+  and `<provider>:folder:<node>` directories (folders map to
+  `<provider>:folder:` directories, albums through the existing album
+  directory ids, tracks to children); the method is optional and duck-typed,
+  leaving the `MusicProvider` ABC, `ProviderFeature` and `PLUGIN_API_VERSION`
+  `"1"` unchanged, and providers without `get_folder` keep the artist-list
+  root; `get_folder` errors log `folder_lookup_failed` and return Subsonic
+  error 70 instead of HTTP 500 (ADR-0035, `docs/plugin-api/CHANGELOG.md`,
+  p31): PR #496.
+- Cross-provider listings now aggregate: `getIndexes` merges artist indexes
+  across all artist-listing providers (honoring `musicFolderId`),
+  `getAlbumList`/`getAlbumList2`, `getRandomSongs` and `getSongsByGenre` fall
+  through to providers overriding the listing method when earlier providers
+  return empty, and `getPlaylists` merges playlists from every provider
+  declaring `PLAYLISTS`/`get_playlists` (one failing provider no longer hides
+  the rest; the circuit-open error envelope is returned only when no
+  playlists are collected). `subsonic_upstream` cover ids are prefixed
+  `<provider>:` so `getCoverArt` routes to the owning provider, and
+  hash-suffixed `mf-<id>_<hash>` cover-id normalization preserves a provider
+  qualifier (p25): PR #498.
 
 ### Changed
 - Documented the external KION Music provider and `SUBSHIM_KION_*` variables
   in `docs/configuration.md` and `docs/providers.md` (item 194): PR #482.
 - Updated the README banner SVG: PR #481.
+- Provider pins/docs updated for yandex `0.6.5` and kion `0.2.2` in CI
+  conformance and docs (`configuration.md`, `deployment.md`, `faq.md`,
+  `getting-started.md`, `migration-from-octo-fiesta.md`, `providers.md`):
+  Yandex declares `SIMILAR_SONGS`, virtual folders (`get_folder`: root, waves,
+  catalog, collection, pinned, history) and personal playlists; KION declares
+  `SIMILAR_SONGS`/`get_similar_songs` with minimum `subshim>=1.3.0`:
+  PR #497.
+- Released external provider versions: `subshim-provider-yandex` `0.6.5`
+  (p32 virtual folders + personal playlists; includes `0.6.4` D-1
+  `get_all_artists` chart fallback) and `subshim-provider-kion` `0.2.2`
+  (p34 `SIMILAR_SONGS` / `get_similar_songs`, `subshim>=1.3.0` floor).
 
 ## [1.8.0] - 2026-12-28
 

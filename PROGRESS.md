@@ -28,15 +28,54 @@ Facts:
   released (Release workflow run 52418296790 success, PyPI 0.2.1
   published, GitHub Release
   https://github.com/phxrus/subshim-provider-kion/releases/tag/v0.2.1).
+- Pending gates: owner smoke/sign-off and tag/release on the 1.8.1 release
+  candidate; candidate `9b0c9bb8` was followed by the regression fixes
+  below; 1.8.1 is not yet tagged or released.
+- Core provider pin/docs follow-up (yandex 0.6.4, kion 0.2.1) merged as #494;
+  later superseded by #497 (yandex 0.6.5, kion 0.2.2) and the regression
+  fixes in the entry below.
+- Originally deferred and later lifted into 1.8.1 after the owner directive
+  of 2026-12-29 (see entry below): p25 (#498), p31 (#496), p32 (yandex
+  0.6.5), p34 (kion 0.2.2). D-6 remains deferred (Range/size; separate
+  ADR/later decision).
+- Closed without code: D-7 not-a-bug (404 for missing covers is correct);
+  D-8/D-9/D-10 already fixed on main (v1.6.1/v1.5.1), awaiting owner live
+  re-check.
+- 1.8.1 is not tagged or released; 1.9.0 is not opened (items 185/186/187
+  planned, not dispatched).
+
+### 2026-12-29 — core subshim 1.8.1 regression fixes merged + release-prep docs refresh
+
+Facts:
+- Post-candidate regression fixes merged on main after candidate `9b0c9bb8`:
+  #495 (D-11 no-`get` similar-songs aliases relay the canonical get-prefixed
+  upstream path), #496 (p31 core virtual provider folders in
+  `getMusicDirectory` via optional duck-typed `get_folder`, ADR-0035,
+  `docs/plugin-api/CHANGELOG.md`, plugin_api v1.0 unchanged), #497 (provider
+  pins/docs updated to yandex 0.6.5 + kion 0.2.2), #498 (p25 cross-provider
+  listings: `getIndexes` aggregation, listing provider fall-through for
+  `getAlbumList`/`getAlbumList2`/`getRandomSongs`/`getSongsByGenre`,
+  `getPlaylists` merge, upstream cover-id prefixing).
+- Release-prep docs refresh (item 222): CHANGELOG [1.8.1], PROGRESS.md and
+  docs/roadmap.md updated for the merged regression fixes and provider
+  releases; docs-only PR, 1.8.1 is not marked released.
+- External provider releases: phxrus/subshim-provider-yandex #56 merged
+  (p32 virtual folders + personal playlists, merge
+  `49263b741c935b4ae153452fea09dfc4134e5240`), release prep #57 merged
+  (`0471c58c88109b371feb412dfbd96c4d8176008e`); tag `v0.6.5` released
+  (Release workflow run 52507121564 success, PyPI 0.6.5 published, GitHub
+  Release
+  https://github.com/phxrus/subshim-provider-yandex/releases/tag/v0.6.5).
+  phxrus/subshim-provider-kion #7 merged (p34 `SIMILAR_SONGS` /
+  `get_similar_songs`, merge
+  `53f5297be3e133f27bcdff6588809b8f8595af83`), release prep #8 merged
+  (`e3badcee9d591f2c8e0b0b6321fbaf0c549de190`), minimum `subshim>=1.3.0`;
+  tag `v0.2.2` released (Release workflow run 52510772439 success, PyPI
+  0.2.2 published, GitHub Release
+  https://github.com/phxrus/subshim-provider-kion/releases/tag/v0.2.2).
 - Pending gates: release conformance gate (`subshim[testkit]` + providers),
-  smoke, and owner smoke/sign-off on the 1.8.1 release candidate; 1.8.1 is
-  not yet tagged or released.
-- Core provider pin/docs follow-up (yandex 0.6.4, kion 0.2.1) is a separate
-  PR in progress (not merged yet); `docs/providers.md` was not touched by
-  this release-prep PR.
-- Deferred/out of scope: D-6 (Range/size; separate ADR/later decision); p25
-  (overlaps item 186), p31/p32 (provider `get_folder` virtual folders),
-  p34 `SIMILAR_SONGS` feature.
+  smoke, and owner smoke/sign-off on the updated 1.8.1 release candidate;
+  1.8.1 is not yet tagged or released.
 - Closed without code: D-7 not-a-bug (404 for missing covers is correct);
   D-8/D-9/D-10 already fixed on main (v1.6.1/v1.5.1), awaiting owner live
   re-check.
