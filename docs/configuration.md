@@ -93,7 +93,7 @@ upstreams:
     priority: 10                    # priority when multiple sources exist
     timeout: 15                     # request timeout for this upstream
     max_connections: 20             # max concurrent connections
-    search_target: true             # participates in search fan-out (search/search2/search3) and getArtists/getAlbumArtists aggregation
+    search_target: true             # participates in ADR-0034 aggregation (search/search2/search3, getArtists/getAlbumArtists, getIndexes, getAlbumList/getAlbumList2)
     verify: true                    # verify upstream TLS certificates (default true)
     ca_bundle: ""                   # optional custom CA bundle path (requires verify: true)
 
@@ -1557,17 +1557,37 @@ clients:
     password: "secret"
 ```
 
-### Artist aggregation across upstreams
+### Cross-provider aggregation across upstreams (ADR-0034)
 
-`getArtists` and `getAlbumArtists` call every enabled, successfully loaded
+`getArtists`, `getAlbumArtists`, `getIndexes`, `search`/`search2`/`search3`
+and `getAlbumList`/`getAlbumList2` call every enabled, successfully loaded
 provider with `search_target: true` in configuration order, and always include
 the `default` provider in its configuration-order position even when it has
-`search_target: false`. When no provider sets `search_target: true`, the
-endpoints fall back to the default provider only. `getIndexes` keeps using the
-single selected/default provider. Per-upstream `timeout` bounds each provider's
-artist listing; a timed-out, erroring or circuit-open provider is skipped with
-a warning while healthy providers still contribute (all failing returns the
-existing provider-unavailable Subsonic error envelope).
+`search_target: false`. When no provider sets `search_target: true`, these
+endpoints fall back to the default provider only; with no loaded provider the
+existing no-provider behavior is kept. Disabled or load-failed providers are
+never called. Per-upstream `timeout` bounds each provider's call; calls are
+concurrent through the existing metadata path (singleflight, negative cache
+and circuit breaker unchanged). A provider raising
+`NotImplementedError`/`UnsupportedOperation` counts as an empty result; a
+timed-out, erroring or circuit-open provider is skipped with a warning while
+healthy providers still contribute. When all participants fail, the endpoints
+return the existing provider-unavailable Subsonic error envelope (code 0, HTTP
+200); `getIndexes` keeps its existing skip-and-empty behavior instead.
+
+- Album lists (`getAlbumList`/`getAlbumList2`): the same `size`/`offset` (and
+  resolved `byYear` bounds for participants declaring
+  `ALBUM_LIST_BY_YEAR`) are forwarded to every participant; results merge in
+  participant order, dedupe by exact canonical album ID and truncate to
+  `size`. `type=random` merges each participant's random slice; pagination is
+  exact for one participant and approximate for several.
+- `getMusicDirectory` remains strictly single-provider: provider-prefixed IDs
+  route to that provider, unprefixed IDs to the default provider, and provider
+  roots/virtual folders are provider-scoped. There is no global root or
+  cross-provider directory merge.
+- Only one primary `coverArt` per entity is supported; disc and non-primary
+  covers are out of scope pending an owner-approved additive provider/cover
+  contract.
 
 ### Docker
 `docker-compose.yml` passes variables from `.env` into the container and  

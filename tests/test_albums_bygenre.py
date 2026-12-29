@@ -94,11 +94,11 @@ class _ErrorProvider(MusicProvider):
         raise SubsonicError(50, "provider error")
 
 
-def test_bygenre_does_not_swallow_provider_errors() -> None:
-    """byGenre returns [] without calling the provider (no blanket catch).
+def test_bygenre_empty_and_byyear_all_fail_uses_failed_envelope() -> None:
+    """byGenre returns [] without calling the provider.
 
-    byYear with the same provider calls get_album_list and propagates the
-    SubsonicError instead of swallowing it.
+    byYear with the same provider calls get_album_list; when every participant
+    fails the endpoint returns the existing failed Subsonic envelope (code 0).
     """
     import subshim.api.main as main_module
 
@@ -122,7 +122,7 @@ def test_bygenre_does_not_swallow_provider_errors() -> None:
     assert body["status"] == "ok"
     assert body["albumList"]["album"] == []
 
-    # byYear calls the provider and propagates the error (no blanket catch)
+    # byYear calls the provider; all participants failed -> failed envelope
     response = client.get(
         "/rest/getAlbumList",
         params={"type": "byYear", "f": "json", **GOOD},
@@ -130,5 +130,5 @@ def test_bygenre_does_not_swallow_provider_errors() -> None:
     assert response.status_code == 200
     body = response.json()["subsonic-response"]
     assert body["status"] == "failed"
-    assert body["error"]["code"] == 50
-    assert body["error"]["message"] == "provider error"
+    assert body["error"]["code"] == 0
+    assert body["error"]["message"] == "No search provider available"

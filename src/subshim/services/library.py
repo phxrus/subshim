@@ -107,7 +107,7 @@ def _is_retryable_search_error(exc: BaseException) -> bool:
 
 
 class ProviderUnavailableError(RuntimeError):
-    """No search-target provider returned a result."""
+    """Every aggregation participant failed."""
 
     def __init__(self, provider_ids: list[str]) -> None:
         self.provider_ids = list(provider_ids)
@@ -164,13 +164,15 @@ class LibraryService:
         return provider, external_id
 
     async def search(self, query: str, *, limit: int = 20) -> list[Track]:
-        """Full-text search across all search-target providers in parallel.
+        """Full-text search across all aggregation participants in parallel.
 
         Results are concatenated in priority order (registration order),
         duplicate tracks are collapsed (the higher priority wins), then the
         first ``limit`` are returned. A failed provider is skipped with a warning.
+        Participants follow ADR-0034: every ``search_target`` provider plus the
+        default provider always included in configuration order.
         """
-        targets = self._registry.search_targets()
+        targets = self._aggregation_participants()
         if not targets:
             return []
 
@@ -207,15 +209,17 @@ class LibraryService:
         artist_offset: int = 0,
         album_offset: int = 0,
     ) -> SearchResult:
-        """Full-text search across all search-target providers in parallel.
+        """Full-text search across all aggregation participants in parallel.
 
         Tracks/artists/albums are merged in priority order and truncated
         to the respective limits. Duplicates are collapsed for tracks only
         (ADR 0007 §4); artists and albums are left untouched. Offsets are
         forwarded only to providers declaring ``SEARCH_OFFSETS``; other
         providers keep the legacy ``search_all`` call and ignore offsets.
+        Participants follow ADR-0034: every ``search_target`` provider plus the
+        default provider always included in configuration order.
         """
-        targets = self._registry.search_targets()
+        targets = self._aggregation_participants()
         if not targets:
             return SearchResult()
 
@@ -377,6 +381,7 @@ class LibraryService:
                     limit=limit,
                 ),
             ),
+            empty_result=[],
         )
 
     async def _search_all_target(
@@ -414,6 +419,7 @@ class LibraryService:
                         album_offset=album_offset,
                     ),
                 ),
+                empty_result=SearchResult(),
             )
         return await self._run_search_with_retry(
             provider,
@@ -431,6 +437,7 @@ class LibraryService:
                     album_count=album_count,
                 ),
             ),
+            empty_result=SearchResult(),
         )
 
     async def _run_search_with_retry(
@@ -438,11 +445,17 @@ class LibraryService:
         provider: MusicProvider,
         started: float,
         attempt_fn: Callable[[], Awaitable[_T]],
+        *,
+        empty_result: _T,
     ) -> _T:
         """Run one provider search attempt, retrying once on transient errors."""
         for attempt in range(1, _SEARCH_RETRY_ATTEMPTS + 1):
             try:
                 return await attempt_fn()
+            except NotImplementedError:
+                # A provider without search support contributes an empty result
+                # rather than being treated as a failure (ADR-0034 section 3).
+                return empty_result
             except Exception as exc:
                 if attempt < _SEARCH_RETRY_ATTEMPTS and (
                     _is_retryable_search_error(exc)
@@ -488,7 +501,7 @@ class LibraryService:
 
     @staticmethod
     def _raise_if_all_failed(failures: list[str], total: int) -> None:
-        """Report an error to the client only if every search-target provider failed."""
+        """Report an error to the client only if every participant failed."""
         if failures and len(failures) == total:
             raise ProviderUnavailableError(failures)
 
@@ -985,12 +998,20 @@ class LibraryService:
     def _artist_participants(
         self, music_folder_ids: Iterable[str] | None = None
     ) -> list[MusicProvider]:
-        """Providers that contribute to getArtists/getAlbumArtists (ADR-0034).
+        """Deprecated alias for :meth:`_aggregation_participants`."""
+        return self._aggregation_participants(music_folder_ids)
+
+    def _aggregation_participants(
+        self, music_folder_ids: Iterable[str] | None = None
+    ) -> list[MusicProvider]:
+        """Providers that contribute to aggregated endpoints (ADR-0034).
 
         Enabled and loaded ``search_target`` providers in registration order,
         plus the default provider always included in its registration order
         position. With no search-target provider this falls back to
         default-only; with no loaded provider it is empty.
+        Used by getArtists/getAlbumArtists, search/search2/search3 and
+        getAlbumList/getAlbumList2.
         When ``music_folder_ids`` is provided, the participants are restricted
         to the registered providers whose id is in that set.
         """
@@ -1009,6 +1030,117 @@ class LibraryService:
             for provider in providers
             if provider.id in search_ids or provider.id == default_id
         ]
+
+    async def get_album_list(
+        self,
+        list_type: str,
+        *,
+        size: int = 10,
+        offset: int = 0,
+        from_year: int | None = None,
+        to_year: int | None = None,
+    ) -> list[Album]:
+        """Aggregate getAlbumList/getAlbumList2 entries across participants.
+
+        Participants follow ADR-0034: enabled and loaded ``search_target``
+        providers in registration order plus the default provider always
+        included in its configuration-order position. The same ``size`` and
+        ``offset`` are forwarded to every participant. Results are merged in
+        participant order, deduplicated by exact canonical album id (first
+        occurrence wins), and truncated to ``size``. With no loaded provider
+        the result is empty.
+        """
+        participants = self._aggregation_participants()
+        if not participants:
+            return []
+
+        outcomes = await asyncio.gather(
+            *(
+                self._fetch_album_list(
+                    provider,
+                    list_type,
+                    size=size,
+                    offset=offset,
+                    from_year=from_year,
+                    to_year=to_year,
+                )
+                for provider in participants
+            ),
+            return_exceptions=True,
+        )
+
+        albums: list[Album] = []
+        seen: set[str] = set()
+        failures: list[str] = []
+        for provider, outcome in zip(participants, outcomes, strict=True):
+            if isinstance(outcome, BaseException):
+                failures.append(provider.id)
+                continue
+            for album in outcome:
+                canonical_id = canonical_entity_id(album.id, "album")
+                if canonical_id in seen:
+                    continue
+                seen.add(canonical_id)
+                albums.append(album)
+
+        self._raise_if_all_failed(failures, len(participants))
+        return albums[: max(size, 0)]
+
+    async def _fetch_album_list(
+        self,
+        provider: MusicProvider,
+        list_type: str,
+        *,
+        size: int,
+        offset: int,
+        from_year: int | None,
+        to_year: int | None,
+    ) -> list[Album]:
+        timeout = self._registry.timeout_for(provider.id)
+        try:
+            if list_type == "byYear" and self._declares(
+                provider, ProviderFeature.ALBUM_LIST_BY_YEAR, "get_album_list_by_year"
+            ):
+                albums = cast(
+                    list[Album],
+                    await call_metadata_timed(
+                        self._registry,
+                        provider,
+                        "get_album_list_by_year",
+                        timeout=timeout,
+                        from_year=from_year,
+                        to_year=to_year,
+                        size=size,
+                        offset=offset,
+                    ),
+                )
+            else:
+                albums = cast(
+                    list[Album],
+                    await call_metadata_timed(
+                        self._registry,
+                        provider,
+                        "get_album_list",
+                        list_type,
+                        timeout=timeout,
+                        size=size,
+                        offset=offset,
+                    ),
+                )
+        except NotImplementedError:
+            # A provider without album listing support is an empty result, not
+            # a failure (ADR-0034 section 3).
+            return []
+        except Exception as exc:  # noqa: BLE001 - one provider's failure is skipped
+            logger.warning(
+                "get_album_list_provider_failed",
+                provider=provider.id,
+                list_type=list_type,
+                error=str(exc) or type(exc).__name__,
+                error_type=type(exc).__name__,
+            )
+            raise
+        return albums
 
     async def get_artists(
         self, *, music_folder_ids: Iterable[str] | None = None
@@ -1037,7 +1169,7 @@ class LibraryService:
     async def _aggregated_artists(
         self, *, album_artists: bool, music_folder_ids: Iterable[str] | None = None
     ) -> list[ArtistIndex]:
-        participants = self._artist_participants(music_folder_ids)
+        participants = self._aggregation_participants(music_folder_ids)
         if not participants:
             return []
 
