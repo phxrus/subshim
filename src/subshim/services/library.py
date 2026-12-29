@@ -589,6 +589,8 @@ class LibraryService:
 
         # Determine the type from the external_id prefix or context
         # Format: "album:123", "artist:456", "root"
+        if external_id.startswith("folder:"):
+            return await self._folder_directory(provider, dir_id, external_id[7:])
         if external_id.startswith("album:"):
             return await self._album_directory(provider, dir_id, external_id[6:])
         if external_id.startswith("artist:"):
@@ -678,7 +680,57 @@ class LibraryService:
             ],
         )
 
+    async def _folder_directory(
+        self, provider: MusicProvider, dir_id: str, node: str
+    ) -> Directory | None:
+        """Resolve a provider-driven virtual folder node."""
+        getter = getattr(provider, "get_folder", None)
+        if not callable(getter):
+            return None
+        try:
+            data = await getter(node)
+        except Exception as exc:  # noqa: BLE001 - a broken node is an empty folder
+            logger.warning(
+                "folder_lookup_failed",
+                provider=provider.id,
+                node=node,
+                error=str(exc),
+            )
+            return None
+        if not data:
+            return None
+        subdirectories = [
+            Directory(
+                id=f"{provider.id}:folder:{folder.get('id')}",
+                name=str(folder.get("name") or folder.get("id")),
+                parent=dir_id,
+            )
+            for folder in data.get("folders") or []
+            if isinstance(folder, dict) and folder.get("id")
+        ]
+        for album in data.get("albums") or []:
+            subdirectories.append(
+                Directory(
+                    id=self._album_dir_id(album.id),
+                    name=album.title,
+                    parent=dir_id,
+                    artist=album.artist,
+                    cover_url=album.cover_url,
+                    year=album.year,
+                )
+            )
+        return Directory(
+            id=dir_id,
+            name=str(data.get("name") or node),
+            subdirectories=subdirectories,
+            children=list(data.get("tracks") or []),
+        )
+
     async def _root_directory(self, provider: MusicProvider, dir_id: str) -> Directory:
+        if callable(getattr(provider, "get_folder", None)):
+            folder = await self._folder_directory(provider, dir_id, "root")
+            if folder is not None:
+                return folder
         indexes = await self.get_indexes(provider)
         return Directory(
             id=dir_id,
