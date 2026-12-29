@@ -3,6 +3,37 @@
 Baseline: 2026-12-12, `main` at `4ddc0ed` — `ruff check`, `ruff format --check`,
 `mypy` and `pytest -q` are green (459 passed).
 
+### 2026-12-29 — core subshim 1.8.x fix wave merged (1.8.1 release prep)
+
+Facts:
+- 1.8.x handoff fix wave (item 196) merged on main after `v1.8.0`; all core
+  fix PRs merged: #483 (D-11 similar-songs no-`get` aliases), #484 (p19 cover
+  id qualification), #485 (D-12 / issue #13 console log level colors),
+  #486 (D-2 `musicFolderId` filtering), #487 (D-3 `ignoredArticles`),
+  #488 (D-5 stream 502 + retry), #489 (p26/p27/p28 playlist writes),
+  #490 (p29 lyrics sidecar + p33 heal), #491 (p29/p30 canonical ids +
+  playlist cover kind), #492 (D-4 provider env startup warning). Post-1.8.0
+  docs on main: #481 (README banner SVG), #482 (item 194 KION provider docs).
+- Core PR gates: CI 7/7 green on each reviewed head including `windows`.
+- External provider fixes: phxrus/subshim-provider-yandex #54 merged (D-1
+  `get_all_artists` chart fallback, merge `439da4c`); release prep #55
+  (0.6.4) open. phxrus/subshim-provider-kion #4 merged (p35 signed
+  file-info stream + artist albums, merge `75898d7`), #5 merged (p34 search
+  `limit=`/empty-query/chart fallback, merge `067842c`); release prep #6
+  (0.2.1) open. Provider release tags pending.
+- Pending gates: release conformance gate (`subshim[testkit]` + providers),
+  smoke, and owner smoke/sign-off on the 1.8.1 release candidate.
+- Core provider pin/docs follow-up (yandex 0.6.4, kion 0.2.1) is a separate
+  PR; `docs/providers.md` was not touched by this release-prep PR.
+- Deferred/out of scope: D-6 (Range/size; separate ADR/later decision); p25
+  (overlaps item 186), p31/p32 (provider `get_folder` virtual folders),
+  p34 `SIMILAR_SONGS` feature.
+- Closed without code: D-7 not-a-bug (404 for missing covers is correct);
+  D-8/D-9/D-10 already fixed on main (v1.6.1/v1.5.1), awaiting owner live
+  re-check.
+- 1.8.1 is not tagged or released; 1.9.0 is not opened (items 185/186/187
+  planned, not dispatched).
+
 ### 2026-12-28 — core subshim 1.8.0 released
 
 Facts:
