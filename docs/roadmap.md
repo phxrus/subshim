@@ -1083,31 +1083,61 @@ Verification / status:
   (1140481 bytes).
 - Next milestone: 1.9.0 opened below.
 
-## Milestone 1.9.0 - enrichment consumers, extended aggregation, getTopTracks feasibility - IN PROGRESS
+## Milestone 1.9.0 - enrichment consumers, extended aggregation, getTopTracks feasibility - IN PROGRESS (release candidate)
 
-Status: IN PROGRESS; item 185 dispatched.
+Status: IN PROGRESS / release candidate — code complete on main; not released
+(tag `v1.9.0`, owner smoke/sign-off and conformance gate pending owner).
 
 Goal: expose the 1.8.0 enrichment data to tag writers and Subsonic clients,
 extend cross-provider aggregation beyond artists, and gate native
 `getTopTracks` behind a read-only feasibility check.
 
-Order: 185 -> 186 -> 187. Do not start the next item until the previous one
-is merged on green CI.
+Order: 185 -> 186 -> 187 (all closed: 185 and 186 Done, 187 feasibility STOP).
 
 Scope:
 
-- 185: enrichment consumers read `Track.extra["enrichment"]`: signed-off
-  exposure tags `TXXX:MUSICBRAINZ_TRACKID`, `TXXX:MUSICBRAINZ_ALBUMID`,
-  `TSRC`, `DATE` and `GENRE` (multiple), and Subsonic response fields
-  `openSubsonic.musicBrainzId`, `isrc` and `genres`.
-- 186: extend ADR-0034 aggregation to `getAlbumList`, `search` and
-  `getMusicDirectory`, plus disc/non-primary covers; no cross-provider
-  artist merge; no new config keys, `MusicProvider` ABC methods,
-  capabilities, response schemas or cross-request artist cache; any
-  additive contract change requires owner approval.
-- 187: native `getTopTracks` on the frozen provider API; start with a
-  read-only feasibility gate and stop if it would require a new ABC method,
-  capability, config key, response schema or artist cache.
+- 185 (Done): enrichment consumers read `Track.extra["enrichment"]`:
+  signed-off exposure tags `TXXX:MUSICBRAINZ_TRACKID`,
+  `TXXX:MUSICBRAINZ_ALBUMID`, `TSRC`, `DATE` and `GENRE` (multiple, from
+  `artist_genres`), and Subsonic song response fields `musicBrainzId`, `isrc`
+  and `genres`. Explicit `Track`/provider fields take precedence; absent or
+  malformed enrichment is ignored (ADR-0025).
+- 186 (Done): extended ADR-0034 aggregation to `getAlbumList`/
+  `getAlbumList2` and `search`/`search2`/`search3` with shared participant,
+  failure and merge semantics; `getMusicDirectory` stays single-provider
+  (ADR-0007 §1/§2, ADR-0035) and disc/non-primary covers are documented out
+  of scope; no cross-provider artist merge; no new config keys,
+  `MusicProvider` ABC methods, capabilities or response schemas beyond the
+  signed-off additive fields.
+- 187 (STOP): native `getTopTracks` feasibility gate stopped — the endpoint
+  is not in Subsonic 1.16.1/OpenSubsonic and would require a new frozen
+  `MusicProvider` ABC method/capability and response schema (owner-approved
+  ADR needed, outside 1.9.0). The existing catch-all relay passthrough for
+  `getTopTracks` is unchanged; standard `getTopSongs` stays relayed degraded.
+
+Merge SHAs:
+
+- 185 (#501): `bcd7d65a83a4a971ae0fe885f1df718ec938e416`
+- 186 (#502): `dedf59696f3a1584b850af4358b18cabe21ecfde`
+
+Open owner questions:
+
+- Item 187: confirm whether the client need is standard `getTopSongs` (stays
+  relayed degraded) or a separate ADR/scope for native ranking.
+- Global pagination across multiple aggregation participants is approximate
+  for `getAlbumList`/`getAlbumList2` (ADR-0026 precedent); confirm accepted.
+- ADR-0007 §3 wording about `search3`/`getMusicDirectory` fan-out remains a
+  documented discrepancy (`docs/compatibility.md` records `getMusicDirectory`
+  as single-provider per ADR-0007 §1/§2 and ADR-0035; ADR text unchanged).
+- Disc and non-primary covers are documented out of scope (one primary
+  `coverArt` per entity; would need an owner-approved additive
+  provider/cover contract).
+
+Remaining steps:
+
+- Conformance gate on the 1.9.0 release candidate.
+- Owner smoke test and sign-off.
+- Tag `v1.9.0` and release (owner-owned; 1.9.0 is not released).
 
 Guardrails / non-goals:
 

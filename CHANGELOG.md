@@ -4,6 +4,44 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.9.0] - unreleased
+
+### Added
+- Enrichment consumers read `Track.extra["enrichment"]` only (ADR-0025
+  version 1 schema `fields`/`sources`, validated per field; explicit
+  `Track`/provider fields take precedence, absent or malformed enrichment is
+  ignored). The tag writer adds enrichment-only
+  `TXXX:MUSICBRAINZ_TRACKID`/`MUSICBRAINZ_TRACKID`,
+  `TXXX:MUSICBRAINZ_ALBUMID`/`MUSICBRAINZ_ALBUMID`, `TSRC`/`ISRC`,
+  `TDRC`/`DATE`/`©day` and multi-value `GENRE`/`TCON`/`©gen` from
+  `artist_genres`; Subsonic song entries add additive OpenSubsonic fields
+  `musicBrainzId` (recording MBID), `isrc` and `genres` (array from
+  `artist_genres`). Enrichment `genre` and `year` are not exposed in Subsonic
+  responses (item 185): PR #501.
+- Cross-provider aggregation (ADR-0034) now covers `getAlbumList` /
+  `getAlbumList2` and `search` / `search2` / `search3` in addition to the
+  artist endpoints: the same participant set (enabled+loaded
+  `search_target: true` providers in config order plus the default provider,
+  default-only fallback) is called concurrently under per-provider timeouts.
+  Album lists forward `size`/`offset` (and resolved `byYear` bounds per
+  `ALBUM_LIST_BY_YEAR` participant), merge in participant order, dedupe by
+  exact canonical album ID and truncate to `size`; `NotImplementedError` /
+  `UnsupportedOperation` count as empty, partial failures return `status: ok`
+  with a warning, and all-fail returns the existing code-0 failed envelope.
+  Search now always includes the default provider and treats unsupported
+  search as empty. `getMusicDirectory` stays single-provider (ADR-0007
+  §1/§2, ADR-0035); disc and non-primary covers remain out of scope
+  (item 186): PR #502.
+
+### Changed
+- Item 187 (`getTopTracks` native feasibility gate) stopped at STOP: native
+  `getTopTracks` is not a Subsonic 1.16.1/OpenSubsonic endpoint and would
+  require a new frozen `MusicProvider` ABC method/capability and response
+  schema (owner-approved ADR needed, outside 1.9.0). The existing catch-all
+  relay passthrough for `getTopTracks` is unchanged and standard `getTopSongs`
+  stays relayed degraded; owner decision pending on whether the client need
+  is standard `getTopSongs` or a separate ADR/scope for native ranking.
+
 ## [1.8.1] - 2026-12-29
 
 ### Fixed

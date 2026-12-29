@@ -3,6 +3,39 @@
 Baseline: 2026-12-12, `main` at `4ddc0ed` — `ruff check`, `ruff format --check`,
 `mypy` and `pytest -q` are green (459 passed).
 
+### 2026-12-29 — core subshim 1.9.0 code complete (release candidate)
+
+Facts:
+- Item 185 (PR #501, merge `bcd7d65a83a4a971ae0fe885f1df718ec938e416`, PR
+  head `3cf7a4df056ce292bf784ba22cf1f4e8d09d86f0`): enrichment consumers read
+  `Track.extra["enrichment"]` (ADR-0025 schema validation, per-field
+  isolation, explicit Track/provider fields take precedence). Tag writer adds
+  `TXXX:MUSICBRAINZ_TRACKID`, `TXXX:MUSICBRAINZ_ALBUMID`, `TSRC`, `DATE` and
+  multi-value `GENRE` (from `artist_genres`) plus format equivalents;
+  Subsonic song entries add additive OpenSubsonic `musicBrainzId`, `isrc`
+  and `genres`. No plugin API/ABC/config/response-schema change beyond the
+  signed-off additive fields.
+- Item 186 (PR #502, merge `dedf59696f3a1584b850af4358b18cabe21ecfde`, PR
+  head `734b30a3e115987f85eb7e4c70c06518a8a4d572`): ADR-0034 aggregation
+  extended to `getAlbumList`/`getAlbumList2` and
+  `search`/`search2`/`search3` with shared participant, concurrent fan-out,
+  per-provider timeout, failure isolation and merge/dedupe/truncation
+  semantics. `getMusicDirectory` stays single-provider (ADR-0007 §1/§2,
+  ADR-0035); disc/non-primary covers documented out of scope. Open questions
+  recorded: global pagination across multiple participants is approximate
+  (ADR-0026 precedent); ADR-0007 §3 wording about `search3`/
+  `getMusicDirectory` fan-out remains a documented discrepancy.
+- Item 187 feasibility gate verdict: STOP — native `getTopTracks` is not a
+  Subsonic 1.16.1/OpenSubsonic endpoint and would require a new frozen
+  `MusicProvider` ABC method/capability and response schema (owner-approved
+  ADR needed, outside 1.9.0). Existing catch-all relay passthrough for
+  `getTopTracks` stays; standard `getTopSongs` stays relayed degraded. Owner
+  decision pending: confirm client need is standard `getTopSongs` vs a
+  separate ADR/scope for native ranking.
+- Pending release steps: conformance gate, owner smoke/sign-off, tag
+  `v1.9.0` (owner-owned). 1.9.0 is not tagged or released; release-prep docs
+  recorded in CHANGELOG and `docs/roadmap.md`.
+
 ### 2026-12-29 — core subshim 1.8.1 released + 1.9.0 opened
 
 Facts:
