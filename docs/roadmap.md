@@ -923,16 +923,16 @@ Release facts:
 - Clean-venv conformance gate: fresh CPython 3.12.14 venv, `subshim[testkit]==1.8.0` + `subshim-provider-yandex==0.6.3` from PyPI, empty temp dir; `pytest --conformance -q -o addopts=''` -> exit 0, 19 passed, 15 skipped (enricher conformance cases skipped: no enricher installed; provider-only gate).
 - 1.8.0 code items merged: 177 (#474), 179 (#475), 178 (#476), 175 (#478), direct docs item 184 (#477); release-prep PR #479. ADR-0034 accepted; ADR-0025 amended.
 
-Next milestone: 1.9.0 planned (items 185, 186, 187; order 185 -> 186 -> 187
-with the 187 feasibility gate), not yet opened or dispatched.
+Next milestone: 1.9.0 (opened below; items 185, 186, 187 in order
+185 -> 186 -> 187 with the 187 feasibility gate).
 
-## Release 1.8.1 - 1.8.x handoff fixes - RELEASE CANDIDATE
+## Release 1.8.1 - 1.8.x handoff fixes - DONE
 
-Status: 1.8.x fix wave for the owner 1.8.0 handoff package (item 196) is
-merged on main, followed by the post-candidate regression fixes
-#495/#496/#497/#498. The 1.8.1 release candidate is pending conformance/smoke
-gate and owner smoke/sign-off and tag/release; 1.8.1 is not tagged or
-released.
+Status: released and closed. The 1.8.x fix wave for the owner 1.8.0 handoff
+package (item 196) merged on main, followed by the post-candidate regression
+fixes #495/#496/#497/#498. Tag `v1.8.1` was cut on
+`63e34322ba47c7866dd5d4133264f636b044d4e2`; the 1.8.0 milestone is closed
+by this 1.8.1 patch release.
 
 Scope (all merged on main):
 
@@ -1053,19 +1053,71 @@ External provider repositories:
   release-prep docs PR.
 
 Deferred / out of scope 1.8.x:
-- D-6 (Range/size behavior): deferred to a separate ADR/later decision.
+- D-6 (multipart/size, Range/size behavior): remains deferred to a separate
+  ADR/later decision.
 - D-7: closed as not-a-bug (404 for missing covers is correct).
-- D-8, D-9, D-10: already fixed on main (v1.6.1 / v1.5.1), awaiting owner
-  live re-check before closing.
+- D-8, D-9, D-10: already fixed on main (v1.6.1 / v1.5.1); verified in the
+  owner live checks on 1.8.1 sign-off.
 
 Verification / status:
 - Per-PR CI: 7/7 green on each reviewed head including `windows`.
-- Pending: release conformance gate (`subshim[testkit]` + provider
-  packages), smoke, and owner smoke/sign-off on the 1.8.1 release
-  candidate (updated after the post-candidate regression fixes #495-#498);
-  1.8.1 is not yet tagged or released.
-- Next milestone: 1.9.0 planned (items 185, 186, 187; order 185 -> 186 ->
-  187 with the 187 feasibility gate), not yet opened or dispatched.
+- Main CI on release commit `63e34322ba47c7866dd5d4133264f636b044d4e2`:
+  7/7 green including `windows`.
+- Candidate gate (item 223): clean-venv conformance 20 passed / 24 skipped
+  with `subshim-provider-yandex` 0.6.5 + `subshim-provider-kion` 0.2.2;
+  deployment smoke OK.
+- Owner sign-off on 1.8.1 confirmed 2026-12-29: smoke 15 PASS / 0 FAIL
+  (16th conditional `getAlbum` kion skipped because kion albums are absent
+  from search3 album results); live checks passed (D-2/D-3/D-5/D-8/D-9/D-10,
+  p19/p29/p30/p33, playlist writes, Range 206).
+- Release: annotated tag `v1.8.1` tag object
+  `2ffe3d6d1fb0f7873392261e6117f01c8f8894a4` on
+  `63e34322ba47c7866dd5d4133264f636b044d4e2`; GitHub Release
+  https://github.com/phxrus/subshim/releases/tag/v1.8.1; Release workflow
+  run `52545968279` success and Release image workflow run `52545968361`
+  success (both on the tag commit).
+- PyPI `subshim` 1.8.1 published: wheel sha256
+  `bf9a0a3d249c0a1c4069dfa3a9b379c6f0d5b52e6aaf60153549b3f3440ab5b2`
+  (307926 bytes), sdist sha256
+  `7c56303657381f18b289129f9ef728c09bfdd2d11b594ba760001266163cd580`
+  (1140481 bytes).
+- Next milestone: 1.9.0 opened below.
+
+## Milestone 1.9.0 - enrichment consumers, extended aggregation, getTopTracks feasibility - IN PROGRESS
+
+Status: IN PROGRESS; item 185 dispatched.
+
+Goal: expose the 1.8.0 enrichment data to tag writers and Subsonic clients,
+extend cross-provider aggregation beyond artists, and gate native
+`getTopTracks` behind a read-only feasibility check.
+
+Order: 185 -> 186 -> 187. Do not start the next item until the previous one
+is merged on green CI.
+
+Scope:
+
+- 185: enrichment consumers read `Track.extra["enrichment"]`: signed-off
+  exposure tags `TXXX:MUSICBRAINZ_TRACKID`, `TXXX:MUSICBRAINZ_ALBUMID`,
+  `TSRC`, `DATE` and `GENRE` (multiple), and Subsonic response fields
+  `openSubsonic.musicBrainzId`, `isrc` and `genres`.
+- 186: extend ADR-0034 aggregation to `getAlbumList`, `search` and
+  `getMusicDirectory`, plus disc/non-primary covers; no cross-provider
+  artist merge; no new config keys, `MusicProvider` ABC methods,
+  capabilities, response schemas or cross-request artist cache; any
+  additive contract change requires owner approval.
+- 187: native `getTopTracks` on the frozen provider API; start with a
+  read-only feasibility gate and stop if it would require a new ABC method,
+  capability, config key, response schema or artist cache.
+
+Guardrails / non-goals:
+
+- Subsonic API version stays 1.16.1; plugin_api v1.0 stays frozen unless an
+  owner-approved additive change is granted for item 186 or 187.
+- No breaking changes to config or response schemas; no cross-provider
+  entity/artist merge; no cross-request artist cache.
+- No new runtime dependencies; no transcoding; no out-of-scope refactoring.
+- Item 187 stops at the feasibility gate if the frozen provider API is
+  insufficient.
 
 ## Non-goals (do not do without an ADR)
 
