@@ -976,7 +976,7 @@ exact pins:
 
 ```yaml
 plugins:
-  - subshim-provider-yandex==0.6.4
+  - subshim-provider-yandex==0.6.5
 ```
 
 Only exact `name==version` pins are accepted; unpinned names, version ranges

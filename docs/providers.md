@@ -209,20 +209,24 @@ upstream `bitRate` parameter; `LOSSLESS` means no transcoding.
 
 | Provider | Package | Version | Capabilities declared | Notes |
 |---|---|---|---|---|
-| Yandex Music | `subshim-provider-yandex` | `0.6.4` | `SEARCH`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`, `STREAM`, `COVER_ART`, `LIBRARY_TRACKS`, `PLAYLISTS`, `STARRED`, `LYRICS` | External package; OAuth token via `SUBSHIM_YANDEX_OAUTH_TOKEN` |
-| KION Music | `subshim-provider-kion` | `0.2.1` | `SEARCH`, `SEARCH_OFFSETS`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`, `STREAM`, `COVER_ART`, `LIBRARY_TRACKS`, `PLAYLISTS`, `STARRED`, `LYRICS` | External package; OAuth token via `SUBSHIM_KION_OAUTH_TOKEN`; KION Plus required for lossless |
+| Yandex Music | `subshim-provider-yandex` | `0.6.5` | `SEARCH`, `SEARCH_OFFSETS`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`, `STREAM`, `COVER_ART`, `LIBRARY_TRACKS`, `PLAYLISTS`, `STARRED`, `LYRICS`, `SIMILAR_SONGS` | External package; OAuth token via `SUBSHIM_YANDEX_OAUTH_TOKEN`; virtual folders (`get_folder`: root, waves, catalog, collection, pinned, history) and personal playlists |
+| KION Music | `subshim-provider-kion` | `0.2.2` | `SEARCH`, `SEARCH_OFFSETS`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`, `STREAM`, `COVER_ART`, `LIBRARY_TRACKS`, `PLAYLISTS`, `STARRED`, `LYRICS`, `SIMILAR_SONGS` | External package; OAuth token via `SUBSHIM_KION_OAUTH_TOKEN`; KION Plus required for lossless |
 | Example (template) | `subshim-provider-example` | `0.1.0` | `SEARCH`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`, `STREAM`, `COVER_ART` | Reference scaffold from the template repo; offline, bundled media |
 
-### Yandex Music (`yandex`, `subshim-provider-yandex==0.6.4`)
+### Yandex Music (`yandex`, `subshim-provider-yandex==0.6.5`)
 
 Installed separately:
 
 ```bash
-pip install subshim-provider-yandex==0.6.4
+pip install subshim-provider-yandex==0.6.5
 ```
 
 It registers the `yandex` entry point in the `subshim.providers` group and
-declares `STARRED` and `LYRICS` in addition to the read capabilities above.
+declares `STARRED`, `LYRICS`, and `SIMILAR_SONGS` in addition to the read
+capabilities above. It also exposes virtual Yandex Music folders through
+`get_folder` (root, waves, catalog, collection, pinned, history) and merges
+personal playlists into `get_playlists` (deduplicated, degrading to account
+playlists when the landing request fails).
 Settings (env only — secrets):
 
 - `SUBSHIM_YANDEX_OAUTH_TOKEN` — Yandex Music OAuth token (config `token`)
@@ -235,18 +239,19 @@ selection time (the service starts, but that upstream fails to load).
 
 Source: https://github.com/phxrus/subshim-provider-yandex
 
-### KION Music (`kion`, `subshim-provider-kion==0.2.1`)
+### KION Music (`kion`, `subshim-provider-kion==0.2.2`)
 
 Installed separately:
 
 ```bash
-pip install subshim-provider-kion==0.2.1
+pip install subshim-provider-kion==0.2.2
 ```
 
 It registers the `kion` entry point
 (`kion = subshim_provider_kion.provider:KionProvider`) in the
 `subshim.providers` group and declares the capabilities listed in the table
-above. It talks to KION Music through the `yandex-music` client pointed at the
+above, including similar songs (`get_similar_songs` for track, album, and
+artist ids). It talks to KION Music through the `yandex-music` client pointed at the
 KION proxy base URL (default `https://music.mts.ru/ya_proxy_api`; the endpoint
 is unofficial and configurable). `https://api.music.yandex.net` has been
 observed to work as a KION-compatible base URL via `extra.base_url` /
@@ -295,7 +300,7 @@ the package and class, update `id`/`name`/`capabilities`, the entry point, and
 
    ```yaml
    plugins:
-     - subshim-provider-yandex==0.6.4
+     - subshim-provider-yandex==0.6.5
    ```
 
    and run sync:
@@ -309,7 +314,7 @@ the package and class, update `id`/`name`/`capabilities`, the entry point, and
    (it depends on a released `subshim` from PyPI — never pin a VCS revision):
 
    ```bash
-   pip install subshim-provider-yandex==0.6.4
+   pip install subshim-provider-yandex==0.6.5
    ```
 
    Or, from source, `pip install -e ".[testkit]"` in the provider repo.
