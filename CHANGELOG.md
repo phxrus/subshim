@@ -4,6 +4,60 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.8.1] - 2026-12-29
+
+### Fixed
+- Register no-`get` alias routes for similar songs: `/rest/similarSongs`,
+  `/rest/similarSongs.view`, `/rest/similarSongs2` and
+  `/rest/similarSongs2.view` now reach the in-process similar-songs handlers
+  instead of falling into the catch-all relay (D-11): PR #483.
+- Qualify bare cached cover ids (`mf-…`, `al-…`, `ar-…`) with the mapping's
+  provider prefix when converting persisted mappings to core models, so
+  `getCoverArt` resolves them on the right provider; already-qualified ids,
+  URLs and paths stay unchanged (p19): PR #484.
+- Console log output colorizes only the 4-char level label (`DBG ` cyan,
+  `INFO` green, `WARN` yellow, `ERR ` red, `CRIT` bold red) and leaves
+  timestamps, messages and fields plain; JSON output is unchanged, colors
+  stay on for non-TTY output and `NO_COLOR` handling is unchanged
+  (issue #13 / D-12): PR #485.
+- `getIndexes`, `getArtists` and `getAlbumArtists` honor `musicFolderId`
+  (single or repeated query parameters, matched by provider id) and return an
+  empty index list for an unknown id; absent or blank `musicFolderId` keeps
+  the previous behavior (D-2): PR #486.
+- `getIndexes` and `getArtists` responses now include `ignoredArticles: ""`,
+  matching `getAlbumArtists` and the Subsonic schema (D-3): PR #487.
+- `stream.view` retries a failed `provider.open_stream` once after 0.5 s on
+  generic open failures (logging `stream_open_retry` with only `track_id`
+  and error text), and returns HTTP 502 with a failed Subsonic envelope
+  before stream headers when opening still fails; expected provider errors,
+  404 and 416 are not retried and keep their existing behavior (D-5):
+  PR #488.
+- Playlist writes now select a capable write provider for `createPlaylist`
+  instead of always the default provider, strip the Subsonic provider's own
+  prefix from playlist song ids and remove-id lists, and map
+  `remove_song_ids` to reversed `songIndexToRemove` indexes (Navidrome
+  ignores `songIdToRemove`) (p26/p27/p28): PR #489.
+- Track promotion moves an adjacent `.lrc` sidecar to the persisted directory
+  (best-effort, warning on `OSError`), and stray `.lrc` sidecars left in the
+  downloads directory for already-persisted tracks are healed on the next
+  promote check or local stream resolve (p29/p33): PR #490.
+- Canonical `song:`/`track:` kind segments are stripped before reaching
+  providers in API `deps` and library/stream provider resolution, and
+  canonical `playlist:` cover ids resolve through the playlist's `cover_url`;
+  raw artwork ids and canonical song/track cover fallback stay unchanged
+  (p29/p30): PR #491.
+- Startup logs one `provider_env_without_upstream` warning when
+  provider-specific `SUBSHIM_<TYPE>_*` env vars are set for a known provider
+  type without a configured upstream, naming only the env var keys, the
+  affected provider types and the actual registration paths (`config.yaml`
+  `upstreams`, `SUBSHIM_UPSTREAMS` JSON and flat `SUBSHIM_UPSTREAM_*`)
+  (D-4): PR #492.
+
+### Changed
+- Documented the external KION Music provider and `SUBSHIM_KION_*` variables
+  in `docs/configuration.md` and `docs/providers.md` (item 194): PR #482.
+- Updated the README banner SVG: PR #481.
+
 ## [1.8.0] - 2026-12-28
 
 ### Added

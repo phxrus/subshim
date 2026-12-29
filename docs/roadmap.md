@@ -923,7 +923,109 @@ Release facts:
 - Clean-venv conformance gate: fresh CPython 3.12.14 venv, `subshim[testkit]==1.8.0` + `subshim-provider-yandex==0.6.3` from PyPI, empty temp dir; `pytest --conformance -q -o addopts=''` -> exit 0, 19 passed, 15 skipped (enricher conformance cases skipped: no enricher installed; provider-only gate).
 - 1.8.0 code items merged: 177 (#474), 179 (#475), 178 (#476), 175 (#478), direct docs item 184 (#477); release-prep PR #479. ADR-0034 accepted; ADR-0025 amended.
 
-Next milestone: not yet opened (owner decision).
+Next milestone: 1.9.0 planned (items 185, 186, 187; order 185 -> 186 -> 187
+with the 187 feasibility gate), not yet opened or dispatched.
+
+## Release 1.8.1 - 1.8.x handoff fixes - RELEASE CANDIDATE
+
+Status: 1.8.x fix wave for the owner 1.8.0 handoff package (item 196) is
+merged on main. The 1.8.1 release candidate is pending conformance/smoke
+gate and owner smoke/sign-off and tag/release; 1.8.1 is not tagged or
+released.
+
+Scope (all merged on main):
+
+- D-11: register no-`get` alias routes `/rest/similarSongs`,
+  `/rest/similarSongs.view`, `/rest/similarSongs2` and
+  `/rest/similarSongs2.view` for the in-process similar-songs handlers:
+  PR #483
+- p19: qualify bare cached cover ids (`mf-…`, `al-…`, `ar-…`) with the
+  mapping's provider prefix when converting persisted mappings to core
+  models: PR #484
+- D-12 (issue #13): console logging colors only the 4-char level label
+  (`DBG ` cyan, `INFO` green, `WARN` yellow, `ERR ` red, `CRIT` bold red),
+  leaving timestamps/messages/fields plain; JSON and `NO_COLOR` behavior
+  unchanged: PR #485
+- D-2: `getIndexes`, `getArtists` and `getAlbumArtists` honor
+  `musicFolderId` (single or repeated, matched by provider id; unknown id
+  returns an empty index list; absent/blank keeps previous behavior):
+  PR #486
+- D-3: `ignoredArticles: ""` added to `Indexes` responses for
+  `getIndexes`/`getArtists`: PR #487
+- D-5: `stream.view` retries `open_stream` once after 0.5 s on generic open
+  failures and returns HTTP 502 with a failed Subsonic envelope before
+  stream headers; expected provider errors, 404 and 416 are not retried:
+  PR #488
+- p26/p27/p28: playlist writes select a capable write provider for
+  `createPlaylist`, strip the Subsonic provider's own prefix from song ids /
+  remove-id lists, and map `remove_song_ids` to reversed
+  `songIndexToRemove` indexes: PR #489
+- p29/p33: track promotion moves an adjacent `.lrc` sidecar to the
+  persisted directory, and stray `.lrc` sidecars for already-persisted
+  tracks are healed on promote check or local stream resolve: PR #490
+- p29/p30: canonical `song:`/`track:` segments are stripped before reaching
+  providers, and canonical `playlist:` cover ids resolve through the
+  playlist's `cover_url`: PR #491
+- D-4: startup warns once about provider-specific `SUBSHIM_<TYPE>_*` env
+  vars set without a matching upstream, naming only env var keys and the
+  actual registration paths: PR #492
+- Post-1.8.0 docs: README banner SVG update (#481); KION provider and
+  `SUBSHIM_KION_*` documentation (item 194, #482)
+
+Constraints: bug/spec fixes only; no contract, ABC, plugin API, config
+schema or response-schema changes; no new runtime dependencies; ADR-0033
+and ADR-0034 identity unchanged; 7/7 CI green on the reviewed heads
+including `windows`.
+
+Merge SHAs:
+
+- README banner SVG (#481): `9a1672f9e56a68fa539ea04b80efc39e62afdd06`
+- KION provider docs (#482): `1d85b63c9f01bcfd568cf86841c2080a0d7a25f8`
+- Similar-songs no-`get` aliases (#483): `9f598ab3a633d58feb775df666e5ac79806d5ab8`
+- Cached cover id qualification (#484): `9c5572e5d6327248fc9e05ba1316932afdffcd11`
+- Console log level colors (#485): `f67117acc712b07f844c00286b3ad381d04f7fde`
+- `musicFolderId` filtering (#486): `b891e5f61fe1c9aba58f7d0b79f7cce0f8e0fd09`
+- `ignoredArticles` in Indexes (#487): `7c7b44e32d1f41584e6a0ccebf6f39f7bf60aea6`
+- Stream open retry + HTTP 502 (#488): `7f36852aae3f72bd361bcf19f61ae320c36ac8d0`
+- Playlist writes p26/p27/p28 (#489): `6813a69ddc7cb48d95f0de5d6f1c817b84347e92`
+- Lyrics sidecar promote/heal (#490): `c2278f19e0536917f7930382ba5f6f790e2c203f`
+- Canonical ids + playlist cover kind (#491): `29547065f4de871d4cbd484e651e11007632a6e4`
+- Provider env startup warning (#492): `97ef8ba73ddde3eb3008542e1517f84576732f1c`
+
+External provider repositories:
+- phxrus/subshim-provider-yandex: D-1 chart fallback merged (#54,
+  `439da4cee3aa08309dcdc1cfe635e8876d6efce2`); release prep 0.6.4 merged
+  (#55, `c50339cb3b0f3d24449c40c78c092b90a16af519`); tag `v0.6.4` released
+  (Release workflow run 52417797390 success, PyPI 0.6.4 published,
+  https://github.com/phxrus/subshim-provider-yandex/releases/tag/v0.6.4).
+- phxrus/subshim-provider-kion: p35 signed file-info stream + artist albums
+  merged (#4, `75898d72b5e671d474a43ded5bd902d7d0547d84`); p34 search
+  `limit=`/empty-query/chart fallback merged (#5,
+  `067842c6ef9ab56191b7c5a34afafd24bc4e59b7`); release prep 0.2.1 merged
+  (#6, `397aea936525be9562da889533d03272f93cf656`); tag `v0.2.1` released
+  (Release workflow run 52418296790 success, PyPI 0.2.1 published,
+  https://github.com/phxrus/subshim-provider-kion/releases/tag/v0.2.1).
+- Core provider pins/docs for yandex 0.6.4 and kion 0.2.1 are a separate
+  follow-up PR in progress (not merged yet), not part of this release-prep
+  PR.
+
+Deferred / out of scope 1.8.x:
+- D-6 (Range/size behavior): deferred to a separate ADR/later decision.
+- p25 cross-provider listings: overlaps item 186 (1.9.0).
+- p31/p32 provider `get_folder` virtual folders: deferred (new provider
+  contract requires architecture/owner decision).
+- p34 `SIMILAR_SONGS` feature part: deferred.
+- D-7: closed as not-a-bug (404 for missing covers is correct).
+- D-8, D-9, D-10: already fixed on main (v1.6.1 / v1.5.1), awaiting owner
+  live re-check before closing.
+
+Verification / status:
+- Per-PR CI: 7/7 green on each reviewed head including `windows`.
+- Pending: release conformance gate (`subshim[testkit]` + provider
+  packages), smoke, and owner smoke/sign-off on the 1.8.1 release
+  candidate; 1.8.1 is not yet tagged or released.
+- Next milestone: 1.9.0 planned (items 185, 186, 187; order 185 -> 186 ->
+  187 with the 187 feasibility gate), not yet opened or dispatched.
 
 ## Non-goals (do not do without an ADR)
 
