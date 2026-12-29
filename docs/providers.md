@@ -209,16 +209,16 @@ upstream `bitRate` parameter; `LOSSLESS` means no transcoding.
 
 | Provider | Package | Version | Capabilities declared | Notes |
 |---|---|---|---|---|
-| Yandex Music | `subshim-provider-yandex` | `0.6.3` | `SEARCH`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`, `STREAM`, `COVER_ART`, `LIBRARY_TRACKS`, `PLAYLISTS`, `STARRED`, `LYRICS` | External package; OAuth token via `SUBSHIM_YANDEX_OAUTH_TOKEN` |
-| KION Music | `subshim-provider-kion` | `0.2.0` | `SEARCH`, `SEARCH_OFFSETS`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`, `STREAM`, `COVER_ART`, `LIBRARY_TRACKS`, `PLAYLISTS`, `STARRED`, `LYRICS` | External package; OAuth token via `SUBSHIM_KION_OAUTH_TOKEN`; KION Plus required for lossless |
+| Yandex Music | `subshim-provider-yandex` | `0.6.4` | `SEARCH`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`, `STREAM`, `COVER_ART`, `LIBRARY_TRACKS`, `PLAYLISTS`, `STARRED`, `LYRICS` | External package; OAuth token via `SUBSHIM_YANDEX_OAUTH_TOKEN` |
+| KION Music | `subshim-provider-kion` | `0.2.1` | `SEARCH`, `SEARCH_OFFSETS`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`, `STREAM`, `COVER_ART`, `LIBRARY_TRACKS`, `PLAYLISTS`, `STARRED`, `LYRICS` | External package; OAuth token via `SUBSHIM_KION_OAUTH_TOKEN`; KION Plus required for lossless |
 | Example (template) | `subshim-provider-example` | `0.1.0` | `SEARCH`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`, `STREAM`, `COVER_ART` | Reference scaffold from the template repo; offline, bundled media |
 
-### Yandex Music (`yandex`, `subshim-provider-yandex==0.6.3`)
+### Yandex Music (`yandex`, `subshim-provider-yandex==0.6.4`)
 
 Installed separately:
 
 ```bash
-pip install subshim-provider-yandex==0.6.3
+pip install subshim-provider-yandex==0.6.4
 ```
 
 It registers the `yandex` entry point in the `subshim.providers` group and
@@ -235,12 +235,12 @@ selection time (the service starts, but that upstream fails to load).
 
 Source: https://github.com/phxrus/subshim-provider-yandex
 
-### KION Music (`kion`, `subshim-provider-kion==0.2.0`)
+### KION Music (`kion`, `subshim-provider-kion==0.2.1`)
 
 Installed separately:
 
 ```bash
-pip install subshim-provider-kion==0.2.0
+pip install subshim-provider-kion==0.2.1
 ```
 
 It registers the `kion` entry point
@@ -248,7 +248,10 @@ It registers the `kion` entry point
 `subshim.providers` group and declares the capabilities listed in the table
 above. It talks to KION Music through the `yandex-music` client pointed at the
 KION proxy base URL (default `https://music.mts.ru/ya_proxy_api`; the endpoint
-is unofficial and configurable). Settings (config or env):
+is unofficial and configurable). `https://api.music.yandex.net` has been
+observed to work as a KION-compatible base URL via `extra.base_url` /
+`SUBSHIM_KION_BASE_URL`; the documented default remains
+`https://music.mts.ru/ya_proxy_api`. Settings (config or env):
 
 - `SUBSHIM_KION_OAUTH_TOKEN` — KION Music OAuth token (config `token`)
 - `SUBSHIM_KION_BASE_URL` — KION API base URL (config `extra.base_url`/`base_url`/`url`), default `https://music.mts.ru/ya_proxy_api`; alias `SUBSHIM_PROVIDER_KION__URL`
@@ -292,7 +295,7 @@ the package and class, update `id`/`name`/`capabilities`, the entry point, and
 
    ```yaml
    plugins:
-     - subshim-provider-yandex==0.6.3
+     - subshim-provider-yandex==0.6.4
    ```
 
    and run sync:
@@ -306,7 +309,7 @@ the package and class, update `id`/`name`/`capabilities`, the entry point, and
    (it depends on a released `subshim` from PyPI — never pin a VCS revision):
 
    ```bash
-   pip install subshim-provider-yandex==0.6.3
+   pip install subshim-provider-yandex==0.6.4
    ```
 
    Or, from source, `pip install -e ".[testkit]"` in the provider repo.

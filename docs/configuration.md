@@ -976,7 +976,7 @@ exact pins:
 
 ```yaml
 plugins:
-  - subshim-provider-yandex==0.6.3
+  - subshim-provider-yandex==0.6.4
 ```
 
 Only exact `name==version` pins are accepted; unpinned names, version ranges
@@ -1239,7 +1239,9 @@ A `kion` upstream only resolves when the package is installed: without the
 `kion` entry point, a configured `kion` upstream fails at provider selection
 time — the service starts, but that upstream cannot be loaded. The default
 `base_url` is `https://music.mts.ru/ya_proxy_api`; the endpoint is unofficial
-and configurable.
+and configurable. `https://api.music.yandex.net` has been observed to work as
+a KION-compatible base URL via `extra.base_url` / `SUBSHIM_KION_BASE_URL`;
+the documented default remains `https://music.mts.ru/ya_proxy_api`.
 
 With the package installed, the settings below work:
 - `SUBSHIM_KION_OAUTH_TOKEN` - KION Music OAuth token (config `token`, or
