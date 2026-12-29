@@ -10,6 +10,7 @@ from unittest.mock import MagicMock
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from structlog.testing import capture_logs
 
 import subshim
 from subshim.api import routes
@@ -424,6 +425,177 @@ def test_similar_songs_aliases_reach_handler(
     songs = body[container]["song"]
     assert [song["id"] for song in songs] == ["yandex:100", "yandex:101"]
     routes.get_provider_registry = app._similar_songs_registry_restore
+
+
+def _make_real_app_without_similar_songs() -> Any:
+    """Build the real app factory with a provider lacking SIMILAR_SONGS."""
+    import subshim.api.main as main_module
+
+    main_module._provider_registry = None
+    main_module._storage = None
+    main_module._library_service = None
+    main_module._stream_service = None
+
+    from subshim.api import routes
+
+    registry = MagicMock()
+    registry.get.return_value = DefaultProvider()
+
+    original = routes.get_provider_registry
+    routes.get_provider_registry = lambda: registry
+
+    app = main_module.create_app()
+    from subshim.api.auth import get_current_client
+
+    app.dependency_overrides[get_current_client] = lambda: "testuser"
+    app._similar_songs_registry_restore = original  # type: ignore[attr-defined]
+    return app
+
+
+@pytest.mark.parametrize(
+    ("path", "upstream_path", "container"),
+    [
+        ("similarSongs", "getSimilarSongs", "similarSongs"),
+        ("similarSongs.view", "getSimilarSongs.view", "similarSongs"),
+        ("getSimilarSongs", "getSimilarSongs", "similarSongs"),
+        ("getSimilarSongs.view", "getSimilarSongs.view", "similarSongs"),
+        ("similarSongs2", "getSimilarSongs2", "similarSongs2"),
+        ("similarSongs2.view", "getSimilarSongs2.view", "similarSongs2"),
+        ("getSimilarSongs2", "getSimilarSongs2", "similarSongs2"),
+        ("getSimilarSongs2.view", "getSimilarSongs2.view", "similarSongs2"),
+    ],
+)
+def test_similar_songs_fallback_relays_canonical_upstream_path(
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    upstream_path: str,
+    container: str,
+) -> None:
+    """Alias fallback relays the get-prefixed upstream endpoint, no relay error."""
+    from subshim.api.routers import relay as relay_module
+    from subshim.core.config import UpstreamConfig
+
+    app = _make_real_app_without_similar_songs()
+    upstream = UpstreamConfig(
+        name="main", type="subsonic", url="http://navidrome.test:4533"
+    )
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        payload = {
+            "subsonic-response": {
+                "status": "ok",
+                "version": "1.16.1",
+                "type": "subsonic",
+                "serverVersion": "0.65.0",
+                container: {"song": [{"id": "tr-1", "title": "Similar One"}]},
+            }
+        }
+        return httpx.Response(
+            200,
+            headers={"content-type": "application/json"},
+            content=json.dumps(payload).encode(),
+        )
+
+    monkeypatch.setattr(relay_module, "_select_upstream", lambda: upstream)
+    monkeypatch.setattr(
+        relay_module,
+        "create_relay_client",
+        lambda timeout, **kwargs: httpx.AsyncClient(
+            transport=httpx.MockTransport(handler),
+            timeout=httpx.Timeout(timeout),
+            follow_redirects=False,
+        ),
+    )
+    try:
+        client = TestClient(app)
+        with capture_logs() as logs:
+            response = client.get(
+                f"/rest/{path}",
+                params={
+                    "id": "kion:87491164",
+                    "count": 2,
+                    "f": "json",
+                    **GOOD,
+                },
+            )
+    finally:
+        routes.get_provider_registry = app._similar_songs_registry_restore
+
+    assert response.status_code == 200
+    body = response.json()["subsonic-response"]
+    assert body["status"] == "ok"
+    assert container in body
+    assert len(captured) == 1
+    assert captured[0].url.path == f"/rest/{upstream_path}"
+    assert captured[0].url.params["id"] == "87491164"
+    relay_errors = [
+        event for event in logs if event.get("event") == "relay_upstream_error"
+    ]
+    assert relay_errors == []
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "similarSongs",
+        "similarSongs.view",
+        "getSimilarSongs",
+        "getSimilarSongs.view",
+        "similarSongs2",
+        "similarSongs2.view",
+        "getSimilarSongs2",
+        "getSimilarSongs2.view",
+    ],
+)
+def test_similar_songs_paths_without_id_hit_handler_not_relay(
+    monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """Missing id is rejected by the browse handler without calling upstream."""
+    from subshim.api.routers import relay as relay_module
+    from subshim.core.config import UpstreamConfig
+
+    app = _make_real_app_without_similar_songs()
+    upstream = UpstreamConfig(
+        name="main", type="subsonic", url="http://navidrome.test:4533"
+    )
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return httpx.Response(404)
+
+    monkeypatch.setattr(relay_module, "_select_upstream", lambda: upstream)
+    monkeypatch.setattr(
+        relay_module,
+        "create_relay_client",
+        lambda timeout, **kwargs: httpx.AsyncClient(
+            transport=httpx.MockTransport(handler),
+            timeout=httpx.Timeout(timeout),
+            follow_redirects=False,
+        ),
+    )
+    try:
+        client = TestClient(app)
+        with capture_logs() as logs:
+            response = client.get(
+                f"/rest/{path}",
+                params={"f": "json", **GOOD},
+            )
+    finally:
+        routes.get_provider_registry = app._similar_songs_registry_restore
+
+    assert response.status_code == 200
+    body = response.json()["subsonic-response"]
+    assert body["status"] == "failed"
+    assert body["error"]["code"] == 10
+    assert "id" in body["error"]["message"]
+    assert captured == []
+    relay_errors = [
+        event for event in logs if event.get("event") == "relay_upstream_error"
+    ]
+    assert relay_errors == []
 
 
 def _make_app_with_relay(provider: Any | None) -> Any:
