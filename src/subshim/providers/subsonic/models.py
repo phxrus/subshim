@@ -12,6 +12,13 @@ def _string_list(value: Any) -> list[str] | None:
     return [item for item in value if isinstance(item, str)]
 
 
+def _cover_art(provider_id: str, raw: str | None) -> str | None:
+    """Prefix a raw upstream cover ID so getCoverArt routes to this provider."""
+    if not raw:
+        return None
+    return raw if raw.startswith(f"{provider_id}:") else f"{provider_id}:{raw}"
+
+
 def to_track(data: dict[str, Any], provider_id: str) -> Track:
     """Convert a Subsonic track to the internal model."""
     # Subsonic returns duration in seconds
@@ -62,7 +69,7 @@ def to_track(data: dict[str, Any], provider_id: str) -> Track:
         genre=data.get("genre"),
         isrc=None,  # Subsonic does not return ISRC
         explicit=None,
-        cover_url=data.get("coverArt"),
+        cover_url=_cover_art(provider_id, data.get("coverArt")),
         bitrate=bitrate,
         codec=data.get("suffix"),
         downloaded_quality=quality,
@@ -89,7 +96,7 @@ def to_album(data: dict[str, Any], provider_id: str) -> Album:
         ),
         year=int(data["year"]) if data.get("year") else None,
         genre=data.get("genre"),
-        cover_url=data.get("coverArt"),
+        cover_url=_cover_art(provider_id, data.get("coverArt")),
         track_count=track_count,
         duration_seconds=duration,
         tracks=[to_track(s, provider_id) for s in songs],
@@ -118,7 +125,7 @@ def to_artist(data: dict[str, Any], provider_id: str) -> Artist:
         id=f"{provider_id}:{data['id']}",
         provider=provider_id,
         name=data.get("name", ""),
-        cover_url=data.get("coverArt"),
+        cover_url=_cover_art(provider_id, data.get("coverArt")),
         album_count=album_count,
         track_count=track_count,
         albums=albums,
@@ -142,6 +149,6 @@ def to_playlist(data: dict[str, Any], provider_id: str) -> Playlist:
         duration_seconds=int(data.get("duration", 0)),
         created=data.get("created"),
         changed=data.get("changed"),
-        cover_url=data.get("coverArt"),
+        cover_url=_cover_art(provider_id, data.get("coverArt")),
         entries=[to_track(s, provider_id) for s in data.get("entry", [])],
     )

@@ -114,3 +114,41 @@ def test_empty_response_is_valid(
     data = response.json()["subsonic-response"]
     assert data["status"] == "ok"
     assert data[container]["song"] == []
+
+
+@pytest.mark.parametrize(
+    ("path", "container", "method"),
+    [
+        ("/rest/getRandomSongs", "randomSongs", "get_random_songs"),
+        ("/rest/getSongsByGenre?genre=Rock", "songsByGenre", "get_songs_by_genre"),
+    ],
+)
+def test_listing_falls_through_empty_provider(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    container: str,
+    method: str,
+) -> None:
+    empty = MagicMock(spec=MusicProvider)
+    empty.id = "empty"
+    setattr(empty, method, AsyncMock(return_value=[]))
+    second = MagicMock(spec=MusicProvider)
+    second.id = "second"
+    setattr(second, method, AsyncMock(return_value=[_track("9")]))
+
+    registry = ProviderRegistry()
+    registry.register(empty, default=True)
+    registry.register(second, default=False)
+    import subshim.api.routes as routes_module
+
+    monkeypatch.setattr(routes_module, "get_provider_registry", lambda: registry)
+
+    response = client.get(path)
+
+    assert response.status_code == 200
+    data = response.json()["subsonic-response"]
+    assert data["status"] == "ok"
+    assert [s["title"] for s in data[container]["song"]] == ["Track 9"]
+    getattr(empty, method).assert_awaited_once()
+    getattr(second, method).assert_awaited_once()

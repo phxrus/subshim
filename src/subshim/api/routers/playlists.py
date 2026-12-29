@@ -176,10 +176,12 @@ async def get_playlists(
     size: int = Query(0),
 ) -> Response:
     registry = routes.get_provider_registry()
-    provider = _get_playlist_provider(
-        registry, ProviderFeature.PLAYLISTS, "get_playlists"
-    )
-    if provider is None:
+    providers = [
+        candidate
+        for candidate in registry.all()
+        if _declares(candidate, ProviderFeature.PLAYLISTS, "get_playlists")
+    ]
+    if not providers:
         logger.warning(
             "playlists_provider_failed",
             provider="none",
@@ -190,22 +192,32 @@ async def get_playlists(
             PlaylistsResponse(playlists=Playlists(playlist=[])), f
         )
 
-    try:
-        playlists = await call_metadata(registry, provider, "get_playlists")
-    except CircuitOpenError as exc:
+    playlists: list[Playlist] = []
+    circuit_error: CircuitOpenError | None = None
+    for provider in providers:
+        try:
+            playlists.extend(await call_metadata(registry, provider, "get_playlists"))
+        except CircuitOpenError as exc:
+            circuit_error = exc
+            logger.warning(
+                "playlists_provider_failed",
+                provider=provider.id,
+                error=str(exc) or type(exc).__name__,
+                error_type=type(exc).__name__,
+            )
+        except Exception as exc:  # noqa: BLE001 - one provider must not hide the rest
+            logger.warning(
+                "playlists_provider_failed",
+                provider=provider.id,
+                error=str(exc) or type(exc).__name__,
+                error_type=type(exc).__name__,
+            )
+    if circuit_error is not None and not playlists:
         return routes.render_response(
-            SubsonicErrorResponse(error=SubsonicError(code=0, message=exc.message)),
+            SubsonicErrorResponse(
+                error=SubsonicError(code=0, message=circuit_error.message)
+            ),
             f,
-        )
-    except Exception as exc:  # noqa: BLE001 - playlist router keeps the endpoint alive
-        logger.warning(
-            "playlists_provider_failed",
-            provider=provider.id,
-            error=str(exc) or type(exc).__name__,
-            error_type=type(exc).__name__,
-        )
-        return routes.render_response(
-            PlaylistsResponse(playlists=Playlists(playlist=[])), f
         )
 
     entries = [

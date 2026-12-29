@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
-from subshim.providers.subsonic.models import to_artist, to_track
+from subshim.providers.subsonic.models import (
+    to_album,
+    to_artist,
+    to_playlist,
+    to_track,
+)
 
 
 def test_to_track_carries_external_album_artist_ids() -> None:
@@ -73,7 +78,7 @@ def test_to_artist_carries_list_metadata_fields() -> None:
         },
         "upstream",
     )
-    assert artist.cover_url == "ar-1"
+    assert artist.cover_url == "upstream:ar-1"
     assert artist.album_count == 4
     assert artist.roles == ["albumartist", "artist", "maincredit"]
     assert artist.sort_name == "Artist, The"
@@ -90,3 +95,26 @@ def test_to_artist_absent_list_metadata_is_none() -> None:
     assert artist.sort_name is None
     assert artist.musicbrainz_id is None
     assert artist.artist_image_url is None
+
+
+def test_models_prefix_raw_cover_art_ids() -> None:
+    track = to_track({"id": "t1", "coverArt": "mf-1_hash"}, "upstream")
+    album = to_album({"id": "a1", "coverArt": "al-1"}, "upstream")
+    artist = to_artist({"id": "r1", "coverArt": "ar-1"}, "upstream")
+    playlist = to_playlist({"id": "p1", "coverArt": "pl-1"}, "upstream")
+    assert [track.cover_url, album.cover_url, artist.cover_url, playlist.cover_url] == [
+        "upstream:mf-1_hash",
+        "upstream:al-1",
+        "upstream:ar-1",
+        "upstream:pl-1",
+    ]
+
+
+def test_models_do_not_double_prefix_cover_art_ids() -> None:
+    assert (
+        to_track({"id": "t1", "coverArt": "upstream:mf-1"}, "upstream").cover_url
+        == "upstream:mf-1"
+    )
+    assert to_album({"id": "a1", "coverArt": ""}, "upstream").cover_url is None
+    assert to_artist({"id": "r1"}, "upstream").cover_url is None
+    assert to_playlist({"id": "p1"}, "upstream").cover_url is None

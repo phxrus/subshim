@@ -333,6 +333,43 @@ def test_by_year_forwards_to_class_defined_method(
     ]
 
 
+@pytest.mark.parametrize(
+    ("path", "container"),
+    [
+        ("/rest/getAlbumList", "albumList"),
+        ("/rest/getAlbumList2", "albumList2"),
+    ],
+)
+def test_album_list_falls_through_empty_provider(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    container: str,
+) -> None:
+    empty = MagicMock(spec=MusicProvider)
+    empty.id = "empty"
+    empty.get_album_list = AsyncMock(return_value=[])
+    second = MagicMock(spec=MusicProvider)
+    second.id = "second"
+    second.get_album_list = AsyncMock(return_value=[_album("b1", "Second Album")])
+
+    registry = ProviderRegistry()
+    registry.register(empty, default=True)
+    registry.register(second, default=False)
+    import subshim.api.routes as routes_module
+
+    monkeypatch.setattr(routes_module, "get_provider_registry", lambda: registry)
+
+    response = client.get(path)
+
+    assert response.status_code == 200
+    body = response.json()["subsonic-response"]
+    assert body["status"] == "ok"
+    assert [a["name"] for a in body[container]["album"]] == ["Second Album"]
+    empty.get_album_list.assert_awaited_once_with("newest", size=10, offset=0)
+    second.get_album_list.assert_awaited_once_with("newest", size=10, offset=0)
+
+
 @pytest.mark.parametrize("path", ["/rest/getAlbumList", "/rest/getAlbumList2"])
 @pytest.mark.parametrize(
     ("params", "expected_from", "expected_to"),

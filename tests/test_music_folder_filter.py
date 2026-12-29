@@ -83,7 +83,7 @@ def _names(indexes: list[Any]) -> list[str]:
             "get_indexes",
             ["Beta", "Gamma"],
             ["Alpha", "Beta", "Gamma", "TrackOnly"],
-            ["Alpha", "TrackOnly"],
+            ["Alpha", "Beta", "Gamma", "TrackOnly"],
         ),
         (
             "get_artists",
@@ -139,7 +139,7 @@ def _response_names(response: Any, container: str, response_format: str) -> list
             "indexes",
             ["Beta", "Gamma"],
             ["Alpha", "Beta", "Gamma", "TrackOnly"],
-            ["Alpha", "TrackOnly"],
+            ["Alpha", "Beta", "Gamma", "TrackOnly"],
         ),
         (
             "/rest/getArtists.view",

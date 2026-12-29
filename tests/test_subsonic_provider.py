@@ -94,7 +94,7 @@ async def test_get_album_list_returns_typed_albums(
     assert album.artist_id == "subsonic_upstream:ar-1"
     assert album.year == 1957
     assert album.genre == "Jazz"
-    assert album.cover_url == "al-1"
+    assert album.cover_url == "subsonic_upstream:al-1"
     assert album.track_count == 5
     assert album.duration_seconds == 2571
 
@@ -225,7 +225,7 @@ async def test_search_and_search_all_parse_nested_result_aliases(
     assert artist.id == "subsonic_upstream:ar-1"
     assert artist.provider == "subsonic_upstream"
     assert artist.name == "John Coltrane"
-    assert artist.cover_url == "ar-1"
+    assert artist.cover_url == "subsonic_upstream:ar-1"
     assert len(result.albums) == 1
     album = result.albums[0]
     assert isinstance(album, Album)
@@ -288,7 +288,7 @@ async def test_get_all_artists_uses_get_artists_list_fields_without_n_plus_one()
     assert len(artists) == 1
     artist = artists[0]
     assert artist.id == "subsonic_upstream:ar-1"
-    assert artist.cover_url == "ar-1"
+    assert artist.cover_url == "subsonic_upstream:ar-1"
     assert artist.album_count == 2
     assert artist.roles == ["albumartist", "artist", "maincredit"]
     assert artist.sort_name == "Artist, The"
