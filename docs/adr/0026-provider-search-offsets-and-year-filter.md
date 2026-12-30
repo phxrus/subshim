@@ -1,6 +1,7 @@
 # 0026 Provider Search Offsets and Year Filter
 
-Status: Proposed (pending owner approval)
+Status: Accepted
+Approved: 2026-12-30 (owner; status normalized to Accepted — implementation shipped in 1.1.0)
 
 Date: 2026-12-21
 
