@@ -1346,11 +1346,11 @@ after scope complete (released as `v1.11.0`).
 
 ## Milestone 1.12.0 - Release provenance and distribution consistency - DONE
 
-Status: DONE. Scope complete and release prepared 2026-12-30; not yet
-tagged or released. Release: prepared; tag/PyPI record to follow in post-tag
-record PR. Opened 2026-12-30 after the 1.11.0 release; scope and owner
-decisions approved on item 298 (e2682, 2026-12-30; Advisor second opinion
-msg_077410faed30 recommended Candidate A).
+Status: released and closed. Tag `v1.12.0` was cut on
+`92da20ea6dad4a5f10149f109dcfdc89e9c47b9f` on 2026-12-30 local; 1.12.0 is
+tagged, published on PyPI, and released on GitHub. Opened 2026-12-30 after
+the 1.11.0 release; scope and owner decisions approved on item 298 (e2682,
+2026-12-30; Advisor second opinion msg_077410faed30 recommended Candidate A).
 
 Goal: close the release-pipeline provenance/distribution gaps observed at the
 1.11.0 release; no frozen-contract change (`plugin_api` v1.0 untouched, no ADR
@@ -1410,9 +1410,43 @@ Completion record (2026-12-30):
   - #523 R4: release verification checklist —
     `8ef170745fc827d6660a7a0eedb4a44bdeb075be`
 - Verification: every merged PR head had 7/7 CI green including `windows`.
-  R2/R3 tag-push behavior (published image tags/labels and GitHub Release
-  assets) is verified at the next tag (`v1.12.0`); `workflow_dispatch` only
-  dry-runs the image build.
+- Main CI on `92da20ea6dad4a5f10149f109dcfdc89e9c47b9f`: 7/7 green
+  including `windows` (run `52823017473`).
+- Release: annotated tag `v1.12.0` tag object
+  `dcdbe471f66147404b831650aed979d7b8ad75f4` on
+  `92da20ea6dad4a5f10149f109dcfdc89e9c47b9f` (main head after release-prep
+  PR #524 merged); GitHub Release
+  https://github.com/phxrus/subshim/releases/tag/v1.12.0; Release workflow
+  run `52824872533` success (Build sdist/wheel, twine check, Publish to
+  PyPI, Publish GitHub Release assets) and Release image workflow run
+  `52824872579` success.
+- GitHub Release assets: wheel `subshim-1.12.0-py3-none-any.whl` (311807
+  bytes), sdist `subshim-1.12.0.tar.gz` (1181182 bytes), `SHA256SUMS` (186
+  bytes); `sha256sum -c` OK. PyPI published files byte-identical to GitHub
+  Release assets: wheel sha256
+  `324d798d4c4517fe66cbc48fafce563e3c3acc1135c4e43b805f83739814eb6a`,
+  sdist sha256
+  `3abf08282d1e842a9b742564a707ebafcb116f27ae68db4d6479e52c4e668ca9`.
+- Image: ghcr.io/phxrus/subshim tags `1.12.0`, `v1.12.0` (compatibility
+  alias) and `latest` all resolve to the same digest
+  `sha256:86d204c89e6662894663cb52ee24f038508fef0076e8951df08bd05a4dc55e60`;
+  OCI labels title=Subshim, description=Subsonic-compatible music server with
+  a provider plugin system, version=1.12.0, revision=92da20e..., source=
+  https://github.com/phxrus/subshim, licenses=MIT. R2/R3 tag-push behavior
+  verified at this first tag.
+- Provenance: `subshim --version` = `Subshim 1.12.0 (commit
+  92da20ea6dad4a5f10149f109dcfdc89e9c47b9f)`; wheel `_version.py`
+  `__version__=1.12.0`, `__commit_id__=92da20ea...`; metadata version
+  1.12.0.
+- Clean-venv conformance gate: fresh venv in empty temp dir,
+  `subshim[testkit]==1.12.0` + `subshim-provider-yandex==0.6.5` +
+  `subshim-provider-kion==0.2.2` + `subshim-provider-zvuk==0.2.0` ->
+  `pytest --conformance -v -o addopts=''` = 21 passed, 33 skipped, exit 0
+  (installed through a PyPI mirror index because pypi.org timed out from the
+  host; installed distributions' sha256 matched PyPI-hosted files and GitHub
+  Release assets).
+- Release-prep PR #524 (docs-only, docs-only exception) merged as
+  `92da20ea6dad4a5f10149f109dcfdc89e9c47b9f`.
 
 Separate provider track (not gating 1.12.0):
 
@@ -1434,7 +1468,8 @@ owner defines specs.
 
 Gates: every code PR Reviewer APPROVE on the exact head + 7/7 CI green
 including `windows`; docs-only PRs via the docs-only exception; release prep
-after scope complete; tag only after a verified green head.
+after scope complete; tag only after a verified green head (released as
+`v1.12.0`).
 
 ## Non-goals (do not do without an ADR)
 
