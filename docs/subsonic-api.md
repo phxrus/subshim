@@ -93,8 +93,8 @@ Relayed responses (`getScanStatus`, `getArtistInfo2`, `getAlbumInfo2`, legacy `g
 |`GET /rest/getAlbum`|`id` (required)|Album info plus track list.|
 |`GET /rest/getArtist`|`id` (required)|Artist info plus albums.|
 |`GET /rest/getSong`|`id` (required)|Song metadata (`song`).|
-|`GET /rest/getAlbumList`|`type` (`newest`, `random`, `frequent`, `recent`, `alphabeticalByName`, `alphabeticalByArtist`, `highest`, `starred`, `byYear`), `size`, `offset`, `fromYear`, `toYear`|Album lists (`albumList`). Aggregated across the ADR-0034 participants (enabled+loaded `search_target: true` providers in config order plus the default provider always included; default-only fallback when no search target; empty list when no provider is loaded). The same `size`/`offset` (and resolved `byYear` bounds) are forwarded to every participant concurrently under its per-provider timeout and failure isolation. Results are deduplicated by exact canonical album ID (first occurrence in participant order wins), interleaved round-robin across participants in participant order, and truncated to `size` after interleaving; `type=random` merges each participant's random slice the same way. `NotImplementedError`/`UnsupportedOperation` from a participant counts as empty; partial failures return `status: ok` with a warning; all participants failing returns the existing `status: failed` envelope (code 0).|
-|`GET /rest/getAlbumList2`|`type` (`newest`, `random`, `frequent`, `recent`, `alphabeticalByName`, `alphabeticalByArtist`, `highest`, `starred`, `byYear`), `size`, `offset`, `fromYear`, `toYear`|Album lists in ID3 format (`albumList2`, OpenSubsonic), with the same aggregation, forwarding, merge, dedupe, truncation and failure semantics as `getAlbumList`.|
+|`GET /rest/getAlbumList`|`type` (`newest`, `random`, `frequent`, `recent`, `alphabeticalByName`, `alphabeticalByArtist`, `highest`, `starred`, `byYear`), `size`, `offset`, `musicFolderId`, `fromYear`, `toYear`|Album lists (`albumList`). Aggregated across the ADR-0034 participants (enabled+loaded `search_target: true` providers in config order plus the default provider always included; default-only fallback when no search target; empty list when no provider is loaded). The same `size`/`offset` (and resolved `byYear` bounds) are forwarded to every participant concurrently under its per-provider timeout and failure isolation. Results are deduplicated by exact canonical album ID (first occurrence in participant order wins), interleaved round-robin across participants in participant order, and truncated to `size` after interleaving; `type=random` merges each participant's random slice the same way. `NotImplementedError`/`UnsupportedOperation` from a participant counts as empty; partial failures return `status: ok` with a warning; all participants failing returns the existing `status: failed` envelope (code 0). Repeated `musicFolderId` restricts participants as described in `musicFolderId filtering` below.|
+|`GET /rest/getAlbumList2`|`type` (`newest`, `random`, `frequent`, `recent`, `alphabeticalByName`, `alphabeticalByArtist`, `highest`, `starred`, `byYear`), `size`, `offset`, `musicFolderId`, `fromYear`, `toYear`|Album lists in ID3 format (`albumList2`, OpenSubsonic), with the same aggregation, forwarding, merge, dedupe, truncation and failure semantics as `getAlbumList`.|
 |`GET /rest/getRandomSongs`|`size`, `genre`, `fromYear`, `toYear`, `musicFolderId`|Random tracks.|
 |`GET /rest/getSongsByGenre`|`genre`, `count`, `offset`|Tracks by genre.|
 |`GET /rest/getSimilarSongs`|`id` (required), `count` (optional)|Tracks similar to a track, returned in `similarSongs` (or `similarSongs2`). Native when the provider declares `ProviderFeature.SIMILAR_SONGS` and defines `get_similar_songs`; otherwise relays to upstream. Returns empty envelope with HTTP 200 when no provider/upstream handles it.|
@@ -117,8 +117,8 @@ scanned folders.
 
 |Method|Parameters|Description|
 |---|---|---|
-|`GET /rest/search3`|`query` (required), `offset`, `limit`, `songOffset`, `artistOffset`, `albumOffset`, `artistCount`, `albumCount`, `songCount`|Full-text search (`searchResult3`, OpenSubsonic).|
-|`GET /rest/search2`|`query`, `offset`, `limit`, `songOffset`, `artistOffset`, `albumOffset`, `artistCount`, `albumCount`, `songCount`|Legacy search (`searchResult2`, same results as search3).|
+|`GET /rest/search3`|`query` (required), `offset`, `limit`, `songOffset`, `artistOffset`, `albumOffset`, `artistCount`, `albumCount`, `songCount`, `musicFolderId`|Full-text search (`searchResult3`, OpenSubsonic). Repeated `musicFolderId` restricts participants as described in `musicFolderId filtering` below.|
+|`GET /rest/search2`|`query`, `offset`, `limit`, `songOffset`, `artistOffset`, `albumOffset`, `artistCount`, `albumCount`, `songCount`, `musicFolderId`|Legacy search (`searchResult2`, same results as search3). Repeated `musicFolderId` restricts participants as described in `musicFolderId filtering` below.|
 |`GET /rest/search`|`query`, `offset`, `limit`|Legacy search (`searchResult`, same results as search3).|
 
 All three search endpoints use the ADR-0034 participants (enabled+loaded
@@ -180,6 +180,36 @@ participant.
   participants in participant order, then truncate to `size`; a single
   participant keeps its own order). `type=random` merges each participant's
   random slice the same way.
+
+### musicFolderId filtering
+
+`getAlbumList`, `getAlbumList2`, `search2` and `search3` accept a repeated
+`musicFolderId` query parameter (as do `getIndexes`, `getArtists` and
+`getAlbumArtists`). Each value is a registry provider ID as listed by
+`getMusicFolders`; values are trimmed and empty/blank values are treated as
+absent (normal full aggregation). Repeated IDs form a union.
+
+`musicFolderId` selects aggregation participants: when one or more values are
+supplied, only the matching registered providers contribute (in their normal
+registration order) and the usual per-endpoint merge, dedupe and interleave
+rules apply to that participant set. It does not filter items inside one
+provider's results. An unknown ID matches no provider and returns an empty
+result with `status: ok` (same as `getArtists`); with a single selected
+participant the merge/interleave is a no-op and the provider's own order is
+kept.
+
+Provider contracts are unchanged: a selected provider that cannot serve the
+endpoint (including a provider selected by ID that is not a normal search
+participant, or one raising `NotImplementedError`/`UnsupportedOperation`) is
+not exposed to a provider-contract change and contributes an empty result
+instead of crashing the request. Existing failure isolation still applies to
+participants that serve the endpoint (partial failures return `status: ok`,
+all-fail returns the code-0 failed envelope).
+
+The deprecated legacy `/rest/search` endpoint does not declare a
+`musicFolderId` parameter in Subsonic/OpenSubsonic, so it keeps full
+aggregation across all participants; clients that need folder restriction use
+`search2` or `search3`.
 
 ### Stream / Download
 

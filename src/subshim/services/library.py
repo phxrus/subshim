@@ -244,6 +244,7 @@ class LibraryService:
         song_offset: int = 0,
         artist_offset: int = 0,
         album_offset: int = 0,
+        music_folder_ids: Iterable[str] | None = None,
     ) -> SearchResult:
         """Full-text search across all aggregation participants in parallel.
 
@@ -256,8 +257,10 @@ class LibraryService:
         other providers keep the legacy ``search_all`` call and ignore offsets.
         Participants follow ADR-0034: every ``search_target`` provider plus the
         default provider always included in configuration order.
+        When ``music_folder_ids`` is provided, only matching registered
+        providers participate (music folder ids are provider ids).
         """
-        targets = self._aggregation_participants()
+        targets = self._aggregation_participants(music_folder_ids)
         if not targets:
             return SearchResult()
 
@@ -1081,6 +1084,7 @@ class LibraryService:
         offset: int = 0,
         from_year: int | None = None,
         to_year: int | None = None,
+        music_folder_ids: Iterable[str] | None = None,
     ) -> list[Album]:
         """Aggregate getAlbumList/getAlbumList2 entries across participants.
 
@@ -1093,8 +1097,10 @@ class LibraryService:
         order, and truncated to ``size`` after interleaving. A single
         participant keeps its own order unchanged. With no loaded provider the
         result is empty.
+        When ``music_folder_ids`` is provided, only matching registered
+        providers participate (music folder ids are provider ids).
         """
-        participants = self._aggregation_participants()
+        participants = self._aggregation_participants(music_folder_ids)
         if not participants:
             return []
 

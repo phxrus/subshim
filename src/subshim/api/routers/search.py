@@ -18,6 +18,7 @@ from subshim.api.models import (
     artist_entry_from_artist,
     child_entry_from_track,
 )
+from subshim.api.routers.browse import _music_folder_ids
 from subshim.services.library import ProviderUnavailableError
 
 router: APIRouter = APIRouter()
@@ -39,6 +40,7 @@ async def _search_payload(
     artist_offset: int,
     album_count: int,
     album_offset: int,
+    music_folder_ids: list[str] | None = None,
 ) -> SearchResult3 | Response:
     library = routes.get_library()
     capped_song_count = min(song_count, MAX_SONG_COUNT)
@@ -51,6 +53,7 @@ async def _search_payload(
             song_offset=song_offset,
             artist_offset=artist_offset,
             album_offset=album_offset,
+            music_folder_ids=music_folder_ids,
         )
     except ProviderUnavailableError as exc:
         logger.warning("search_all_failed", error=str(exc))
@@ -109,6 +112,7 @@ async def search3(
     albumCount: int = Query(10, ge=0),
     albumOffset: int = Query(0, ge=0),
     songCount: int = Query(20, ge=0),
+    musicFolderId: list[str] | None = Query(None),  # noqa: B008 - repeated Subsonic param
 ) -> Response:
     resolved_song_count, resolved_song_offset = _resolve_song_params(
         request,
@@ -126,6 +130,7 @@ async def search3(
         artist_offset=artistOffset,
         album_count=albumCount,
         album_offset=albumOffset,
+        music_folder_ids=_music_folder_ids(musicFolderId),
     )
     if isinstance(payload, Response):
         return payload
@@ -148,6 +153,7 @@ async def search2(
     albumCount: int = Query(10, ge=0),
     albumOffset: int = Query(0, ge=0),
     songCount: int = Query(20, ge=0),
+    musicFolderId: list[str] | None = Query(None),  # noqa: B008 - repeated Subsonic param
 ) -> Response:
     resolved_song_count, resolved_song_offset = _resolve_song_params(
         request,
@@ -165,6 +171,7 @@ async def search2(
         artist_offset=artistOffset,
         album_count=albumCount,
         album_offset=albumOffset,
+        music_folder_ids=_music_folder_ids(musicFolderId),
     )
     if isinstance(payload, Response):
         return payload
