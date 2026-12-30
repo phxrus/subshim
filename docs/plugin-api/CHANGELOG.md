@@ -1,5 +1,18 @@
 # Plugin API changelog
 
+## plugin_api v1.0 (additive, unchanged major) — 2026-12-30
+
+Playlist write methods under `PLAYLISTS` (ADR-0033 clarification, owner e2723).
+`PLUGIN_API_VERSION` stays `"1"` and the `MusicProvider` ABC is unchanged.
+
+- A provider may declare `PLAYLISTS` and override the existing optional
+  `create_playlist`, `update_playlist` and `delete_playlist` methods; this is
+  the playlist write support specified by ADR-0033. The write endpoints gate on
+  `PLAYLISTS` plus the overridden method behavior, not on a new capability;
+  `CAPABILITY_METHOD_MAP`, `ProviderFeature` and the ABC are unchanged.
+- The Zvuk provider 0.3.0 is the first implementation of the optional playlist
+  write overrides.
+
 ## plugin_api v1.0 (additive, unchanged major) — 2026-12-29 (subshim 1.8.1)
 
 Optional provider virtual folders (ADR-0035, owner directive 2026-12-29).
