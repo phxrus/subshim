@@ -210,6 +210,22 @@ handling as the other native browse endpoints.
 - Subsonic API version stays 1.16.1.
 - ADR-0021 playlist sync stays pull-only.
 
+### Clarification 2026-12-30 (owner e2723)
+
+`PLAYLISTS` remains the capability that declares the read methods
+(`get_playlists` / `get_playlist`, per ADR-0017 `CAPABILITY_METHOD_MAP`).
+Playlist write support is expressed by a provider overriding the existing
+optional `create_playlist`, `update_playlist` and `delete_playlist` methods
+together with declaring `PLAYLISTS`, gated exactly as above (`PLAYLISTS` plus
+the method override). It is not a new capability, not `WRITE`/`DELETE`
+(ADR-0014 covers track byte replacement and removal), and it does not change
+`CAPABILITY_METHOD_MAP`; the plugin_api version stays `"1"`.
+
+The sentence "`PLAYLISTS` is read-only in plugin_api v1.0" in section 2 means
+that the ABC capability map has no playlist-write methods, not that a provider
+declaring `PLAYLISTS` may not implement the optional write overrides. The Zvuk
+provider 0.3.0 is the first provider to do so.
+
 ## Consequences
 
 - One wire rule for entity ids (`<provider>:<kind>:<external>`, kind in
