@@ -93,7 +93,7 @@ Relayed responses (`getScanStatus`, `getArtistInfo2`, `getAlbumInfo2`, legacy `g
 |`GET /rest/getAlbum`|`id` (required)|Album info plus track list.|
 |`GET /rest/getArtist`|`id` (required)|Artist info plus albums.|
 |`GET /rest/getSong`|`id` (required)|Song metadata (`song`).|
-|`GET /rest/getAlbumList`|`type` (`newest`, `random`, `frequent`, `recent`, `alphabeticalByName`, `alphabeticalByArtist`, `highest`, `starred`, `byYear`), `size`, `offset`, `fromYear`, `toYear`|Album lists (`albumList`). Aggregated across the ADR-0034 participants (enabled+loaded `search_target: true` providers in config order plus the default provider always included; default-only fallback when no search target; empty list when no provider is loaded). The same `size`/`offset` (and resolved `byYear` bounds) are forwarded to every participant concurrently under its per-provider timeout and failure isolation. Results merge in participant order, dedupe by exact canonical album ID (first occurrence wins), and truncate to `size`; `type=random` merges each participant's random slice the same way. `NotImplementedError`/`UnsupportedOperation` from a participant counts as empty; partial failures return `status: ok` with a warning; all participants failing returns the existing `status: failed` envelope (code 0).|
+|`GET /rest/getAlbumList`|`type` (`newest`, `random`, `frequent`, `recent`, `alphabeticalByName`, `alphabeticalByArtist`, `highest`, `starred`, `byYear`), `size`, `offset`, `fromYear`, `toYear`|Album lists (`albumList`). Aggregated across the ADR-0034 participants (enabled+loaded `search_target: true` providers in config order plus the default provider always included; default-only fallback when no search target; empty list when no provider is loaded). The same `size`/`offset` (and resolved `byYear` bounds) are forwarded to every participant concurrently under its per-provider timeout and failure isolation. Results are deduplicated by exact canonical album ID (first occurrence in participant order wins), interleaved round-robin across participants in participant order, and truncated to `size` after interleaving; `type=random` merges each participant's random slice the same way. `NotImplementedError`/`UnsupportedOperation` from a participant counts as empty; partial failures return `status: ok` with a warning; all participants failing returns the existing `status: failed` envelope (code 0).|
 |`GET /rest/getAlbumList2`|`type` (`newest`, `random`, `frequent`, `recent`, `alphabeticalByName`, `alphabeticalByArtist`, `highest`, `starred`, `byYear`), `size`, `offset`, `fromYear`, `toYear`|Album lists in ID3 format (`albumList2`, OpenSubsonic), with the same aggregation, forwarding, merge, dedupe, truncation and failure semantics as `getAlbumList`.|
 |`GET /rest/getRandomSongs`|`size`, `genre`, `fromYear`, `toYear`, `musicFolderId`|Random tracks.|
 |`GET /rest/getSongsByGenre`|`genre`, `count`, `offset`|Tracks by genre.|
@@ -156,9 +156,12 @@ participant.
   `status: ok`, the first page is returned, and a client that increases
   `songOffset` receives the same page again. With multiple participating
   providers, every capable target receives the same offsets and results are
-  merged in priority order, deduplicated and truncated; exact pagination is
-  guaranteed only for a single participant (approximate with multiple
-  participants, same precedent as ADR-0026).
+  interleaved round-robin across participants in participant order per type
+  (songs, artists, albums), with songs deduplicated (first occurrence in
+  participant order wins) and each type truncated to its requested count
+  after interleaving; exact pagination is guaranteed only for a single
+  participant (a single participant keeps its own order; approximate with
+  multiple participants, same precedent as ADR-0026).
 - `getAlbumList` and `getAlbumList2` accept `type=highest` and, for
   `type=byYear`, optional `fromYear` / `toYear` integers. Non-integer values
   and negative years return Subsonic error code 10. When a bound is omitted
@@ -172,8 +175,10 @@ participant.
   `get_album_list("byYear", size=size, offset=offset)` and ignores the bounds.
   The same `size` and `offset` are forwarded to every participant, so album
   list pagination is exact for a single participant and approximate with
-  several participants (merge in participant order, dedupe by exact canonical
-  album ID, truncate to `size`). `type=random` merges each participant's
+  several participants (dedupe by exact canonical album ID with the first
+  occurrence in participant order winning, interleave round-robin across
+  participants in participant order, then truncate to `size`; a single
+  participant keeps its own order). `type=random` merges each participant's
   random slice the same way.
 
 ### Stream / Download

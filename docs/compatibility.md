@@ -98,10 +98,14 @@ fails, the endpoint returns the existing Subsonic `status: failed` envelope
   index when all fail (no failed envelope).
 - **Album lists** (`getAlbumList`, `getAlbumList2`): replace the old serial
   first-non-empty fallback. The same `size` and `offset` are forwarded to
-  every participant; results merge in participant order, preserve each
-  participant's order, dedupe by exact canonical album ID (first occurrence
-  wins) and truncate to `size`. `type=random` merges each participant's
-  random slice the same way. A non-default provider without
+  every participant; results are deduplicated by exact canonical album ID
+  (first occurrence in participant order wins), then interleaved round-robin
+  across participants in participant order (first item from participant 1,
+  first from participant 2, ..., then second items, preserving each
+  participant's item order), and truncated to `size` after interleaving.
+  Single-participant results keep the provider's order unchanged.
+  `type=random` merges each participant's random slice the same way. A
+  non-default provider without
   `search_target: true` no longer contributes even if it overrides
   `get_album_list`. Pagination is exact for a single participant and
   approximate with several (same precedent as ADR-0026 search). `byYear`
@@ -110,8 +114,12 @@ fails, the endpoint returns the existing Subsonic `status: failed` envelope
 - **Search** (`search`, `search2`, `search3`): the default provider is now
   always included even when `search_target: false`, and with no search-target
   provider the default provider serves search instead of returning an empty
-  result. Per-provider offsets, retry-once behavior, track dedupe,
-  artist/album merge and truncation to requested counts are unchanged.
+  result. Per-provider offsets and retry-once behavior are unchanged.
+  Multi-participant results are interleaved round-robin across participants
+  in participant order per type (songs, artists, albums) and truncated to the
+  requested counts after interleaving; track dedupe stays first-occurrence-
+  wins, and artists/albums are not deduplicated. Single-participant results
+  keep the provider's order unchanged.
 
 Response envelopes, JSON/XML formats and `.view` aliases are unchanged.
 
