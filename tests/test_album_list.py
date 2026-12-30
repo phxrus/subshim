@@ -591,8 +591,8 @@ def test_album_list_merges_dedupes_and_truncates(
     assert body["status"] == "ok"
     assert [a["name"] for a in body[container]["album"]] == [
         "First",
-        "Second",
         "Third",
+        "Second",
     ]
     first.get_album_list.assert_awaited_once_with("newest", size=3, offset=1)
     second.get_album_list.assert_awaited_once_with("newest", size=3, offset=1)
@@ -613,9 +613,55 @@ def test_album_list_truncates_to_size(
     assert response.status_code == 200
     body = response.json()["subsonic-response"]
     assert body["status"] == "ok"
-    assert [a["name"] for a in body["albumList2"]["album"]] == ["A1", "A2"]
+    assert [a["name"] for a in body["albumList2"]["album"]] == ["A1", "B1"]
     first.get_album_list.assert_awaited_once_with("newest", size=2, offset=1)
     second.get_album_list.assert_awaited_once_with("newest", size=2, offset=1)
+
+
+def test_album_list_interleaves_full_quota_providers(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = _mock_album_provider(
+        "first", [_album("a1", "A1"), _album("a2", "A2"), _album("a3", "A3")]
+    )
+    second = _mock_album_provider(
+        "second", [_album("b1", "B1"), _album("b2", "B2"), _album("b3", "B3")]
+    )
+    registry = ProviderRegistry()
+    registry.register(first, default=True, search_target=True)
+    registry.register(second, default=False, search_target=True)
+    _patch_services(monkeypatch, registry)
+
+    response = client.get("/rest/getAlbumList2", params={"size": 4})
+
+    assert response.status_code == 200
+    body = response.json()["subsonic-response"]
+    assert body["status"] == "ok"
+    assert [a["name"] for a in body["albumList2"]["album"]] == [
+        "A1",
+        "B1",
+        "A2",
+        "B2",
+    ]
+
+
+def test_album_list_single_participant_keeps_provider_order(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    only = _mock_album_provider(
+        "only",
+        [_album("a2", "A2"), _album("a1", "A1"), _album("a2", "Duplicate")],
+    )
+    registry = ProviderRegistry()
+    registry.register(only, default=True, search_target=True)
+    _patch_services(monkeypatch, registry)
+
+    response = client.get("/rest/getAlbumList", params={"size": 10})
+
+    assert response.status_code == 200
+    body = response.json()["subsonic-response"]
+    assert body["status"] == "ok"
+    assert [a["name"] for a in body["albumList"]["album"]] == ["A2", "A1"]
 
 
 def test_album_list_random_merges_participant_slices(
@@ -637,7 +683,7 @@ def test_album_list_random_merges_participant_slices(
     assert response.status_code == 200
     body = response.json()["subsonic-response"]
     assert body["status"] == "ok"
-    assert [a["name"] for a in body["albumList"]["album"]] == ["A1", "A2", "B1"]
+    assert [a["name"] for a in body["albumList"]["album"]] == ["A1", "B1", "A2"]
     first.get_album_list.assert_awaited_once_with("random", size=3, offset=0)
     second.get_album_list.assert_awaited_once_with("random", size=3, offset=0)
 

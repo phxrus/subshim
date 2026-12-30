@@ -1614,10 +1614,15 @@ return the existing provider-unavailable Subsonic error envelope (code 0, HTTP
 
 - Album lists (`getAlbumList`/`getAlbumList2`): the same `size`/`offset` (and
   resolved `byYear` bounds for participants declaring
-  `ALBUM_LIST_BY_YEAR`) are forwarded to every participant; results merge in
-  participant order, dedupe by exact canonical album ID and truncate to
-  `size`. `type=random` merges each participant's random slice; pagination is
-  exact for one participant and approximate for several.
+  `ALBUM_LIST_BY_YEAR`) are forwarded to every participant; results dedupe by
+  exact canonical album ID (first occurrence in participant order wins),
+  interleave round-robin across participants in participant order, and
+  truncate to `size` after interleaving. `type=random` merges each
+  participant's random slice; pagination is exact for one participant (whose
+  own order is preserved) and approximate for several. Search
+  (`search`/`search2`/`search3`) uses the same round-robin interleave per
+  type (songs, artists, albums) before truncating to the requested counts;
+  track dedupe is unchanged.
 - `getMusicDirectory` remains strictly single-provider: provider-prefixed IDs
   route to that provider, unprefixed IDs to the default provider, and provider
   roots/virtual folders are provider-scoped. There is no global root or

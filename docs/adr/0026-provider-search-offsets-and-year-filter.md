@@ -4,6 +4,10 @@ Status: Proposed (pending owner approval)
 
 Date: 2026-12-21
 
+Amended: 2026-12-30 (ADR-0034 fair round-robin aggregation interleaving:
+multi-provider results are interleaved round-robin across participants
+instead of merged in priority order; see ADR-0034 "Amendment 2026-12-30")
+
 ## Context
 
 PR #324 (item 39 P1, [ADR-0023](0023-subsonic-response-keys-and-artist-albums.md))
@@ -230,8 +234,9 @@ without a `capabilities` attribute keep the current path.
   core does not apply the offset a second time.
 - **Multi-provider fan-out:** `LibraryService.search_all` searches every
   configured search-target provider. This ADR forwards the same offset to each
-  target that declares the capability, then merges in priority order, dedupes
-  tracks and truncates counts as today. That is exact for a single search
+  target that declares the capability, then interleaves round-robin across
+  participants, dedupes tracks and truncates counts (amended 2026-12-30 to
+  round-robin interleaving per ADR-0034). That is exact for a single search
   target (the reported `subsonic_upstream` deployment) but only approximate
   for multiple targets. Exact global pagination across providers is out of
   scope and is listed as an open question for the owner.
