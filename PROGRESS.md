@@ -3,6 +3,49 @@
 Baseline: 2026-12-12, `main` at `4ddc0ed` — `ruff check`, `ruff format --check`,
 `mypy` and `pytest -q` are green (459 passed).
 
+### 2026-12-30 — Milestone 1.12.0 released (v1.12.0)
+
+Facts:
+- 1.12.0 release record: annotated tag `v1.12.0` tag object
+  `dcdbe471f66147404b831650aed979d7b8ad75f4` on
+  `92da20ea6dad4a5f10149f109dcfdc89e9c47b9f`; main CI run `52823017473`
+  7/7 green including `windows`; Release workflow run `52824872533` success
+  (Build sdist/wheel, twine check, Publish to PyPI, Publish GitHub Release
+  assets); Release image workflow run `52824872579` success; GitHub Release
+  https://github.com/phxrus/subshim/releases/tag/v1.12.0.
+- Release-prep PR #524 (docs-only, docs-only exception) merged as
+  `92da20ea6dad4a5f10149f109dcfdc89e9c47b9f` (main head after merge).
+- GitHub Release assets: `SHA256SUMS` (186 bytes),
+  `subshim-1.12.0-py3-none-any.whl` (311807 bytes),
+  `subshim-1.12.0.tar.gz` (1181182 bytes); `sha256sum -c` OK.
+- PyPI `subshim` 1.12.0 published (byte-identical to GitHub Release assets):
+  wheel `subshim-1.12.0-py3-none-any.whl` sha256
+  `324d798d4c4517fe66cbc48fafce563e3c3acc1135c4e43b805f83739814eb6a`;
+  sdist `subshim-1.12.0.tar.gz` sha256
+  `3abf08282d1e842a9b742564a707ebafcb116f27ae68db4d6479e52c4e668ca9`.
+- Image: ghcr.io/phxrus/subshim tags `1.12.0`, `v1.12.0` (compatibility
+  alias) and `latest` all resolve to the same digest
+  `sha256:86d204c89e6662894663cb52ee24f038508fef0076e8951df08bd05a4dc55e60`;
+  OCI labels: title=Subshim, description=Subsonic-compatible music server
+  with a provider plugin system, version=1.12.0, revision=92da20ea...,
+  source=https://github.com/phxrus/subshim, licenses=MIT. R2/R3 tag-push
+  behavior verified at this first tag.
+- Wheel/sdist provenance: `subshim --version` =
+  `Subshim 1.12.0 (commit 92da20ea6dad4a5f10149f109dcfdc89e9c47b9f)`; wheel
+  `_version.py` `__version__=1.12.0`, `__commit_id__=92da20ea...`; metadata
+  version 1.12.0.
+- Clean-venv conformance gate: fresh venv in empty temp dir,
+  `subshim[testkit]==1.12.0` + `subshim-provider-yandex==0.6.5` +
+  `subshim-provider-kion==0.2.2` + `subshim-provider-zvuk==0.2.0` ->
+  `pytest --conformance -v -o addopts=''` = 21 passed, 33 skipped, exit 0
+  (installed through a PyPI mirror index because pypi.org web/JSON host
+  timed out from the host; installed distributions' sha256 matched the
+  PyPI-hosted files and GitHub Release assets).
+- Milestone 1.12.0 scope complete (owner decisions e2682, e2782); provider
+  Zvuk 0.3.0 track continues separately (get_album_list, SIMILAR_SONGS,
+  search counts/get_all_artists, core /rest/getGenres question pending
+  owner).
+
 ### 2026-12-30 — Milestone 1.12.0 scope complete, release prep (CHANGELOG + roadmap + PROGRESS)
 
 Facts:
