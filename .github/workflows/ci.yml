@@ -150,7 +150,10 @@ jobs:
           enable-cache: true
 
       - name: Build image
-        run: docker build -t subshim:ci .
+        # Catalogue providers from PyPI require subshim>=1.3.0; a plain build
+        # falls back to 0.0.0 and plugin sync rejects them. Pass a dev version
+        # so the image can load kion/zvuk in the plugin smoke.
+        run: docker build --build-arg SUBSHIM_VERSION=1.11.0.dev0 -t subshim:ci .
 
       - name: Check image size
         run: |

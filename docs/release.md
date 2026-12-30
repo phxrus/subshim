@@ -70,17 +70,28 @@ After the workflow finishes, check:
 - `pip install subshim==0.2.0` installs successfully.
 
 After the publish run is green, install the published version with the testkit
-extra in a clean environment that holds no checkout of this project
-(`pip install "subshim[testkit]==<version>"`), then run the conformance selector
-there from any directory:
+extra plus all catalogue providers pinned from PyPI into a fresh venv in an
+empty temp directory (no checkout of this project on disk):
 
 ```bash
-pytest --conformance -v -o addopts=''
+work=$(mktemp -d)
+venv=$(mktemp -d)/venv
+python -m venv "$venv"
+"$venv/bin/pip" install "subshim[testkit]==<version>" \
+  subshim-provider-yandex==0.6.5 \
+  subshim-provider-kion==0.2.2 \
+  subshim-provider-zvuk==0.1.0
+cd "$work"
+"$venv/bin/pytest" --conformance -v -o addopts=''
 ```
 
-Exit 0 is the gate. The release is done when that passes and its output is
-linked on the release item, not when the workflow is green. The provider guide
-explains what the run proves and what its other exit codes mean:
+The providers resolve from the index and appear in the conformance run.
+External-provider checks skip when no transport is available, so the passing
+baseline is 21 passed / 33 skipped (observed in PR #507); no provider tokens
+are needed and no provider API calls are made. Exit 0 is the gate. The release
+is done when that passes and its output is linked on the release item, not
+when the workflow is green. The provider guide explains what the run proves
+and what its other exit codes mean:
 [provider-template.md](provider-template.md#5-conformance-testing-with-the-testkit-extra).
 
 ## What a release PR may contain
