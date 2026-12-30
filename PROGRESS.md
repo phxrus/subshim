@@ -3,6 +3,33 @@
 Baseline: 2026-12-12, `main` at `4ddc0ed` — `ruff check`, `ruff format --check`,
 `mypy` and `pytest -q` are green (459 passed).
 
+### 2026-12-30 — Milestone 1.11.0 opened (core backlog + test-gate hardening)
+
+Facts:
+- Milestone 1.11.0 opened in `docs/roadmap.md` (IN PROGRESS, core-only; Zvuk
+  0.2.0 is a separate provider track in its own repo and does not gate
+  1.11.0) after 1.10.0 closed. Scope and owner decisions approved on item 250
+  (e2446, 2026-12-30): Epic A test-gate hardening (A1 conformance pins for
+  yandex 0.6.5 / kion 0.2.2 / zvuk 0.1.0 + `zvuk` entry-point assert, pin
+  bump rule; A2 kion/zvuk in clean-venv release gate + deployment/container
+  smoke; A3 capped coverage inventory), Epic B backlog (B1 item 224 KION
+  `search3` albums with read-only repo diagnosis first; B3 item 235
+  `similarSongs2` id handling; B2 item 234 `musicFolderId` feasibility,
+  conditional; 233 analysis only).
+- Owner decisions recorded (e2446): 228 keep relay-only `getTopSongs` (no
+  `getTopTracks` ADR now); 233 analysis first, no cross-provider merge
+  without owner/ADR decision (ADR-0034 §4); 236 one-time live enrichment
+  verification on the test image with MusicBrainz; Zvuk 0.2.0 scope approved
+  (dedicated test account for STARRED, token-gated live smoke via manual
+  `workflow_dispatch` or nightly schedule, playlist mutations deferred); 142
+  owner/ops.
+- Waves (Developer <=3 in flight): Wave 1 = A1 + B1 (224) + 233 analysis;
+  Wave 2 = B3 (235) + 234 feasibility + A2; Wave 3 = A3 inventory, then at
+  most 1 targeted test task. Wave 1 was dispatched.
+- Gates: code PRs need Reviewer APPROVE on the exact head and 7/7 CI green
+  including `windows`; docs-only PRs via the docs-only exception; release
+  prep + tag after scope complete.
+
 ### 2026-12-30 — Zvuk provider 0.1.0 released + milestone 1.10.0 complete
 
 Facts:
