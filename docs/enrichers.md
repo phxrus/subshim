@@ -52,8 +52,9 @@ There is no published third-party enricher list yet. The public scaffold is
 a minimal metadata-only example package, tests, and CI. It is a scaffold to
 copy, rename, and publish under your own package name — the template package is
 not published on PyPI and must not be added to a plugin manifest. Its CI runs
-provider conformance only against the current PyPI `subshim[testkit]` (1.5.1)
-until 1.6.0 is released and the enricher conformance cases are active.
+the full conformance suite (provider and enricher cases) against the current
+PyPI `subshim[testkit]` and the installed wheel; the template requires
+`subshim[testkit]>=1.6.3`, so the enricher conformance cases are always active.
 
 ### Install and configure
 
