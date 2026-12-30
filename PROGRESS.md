@@ -38,7 +38,7 @@ Facts:
   (15663 bytes), sdist `subshim_provider_zvuk-0.1.0.tar.gz` sha256
   `21cd04bfb98badd85f955fd2fd50fb6b3cdf9d17acb917aa811e1679c00ec57f`
   (27434 bytes).
-- Core docs/catalogue PR (this PR): Zvuk added to `docs/providers.md` and
+- Core docs/catalogue PR (#505): Zvuk added to `docs/providers.md` and
   `docs/configuration.md`; milestone 1.10.0 recorded as DONE in
   `docs/roadmap.md`; no core contract or source changes.
 

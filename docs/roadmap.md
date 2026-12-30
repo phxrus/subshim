@@ -1176,7 +1176,7 @@ Verification / status:
 
 Status: DONE. Released 2026-12-30: provider `subshim-provider-zvuk` 0.1.0
 tagged, published on PyPI, and released on GitHub; core docs/catalogue PR
-records the provider (this PR). Opened 2026-12-30 after the 1.9.0 release;
+records the provider (#505). Opened 2026-12-30 after the 1.9.0 release;
 approved by the owner (chat + item 231) and started in parallel.
 
 Goal: add Zvuk (SberZvuk) as an external provider package without core
@@ -1206,7 +1206,7 @@ Approved scope / delivered:
   (per-type offsets/counts), `LIBRARY_TRACKS` (`get_all_artists` hierarchy),
   `STARRED` (`get_starred`+`star`+`unstar`), playlist writes (disposable
   target only), `SIMILAR_SONGS` (out of MVP).
-- No core contract changes. Core docs/catalogue PR (this PR) adds
+- No core contract changes. Core docs/catalogue PR (#505) adds
   `docs/providers.md`, `docs/configuration.md`, this milestone record and the
   `PROGRESS.md` entry.
 
