@@ -1,5 +1,5 @@
 ---
-modified: 2026-12-21T00:00:00+05:00
+modified: 2026-12-30T14:20:00+05:00
 ---
 
 # Frequently asked questions
@@ -24,6 +24,23 @@ Built-in providers declare capabilities on their class (`ProviderFeature`):
 `subshim plugins list` shows every discovered provider, its status, declared
 capabilities, and the skip reason when a provider fails to load. See
 [docs/providers.md](providers.md) for the full catalog.
+
+### Why do Yandex and KION show the same album twice?
+
+The Yandex and KION providers share the Yandex Music catalogue and schema:
+KION uses the `yandex-music` client against its Yandex-compatible proxy, so
+the same album can appear once per provider with distinct canonical ids
+(`yandex:album:<external-id>` and `kion:album:<external-id>`).
+
+Cross-provider aggregation deduplicates by exact canonical id
+([ADR-0034](adr/0034-cross-provider-artist-aggregation.md)), so that album is
+listed twice in cross-provider album results (`search3`,
+`getAlbumList`/`getAlbumList2`) and both entries count toward `albumCount`.
+This is expected, not a bug: each id routes to its own provider for streaming
+and cover art ([ADR-0007](adr/0007-provider-selection.md),
+[ADR-0033](adr/0033-unified-id-scheme.md)), and there is no cross-provider
+entity merge. No dedupe is planned unless a future owner-approved ADR defines
+cross-provider album identity.
 
 ### Why do optional endpoints return empty when an upstream is down?
 
