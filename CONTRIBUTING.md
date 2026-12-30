@@ -116,12 +116,16 @@ uv run mypy .
 
 Mypy runs in strict mode.
 ## Release and CI
-Every external provider listed in the provider catalog (`docs/providers.md`)
-must be pinned in the CI `conformance` job (`.github/workflows/ci.yml`) in the
-same PR that adds or changes its catalog entry: adding or changing a catalog
-entry includes its pin. A provider release bumps the pin in a manual core PR
-opened by the Orchestrator (the same pattern as the existing "Core provider
-pins/docs update" PRs).
+Every real external provider package listed in the provider catalog
+(`docs/providers.md`) must be pinned in the CI `conformance` job
+(`.github/workflows/ci.yml`) in the same PR that adds or changes its catalog
+entry: adding or changing a catalog entry includes its pin. The
+reference-template `Example` row (`subshim-provider-example`) is not a real
+provider package and is excluded from this pin rule. A provider release bumps
+the pin in a manual core PR opened by the Orchestrator (the same pattern as
+the existing "Core provider pins/docs update" PRs); that PR also updates every
+version copy in `docs/providers.md` (catalog table, provider section heading,
+and install command snippet) so the docs cannot drift.
 ## Adding a provider
 See docs/provider-template.md (the single guide for writing a provider). Minimum steps:
 1. A separate package `subshim-provider-<name>`; built-in providers live under `src/subshim/providers/<name>/`.
