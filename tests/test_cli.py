@@ -23,19 +23,22 @@ from subshim.core.provider import ProviderFeature
 runner = CliRunner()
 
 
-def test_version_prints_project_version() -> None:
-    """version: exit_code 0 and output contains the project version number."""
+def test_version_prints_project_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    """version: exit_code 0 and output contains version and commit id."""
+    monkeypatch.setenv("SUBSHIM_COMMIT", "abc1234")
     result = runner.invoke(app, ["version"])
     assert result.exit_code == 0
-    assert __version__ in result.output
-    assert "Subshim" in result.output
+    assert result.output.strip() == f"Subshim {__version__} (commit abc1234)"
 
 
-def test_version_flag_prints_project_version() -> None:
+def test_version_flag_prints_project_version(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """--version: exit_code 0 and output matches `subshim version`."""
+    monkeypatch.setenv("SUBSHIM_COMMIT", "abc1234")
     result = runner.invoke(app, ["--version"])
     assert result.exit_code == 0
-    assert f"Subshim {__version__}" == result.output.strip()
+    assert result.output.strip() == f"Subshim {__version__} (commit abc1234)"
     assert __version__ in result.output
 
 
