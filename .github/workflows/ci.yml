@@ -301,7 +301,7 @@ jobs:
         run: |
           python -m venv .venv
           .venv/bin/python -m pip install --upgrade pip
-          .venv/bin/python -m pip install dist/*.whl subshim-provider-yandex==0.6.5 pytest
+          .venv/bin/python -m pip install dist/*.whl subshim-provider-yandex==0.6.5 subshim-provider-kion==0.2.2 subshim-provider-zvuk==0.1.0 pytest
 
       - name: Confirm providers resolved from the index (not a path)
         run: |
@@ -311,7 +311,7 @@ jobs:
           for ep in eps:
               print(f"{ep.name}: {ep.value}  module={ep.module}")
           names = sorted(ep.name for ep in eps)
-          assert {"local", "subsonic_upstream", "yandex"}.issubset(set(names)), names
+          assert {"local", "subsonic_upstream", "yandex", "kion", "zvuk"}.issubset(set(names)), names
           PY
 
       - name: Run conformance suite against installed providers
