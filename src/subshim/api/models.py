@@ -376,6 +376,21 @@ class AlbumList(BaseModel):
     album: list[AlbumEntry] = []
 
 
+# --- Genres (OpenSubsonic getGenres) ---
+class GenresResponse(SubsonicResponseBase):
+    genres: Genres
+
+
+class Genres(BaseModel):
+    genre: list[GenreEntry] = []
+
+
+class GenreEntry(BaseModel):
+    value: str
+    songCount: int = 0
+    albumCount: int = 0
+
+
 # --- Artists (ID3 index) ---
 class ArtistsResponse(SubsonicResponseBase):
     artists: Indexes

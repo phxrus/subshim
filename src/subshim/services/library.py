@@ -4,6 +4,7 @@ import asyncio
 import shutil
 import time
 from collections.abc import Awaitable, Callable, Iterable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TypeVar, cast
 
@@ -41,6 +42,49 @@ from subshim.services.cover_sidecar import COVER_SIDECAR_NAMES, write_cover_side
 from subshim.services.dedupe import dedupe_tracks
 
 logger = structlog.get_logger()
+
+GENRE_ALBUM_LIST_SIZE = 10000
+
+
+@dataclass(frozen=True, slots=True)
+class GenreSummary:
+    """Aggregated genre counts derived from album metadata."""
+
+    value: str
+    song_count: int
+    album_count: int
+
+
+def aggregate_genres(albums: Iterable[Album]) -> list[GenreSummary]:
+    """Group albums by casefolded genre and count songs/albums per genre.
+
+    Albums without a genre are skipped. The display value is the first genre
+    string seen for the group. Groups are sorted by albumCount descending,
+    then value.casefold() ascending.
+    """
+    grouped: dict[str, GenreSummary] = {}
+    for album in albums:
+        genre = album.genre
+        if genre is None or not genre.strip():
+            continue
+        key = genre.casefold()
+        existing = grouped.get(key)
+        if existing is None:
+            grouped[key] = GenreSummary(
+                value=genre,
+                song_count=album.track_count,
+                album_count=1,
+            )
+        else:
+            grouped[key] = GenreSummary(
+                value=existing.value,
+                song_count=existing.song_count + album.track_count,
+                album_count=existing.album_count + 1,
+            )
+    return sorted(
+        grouped.values(),
+        key=lambda summary: (-summary.album_count, summary.value.casefold()),
+    )
 
 
 def _qualify_cover(provider_id: str, cover_url: str | None) -> str | None:
@@ -1138,6 +1182,49 @@ class LibraryService:
         self._raise_if_all_failed(failures, len(participants))
         albums = _round_robin_interleave(album_lists)
         return albums[: max(size, 0)]
+
+    async def get_genres(self) -> list[GenreSummary]:
+        """Aggregated genres (getGenres) derived from the album list.
+
+        Collects albums through the existing aggregated album-list path
+        (alphabeticalByName, large size) and groups them by casefolded genre.
+        """
+        albums = await self.get_album_list(
+            "alphabeticalByName", size=GENRE_ALBUM_LIST_SIZE, offset=0
+        )
+        return aggregate_genres(albums)
+
+    async def get_albums_by_genre(
+        self,
+        genre: str | None,
+        *,
+        size: int = 10,
+        offset: int = 0,
+        music_folder_ids: Iterable[str] | None = None,
+    ) -> list[Album]:
+        """Albums whose genre matches case-insensitively (byGenre list type).
+
+        Uses the same aggregated alphabeticalByName album list as get_genres,
+        preserving title order, then applies offset/size slicing. A missing or
+        blank genre returns an empty list.
+        """
+        if genre is None or not genre.strip():
+            return []
+        albums = await self.get_album_list(
+            "alphabeticalByName",
+            size=GENRE_ALBUM_LIST_SIZE,
+            offset=0,
+            music_folder_ids=music_folder_ids,
+        )
+        wanted = genre.casefold()
+        matched = [
+            album
+            for album in albums
+            if album.genre is not None and album.genre.casefold() == wanted
+        ]
+        start = max(offset, 0)
+        end = start + max(size, 0)
+        return matched[start:end]
 
     async def _fetch_album_list(
         self,
