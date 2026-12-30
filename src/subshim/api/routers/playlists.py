@@ -31,6 +31,31 @@ from subshim.providers.subsonic.api import SubsonicError as SubsonicAPIError
 logger = structlog.get_logger(__name__)
 
 _PLAYLIST_KIND_PREFIX = "playlist:"
+_SONG_KIND_PREFIXES = ("song:", "track:")
+
+
+def _normalize_song_id(raw_id: str) -> str:
+    """Strip an optional song-kind segment from a provider-qualified id.
+
+    Accepts legacy ``<provider>:<raw>`` ids and canonical
+    ``<provider>:song:<raw>`` / ``<provider>:track:<raw>`` ids, returning the
+    legacy form for all of them. Unqualified ids and other kind segments pass
+    through unchanged.
+    """
+    provider_id, sep, remainder = raw_id.partition(":")
+    if not sep:
+        return raw_id
+    for prefix in _SONG_KIND_PREFIXES:
+        if remainder.startswith(prefix):
+            return f"{provider_id}:{remainder[len(prefix) :]}"
+    return raw_id
+
+
+def _normalize_song_ids(song_ids: list[str] | None) -> list[str] | None:
+    # Direct handler calls in tests bypass FastAPI's Query defaults.
+    if not isinstance(song_ids, list):
+        return song_ids
+    return [_normalize_song_id(song_id) for song_id in song_ids]
 
 
 def _parse_song_indexes(values: list[str] | None, param: str) -> list[int] | None:
@@ -311,7 +336,11 @@ async def create_playlist(
 
     try:
         playlist = await call_provider(
-            registry, provider, "create_playlist", name, song_ids=songId or []
+            registry,
+            provider,
+            "create_playlist",
+            name,
+            song_ids=_normalize_song_ids(songId) or [],
         )
     except SubsonicAPIError as e:
         return routes.render_response(
@@ -375,9 +404,11 @@ async def update_playlist(
             f,
         )
 
-    add_song_ids = songIdToAdd if songIdToAdd is not None else songId
+    add_song_ids = _normalize_song_ids(
+        songIdToAdd if songIdToAdd is not None else songId
+    )
     add_song_indexes = _parse_song_indexes(songIndexToAdd, "songIndexToAdd")
-    remove_song_ids = songIdToRemove
+    remove_song_ids = _normalize_song_ids(songIdToRemove)
     remove_song_indexes = _parse_song_indexes(songIndexToRemove, "songIndexToRemove")
     update_kwargs: dict[str, Any] = {
         "name": name,

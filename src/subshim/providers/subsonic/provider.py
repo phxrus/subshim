@@ -246,14 +246,22 @@ class SubsonicUpstreamProvider(MusicProvider):
         raw = resp.get("playlist")
         return to_playlist(raw, self.id) if raw else None
 
+    def _external_id(self, song_id: str) -> str:
+        """Drop this provider's own prefix and song kind from a client track id."""
+        prefix = f"{self.id}:"
+        if not song_id.startswith(prefix):
+            return song_id
+        external_id = song_id[len(prefix) :]
+        for kind in ("song:", "track:"):
+            if external_id.startswith(kind):
+                return external_id[len(kind) :]
+        return external_id
+
     def _external_ids(self, song_ids: list[str] | None) -> list[str] | None:
-        """Drop this provider's own prefix from client track ids."""
+        """Drop this provider's own prefix and song kind from client track ids."""
         if song_ids is None:
             return None
-        prefix = f"{self.id}:"
-        return [
-            sid[len(prefix) :] if sid.startswith(prefix) else sid for sid in song_ids
-        ]
+        return [self._external_id(song_id) for song_id in song_ids]
 
     async def create_playlist(
         self, name: str, *, song_ids: list[str] | None = None
@@ -276,19 +284,12 @@ class SubsonicUpstreamProvider(MusicProvider):
         remove_song_indexes: list[int] | None = None,
     ) -> None:
         if remove_song_ids:
-            prefix = f"{self.id}:"
-            wanted = {
-                sid[len(prefix) :] if sid.startswith(prefix) else sid
-                for sid in remove_song_ids
-            }
+            wanted = {self._external_id(song_id) for song_id in remove_song_ids}
             playlist = await self.get_playlist(playlist_id)
             derived = [
                 index
                 for index, entry in enumerate(playlist.entries if playlist else [])
-                if (
-                    entry.id[len(prefix) :] if entry.id.startswith(prefix) else entry.id
-                )
-                in wanted
+                if self._external_id(entry.id) in wanted
             ]
             derived.reverse()
             if derived:
