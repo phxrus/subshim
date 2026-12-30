@@ -211,6 +211,7 @@ upstream `bitRate` parameter; `LOSSLESS` means no transcoding.
 |---|---|---|---|---|
 | Yandex Music | `subshim-provider-yandex` | `0.6.5` | `SEARCH`, `SEARCH_OFFSETS`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`, `STREAM`, `COVER_ART`, `LIBRARY_TRACKS`, `PLAYLISTS`, `STARRED`, `LYRICS`, `SIMILAR_SONGS` | External package; OAuth token via `SUBSHIM_YANDEX_OAUTH_TOKEN`; virtual folders (`get_folder`: root, waves, catalog, collection, pinned, history) and personal playlists |
 | KION Music | `subshim-provider-kion` | `0.2.2` | `SEARCH`, `SEARCH_OFFSETS`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`, `STREAM`, `COVER_ART`, `LIBRARY_TRACKS`, `PLAYLISTS`, `STARRED`, `LYRICS`, `SIMILAR_SONGS` | External package; OAuth token via `SUBSHIM_KION_OAUTH_TOKEN`; KION Plus required for lossless |
+| Zvuk (SberZvuk) | `subshim-provider-zvuk` | `0.1.0` | `SEARCH`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`, `STREAM`, `COVER_ART`, `LYRICS`, `PLAYLISTS` | External package; manual token via `SUBSHIM_ZVUK_TOKEN`; editorial + user playlists |
 | Example (template) | `subshim-provider-example` | `0.1.0` | `SEARCH`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`, `STREAM`, `COVER_ART` | Reference scaffold from the template repo; offline, bundled media |
 
 ### Yandex Music (`yandex`, `subshim-provider-yandex==0.6.5`)
@@ -282,6 +283,48 @@ upstream cannot be loaded at provider selection time (the service starts, but
 that upstream fails to load).
 
 Source: https://github.com/phxrus/subshim-provider-kion
+
+### Zvuk (`zvuk`, `subshim-provider-zvuk==0.1.0`)
+
+Installed separately:
+
+```bash
+pip install subshim-provider-zvuk==0.1.0
+```
+
+It registers the `zvuk` entry point
+(`zvuk = subshim_provider_zvuk.provider:ZvukProvider`) in the
+`subshim.providers` group and declares the capabilities listed in the table
+above. `PLAYLISTS` reads user and editorial playlists. It is built on
+`zvuk-music[async]==0.6.6`. Settings (config or env):
+
+- `SUBSHIM_ZVUK_TOKEN` — Zvuk manual token (config `token` or `extra.token`)
+- `SUBSHIM_ZVUK_QUALITY` — default stream quality (config `extra.quality`),
+  default `high` (MP3 320) with mid fallback; `LOSSLESS` selects non-DRM
+  `flac` (FLAC-in-MP4, `audio/mp4`); `flacdrm` is never selected
+
+Requests are rate-limited to 5 req/s; a 429 response honors `Retry-After`
+(fallback 60 s, cap 300 s), and a 418 anti-bot challenge marks the provider
+unavailable without retry. Covers are fetched from the image CDN without
+`X-Auth-Token` or root `Referer`; the token is never logged.
+
+Configure an upstream of `type: zvuk`, for example:
+
+```yaml
+upstreams:
+  - name: "zvuk"
+    type: "zvuk"
+    token: "your-zvuk-token"
+    default: true
+    extra:
+      quality: "high"
+```
+
+Without the package installed there is no `zvuk` entry point, so a `zvuk`
+upstream cannot be loaded at provider selection time (the service starts, but
+that upstream fails to load).
+
+Source: https://github.com/phxrus/subshim-provider-zvuk
 
 ### Community provider template
 
