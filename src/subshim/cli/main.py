@@ -61,11 +61,15 @@ def _handle_shutdown_signal(signum: int, frame: FrameType | None) -> None:
     _shutting_down = True
 
 
+def _print_version() -> None:
+    from subshim import __version__, build_commit
+
+    console.print(f"Subshim {__version__} (commit {build_commit()})")
+
+
 def _version_callback(value: bool) -> None:
     if value:
-        from subshim import __version__
-
-        console.print(f"Subshim {__version__}")
+        _print_version()
         raise typer.Exit(code=0)
 
 
@@ -342,9 +346,7 @@ async def _migrate_mappings(
 @app.command()
 def version() -> None:
     """Show the version."""
-    from subshim import __version__
-
-    console.print(f"Subshim {__version__}")
+    _print_version()
 
 
 @mcp_app.command(name="serve")

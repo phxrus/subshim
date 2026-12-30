@@ -68,6 +68,15 @@ After the workflow finishes, check:
 
 - [PyPI project page](https://pypi.org/project/subshim/) shows the new version.
 - `pip install subshim==0.2.0` installs successfully.
+- Wheel and sdist provenance: `subshim --version` prints
+  `Subshim <version> (commit <sha>)`, and
+  `python -c "import subshim._version as v; print(v.__commit_id__)"` equals
+  `git rev-parse v<version>^{commit}`. The sdist's
+  `src/subshim/_version.py` carries the same SHA, and rebuilding from the
+  sdist keeps it from `scm_version.json`; a source tree without `.git` or SCM
+  metadata builds with the explicit fallback version `0.0.0` and commit id
+  `None`/`unknown`, never a build failure. `uv run twine check dist/*`
+  validates both distributions' metadata.
 
 After the publish run is green, install the published version with the testkit
 extra plus all catalogue providers pinned from PyPI into a fresh venv in an

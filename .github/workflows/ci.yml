@@ -64,6 +64,65 @@ jobs:
       - name: Build sdist and wheel
         run: uv run python -m build --outdir dist/
 
+      - name: Verify distribution provenance
+        run: |
+          EXPECTED_VERSION=$(uv run python -m setuptools_scm)
+          EXPECTED_COMMIT=$(git rev-parse HEAD)
+          export EXPECTED_VERSION EXPECTED_COMMIT
+          uv run python - <<'PY'
+          import glob
+          import os
+          import tarfile
+          import zipfile
+          from pathlib import Path
+
+          expected_version = os.environ["EXPECTED_VERSION"]
+          expected_commit = os.environ["EXPECTED_COMMIT"]
+
+          wheel = Path(glob.glob("dist/*.whl")[0])
+          with zipfile.ZipFile(wheel) as zf:
+              namespace: dict[str, object] = {}
+              exec(zf.read("subshim/_version.py").decode("utf-8"), namespace)
+              metadata = next(
+                  name for name in zf.namelist() if name.endswith(".dist-info/METADATA")
+              )
+              metadata_text = zf.read(metadata).decode("utf-8")
+          assert namespace["__version__"] == expected_version, namespace["__version__"]
+          assert namespace["__commit_id__"] == expected_commit, namespace["__commit_id__"]
+          assert f"Version: {expected_version}\n" in metadata_text, metadata_text[:400]
+
+          sdist = Path(glob.glob("dist/*.tar.gz")[0])
+          with tarfile.open(sdist) as tf:
+              version_member = next(
+                  member
+                  for member in tf.getmembers()
+                  if member.name.endswith("/src/subshim/_version.py")
+              )
+              sdist_namespace: dict[str, object] = {}
+              sdist_version_file = tf.extractfile(version_member)
+              assert sdist_version_file is not None
+              exec(sdist_version_file.read().decode("utf-8"), sdist_namespace)
+              pkg_info = next(
+                  member
+                  for member in tf.getmembers()
+                  if member.name.endswith("/PKG-INFO") and member.name.count("/") == 1
+              )
+              pkg_info_file = tf.extractfile(pkg_info)
+              assert pkg_info_file is not None
+              pkg_info_text = pkg_info_file.read().decode("utf-8")
+          assert (
+              sdist_namespace["__version__"] == expected_version
+          ), sdist_namespace["__version__"]
+          assert (
+              sdist_namespace["__commit_id__"] == expected_commit
+          ), sdist_namespace["__commit_id__"]
+          assert f"Version: {expected_version}\n" in pkg_info_text, pkg_info_text[:400]
+          print(
+              f"OK distribution provenance: version={expected_version} "
+              f"commit={expected_commit}"
+          )
+          PY
+
   windows:
     runs-on: windows-latest
     steps:
