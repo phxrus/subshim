@@ -30,6 +30,48 @@ Facts:
   including `windows`; docs-only PRs via the docs-only exception; release
   prep + tag after scope complete.
 
+### 2026-12-30 — Milestone 1.11.0 scope complete, release prep (CHANGELOG + roadmap + PROGRESS)
+
+Facts:
+- Milestone 1.11.0 scope complete on main; release-prep docs PR updates
+  CHANGELOG (`## [1.11.0] - 2026-12-30`), `docs/roadmap.md` (milestone 1.11.0
+  DONE with completion record) and this entry. Release: prepared; tag/PyPI
+  record to follow in post-tag record PR (not tagged or released by this PR).
+- Merged PRs since 1.10.0 (merge SHAs; each PR head had 7/7 CI green
+  including `windows`):
+  - #506 docs: open milestone 1.11.0 — `d6d07bbf153852b9fb1feb66ff2ed33fa6c7835e`
+  - #508 docs: note yandex/kion duplicate albums under distinct ids (item
+    233, option A) — `ad8cd2929271fc5c5e1f1b7b635f04a70865c029`
+  - #507 A1: gate all catalogue providers in conformance (item 252) —
+    `6bc8bf8b50c6e9e9451c6b621340fa65ee76a88c`
+  - #509 B1: fair round-robin interleave in cross-provider aggregation +
+    ADR-0034 amendment 2026-12-30, ADR-0026 consistency sync (items
+    224/256) — `4af5cac8fe3460aa65c536dbda1d51d96dc10181`
+  - #510 B3: normalize playlist write song ids across legacy and canonical
+    forms (items 235/264; half 1 stopped, owner e2516 kept ADR-0033) —
+    `76bde6cca044d5a7250b19f520c56f13bdc1d8f9`
+  - #511 docs: clarify provider pin rule in CONTRIBUTING (audit fix, item
+    273) — `81d8f0ade96bfeaf7ad1b0af34fd5e5870d16b5f`
+  - #512 A2: load kion and zvuk tokenless in image smoke + release gate
+    (item 270) — `b8629aebd38f5be75adec8c14ddf6cdcd8d18b13`
+  - #514 A3: cover local provider search, album/artist and genre paths
+    (item 268) — `2e9fa779bd39060297e5295288f9ca5b3dc748aa`
+  - #513 B2: honor musicFolderId in search2/3 and album lists (item
+    234/266) — `ae78edce5b4c45548183bed58608cd2aa675fefd`
+- Owner decisions: e2516 (B3 half 1 stopped — `similarSongs2` id form is
+  canonical per ADR-0033 §3, ADR-0033 kept unchanged); e2545 (ADR-0026
+  consistency sync in #509 approved).
+- A3 coverage inventory on main: 97% (threshold 80% met), no filler; 1
+  targeted test PR (#514). Reviewer had one 503 outage; #507 merged after
+  Reviewer recovered. #507 post-merge independent audit by Assistant: no
+  blockers, 2 wording findings fixed in #511.
+- Separate Zvuk 0.2.0 track: pt1 SEARCH_OFFSETS + LIBRARY_TRACKS merged in
+  provider repo `254ca4055017270a5831fd3200745ef8981c22e9`; pt2 STARRED in
+  progress; core still pins zvuk 0.1.0; core pin bump + docs update is a
+  separate manual PR after provider 0.2.0 release.
+- Tag `v1.11.0` and PyPI publication pending (owner-owned); no tag or release
+  performed by this docs PR.
+
 ### 2026-12-30 — Zvuk provider 0.1.0 released + milestone 1.10.0 complete
 
 Facts:

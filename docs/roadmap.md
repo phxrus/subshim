@@ -1229,87 +1229,102 @@ Verification / status:
   `21cd04bfb98badd85f955fd2fd50fb6b3cdf9d17acb917aa811e1679c00ec57f`
   (27434 bytes).
 
-## Milestone 1.11.0 - core backlog correctness + test-gate hardening - IN PROGRESS
+## Milestone 1.11.0 - core backlog correctness + test-gate hardening - DONE
 
-Status: IN PROGRESS. Opened 2026-12-30 after the 1.10.0 release; scope and
-owner decisions approved on item 250 (e2446, 2026-12-30).
+Status: DONE. Scope complete and release prepared 2026-12-30; not yet
+tagged or released. Release: prepared; tag/PyPI record to follow in post-tag
+record PR. Opened 2026-12-30 after the 1.10.0 release; scope and owner
+decisions approved on item 250 (e2446, 2026-12-30).
 
 Goal: core-only milestone (Zvuk 0.2.0 is a separate provider track in its own
-repo and does not gate 1.11.0).
+repo and does not gate 1.11.0): harden the test/release gate and close the
+core backlog correctness items.
 
-Approved scope:
+Approved scope / delivered:
 
-Epic A - testing / release gate:
+- A1 (first, item 252, PR #507): core CI conformance job installs and checks
+  every provider in the `docs/providers.md` catalogue:
+  `subshim-provider-yandex==0.6.5`, `subshim-provider-kion==0.2.2`,
+  `subshim-provider-zvuk==0.1.0`; the entry-point assert includes `kion` and
+  `zvuk`. `CONTRIBUTING.md` records the rule: every provider in
+  `docs/providers.md` is pinned in the CI conformance job in the same PR,
+  and the pin is bumped on provider releases by a manual core PR opened by
+  the Orchestrator.
+- A2 (item 270, PR #512): the clean-venv release gate and container plugin
+  smoke load kion and zvuk tokenless (wheels from PyPI, no provider tokens,
+  no calls to provider APIs; 21 passed / 33 skipped tokenless baseline;
+  offline image smoke with `--network none`).
+- A3 (item 268, PR #514): coverage inventory on main reported 97% coverage
+  (threshold 80% met), no filler work needed; one targeted test PR covered
+  local provider search, album/artist parsing and genre paths.
+- B1 (item 224/256, PR #509): search/search2/search3 and
+  getAlbumList/getAlbumList2 interleave participants round-robin after
+  dedupe and before truncation (ADR-0034 amendment 2026-12-30); the KION
+  `search3` album absence was priority-order truncation. ADR-0026
+  consistency sync included (owner approved e2545).
+- B2 (item 234/266, PR #513): `musicFolderId` honored in search2/search3 and
+  getAlbumList/getAlbumList2 (repeated values form a union, unknown IDs
+  return empty `status: ok`; legacy `/rest/search` unchanged).
+- B3 (item 235/264, PR #510): playlist write song IDs normalized across
+  legacy `<provider>:<raw>` and canonical `<provider>:song:<raw>` /
+  `<provider>:track:<raw>` forms. Half 1 (`similarSongs2` id form) stopped:
+  the `<provider>:song:<raw>` form is canonical per ADR-0033 §3; owner
+  decision e2516 kept ADR-0033 unchanged (half 2 fixed playlist writes).
+- 233 (item 233, PR #508): analysis documented Yandex/KION duplicate albums
+  under distinct canonical IDs (option A); no cross-provider merge
+  (ADR-0034 §4).
+- Audit fix (item 273, PR #511): clarified the provider pin rule wording in
+  `CONTRIBUTING.md` (Example row excluded; all docs version copies updated on
+  pin bumps).
 
-- A1 (first): core CI conformance job installs and checks every provider in
-  the `docs/providers.md` catalogue: `subshim-provider-yandex==0.6.5`,
-  `subshim-provider-kion==0.2.2`, `subshim-provider-zvuk==0.1.0`; the
-  entry-point assert includes `zvuk` (and `kion`). Rule: every provider in
-  `docs/providers.md` is pinned in the CI conformance job in the same PR, and
-  the pin is bumped on provider releases by a manual core PR opened by the
-  Orchestrator.
-- A2: extend the clean-venv release gate and deployment/container smoke to
-  load kion and zvuk. Install from PyPI is allowed (pip network OK); no
-  provider tokens and no calls to provider APIs — the check is packaging +
-  registration/load, not "no network at all".
-- A3: coverage inventory on main (1 task, capped); targeted tests only where
-  a real gap exists, no filler to hit the 80% threshold.
+Waves: executed as planned — Wave 1 A1 + B1 (224) + 233 analysis; Wave 2 B3
+(235) + 234 feasibility + A2; Wave 3 A3 inventory, then one targeted test
+task.
 
-Epic B - backlog:
+Merge SHAs:
 
-- B1 (item 224): KION albums absent from `search3` album results (owner
-  observation on 1.8.1: 0 of 20 for `query=Queen`; `getArtist` -> `getAlbum`
-  works). The repo (core aggregation vs `subshim-provider-kion`) is confirmed
-  by a read-only diagnosis before dispatch; the task is dispatched to the repo
-  the diagnosis names, never guessed.
-- B3 (item 235): `similarSongs2` returns `<provider>:song:<raw>` ids that
-  `createPlaylist`/`updatePlaylist` silently drop; fix id handling
-  (canonicalize or accept both forms), document the drop only if the frozen
-  contract forbids the fix.
-- B2 (item 234, conditional): `musicFolderId` in
-  `search3`/`getAlbumList`/`getAlbumList2` — feasibility check first; if it
-  needs a provider method/capability (ADR-0026 lists `musicFolderId`
-  forwarding as out of scope), stop and escalate as owner/ADR item, keep
-  Planned.
-- 233: analysis only (are the same external ids across yandex/kion actually
-  one album); ADR-0034 §4 forbids cross-provider entity merge, so dedupe
-  implementation only after an owner/ADR decision.
+- #506 docs: open milestone 1.11.0 — `d6d07bbf153852b9fb1feb66ff2ed33fa6c7835e`
+- #508 docs: yandex/kion duplicate albums FAQ — `ad8cd2929271fc5c5e1f1b7b635f04a70865c029`
+- #507 A1 conformance gate — `6bc8bf8b50c6e9e9451c6b621340fa65ee76a88c`
+- #509 B1 round-robin aggregation + ADR-0034 amendment — `4af5cac8fe3460aa65c536dbda1d51d96dc10181`
+- #510 B3 playlist write id normalization — `76bde6cca044d5a7250b19f520c56f13bdc1d8f9`
+- #511 audit fix CONTRIBUTING pin rule — `81d8f0ade96bfeaf7ad1b0af34fd5e5870d16b5f`
+- #512 A2 tokenless kion/zvuk load — `b8629aebd38f5be75adec8c14ddf6cdcd8d18b13`
+- #514 A3 local provider tests — `2e9fa779bd39060297e5295288f9ca5b3dc748aa`
+- #513 B2 musicFolderId in search2/3 + album lists — `ae78edce5b4c45548183bed58608cd2aa675fefd`
 
-Waves (Developer <=3 in flight):
+Deviations / owner decisions:
 
-- Wave 1: A1 + B1 (224) + 233 analysis.
-- Wave 2: B3 (235) + 234 feasibility + A2.
-- Wave 3: A3 inventory, then at most 1 targeted test task.
+- B3 half 1 stopped: `similarSongs2` id form is canonical per ADR-0033 §3;
+  owner e2516 kept ADR-0033 unchanged.
+- ADR-0026 consistency sync in #509 approved e2545.
+- A3 inventory: 97% coverage on main, threshold 80% met, no filler, 1
+  targeted test PR (#514).
+- Reviewer had one 503 outage; #507 merged after Reviewer recovered.
+- Owner decisions recorded (e2446, 2026-12-30): 228 keep relay-only
+  `getTopSongs` (no native `getTopTracks` ADR now); 233 analysis first, no
+  cross-provider merge without owner/ADR decision; 236 one-time live
+  enrichment verification on the test image with MusicBrainz; Zvuk 0.2.0
+  scope approved; 142 owner/ops.
+
+Verification:
+
+- Every merged PR had 7/7 CI green including `windows` on its head.
+- #507 post-merge independent audit by Assistant: no blockers, 2 wording
+  findings fixed in #511.
+- Release: prepared; tag/PyPI record to follow in post-tag record PR.
 
 Separate provider track (not gating 1.11.0):
 
-- `subshim-provider-zvuk` 0.2.0 — live feasibility probe per capability
-  (`SEARCH_OFFSETS`, `LIBRARY_TRACKS`, `STARRED`, `SIMILAR_SONGS`; drop any
-  that fails), implementation of survivors; playlist mutations deferred;
-  repeatable token-gated live smoke script in the provider repo run via
-  `workflow_dispatch` or a nightly schedule only, never on every PR; dedicated
-  test account (not production data) for `STARRED` write smoke; core
-  `docs/providers.md` pin bump only after the provider release.
-
-Owner decisions recorded (e2446, 2026-12-30):
-
-- 228: keep relay-only `getTopSongs`; do not open an ADR for native
-  `getTopTracks` now (relay works for Subsonic upstream; native needs ADR +
-  contract change + yandex/kion/zvuk implementations; open ADR only if a
-  user reports `getTopSongs` empty for Yandex/KION). No code in 1.11.0.
-- 233: analysis first, no decision yet; cross-provider merge contradicts
-  ADR-0034 §4 and needs an owner/ADR decision.
-- 236: one-time live verification on the test image with
-  `enrichment.enabled=true` + MusicBrainz (owner-side stand check; confirms
-  end-to-end, not just mocked).
-- Zvuk 0.2.0: scope approved; dedicated test account for `STARRED`;
-  token-gated live smoke via `workflow_dispatch` or nightly schedule, not on
-  every PR; playlist mutations deferred.
-- 142: owner/ops.
+- `subshim-provider-zvuk` 0.2.0 — pt1 `SEARCH_OFFSETS` + `LIBRARY_TRACKS`
+  merged in provider repo `254ca4055017270a5831fd3200745ef8981c22e9`; pt2
+  `STARRED` in progress; core still pins `subshim-provider-zvuk==0.1.0`;
+  core pin bump + docs update is a separate manual PR after provider 0.2.0
+  release.
 
 Gates: every code PR with Reviewer APPROVE on the exact head + 7/7 CI green
-including `windows`; docs-only PRs via the docs-only exception; release prep +
-tag after scope complete.
+including `windows`; docs-only PRs via the docs-only exception; release prep
+after scope complete (tag to follow).
 
 ## Non-goals (do not do without an ADR)
 
