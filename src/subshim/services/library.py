@@ -94,6 +94,38 @@ _SEARCH_RETRY_ATTEMPTS = 2
 _SEARCH_RETRY_DELAY_SECONDS = 0.1
 
 
+def _round_robin_interleave[T](lists: list[list[T]]) -> list[T]:
+    """Interleave participant lists round-robin in participant order.
+
+    Takes the first item from every participant in participant order, then the
+    second item from every participant, and so on, preserving each
+    participant's internal item order.
+    """
+    interleaved: list[T] = []
+    longest = max((len(items) for items in lists), default=0)
+    for index in range(longest):
+        for items in lists:
+            if index < len(items):
+                interleaved.append(items[index])
+    return interleaved
+
+
+def _dedupe_track_lists(lists: list[list[Track]]) -> list[list[Track]]:
+    """Run ``dedupe_tracks`` in participant order, keeping provenance.
+
+    The first occurrence of each duplicate group wins, so a higher-priority
+    participant keeps its ID, while each participant's surviving tracks stay
+    in their original order for round-robin interleaving.
+    """
+    kept: list[Track] = []
+    surviving: list[list[Track]] = []
+    for tracks in lists:
+        updated = dedupe_tracks([*kept, *tracks])
+        surviving.append(updated[len(kept) :])
+        kept = updated
+    return surviving
+
+
 def _is_retryable_search_error(exc: BaseException) -> bool:
     """Return whether a search failure is a transient connection/DNS error."""
     if isinstance(exc, TimeoutError):
@@ -166,11 +198,14 @@ class LibraryService:
     async def search(self, query: str, *, limit: int = 20) -> list[Track]:
         """Full-text search across all aggregation participants in parallel.
 
-        Results are concatenated in priority order (registration order),
-        duplicate tracks are collapsed (the higher priority wins), then the
-        first ``limit`` are returned. A failed provider is skipped with a warning.
-        Participants follow ADR-0034: every ``search_target`` provider plus the
-        default provider always included in configuration order.
+        Results are interleaved round-robin across participants in participant
+        order (participant 1's first result, participant 2's first result, ...,
+        then each participant's second result). Duplicate tracks are collapsed
+        first-occurrence-wins in participant order, then the first ``limit``
+        are returned. A single participant returns its own order unchanged. A
+        failed provider is skipped with a warning. Participants follow
+        ADR-0034: every ``search_target`` provider plus the default provider
+        always included in configuration order.
         """
         targets = self._aggregation_participants()
         if not targets:
@@ -184,18 +219,19 @@ class LibraryService:
             return_exceptions=True,
         )
 
-        tracks: list[Track] = []
+        track_lists: list[list[Track]] = []
         failures: list[str] = []
         for provider, outcome in zip(targets, outcomes, strict=True):
             if isinstance(outcome, BaseException):
                 failures.append(provider.id)
                 continue
-            tracks.extend(outcome)
+            track_lists.append(outcome)
         self._raise_if_all_failed(failures, len(targets))
 
         # A single search-target provider returns its own order unchanged.
         if len(targets) > 1:
-            tracks = dedupe_tracks(tracks)
+            track_lists = _dedupe_track_lists(track_lists)
+        tracks = _round_robin_interleave(track_lists)
         return await self._overlay_stored_facts(tracks[:limit])
 
     async def search_all(
@@ -211,11 +247,13 @@ class LibraryService:
     ) -> SearchResult:
         """Full-text search across all aggregation participants in parallel.
 
-        Tracks/artists/albums are merged in priority order and truncated
-        to the respective limits. Duplicates are collapsed for tracks only
-        (ADR 0007 §4); artists and albums are left untouched. Offsets are
-        forwarded only to providers declaring ``SEARCH_OFFSETS``; other
-        providers keep the legacy ``search_all`` call and ignore offsets.
+        Tracks/artists/albums are interleaved round-robin across participants
+        in participant order and then truncated to the respective limits.
+        Duplicates are collapsed for tracks only (ADR 0007 §4), with the first
+        occurrence in participant order winning; artists and albums are left
+        untouched. A single participant returns its own order unchanged.
+        Offsets are forwarded only to providers declaring ``SEARCH_OFFSETS``;
+        other providers keep the legacy ``search_all`` call and ignore offsets.
         Participants follow ADR-0034: every ``search_target`` provider plus the
         default provider always included in configuration order.
         """
@@ -240,23 +278,27 @@ class LibraryService:
             return_exceptions=True,
         )
 
-        merged = SearchResult()
+        track_lists: list[list[Track]] = []
+        artist_lists: list[list[Artist]] = []
+        album_lists: list[list[Album]] = []
         failures: list[str] = []
         for provider, outcome in zip(targets, outcomes, strict=True):
             if isinstance(outcome, BaseException):
                 failures.append(provider.id)
                 continue
-            merged.tracks.extend(outcome.tracks)
-            merged.artists.extend(outcome.artists)
-            merged.albums.extend(outcome.albums)
+            track_lists.append(outcome.tracks)
+            artist_lists.append(outcome.artists)
+            album_lists.append(outcome.albums)
         self._raise_if_all_failed(failures, len(targets))
 
         # A single search-target provider returns its own order unchanged.
         if len(targets) > 1:
-            merged.tracks = dedupe_tracks(merged.tracks)
-        merged.tracks = merged.tracks[:limit]
-        merged.artists = merged.artists[:artist_count]
-        merged.albums = merged.albums[:album_count]
+            track_lists = _dedupe_track_lists(track_lists)
+        merged = SearchResult(
+            tracks=_round_robin_interleave(track_lists)[:limit],
+            artists=_round_robin_interleave(artist_lists)[:artist_count],
+            albums=_round_robin_interleave(album_lists)[:album_count],
+        )
         merged.tracks = await self._overlay_stored_facts(merged.tracks)
         return merged
 
@@ -1045,10 +1087,12 @@ class LibraryService:
         Participants follow ADR-0034: enabled and loaded ``search_target``
         providers in registration order plus the default provider always
         included in its configuration-order position. The same ``size`` and
-        ``offset`` are forwarded to every participant. Results are merged in
-        participant order, deduplicated by exact canonical album id (first
-        occurrence wins), and truncated to ``size``. With no loaded provider
-        the result is empty.
+        ``offset`` are forwarded to every participant. Results are deduplicated
+        by exact canonical album id (first occurrence in participant order
+        wins), then interleaved round-robin across participants in participant
+        order, and truncated to ``size`` after interleaving. A single
+        participant keeps its own order unchanged. With no loaded provider the
+        result is empty.
         """
         participants = self._aggregation_participants()
         if not participants:
@@ -1069,21 +1113,24 @@ class LibraryService:
             return_exceptions=True,
         )
 
-        albums: list[Album] = []
+        album_lists: list[list[Album]] = []
         seen: set[str] = set()
         failures: list[str] = []
         for provider, outcome in zip(participants, outcomes, strict=True):
             if isinstance(outcome, BaseException):
                 failures.append(provider.id)
                 continue
+            unique: list[Album] = []
             for album in outcome:
                 canonical_id = canonical_entity_id(album.id, "album")
                 if canonical_id in seen:
                     continue
                 seen.add(canonical_id)
-                albums.append(album)
+                unique.append(album)
+            album_lists.append(unique)
 
         self._raise_if_all_failed(failures, len(participants))
+        albums = _round_robin_interleave(album_lists)
         return albums[: max(size, 0)]
 
     async def _fetch_album_list(

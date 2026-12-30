@@ -17,6 +17,7 @@ from subshim.core.provider import (
     UnsupportedOperation,
 )
 from subshim.providers.subsonic.api import SubsonicError
+from subshim.providers.subsonic.provider import SubsonicUpstreamProvider
 
 
 class StubProvider(MusicProvider):
@@ -277,6 +278,114 @@ def test_update_playlist_standard_add_wins_over_legacy_songid(
     assert resp.status_code == 200
     recorded = stub_provider.updated_playlists[-1]
     assert recorded["song_ids"] == ["standard"]
+
+
+def test_create_playlist_accepts_both_song_id_forms(
+    client: TestClient, stub_provider: StubProvider
+) -> None:
+    """Legacy and canonical song ids resolve to the same provider-qualified id."""
+    resp = client.get(
+        "/rest/createPlaylist?name=Ids"
+        "&songId=stub:raw-1"
+        "&songId=stub:song:raw-2"
+        "&songId=stub:track:raw-3"
+        "&songId=stub:album:raw-4"
+    )
+    assert resp.status_code == 200
+    assert resp.json()["subsonic-response"]["status"] == "ok"
+    assert stub_provider.created_playlists[-1]["song_ids"] == [
+        "stub:raw-1",
+        "stub:raw-2",
+        "stub:raw-3",
+        "stub:album:raw-4",
+    ]
+
+
+def test_update_playlist_add_and_remove_normalize_song_ids(
+    client: TestClient, stub_provider: StubProvider
+) -> None:
+    """Add and remove lists accept canonical and legacy song ids alike."""
+    playlist_id = _create_playlist_id(client)
+    resp = client.get(
+        "/rest/updatePlaylist"
+        f"?playlistId={playlist_id}"
+        "&songIdToAdd=stub:song:new-1&songIdToAdd=stub:track:new-2"
+        "&songIdToRemove=stub:song:old-1&songIdToRemove=stub:track:old-2"
+    )
+    assert resp.status_code == 200
+    assert resp.json()["subsonic-response"]["status"] == "ok"
+    recorded = stub_provider.updated_playlists[-1]
+    assert recorded["song_ids"] == ["stub:new-1", "stub:new-2"]
+    assert recorded["remove_song_ids"] == ["stub:old-1", "stub:old-2"]
+
+
+@pytest.mark.asyncio
+async def test_create_playlist_provider_strips_song_kind_for_upstream(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The provider sends raw upstream ids for both legacy and canonical ids."""
+    provider = SubsonicUpstreamProvider({"url": "http://subsonic.example.com"})
+    captured: dict[str, Any] = {}
+
+    async def fake_create_playlist(name: str, song_ids: list[str]) -> dict[str, Any]:
+        captured["song_ids"] = song_ids
+        return {"playlist": {"id": "pl-1", "name": name}}
+
+    monkeypatch.setattr(provider._api, "create_playlist", fake_create_playlist)
+
+    playlist = await provider.create_playlist(
+        "New",
+        song_ids=[
+            "subsonic_upstream:raw-1",
+            "subsonic_upstream:song:raw-2",
+            "subsonic_upstream:track:raw-3",
+        ],
+    )
+
+    assert captured["song_ids"] == ["raw-1", "raw-2", "raw-3"]
+    assert playlist.id == "subsonic_upstream:pl-1"
+
+
+@pytest.mark.asyncio
+async def test_update_playlist_provider_accepts_both_forms_for_add_and_remove(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Provider add and id-removal accept canonical and legacy song ids."""
+    provider = SubsonicUpstreamProvider({"url": "http://subsonic.example.com"})
+    captured: dict[str, Any] = {}
+
+    async def fake_get_playlist(playlist_id: str) -> dict[str, Any]:
+        assert playlist_id == "pl1"
+        return {
+            "playlist": {
+                "id": "pl1",
+                "name": "P",
+                "entry": [
+                    {"id": "old-1", "title": "One"},
+                    {"id": "old-2", "title": "Two"},
+                ],
+            }
+        }
+
+    async def fake_update_playlist(playlist_id: str, **kwargs: Any) -> dict[str, Any]:
+        captured.update(kwargs)
+        return {"status": "ok"}
+
+    monkeypatch.setattr(provider._api, "get_playlist", fake_get_playlist)
+    monkeypatch.setattr(provider._api, "update_playlist", fake_update_playlist)
+
+    await provider.update_playlist(
+        "pl1",
+        song_ids=["subsonic_upstream:song:new-1", "subsonic_upstream:new-2"],
+        remove_song_ids=[
+            "subsonic_upstream:track:old-1",
+            "subsonic_upstream:old-2",
+        ],
+    )
+
+    assert captured["song_ids"] == ["new-1", "new-2"]
+    assert captured["remove_song_indexes"] == [1, 0]
+    assert "remove_song_ids" not in captured
 
 
 @pytest.mark.parametrize("param", ["songIndexToAdd", "songIndexToRemove"])
