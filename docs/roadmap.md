@@ -1344,6 +1344,56 @@ Gates: every code PR with Reviewer APPROVE on the exact head + 7/7 CI green
 including `windows`; docs-only PRs via the docs-only exception; release prep
 after scope complete (released as `v1.11.0`).
 
+## Milestone 1.13.0 - Subsonic parity: getGenres, stream tagging, album schema - IN PROGRESS
+
+Status: IN PROGRESS. Opened 2026-12-31 after the 1.12.0 release; scope and
+owner decisions approved on items 325/328 (e2794, e2816, 2026-12-30/31).
+
+Goal: close the core gaps found in the Zvuk tester handoff (handoff sections
+7-8) with additive OpenSubsonic-compatible changes; plugin_api v1.0 stays
+untouched (no new provider capability/ABC change).
+
+Scope (owner e2816): 325 + 317 + 318; 297 is NOT in scope (stays backlog
+with an ADR/question for the owner: cross-provider playlist writes semantics —
+options (a) error, (b) add only if track exists at playlist provider, (c) add
+as external, (d) silently ignore).
+
+Tasks (order T1 -> T2 -> T3):
+
+- T1 (item 325) /rest/getGenres + getAlbumList2 type=byGenre: add the
+  OpenSubsonic-compatible getGenres endpoint (`genres.genre[]` entries with
+  value/songCount/albumCount) aggregating albums across providers by album
+  genre (albumCount = album count, songCount = sum of track counts, sort
+  albumCount desc); add `byGenre` album list type with `genre` query param
+  filtering albums by genre casefold, sliced with size/offset; verify
+  endpoint/fields against the OpenSubsonic spec; tests + docs
+  (subsonic-api.md, CHANGELOG). Owner decision: approved for 1.13.0 (e2794),
+  verify OpenSubsonic compatibility (e2816).
+- T2 (item 317) stream tagging: requirement from owner e2816 — "if stream
+  caches file, tag it like download; if pure passthrough, nothing to tag".
+  Investigate whether the stream path serves a cached file
+  (downloads_dir/persisted_dir, download.enabled) or proxies provider bytes
+  directly; if a cached file is served, tag it like the download path (same
+  TaggingConfig/apply_tags); if pure passthrough, nothing to tag — record
+  that finding in the spec/CHANGELOG and add tests/docs as appropriate.
+  Additive, plugin_api v1.0 unchanged.
+- T3 (item 318) AlbumEntry schema fields: add missing Subsonic/OpenSubsonic
+  album fields (album, artists, created, isDir, isVideo, parent, title, song)
+  for aggregated album lists and check albumArtist.albumCount type. Before
+  changing: determine whether albumArtist.albumCount is an existing emitted
+  field whose JSON type changes (type fix) or an added field (additive);
+  report the finding. Rule from owner e2816: if type fix — behavior change,
+  CHANGELOG must explicitly state `albumArtist.albumCount type changed from
+  X to Y`; if additive — normal entry. Verify against OpenSubsonic schema.
+
+Verification: every PR head 7/7 CI green including `windows`; Reviewer
+APPROVE on the exact head for code PRs.
+
+Non-goals: 297 (backlog, needs owner ADR decision), Zvuk 0.3.0 provider
+track (separate repo, not gating 1.13.0), backlog 303/304/236/142/267.
+
+Release: tag/release only after owner go-ahead post-scope-complete.
+
 ## Milestone 1.12.0 - Release provenance and distribution consistency - DONE
 
 Status: released and closed. Tag `v1.12.0` was cut on

@@ -3,6 +3,27 @@
 Baseline: 2026-12-12, `main` at `4ddc0ed` — `ruff check`, `ruff format --check`,
 `mypy` and `pytest -q` are green (459 passed).
 
+### 2026-12-31 — Milestone 1.13.0 opened (Subsonic parity: getGenres, stream tagging, album schema)
+
+Facts:
+- Milestone 1.13.0 opened in `docs/roadmap.md` (IN PROGRESS, docs-only PR)
+  after the 1.12.0 release. Scope and owner decisions approved on items
+  325/328 (e2794, e2816, 2026-12-30/31): scope = 325 + 317 + 318; item 297
+  stays backlog with an ADR/question for the owner on cross-provider
+  playlist writes semantics (options (a) error, (b) add only if track exists
+  at playlist provider, (c) add as external, (d) silently ignore).
+- Goal: close the core gaps found in the Zvuk tester handoff (sections 7-8)
+  with additive OpenSubsonic-compatible changes; `plugin_api` v1.0 untouched
+  (no new provider capability/ABC change). Tasks T1 (item 325
+  `/rest/getGenres` + `getAlbumList2 type=byGenre`), T2 (item 317 stream
+  tagging: cached file tagged like download, pure passthrough nothing to
+  tag), T3 (item 318 AlbumEntry schema fields; determine whether
+  `albumArtist.albumCount` is a type fix or additive before changing).
+  Non-goals: 297, Zvuk 0.3.0 provider track (separate repo), backlog
+  303/304/236/142/267. Release only after owner go-ahead post-scope-complete.
+- Gates: code PRs need Reviewer APPROVE on the exact head and 7/7 CI green
+  including `windows`; docs-only PRs via the docs-only exception.
+
 ### 2026-12-30 — Milestone 1.12.0 released (v1.12.0)
 
 Facts:
