@@ -231,6 +231,7 @@ def test_search_forwards_per_type_offsets_and_counts(
         song_offset=5,
         artist_offset=2,
         album_offset=1,
+        music_folder_ids=None,
     )
 
 
@@ -251,6 +252,7 @@ def test_search_defaults_counts_and_zero_offsets(
         song_offset=0,
         artist_offset=0,
         album_offset=0,
+        music_folder_ids=None,
     )
 
 
@@ -271,6 +273,7 @@ def test_search_legacy_offset_and_limit_are_aliases(
         song_offset=7,
         artist_offset=0,
         album_offset=0,
+        music_folder_ids=None,
     )
 
 
@@ -293,6 +296,7 @@ def test_search_subsonic_names_win_over_legacy_aliases(
         song_offset=2,
         artist_offset=0,
         album_offset=0,
+        music_folder_ids=None,
     )
 
 
@@ -312,6 +316,7 @@ def test_legacy_search_maps_offset_and_limit_to_song_page(
         song_offset=3,
         artist_offset=0,
         album_offset=0,
+        music_folder_ids=None,
     )
 
 
@@ -374,6 +379,7 @@ def test_search_slices_songs_to_song_count(
         song_offset=0,
         artist_offset=0,
         album_offset=0,
+        music_folder_ids=None,
     )
 
 

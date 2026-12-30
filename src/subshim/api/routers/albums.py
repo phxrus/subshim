@@ -24,6 +24,7 @@ from subshim.api.models import (
     child_entry_from_track,
 )
 from subshim.api.models import SubsonicError as SubsonicErrorPayload
+from subshim.api.routers.browse import _music_folder_ids
 from subshim.core.provider import listing_providers
 from subshim.core.singleflight import call_metadata
 from subshim.services.library import ProviderUnavailableError
@@ -72,6 +73,7 @@ async def _album_list_entries(
     *,
     from_year: int | None = None,
     to_year: int | None = None,
+    music_folder_ids: list[str] | None = None,
 ) -> list[AlbumEntry]:
     if list_type == "byGenre":
         # OpenSubsonic byGenre is not supported: return empty list instead of 400.
@@ -88,6 +90,7 @@ async def _album_list_entries(
         offset=offset,
         from_year=resolved_from,
         to_year=resolved_to,
+        music_folder_ids=music_folder_ids,
     )
     return [album_entry_from_album(album) for album in albums]
 
@@ -112,13 +115,18 @@ async def get_album_list(
     type: str = Query("newest"),
     size: int = Query(10),
     offset: int = Query(0),
-    musicFolderId: str | None = Query(None),
+    musicFolderId: list[str] | None = Query(None),  # noqa: B008 - repeated Subsonic param
     fromYear: int | None = Query(None),
     toYear: int | None = Query(None),
 ) -> Response:
     try:
         entries = await _album_list_entries(
-            type, size, offset, from_year=fromYear, to_year=toYear
+            type,
+            size,
+            offset,
+            from_year=fromYear,
+            to_year=toYear,
+            music_folder_ids=_music_folder_ids(musicFolderId),
         )
     except ProviderUnavailableError as exc:
         logger.warning("get_album_list_failed", error=str(exc))
@@ -137,13 +145,18 @@ async def get_album_list2(
     type: str = Query("newest"),
     size: int = Query(10),
     offset: int = Query(0),
-    musicFolderId: str | None = Query(None),
+    musicFolderId: list[str] | None = Query(None),  # noqa: B008 - repeated Subsonic param
     fromYear: int | None = Query(None),
     toYear: int | None = Query(None),
 ) -> Response:
     try:
         entries = await _album_list_entries(
-            type, size, offset, from_year=fromYear, to_year=toYear
+            type,
+            size,
+            offset,
+            from_year=fromYear,
+            to_year=toYear,
+            music_folder_ids=_music_folder_ids(musicFolderId),
         )
     except ProviderUnavailableError as exc:
         logger.warning("get_album_list_failed", error=str(exc))

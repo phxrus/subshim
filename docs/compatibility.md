@@ -88,6 +88,14 @@ and partial results are returned with `status: ok`. When every participant
 fails, the endpoint returns the existing Subsonic `status: failed` envelope
 (code 0, HTTP 200) used for provider unavailability.
 
+When one or more `musicFolderId` values are supplied to `search2`/`search3`
+or `getAlbumList`/`getAlbumList2`, only matching registered providers (IDs
+from `getMusicFolders`) participate; repeated values form a union, blank
+values are ignored as absent, an unknown ID returns an empty `status: ok`
+result, and a selected provider that cannot serve the endpoint contributes an
+empty result. Legacy `/rest/search` does not declare `musicFolderId` and
+keeps full aggregation.
+
 - **Artists** (`getArtists`, `getAlbumArtists`, `getIndexes`): no
   cross-provider merging: same-name artists from different providers (or with
   different external IDs) remain separate entries with provider-qualified

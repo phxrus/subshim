@@ -5,6 +5,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Fixed
+- `search2`/`search3` and `getAlbumList`/`getAlbumList2` now honor repeated
+  `musicFolderId` query parameters (registry provider IDs; repeated values
+  form a union, blank values are treated as absent): matching registered
+  providers restrict the aggregation participants, unknown IDs return an
+  empty `status: ok` result, and a selected provider that cannot serve the
+  endpoint contributes an empty result. Legacy `/rest/search` does not
+  declare `musicFolderId` in the Subsonic/OpenSubsonic contract and keeps full
+  aggregation (item 234): PR #513.
 - Cross-provider aggregation is now fair round-robin (ADR-0034 amendment
   2026-12-30, item 224): `search`/`search2`/`search3` songs, artists and
   albums and `getAlbumList`/`getAlbumList2` (including `type=random`) are
