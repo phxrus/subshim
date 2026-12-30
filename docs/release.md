@@ -80,7 +80,7 @@ python -m venv "$venv"
 "$venv/bin/pip" install "subshim[testkit]==<version>" \
   subshim-provider-yandex==0.6.5 \
   subshim-provider-kion==0.2.2 \
-  subshim-provider-zvuk==0.1.0
+  subshim-provider-zvuk==0.2.0
 cd "$work"
 "$venv/bin/pytest" --conformance -v -o addopts=''
 ```

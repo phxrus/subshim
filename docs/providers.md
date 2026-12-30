@@ -211,7 +211,7 @@ upstream `bitRate` parameter; `LOSSLESS` means no transcoding.
 |---|---|---|---|---|
 | Yandex Music | `subshim-provider-yandex` | `0.6.5` | `SEARCH`, `SEARCH_OFFSETS`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`, `STREAM`, `COVER_ART`, `LIBRARY_TRACKS`, `PLAYLISTS`, `STARRED`, `LYRICS`, `SIMILAR_SONGS` | External package; OAuth token via `SUBSHIM_YANDEX_OAUTH_TOKEN`; virtual folders (`get_folder`: root, waves, catalog, collection, pinned, history) and personal playlists |
 | KION Music | `subshim-provider-kion` | `0.2.2` | `SEARCH`, `SEARCH_OFFSETS`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`, `STREAM`, `COVER_ART`, `LIBRARY_TRACKS`, `PLAYLISTS`, `STARRED`, `LYRICS`, `SIMILAR_SONGS` | External package; OAuth token via `SUBSHIM_KION_OAUTH_TOKEN`; KION Plus required for lossless |
-| Zvuk (SberZvuk) | `subshim-provider-zvuk` | `0.1.0` | `SEARCH`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`, `STREAM`, `COVER_ART`, `LYRICS`, `PLAYLISTS` | External package; manual token via `SUBSHIM_ZVUK_TOKEN`; editorial + user playlists |
+| Zvuk (SberZvuk) | `subshim-provider-zvuk` | `0.2.0` | `SEARCH`, `SEARCH_OFFSETS`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`, `STREAM`, `COVER_ART`, `LYRICS`, `PLAYLISTS`, `LIBRARY_TRACKS`, `STARRED` | External package; manual token via `SUBSHIM_ZVUK_TOKEN`; editorial + user playlists; collection-based library; liked tracks/likes |
 | Example (template) | `subshim-provider-example` | `0.1.0` | `SEARCH`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`, `STREAM`, `COVER_ART` | Reference scaffold from the template repo; offline, bundled media |
 
 ### Yandex Music (`yandex`, `subshim-provider-yandex==0.6.5`)
@@ -284,18 +284,23 @@ that upstream fails to load).
 
 Source: https://github.com/phxrus/subshim-provider-kion
 
-### Zvuk (`zvuk`, `subshim-provider-zvuk==0.1.0`)
+### Zvuk (`zvuk`, `subshim-provider-zvuk==0.2.0`)
 
 Installed separately:
 
 ```bash
-pip install subshim-provider-zvuk==0.1.0
+pip install subshim-provider-zvuk==0.2.0
 ```
 
 It registers the `zvuk` entry point
 (`zvuk = subshim_provider_zvuk.provider:ZvukProvider`) in the
 `subshim.providers` group and declares the capabilities listed in the table
-above. `PLAYLISTS` reads user and editorial playlists. It is built on
+above. `PLAYLISTS` reads user and editorial playlists; `SEARCH_OFFSETS`
+honors per-kind counts and offsets in `search_page` (first 100 results
+locally, then opaque per-kind cursors with id dedupe); `LIBRARY_TRACKS`
+builds the artist -> albums -> tracks hierarchy from the user's Zvuk
+collection and likes, not the full catalog; `STARRED` lists liked tracks and
+adds/removes likes (`star`/`unstar`). It is built on
 `zvuk-music[async]==0.6.6`. Settings (config or env):
 
 - `SUBSHIM_ZVUK_TOKEN` — Zvuk manual token (config `token` or `extra.token`)
