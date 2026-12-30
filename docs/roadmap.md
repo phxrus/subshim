@@ -1229,6 +1229,88 @@ Verification / status:
   `21cd04bfb98badd85f955fd2fd50fb6b3cdf9d17acb917aa811e1679c00ec57f`
   (27434 bytes).
 
+## Milestone 1.11.0 - core backlog correctness + test-gate hardening - IN PROGRESS
+
+Status: IN PROGRESS. Opened 2026-12-30 after the 1.10.0 release; scope and
+owner decisions approved on item 250 (e2446, 2026-12-30).
+
+Goal: core-only milestone (Zvuk 0.2.0 is a separate provider track in its own
+repo and does not gate 1.11.0).
+
+Approved scope:
+
+Epic A - testing / release gate:
+
+- A1 (first): core CI conformance job installs and checks every provider in
+  the `docs/providers.md` catalogue: `subshim-provider-yandex==0.6.5`,
+  `subshim-provider-kion==0.2.2`, `subshim-provider-zvuk==0.1.0`; the
+  entry-point assert includes `zvuk` (and `kion`). Rule: every provider in
+  `docs/providers.md` is pinned in the CI conformance job in the same PR, and
+  the pin is bumped on provider releases by a manual core PR opened by the
+  Orchestrator.
+- A2: extend the clean-venv release gate and deployment/container smoke to
+  load kion and zvuk. Install from PyPI is allowed (pip network OK); no
+  provider tokens and no calls to provider APIs — the check is packaging +
+  registration/load, not "no network at all".
+- A3: coverage inventory on main (1 task, capped); targeted tests only where
+  a real gap exists, no filler to hit the 80% threshold.
+
+Epic B - backlog:
+
+- B1 (item 224): KION albums absent from `search3` album results (owner
+  observation on 1.8.1: 0 of 20 for `query=Queen`; `getArtist` -> `getAlbum`
+  works). The repo (core aggregation vs `subshim-provider-kion`) is confirmed
+  by a read-only diagnosis before dispatch; the task is dispatched to the repo
+  the diagnosis names, never guessed.
+- B3 (item 235): `similarSongs2` returns `<provider>:song:<raw>` ids that
+  `createPlaylist`/`updatePlaylist` silently drop; fix id handling
+  (canonicalize or accept both forms), document the drop only if the frozen
+  contract forbids the fix.
+- B2 (item 234, conditional): `musicFolderId` in
+  `search3`/`getAlbumList`/`getAlbumList2` — feasibility check first; if it
+  needs a provider method/capability (ADR-0026 lists `musicFolderId`
+  forwarding as out of scope), stop and escalate as owner/ADR item, keep
+  Planned.
+- 233: analysis only (are the same external ids across yandex/kion actually
+  one album); ADR-0034 §4 forbids cross-provider entity merge, so dedupe
+  implementation only after an owner/ADR decision.
+
+Waves (Developer <=3 in flight):
+
+- Wave 1: A1 + B1 (224) + 233 analysis.
+- Wave 2: B3 (235) + 234 feasibility + A2.
+- Wave 3: A3 inventory, then at most 1 targeted test task.
+
+Separate provider track (not gating 1.11.0):
+
+- `subshim-provider-zvuk` 0.2.0 — live feasibility probe per capability
+  (`SEARCH_OFFSETS`, `LIBRARY_TRACKS`, `STARRED`, `SIMILAR_SONGS`; drop any
+  that fails), implementation of survivors; playlist mutations deferred;
+  repeatable token-gated live smoke script in the provider repo run via
+  `workflow_dispatch` or a nightly schedule only, never on every PR; dedicated
+  test account (not production data) for `STARRED` write smoke; core
+  `docs/providers.md` pin bump only after the provider release.
+
+Owner decisions recorded (e2446, 2026-12-30):
+
+- 228: keep relay-only `getTopSongs`; do not open an ADR for native
+  `getTopTracks` now (relay works for Subsonic upstream; native needs ADR +
+  contract change + yandex/kion/zvuk implementations; open ADR only if a
+  user reports `getTopSongs` empty for Yandex/KION). No code in 1.11.0.
+- 233: analysis first, no decision yet; cross-provider merge contradicts
+  ADR-0034 §4 and needs an owner/ADR decision.
+- 236: one-time live verification on the test image with
+  `enrichment.enabled=true` + MusicBrainz (owner-side stand check; confirms
+  end-to-end, not just mocked).
+- Zvuk 0.2.0: scope approved; dedicated test account for `STARRED`;
+  token-gated live smoke via `workflow_dispatch` or nightly schedule, not on
+  every PR; playlist mutations deferred.
+- 142: owner/ops.
+
+Gates: every code PR with Reviewer APPROVE on the exact head + 7/7 CI green
+including `windows`; docs-only PRs via the docs-only exception; release prep +
+tag after scope complete.
+
 ## Non-goals (do not do without an ADR)
 
 - Pure proxy architecture: standalone remains the primary mode; gateway is a
