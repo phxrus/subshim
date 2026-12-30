@@ -1781,13 +1781,17 @@ def test_startup_banner_emits_commit_line(
 
 
 def test_build_commit_sources(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """R6: commit comes from SUBSHIM_COMMIT, then git, else 'unknown'."""
+    """Commit comes from SUBSHIM_COMMIT, packaged id, git, else 'unknown'."""
     import subshim
 
     monkeypatch.setenv("SUBSHIM_COMMIT", "abc1234")
     assert subshim.build_commit() == "abc1234"
 
     monkeypatch.delenv("SUBSHIM_COMMIT")
+    monkeypatch.setattr(subshim, "__commit_id__", "cafebabe")
+    assert subshim.build_commit() == "cafebabe"
+
+    monkeypatch.setattr(subshim, "__commit_id__", None)
     repo = tmp_path / "repo"
     (repo / ".git").mkdir(parents=True)
     monkeypatch.setattr(
@@ -1818,6 +1822,30 @@ def test_build_commit_sources(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -
     )
     monkeypatch.setattr(subprocess, "run", fake_run)
     assert subshim.build_commit() == "unknown"
+
+
+def test_packaged_commit_id_is_exposed() -> None:
+    """The built distribution commit id is importable from subshim."""
+    import subshim
+    from subshim import _version
+
+    assert subshim.__commit_id__ == _version.__commit_id__
+    if subshim.__commit_id__ is not None:
+        assert len(subshim.__commit_id__) == 40
+        assert not subshim.__commit_id__.startswith("g")
+
+
+def test_packaged_commit_id_missing_version_module(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A source tree without generated _version.py returns None, not an error."""
+    import sys
+
+    import subshim
+
+    monkeypatch.setitem(sys.modules, "subshim._version", None)
+    monkeypatch.delattr(subshim, "_version", raising=False)
+    assert subshim._packaged_commit_id() is None
 
 
 def test_startup_config_dump_only_at_debug_and_masked(

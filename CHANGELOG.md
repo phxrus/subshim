@@ -4,6 +4,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- Built wheel and sdist distributions now carry the full commit id
+  (`subshim._version.__commit_id__`, exposed as `subshim.__commit_id__`);
+  `subshim --version` / `subshim version` and the startup banner print it.
+  The CI `check` job asserts the built wheel and sdist version and commit id
+  match the computed SCM version and `HEAD` SHA, and `docs/release.md` adds
+  the provenance check to release verification (R1, item 303).
+
+### Fixed
+- Release builds no longer lose `__commit_id__` when the wheel is built from
+  the sdist: setuptools-scm discovery now points at the `src` layout so the
+  sdist's `scm_version.json` metadata is found instead of falling back to the
+  commit-less `PKG-INFO`, and `build_commit()` prefers the packaged commit id
+  before a git lookup so installed wheels report the built commit.
+
 ## [1.11.0] - 2026-12-30
 
 ### Fixed
