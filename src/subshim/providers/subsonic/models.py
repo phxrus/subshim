@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from subshim.core.dates import normalize_iso_datetime
 from subshim.core.models import Album, Artist, Playlist, Quality, Track
 
 
@@ -17,6 +18,15 @@ def _cover_art(provider_id: str, raw: str | None) -> str | None:
     if not raw:
         return None
     return raw if raw.startswith(f"{provider_id}:") else f"{provider_id}:{raw}"
+
+
+def _date_field(data: dict[str, Any], *keys: str) -> str | None:
+    """Return the first valid ISO timestamp among the upstream field names."""
+    for key in keys:
+        normalized = normalize_iso_datetime(data.get(key))
+        if normalized is not None:
+            return normalized
+    return None
 
 
 def to_track(data: dict[str, Any], provider_id: str) -> Track:
@@ -86,6 +96,7 @@ def to_album(data: dict[str, Any], provider_id: str) -> Album:
         track_count = int(data.get("songCount", 0))
         duration = int(data.get("duration", 0))
 
+    year = int(data["year"]) if data.get("year") else None
     return Album(
         id=f"{provider_id}:{data['id']}",
         provider=provider_id,
@@ -94,11 +105,15 @@ def to_album(data: dict[str, Any], provider_id: str) -> Album:
         artist_id=(
             f"{provider_id}:{data['artistId']}" if data.get("artistId") else None
         ),
-        year=int(data["year"]) if data.get("year") else None,
+        year=year,
         genre=data.get("genre"),
         cover_url=_cover_art(provider_id, data.get("coverArt")),
         track_count=track_count,
         duration_seconds=duration,
+        created=_date_field(data, "created"),
+        changed=_date_field(data, "changed"),
+        downloaded_at=_date_field(data, "downloaded_at", "downloadedAt"),
+        added_at=_date_field(data, "added_at", "addedAt"),
         tracks=[to_track(s, provider_id) for s in songs],
     )
 
@@ -133,6 +148,10 @@ def to_artist(data: dict[str, Any], provider_id: str) -> Artist:
         sort_name=data.get("sortName") or None,
         musicbrainz_id=data.get("musicBrainzId") or None,
         artist_image_url=data.get("artistImageUrl") or None,
+        created=_date_field(data, "created"),
+        changed=_date_field(data, "changed"),
+        downloaded_at=_date_field(data, "downloaded_at", "downloadedAt"),
+        added_at=_date_field(data, "added_at", "addedAt"),
     )
 
 
@@ -147,8 +166,10 @@ def to_playlist(data: dict[str, Any], provider_id: str) -> Playlist:
         public=bool(data.get("public", False)),
         song_count=int(data.get("songCount", 0)),
         duration_seconds=int(data.get("duration", 0)),
-        created=data.get("created"),
-        changed=data.get("changed"),
+        created=_date_field(data, "created"),
+        changed=_date_field(data, "changed"),
+        downloaded_at=_date_field(data, "downloaded_at", "downloadedAt"),
+        added_at=_date_field(data, "added_at", "addedAt"),
         cover_url=_cover_art(provider_id, data.get("coverArt")),
         entries=[to_track(s, provider_id) for s in data.get("entry", [])],
     )

@@ -23,6 +23,7 @@ from subshim.api.models import (
     child_entry_from_track,
 )
 from subshim.core.circuit_breaker import CircuitOpenError, call_provider
+from subshim.core.dates import playlist_dates
 from subshim.core.models import Playlist, canonical_entity_id
 from subshim.core.provider import MusicProvider, ProviderFeature, ProviderRegistry
 from subshim.core.singleflight import call_metadata
@@ -83,6 +84,12 @@ router: APIRouter = APIRouter()
 
 async def _playlist_detail(playlist: Playlist) -> PlaylistDetail:
     hires = await routes.get_hires_map(playlist.entries)
+    created, changed = playlist_dates(
+        playlist.created,
+        playlist.changed,
+        downloaded_at=playlist.downloaded_at,
+        added_at=playlist.added_at,
+    )
     return PlaylistDetail(
         id=canonical_entity_id(playlist.id, "playlist"),
         name=playlist.name,
@@ -91,12 +98,33 @@ async def _playlist_detail(playlist: Playlist) -> PlaylistDetail:
         public=playlist.public,
         songCount=playlist.song_count,
         duration=playlist.duration_seconds,
-        created=playlist.created,
-        changed=playlist.changed,
+        created=created,
+        changed=changed,
         coverArt=playlist.cover_url,
         entry=[
             child_entry_from_track(t, hires=hires.get(t.id)) for t in playlist.entries
         ],
+    )
+
+
+def _playlist_entry(playlist: Playlist) -> PlaylistEntry:
+    created, changed = playlist_dates(
+        playlist.created,
+        playlist.changed,
+        downloaded_at=playlist.downloaded_at,
+        added_at=playlist.added_at,
+    )
+    return PlaylistEntry(
+        id=canonical_entity_id(playlist.id, "playlist"),
+        name=playlist.name,
+        comment=playlist.comment,
+        owner=playlist.owner,
+        public=playlist.public,
+        songCount=playlist.song_count,
+        duration=playlist.duration_seconds,
+        created=created,
+        changed=changed,
+        coverArt=playlist.cover_url,
     )
 
 
@@ -245,21 +273,7 @@ async def get_playlists(
             f,
         )
 
-    entries = [
-        PlaylistEntry(
-            id=canonical_entity_id(playlist.id, "playlist"),
-            name=playlist.name,
-            comment=playlist.comment,
-            owner=playlist.owner,
-            public=playlist.public,
-            songCount=playlist.song_count,
-            duration=playlist.duration_seconds,
-            created=playlist.created,
-            changed=playlist.changed,
-            coverArt=playlist.cover_url,
-        )
-        for playlist in playlists
-    ]
+    entries = [_playlist_entry(playlist) for playlist in playlists]
     return routes.render_response(
         PlaylistsResponse(playlists=Playlists(playlist=entries)), f
     )

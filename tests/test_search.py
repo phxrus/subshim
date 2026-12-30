@@ -134,6 +134,7 @@ def test_search3_artist_includes_list_metadata(
         "sortName": "Artist, Test",
         "musicBrainzId": "mbid-1",
         "artistImageUrl": "https://img.example/ar-1.jpg",
+        "created": "1970-01-01T00:00:00Z",
     }
 
 
@@ -159,6 +160,7 @@ def test_search3_artist_omits_absent_list_metadata(
         "id": "subsonic_upstream:artist:artist2",
         "name": "Minimal Artist",
         "albumCount": 0,
+        "created": "1970-01-01T00:00:00Z",
     }
 
 

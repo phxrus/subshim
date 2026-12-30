@@ -36,6 +36,7 @@ from subshim.api.models import (
 )
 from subshim.api.relay_info import relay_fallback_request_id
 from subshim.api.routers.relay import relay
+from subshim.core.dates import iso_created
 from subshim.core.models import ArtistIndex, Track, canonical_entity_id
 from subshim.core.provider import (
     CAPABILITY_METHOD_MAP,
@@ -334,6 +335,13 @@ async def get_album(
                 artistId=artist_id,
                 songCount=album.track_count,
                 duration=album.duration_seconds,
+                created=iso_created(
+                    album.created,
+                    album.year,
+                    downloaded_at=album.downloaded_at,
+                    added_at=album.added_at,
+                    changed=album.changed,
+                ),
                 year=album.year,
                 genre=album.genre,
                 song=songs,
@@ -375,6 +383,12 @@ async def get_artist(
                 sortName=artist.sort_name,
                 musicBrainzId=artist.musicbrainz_id,
                 artistImageUrl=artist.artist_image_url,
+                created=iso_created(
+                    artist.created,
+                    downloaded_at=artist.downloaded_at,
+                    added_at=artist.added_at,
+                    changed=artist.changed,
+                ),
                 album=[album_entry_from_album(a) for a in artist.albums],
             )
         ),
