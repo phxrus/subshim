@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-30
+
 ### Fixed
 - `search2`/`search3` and `getAlbumList`/`getAlbumList2` now honor repeated
   `musicFolderId` query parameters (registry provider IDs; repeated values
@@ -23,6 +25,47 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   participant keeps its provider order unchanged. `getArtists` /
   `getAlbumArtists` / `getIndexes` ordering and single-provider
   `getMusicDirectory` are unchanged: PR #509.
+- Playlist writes (`createPlaylist`/`updatePlaylist`) now accept song IDs in
+  both legacy `<provider>:<raw>` and canonical `<provider>:song:<raw>` /
+  `<provider>:track:<raw>` forms in add/remove lists by stripping optional
+  song-kind segments in the router and provider; dedupe and removal index
+  derivation use the same normalization while canonical IDs keep their
+  existing behavior (item 235/264): PR #510.
+
+### Changed
+- The CI `conformance` job now installs and checks every external provider in
+  the `docs/providers.md` catalogue (`subshim-provider-yandex==0.6.5`,
+  `subshim-provider-kion==0.2.2`, `subshim-provider-zvuk==0.1.0`) and asserts
+  the `kion` and `zvuk` entry points; `CONTRIBUTING.md` records that a
+  catalogue entry includes its CI pin in the same PR and that releases bump
+  the pin in a manual core PR opened by the Orchestrator (A1, item 252):
+  PR #507.
+
+### Documentation
+- FAQ: document that Yandex and KION share the Yandex Music catalogue, so the
+  same album can be listed twice under distinct canonical IDs
+  (`yandex:album:<id>` and `kion:album:<id>`); aggregation dedupes by exact
+  canonical ID and no cross-provider merge is planned (item 233, option A):
+  PR #508.
+- Clarified the provider pin rule in `CONTRIBUTING.md`: the reference-template
+  `Example` row (`subshim-provider-example`) is excluded from the CI pin rule,
+  and a pin-bump PR updates every version copy in `docs/providers.md`
+  (catalogue table, provider section heading, install command snippet)
+  (audit fix, item 273): PR #511.
+
+### Tests & CI
+- The release clean-venv conformance gate installs `subshim[testkit]` with
+  yandex 0.6.5, kion 0.2.2 and zvuk 0.1.0, documenting the 21 passed / 33
+  skipped tokenless baseline; the container plugin smoke adds an offline
+  section that downloads kion/zvuk wheels from PyPI, syncs them into
+  `/plugins`, starts the image with `--network none` and no provider tokens,
+  and asserts health, loaded rows, entry points, file layout and startup logs
+  (A2, item 270): PR #512.
+- Added targeted `LocalProvider` tests for `search()`/`search_all()`
+  filtering and limits, `get_album()`/`get_artist()` prefixed and bare ID
+  parsing, `get_random_songs()` genre/year filters, `get_songs_by_genre()`
+  paging, root-level untagged tag fallback and `_parse_track()` stat `OSError`
+  fallback (A3 targeted coverage, item 268): PR #514.
 
 ## [1.9.0] - 2026-12-30
 
