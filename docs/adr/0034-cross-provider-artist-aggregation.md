@@ -3,6 +3,7 @@
 Status: Accepted
 Date: 2026-12-28
 Deciders: owner (items 177, 178)
+Amended: 2026-12-30 (owner-approved fair round-robin aggregation interleaving, item 224)
 Related: docs/adr/0007-provider-selection.md;
 docs/adr/0016-provider-contract-semantics.md;
 docs/adr/0017-provider-capability-method-map.md;
@@ -154,3 +155,56 @@ ordering; JSON, XML, and `.view` envelopes with empty `ignoredArticles`.
 - Enrichment consumers (reading `Track.extra["enrichment"]`) and any tag
   writer / Subsonic response enrichment wiring.
 - Cross-provider entity merge (collapsing same-name artists across providers).
+
+## Amendment 2026-12-30: Fair round-robin aggregation interleaving
+
+Status: Accepted (owner-approved 2026-12-30; item 224)
+
+Owner decision (2026-12-30): wherever ADR-0034 aggregation truncates a
+merged multi-provider per-type list, the merged list is interleaved
+round-robin across participants instead of filled in priority order. The
+goal is fairness: one provider returning a full quota can no longer crowd
+later participants out of `search`/`search2`/`search3` or
+`getAlbumList`/`getAlbumList2`. This amendment supersedes the earlier
+priority-order truncation for those endpoints; the rest of this ADR is
+unchanged.
+
+### Amended rules
+
+- **Interleave rule.** Per type (albums, artists, tracks), take the first
+  item from participant 1, the first from participant 2, ..., then the
+  second item from participant 1, the second from participant 2, and so on.
+  Participant order is the seed order and each participant's internal item
+  order is preserved. Truncation to the requested per-type count happens
+  after interleaving.
+- **Dedupe unchanged.** Exact canonical-id dedupe keeps the first occurrence
+  in participant order (the existing rule), so the higher-priority
+  participant's duplicate still wins. Track dedupe remains the existing
+  ADR-0007 §4 `dedupe_tracks` pass (first occurrence wins); search artists
+  and albums are still not deduplicated. Album-list dedupe stays exact
+  canonical album ID, first occurrence in participant order wins.
+- **Scope.** Applies to `search`/`search2`/`search3` songs, artists and
+  albums and to `getAlbumList`/`getAlbumList2` (including `type=random`).
+  The shared helper is used by `LibraryService.search`,
+  `LibraryService.search_all` and `LibraryService.get_album_list`.
+- **Single participant.** With one aggregation participant, results are
+  unchanged: the provider's order is preserved, single-participant track
+  dedupe is still skipped, and truncation matches the prior behavior.
+- **Unchanged paths.** `getArtists`, `getAlbumArtists` and `getIndexes`
+  keep their deterministic letter/name/id ordering (no truncation, no
+  interleave change). `getMusicDirectory` stays single-provider per
+  ADR-0007/ADR-0035. Search `musicFolderId` scope, provider contracts /
+  plugin API, and `get_album_list` provider behavior are out of scope for
+  this amendment.
+- **No new config or contract.** No new config keys, provider methods,
+  plugin_api changes or response schema changes.
+
+### Consequences
+
+- Output is deterministic and fair: within the requested quota, each
+  participant with results contributes its first items before any
+  participant's later items.
+- Truncating after interleaving means small quotas share slots across
+  participants instead of filling from the highest-priority provider first.
+- Pagination across multiple participants remains approximate (ADR-0026),
+  and exact for a single participant.

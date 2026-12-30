@@ -30,11 +30,15 @@ class FakeProvider(MusicProvider):
         provider_id: str,
         *,
         tracks: list[Track] | None = None,
+        artists: list[Artist] | None = None,
+        albums: list[Album] | None = None,
         delay: float = 0.0,
         error: Exception | None = None,
     ) -> None:
         self.id = provider_id  # type: ignore[misc]
         self._tracks = tracks or []
+        self._artists = artists
+        self._albums = albums
         self._delay = delay
         self._error = error
 
@@ -59,8 +63,12 @@ class FakeProvider(MusicProvider):
         await self._respond()
         return SearchResult(
             tracks=list(self._tracks),
-            artists=[_artist(self.id)],
-            albums=[_album(self.id)],
+            artists=(
+                list(self._artists) if self._artists is not None else [_artist(self.id)]
+            ),
+            albums=(
+                list(self._albums) if self._albums is not None else [_album(self.id)]
+            ),
         )
 
     async def get_track(self, track_id: str) -> Track | None:
@@ -235,6 +243,22 @@ def _album(provider_id: str) -> Album:
     return Album(id=f"{provider_id}:album", provider=provider_id, title="album")
 
 
+def _named_artist(provider_id: str, n: int) -> Artist:
+    return Artist(
+        id=f"{provider_id}:artist-{n}",
+        provider=provider_id,
+        name=f"{provider_id} artist {n}",
+    )
+
+
+def _named_album(provider_id: str, n: int) -> Album:
+    return Album(
+        id=f"{provider_id}:album-{n}",
+        provider=provider_id,
+        title=f"{provider_id} album {n}",
+    )
+
+
 @pytest.fixture
 async def library() -> AsyncIterator[LibraryService]:
     storage = SQLiteTrackIndex(":memory:")
@@ -250,7 +274,7 @@ def _registry(*specs: tuple[MusicProvider, bool, float | None]) -> ProviderRegis
     return registry
 
 
-async def test_search_fans_out_in_priority_order(library: LibraryService) -> None:
+async def test_search_fans_out_in_participant_order(library: LibraryService) -> None:
     library._registry = _registry(
         (FakeProvider("high", tracks=[_track("high", 1)]), True, None),
         (FakeProvider("low", tracks=[_track("low", 1)]), True, None),
@@ -269,7 +293,7 @@ async def test_search_respects_shared_limit(library: LibraryService) -> None:
 
     tracks = await library.search("q", limit=4)
 
-    assert [t.id for t in tracks] == ["a:0", "a:1", "a:2", "b:0"]
+    assert [t.id for t in tracks] == ["a:0", "b:0", "a:1", "b:1"]
 
 
 async def test_search_skips_timeout_failure(library: LibraryService) -> None:
@@ -427,9 +451,105 @@ async def test_search_all_merges_with_limits(library: LibraryService) -> None:
 
     result = await library.search_all("q", limit=2, artist_count=1, album_count=1)
 
-    assert [t.id for t in result.tracks] == ["a:0", "a:1"]
+    assert [t.id for t in result.tracks] == ["a:0", "b:0"]
     assert [a.id for a in result.artists] == ["a:artist"]
     assert [a.id for a in result.albums] == ["a:album"]
+
+
+async def test_search_all_interleaves_full_quota_providers(
+    library: LibraryService,
+) -> None:
+    library._registry = _registry(
+        (
+            FakeProvider(
+                "a",
+                tracks=[_track("a", i) for i in range(4)],
+                artists=[_named_artist("a", i) for i in range(4)],
+                albums=[_named_album("a", i) for i in range(4)],
+            ),
+            True,
+            None,
+        ),
+        (
+            FakeProvider(
+                "b",
+                tracks=[_track("b", i) for i in range(4)],
+                artists=[_named_artist("b", i) for i in range(4)],
+                albums=[_named_album("b", i) for i in range(4)],
+            ),
+            True,
+            None,
+        ),
+    )
+
+    result = await library.search_all("q", limit=4, artist_count=4, album_count=4)
+
+    assert [t.id for t in result.tracks] == ["a:0", "b:0", "a:1", "b:1"]
+    assert [a.id for a in result.artists] == [
+        "a:artist-0",
+        "b:artist-0",
+        "a:artist-1",
+        "b:artist-1",
+    ]
+    assert [a.id for a in result.albums] == [
+        "a:album-0",
+        "b:album-0",
+        "a:album-1",
+        "b:album-1",
+    ]
+
+
+async def test_search_all_interleave_keeps_first_duplicate_track(
+    library: LibraryService,
+) -> None:
+    duplicate_a = Track(
+        id="a:dup",
+        provider="a",
+        title="Same Song",
+        artist="Artist",
+        duration_seconds=200,
+    )
+    duplicate_b = Track(
+        id="b:dup",
+        provider="b",
+        title="Same Song",
+        artist="Artist",
+        duration_seconds=200,
+    )
+    library._registry = _registry(
+        (FakeProvider("a", tracks=[_track("a", 1), duplicate_a]), True, None),
+        (FakeProvider("b", tracks=[duplicate_b, _track("b", 1)]), True, None),
+    )
+
+    result = await library.search_all("q")
+
+    assert [t.id for t in result.tracks] == ["a:1", "b:1", "a:dup"]
+
+
+async def test_search_all_single_participant_keeps_provider_order(
+    library: LibraryService,
+) -> None:
+    provider = FakeProvider(
+        "only",
+        tracks=[_track("only", 2), _track("only", 2), _track("only", 0)],
+        artists=[
+            _named_artist("only", 2),
+            _named_artist("only", 0),
+            _named_artist("only", 1),
+        ],
+        albums=[
+            _named_album("only", 2),
+            _named_album("only", 0),
+            _named_album("only", 1),
+        ],
+    )
+    library._registry = _registry((provider, True, None))
+
+    result = await library.search_all("q", limit=2, artist_count=2, album_count=2)
+
+    assert [t.id for t in result.tracks] == ["only:2", "only:2"]
+    assert [a.id for a in result.artists] == ["only:artist-2", "only:artist-0"]
+    assert [a.id for a in result.albums] == ["only:album-2", "only:album-0"]
 
 
 async def test_search_all_partial_failure(library: LibraryService) -> None:
@@ -563,7 +683,7 @@ async def test_search_all_mixed_capabilities_forwards_per_target(
     assert legacy.search_all_calls == [
         {"query": "q", "limit": 2, "artist_count": 10, "album_count": 10}
     ]
-    assert [t.id for t in result.tracks] == ["paged:1", "paged:2"]
+    assert [t.id for t in result.tracks] == ["paged:1", "legacy:1"]
 
 
 async def test_search_page_failure_is_isolated(library: LibraryService) -> None:
