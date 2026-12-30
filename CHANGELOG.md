@@ -4,6 +4,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+- Cross-provider aggregation is now fair round-robin (ADR-0034 amendment
+  2026-12-30, item 224): `search`/`search2`/`search3` songs, artists and
+  albums and `getAlbumList`/`getAlbumList2` (including `type=random`) are
+  deduplicated as before (first occurrence in participant order wins; track
+  dedupe unchanged, search artists/albums still not deduplicated), then
+  interleaved round-robin across participants in participant order, and
+  truncated to the requested per-type count after interleaving. A single
+  participant keeps its provider order unchanged. `getArtists` /
+  `getAlbumArtists` / `getIndexes` ordering and single-provider
+  `getMusicDirectory` are unchanged: PR #509.
+
 ## [1.9.0] - 2026-12-30
 
 ### Added
