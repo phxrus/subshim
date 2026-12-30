@@ -4,9 +4,17 @@ import re
 from enum import Enum
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
 from subshim import __version__
+from subshim.core.dates import (
+    FALLBACK_DATETIME as FALLBACK_DATETIME,
+)
+from subshim.core.dates import (
+    iso_created as iso_created,
+)
+from subshim.core.dates import normalize_iso_datetime as normalize_iso_datetime
+from subshim.core.dates import playlist_dates
 from subshim.core.enrichment_consumer import read_enrichment_values
 from subshim.core.models import Album, Artist, HiresInfo, Track, canonical_entity_id
 
@@ -101,7 +109,52 @@ class IndexEntry(BaseModel):
     artist: list[ArtistEntry]
 
 
-class ArtistEntry(BaseModel):
+class _CreatedDateMixin(BaseModel):
+    created: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _ensure_created(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            values = dict(data)
+            values["created"] = iso_created(
+                values.get("created"),
+                values.get("year"),
+                downloaded_at=(
+                    values.get("downloaded_at") or values.get("downloadedAt")
+                ),
+                added_at=values.get("added_at") or values.get("addedAt"),
+                changed=values.get("changed"),
+            )
+            return values
+        return data
+
+
+class _PlaylistDatesMixin(BaseModel):
+    created: str | None = None
+    changed: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _ensure_dates(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            values = dict(data)
+            created, changed = playlist_dates(
+                values.get("created"),
+                values.get("changed"),
+                year=values.get("year"),
+                downloaded_at=(
+                    values.get("downloaded_at") or values.get("downloadedAt")
+                ),
+                added_at=values.get("added_at") or values.get("addedAt"),
+            )
+            values["created"] = created
+            values["changed"] = changed
+            return values
+        return data
+
+
+class ArtistEntry(_CreatedDateMixin):
     id: str
     name: str
     coverArt: str | None = None
@@ -269,6 +322,12 @@ def artist_entry_from_artist(artist: Artist) -> ArtistEntry:
         sortName=artist.sort_name,
         musicBrainzId=artist.musicbrainz_id,
         artistImageUrl=artist.artist_image_url,
+        created=iso_created(
+            artist.created,
+            downloaded_at=artist.downloaded_at,
+            added_at=artist.added_at,
+            changed=artist.changed,
+        ),
     )
 
 
@@ -277,7 +336,7 @@ class AlbumResponse(SubsonicResponseBase):
     album: AlbumDetail
 
 
-class AlbumDetail(BaseModel):
+class AlbumDetail(_CreatedDateMixin):
     id: str
     name: str
     coverArt: str | None = None
@@ -285,7 +344,6 @@ class AlbumDetail(BaseModel):
     artistId: str | None = None
     songCount: int = 0
     duration: int = 0
-    created: str | None = None
     starred: str | None = None
     year: int | None = None
     genre: str | None = None
@@ -297,7 +355,7 @@ class ArtistResponse(SubsonicResponseBase):
     artist: ArtistDetail
 
 
-class ArtistDetail(BaseModel):
+class ArtistDetail(_CreatedDateMixin):
     id: str
     name: str
     coverArt: str | None = None
@@ -310,7 +368,7 @@ class ArtistDetail(BaseModel):
     album: list[AlbumEntry] = []
 
 
-class AlbumEntry(BaseModel):
+class AlbumEntry(_CreatedDateMixin):
     id: str
     name: str
     coverArt: str | None = None
@@ -336,6 +394,13 @@ def album_entry_from_album(album: Album) -> AlbumEntry:
         duration=album.duration_seconds,
         year=album.year,
         genre=album.genre,
+        created=iso_created(
+            album.created,
+            album.year,
+            downloaded_at=album.downloaded_at,
+            added_at=album.added_at,
+            changed=album.changed,
+        ),
     )
 
 
@@ -467,7 +532,7 @@ class Playlists(BaseModel):
     playlist: list[PlaylistEntry] = []
 
 
-class PlaylistEntry(BaseModel):
+class PlaylistEntry(_PlaylistDatesMixin):
     id: str
     name: str
     comment: str | None = None
@@ -475,8 +540,6 @@ class PlaylistEntry(BaseModel):
     public: bool = False
     songCount: int = 0
     duration: int = 0
-    created: str | None = None
-    changed: str | None = None
     coverArt: str | None = None
     allowedUser: list[str] = []
 
@@ -485,7 +548,7 @@ class PlaylistResponse(SubsonicResponseBase):
     playlist: PlaylistDetail
 
 
-class PlaylistDetail(BaseModel):
+class PlaylistDetail(_PlaylistDatesMixin):
     id: str
     name: str
     comment: str | None = None
@@ -493,7 +556,5 @@ class PlaylistDetail(BaseModel):
     public: bool = False
     songCount: int = 0
     duration: int = 0
-    created: str | None = None
-    changed: str | None = None
     coverArt: str | None = None
     entry: list[ChildEntry] = []

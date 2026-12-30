@@ -1606,6 +1606,8 @@ class LibraryService:
             cover_url=_qualify_cover(mapping.provider, mapping.cover_url),
             track_count=mapping.track_count,
             duration_seconds=mapping.duration_seconds or 0,
+            created=mapping.created_at,
+            changed=mapping.updated_at,
         )
 
     @staticmethod
@@ -1617,6 +1619,8 @@ class LibraryService:
             cover_url=_qualify_cover(mapping.provider, mapping.cover_url),
             album_count=mapping.album_count,
             track_count=mapping.track_count,
+            created=mapping.created_at,
+            changed=mapping.updated_at,
         )
 
     def _upstream_album(self, provider_id: str, album: Album) -> Album:

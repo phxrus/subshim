@@ -45,6 +45,25 @@ deviations. 35 endpoints are mounted (each also with the `.view` suffix).
 
 Relayed responses (`getScanStatus`, `getArtistInfo2`, `getAlbumInfo2`, legacy `getArtistInfo`, `getAlbumInfo`, and any unknown `/rest/*` forwarded to the configured upstream) are normalized so that `type` is `subshim` and `serverVersion` matches the installed subshim version; all other envelope fields and the upstream payload pass through unchanged, except for the Info2/legacy info synthesis described below. Error envelopes returned by subshim itself already carry `type: subshim` and are unchanged.
 
+### Required created/changed timestamps
+
+OpenSubsonic objects with required timestamps always emit them in both JSON
+and XML (never omitted as `null`):
+
+- `created` on AlbumID3 / AlbumID3WithSongs (`AlbumEntry` / `AlbumDetail`)
+  and ArtistID3 / ArtistWithAlbumsID3 (`ArtistEntry` / `ArtistDetail`);
+- `created` and `changed` on `PlaylistEntry` / `PlaylistDetail` (playlist
+  list and detail responses).
+
+Source-provided `created` / `changed` values pass through normalized to ISO
+8601 UTC. When `created` is missing or invalid, Subshim resolves it in this
+order: the object's `downloaded_at`, `added_at`, `changed`, release `year`
+as January 1 midnight UTC, then the fixed fallback
+`1970-01-01T00:00:00Z`. Invalid or zero years use the fixed fallback.
+Playlist `changed` is the source `changed` value when valid, otherwise the
+resolved `created` value. The same rules apply to objects aggregated through
+the `subsonic_upstream` provider.
+
 **Error:**
 ```json
 {
@@ -107,7 +126,9 @@ Artist records returned in `getIndexes` (`indexes.index[].artist[]`),
 the directory is an artist (`directory`), and `getArtist` (`artist`) carry the
 Subsonic/OpenSubsonic artist fields:
 `id`, `name`, `coverArt`, `albumCount`, `roles`, `sortName`, `musicBrainzId`
-and `artistImageUrl`. `coverArt` is the same value `getArtist` returns for the
+`artistImageUrl` and `created`. `created` is always present (see
+[Required created/changed timestamps](#required-createdchanged-timestamps)).
+`coverArt` is the same value `getArtist` returns for the
 artist. The fields come from the provider's list payload (for example upstream
 `getArtists` ArtistID3 entries) without a per-artist `getArtist` request;
 optional fields the provider does not supply are omitted. The local provider

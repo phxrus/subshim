@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 
 import subshim
 from subshim.api.main import get_app
+from subshim.core.dates import FALLBACK_DATETIME
 from subshim.core.provider import ProviderRegistry
 from subshim.providers.subsonic.provider import SubsonicUpstreamProvider
 from subshim.services.library import LibraryService
@@ -116,6 +117,15 @@ ARTIST_LIST_ENTRY: dict[str, Any] = {
 }
 
 ARTIST: dict[str, Any] = {**ARTIST_LIST_ENTRY, "album": [ALBUM]}
+
+PLAYLIST: dict[str, Any] = {
+    "id": "pl-9",
+    "name": "New Mix",
+    "owner": "admin",
+    "songCount": 1,
+    "duration": 267,
+    "entry": [SONG_HASHLESS_COVER],
+}
 
 
 def _upstream_handler(
@@ -255,17 +265,7 @@ def _upstream_handler(
         if path == "getPlaylist":
             return httpx.Response(
                 200,
-                json=_nested(
-                    "playlist",
-                    {
-                        "id": "pl-9",
-                        "name": "New Mix",
-                        "owner": "admin",
-                        "songCount": 1,
-                        "duration": 267,
-                        "entry": [SONG_HASHLESS_COVER],
-                    },
-                ),
+                json=_nested("playlist", PLAYLIST),
             )
         if path == "createPlaylist":
             return httpx.Response(
@@ -539,6 +539,144 @@ def test_album_list_keys_and_by_year(client: TestClient) -> None:
     assert legacy["status"] == "ok"
     assert "albumList" in legacy
     assert legacy["albumList"]["album"][0]["id"] == ALBUM_ID
+
+
+def _json_at(data: Any, path: tuple[Any, ...]) -> Any:
+    value = data
+    for part in path:
+        value = value[part]
+    return value
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "params", "json_path", "xml_path", "expected"),
+    [
+        (
+            "getAlbumList2",
+            {"type": "byYear"},
+            ("albumList2", "album", 0, "created"),
+            "albumList2/album/created",
+            "1960-01-01T00:00:00Z",
+        ),
+        (
+            "getAlbum",
+            {"id": ALBUM_ID},
+            ("album", "created"),
+            "album/created",
+            "1960-01-01T00:00:00Z",
+        ),
+        (
+            "search3",
+            {"query": "John"},
+            ("searchResult3", "album", 0, "created"),
+            "searchResult3/album/created",
+            "1960-01-01T00:00:00Z",
+        ),
+        (
+            "search3",
+            {"query": "John"},
+            ("searchResult3", "artist", 0, "created"),
+            "searchResult3/artist/created",
+            FALLBACK_DATETIME,
+        ),
+        (
+            "getArtists",
+            {},
+            ("artists", "index", 0, "artist", 0, "created"),
+            "artists/index/artist/created",
+            FALLBACK_DATETIME,
+        ),
+        (
+            "getArtist",
+            {"id": ARTIST_ID},
+            ("artist", "created"),
+            "artist/created",
+            FALLBACK_DATETIME,
+        ),
+        (
+            "getPlaylist",
+            {"id": "subsonic_upstream:playlist:pl-9"},
+            ("playlist", "created"),
+            "playlist/created",
+            FALLBACK_DATETIME,
+        ),
+        (
+            "getPlaylist",
+            {"id": "subsonic_upstream:playlist:pl-9"},
+            ("playlist", "changed"),
+            "playlist/changed",
+            FALLBACK_DATETIME,
+        ),
+    ],
+)
+@pytest.mark.parametrize("response_format", ["json", "xml"])
+def test_upstream_aggregation_emits_required_dates(
+    client: TestClient,
+    endpoint: str,
+    params: dict[str, str],
+    json_path: tuple[Any, ...],
+    xml_path: str,
+    expected: str,
+    response_format: str,
+) -> None:
+    """subsonic_upstream album/artist/playlist entries carry required dates."""
+    response = client.get(f"/rest/{endpoint}", params={**params, "f": response_format})
+    assert response.status_code == 200
+    if response_format == "xml":
+        root = ET.fromstring(response.content)  # noqa: S314 - server XML
+        assert root.findtext(xml_path) == expected
+    else:
+        body = response.json()["subsonic-response"]
+        assert _json_at(body, json_path) == expected
+
+
+def test_upstream_created_and_changed_pass_through(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    album_created = "2021-05-06T07:08:09Z"
+    artist_created = "2019-03-04T05:06:07Z"
+    playlist_created = "2022-01-02T03:04:05Z"
+    playlist_changed = "2023-06-07T08:09:10Z"
+    album = {**ALBUM, "created": album_created}
+    artist_list_entry = {
+        **ARTIST_LIST_ENTRY,
+        "created": artist_created,
+        "album": [album],
+    }
+    artist = {**ARTIST, "created": artist_created, "album": [album]}
+    playlist = {
+        **PLAYLIST,
+        "created": playlist_created,
+        "changed": playlist_changed,
+    }
+    monkeypatch.setitem(globals(), "ALBUM", album)
+    monkeypatch.setitem(globals(), "ARTIST_LIST_ENTRY", artist_list_entry)
+    monkeypatch.setitem(globals(), "ARTIST", artist)
+    monkeypatch.setitem(globals(), "PLAYLIST", playlist)
+
+    album_list = client.get("/rest/getAlbumList2", params={"type": "byYear"}).json()[
+        "subsonic-response"
+    ]
+    assert album_list["albumList2"]["album"][0]["created"] == album_created
+
+    album_detail = client.get("/rest/getAlbum", params={"id": ALBUM_ID}).json()[
+        "subsonic-response"
+    ]
+    assert album_detail["album"]["created"] == album_created
+
+    artists = client.get("/rest/getArtists").json()["subsonic-response"]
+    assert artists["artists"]["index"][0]["artist"][0]["created"] == artist_created
+
+    artist_detail = client.get("/rest/getArtist", params={"id": ARTIST_ID}).json()[
+        "subsonic-response"
+    ]
+    assert artist_detail["artist"]["created"] == artist_created
+
+    playlist_detail = client.get(
+        "/rest/getPlaylist", params={"id": "subsonic_upstream:playlist:pl-9"}
+    ).json()["subsonic-response"]
+    assert playlist_detail["playlist"]["created"] == playlist_created
+    assert playlist_detail["playlist"]["changed"] == playlist_changed
 
 
 def test_search3_forwards_per_type_offsets_to_upstream(

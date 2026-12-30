@@ -11,6 +11,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   title order and existing offset/size slicing). Additive change approved by
   the owner (e2794); no `plugin_api` change and no new `ProviderFeature`, so
   providers need no changes: item 325.
+- OpenSubsonic album, artist and playlist responses now always emit their
+  required timestamps in JSON and XML: `created` on AlbumID3 /
+  AlbumID3WithSongs (`AlbumEntry` / `AlbumDetail`) and ArtistID3 /
+  ArtistWithAlbumsID3 (`ArtistEntry` / `ArtistDetail`), and `created` plus
+  `changed` on playlist entries/details. Source values pass through
+  normalized to ISO 8601 UTC; missing or invalid values fall back to the
+  object's `downloaded_at`, `added_at`, `changed`, release `year` as
+  January 1 midnight UTC, then `1970-01-01T00:00:00Z`. `subsonic_upstream`
+  album, artist and playlist conversion now preserves these timestamps so
+  aggregated entries use the same date logic (item 331, PR #530).
 
 ## [1.12.0] - 2026-12-30
 

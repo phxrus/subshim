@@ -92,6 +92,10 @@ class Album(BaseModel):
     cover_url: str | None = None
     track_count: int = 0
     duration_seconds: int = 0
+    created: str | None = None
+    changed: str | None = None
+    downloaded_at: str | None = None
+    added_at: str | None = None
     tracks: list[Track] = []
 
 
@@ -108,6 +112,10 @@ class Artist(BaseModel):
     sort_name: str | None = None
     musicbrainz_id: str | None = None
     artist_image_url: str | None = None
+    created: str | None = None
+    changed: str | None = None
+    downloaded_at: str | None = None
+    added_at: str | None = None
 
 
 def canonical_entity_id(value: str, kind: str) -> str:
@@ -136,6 +144,8 @@ class Playlist(BaseModel):
     duration_seconds: int = 0
     created: str | None = None
     changed: str | None = None
+    downloaded_at: str | None = None
+    added_at: str | None = None
     cover_url: str | None = None
     entries: list[Track] = []
 

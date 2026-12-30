@@ -112,6 +112,7 @@ _METADATA_ENTRY = {
     "sortName": "Aphex Twin",
     "musicBrainzId": "mbid-aphex",
     "artistImageUrl": "https://img.example/aphex.jpg",
+    "created": "1970-01-01T00:00:00Z",
 }
 
 
@@ -440,7 +441,12 @@ def test_router_getindexes_returns_artists(
     index = data["indexes"]["index"]
     assert index[0]["name"] == "A"
     assert index[0]["artist"] == [
-        {"id": "fake:artist:Aphex Twin", "name": "Aphex Twin", "albumCount": 0}
+        {
+            "id": "fake:artist:Aphex Twin",
+            "name": "Aphex Twin",
+            "albumCount": 0,
+            "created": "1970-01-01T00:00:00Z",
+        }
     ]
     assert [entry["name"] for entry in index] == ["A", "B"]
     assert data["indexes"]["lastModified"] == "2026-01-01T00:00:00Z"
@@ -545,6 +551,7 @@ def test_artist_entry_mapping_present_and_absent_fields() -> None:
         "id": "fake:artist:Minimal",
         "name": "Minimal",
         "albumCount": 0,
+        "created": "1970-01-01T00:00:00Z",
     }
 
 
@@ -582,6 +589,7 @@ def test_router_artist_lists_include_metadata(
         "id": "fake:artist:Minimal",
         "name": "Minimal",
         "albumCount": 0,
+        "created": "1970-01-01T00:00:00Z",
     }
 
 
@@ -648,6 +656,7 @@ def test_router_get_album_artists_filters_and_groups(
         "id": "fake:artist:Minimal",
         "name": "Minimal",
         "albumCount": 0,
+        "created": "1970-01-01T00:00:00Z",
     }
     assert entries["Case Album Artist"]["roles"] == ["AlbumArtist"]
     assert "Only Track Artist" not in entries
