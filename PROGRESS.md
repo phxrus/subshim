@@ -3,6 +3,26 @@
 Baseline: 2026-12-12, `main` at `4ddc0ed` — `ruff check`, `ruff format --check`,
 `mypy` and `pytest -q` are green (459 passed).
 
+### 2026-12-30 — core subshim 1.11.0 released
+
+Facts:
+- 1.11.0 release record: annotated tag `v1.11.0` tag object
+  `6ca72aa559f952848645da7152768df2d2021138` on
+  `28c706c9128106fbbd97c442c1358d0dca301835`; main CI run `52759253127`
+  7/7 green including `windows`; Release workflow run `52760808647` success;
+  Release image workflow run `52760808616` success; GitHub Release
+  https://github.com/phxrus/subshim/releases/tag/v1.11.0.
+- Release-prep PR #515 (docs-only, docs-only exception) merged as
+  `28c706c9128106fbbd97c442c1358d0dca301835`; its head
+  `d5ce49a08666236218733c78420962e8ec61c0a7` had 7/7 CI green including
+  `windows` (run `52757302266`).
+- PyPI `subshim` 1.11.0 published (Requires-Python >=3.12): wheel
+  `subshim-1.11.0-py3-none-any.whl` sha256
+  `bf2f2d2b778047e7835d569f4a023093bac80477d7a5699e22563b1f796728ac`
+  (311481 bytes), sdist `subshim-1.11.0.tar.gz` sha256
+  `80889714b89d6dc4e73321e9a07971a40c9a456b95dae47c776bad6b9d3b3b1e`
+  (1171890 bytes).
+
 ### 2026-12-30 — Milestone 1.11.0 opened (core backlog + test-gate hardening)
 
 Facts:
