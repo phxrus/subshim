@@ -3,6 +3,36 @@
 Baseline: 2026-12-12, `main` at `4ddc0ed` — `ruff check`, `ruff format --check`,
 `mypy` and `pytest -q` are green (459 passed).
 
+### 2026-12-30 — Milestone 1.12.0 R1-R4 complete (pending release)
+
+Facts:
+- R1 commit provenance merged in PR #519 (merge SHA
+  `d842d7e265661ddafc3657f784733a8af445668d`): setuptools-scm discovers
+  `scm_version.json` under `src/`, so wheel and sdist carry the full
+  `__commit_id__` (and the sdist rebuild keeps it); `subshim.__commit_id__`
+  is exposed, `subshim --version` prints `Subshim <version> (commit <sha>)`,
+  and a CI step asserts built wheel/sdist version and commit id equal the
+  head SHA. Generated `src/subshim/_version.py` is never committed.
+- R2 image tags/labels and R3 release assets merged in PR #522 (merge SHA
+  `d200f3d50b2995dfae197898944e1f71d074e804`): release-image workflow pushes
+  one multi-arch manifest under `X.Y.Z` (primary), `vX.Y.Z` (compatibility
+  alias) and `latest`, all at the same digest, with normalized
+  `SUBSHIM_VERSION` and OCI labels (`version`, `revision`, `source`, `title`,
+  `description`, `licenses`); `workflow_dispatch` builds with `push: false`.
+  Release workflow ensures the GitHub Release exists and uploads the wheel,
+  sdist and `SHA256SUMS`; sha256 is convenience, not a security boundary.
+- R4 release checklist (this docs-only PR): `docs/release.md` "Verifying a
+  release" is a copyable checkbox checklist covering PyPI metadata/install,
+  wheel commit id, workflow-created GitHub Release assets/checksums,
+  `X.Y.Z` + `vX.Y.Z` same digest plus OCI labels, and the clean-venv
+  conformance gate; stale `0.2.0` examples replaced with `<version>`
+  placeholders and the annotated tag command fixed (`git tag -a`); added a
+  short pre-release dry-checks note for the release-prep PR.
+- Verification of R2/R3 tag-push behavior (published image tags/labels and
+  GitHub Release assets) happens at the next tag; `workflow_dispatch` only
+  dry-runs the image build. Milestone 1.12.0 stays IN PROGRESS in
+  `docs/roadmap.md` until release prep; no tag or release done by these PRs.
+
 ### 2026-12-30 — Milestone 1.12.0 opened (release provenance and distribution consistency)
 
 Facts:

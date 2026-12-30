@@ -9,8 +9,8 @@ is stored in GitHub.
 1. On `main`, create and push an annotated tag matching `v*`:
 
    ```bash
-   git tag v0.2.0
-   git push origin v0.2.0
+   git tag -a "v<version>" -m "v<version>"
+   git push origin "v<version>"
    ```
 
 2. The [release workflow](../.github/workflows/release.yml) runs automatically:
@@ -29,7 +29,7 @@ is stored in GitHub.
      the existing release is reused and assets are replaced in place.
 
 3. The version is derived from the tag by [setuptools-scm](https://github.com/pypa/setuptools-scm)
-   (`v0.2.0` -> `0.2.0`). See `pyproject.toml` `[tool.setuptools_scm]`.
+   (`v<version>` -> `<version>`). See `pyproject.toml` `[tool.setuptools_scm]`.
 
 ### Docker release image build
 
@@ -40,7 +40,7 @@ cannot derive the version from a tag there. The `Dockerfile` builder stage sets
 For a release image, pass the version explicitly:
 
 ```bash
-docker build --build-arg SUBSHIM_VERSION=0.2.0 -t subshim:0.2.0 .
+docker build --build-arg SUBSHIM_VERSION=<version> -t subshim:<version> .
 ```
 
 Without `--build-arg`, the image is tagged with the fallback version `0.0.0`,
@@ -50,8 +50,8 @@ The startup banner's `commit` line comes from the `SUBSHIM_COMMIT` build
 argument (default `unknown`); the release-image workflow passes the git sha:
 
 ```bash
-docker build --build-arg SUBSHIM_VERSION=0.2.0 \
-  --build-arg SUBSHIM_COMMIT=$(git rev-parse --short HEAD) -t subshim:0.2.0 .
+docker build --build-arg SUBSHIM_VERSION=<version> \
+  --build-arg SUBSHIM_COMMIT=$(git rev-parse --short HEAD) -t subshim:<version> .
 ```
 
 The [release-image workflow](../.github/workflows/release-image.yml) runs on
@@ -100,63 +100,125 @@ or tokens are needed in GitHub.
 
 ## Verifying a release
 
-After the workflow finishes, check:
+After the release workflow finishes, work through this checklist. Commands are
+copyable as-is with `<version>` replaced by the released version without the
+leading `v` (for example `1.12.0`).
 
-- [PyPI project page](https://pypi.org/project/subshim/) shows the new version.
-- `pip install subshim==0.2.0` installs successfully.
-- Wheel and sdist provenance: `subshim --version` prints
-  `Subshim <version> (commit <sha>)`, and
-  `python -c "import subshim._version as v; print(v.__commit_id__)"` equals
-  `git rev-parse v<version>^{commit}`. The sdist's
-  `src/subshim/_version.py` carries the same SHA, and rebuilding from the
-  sdist keeps it from `scm_version.json`; a source tree without `.git` or SCM
-  metadata builds with the explicit fallback version `0.0.0` and commit id
-  `None`/`unknown`, never a build failure. `uv run twine check dist/*`
+- [ ] **PyPI metadata and install**: the
+  [PyPI project page](https://pypi.org/project/subshim/) shows `<version>`,
+  and the published package installs cleanly:
+
+  ```bash
+  python -m pip install "subshim==<version>"
+  python -c "import importlib.metadata as m; print(m.version('subshim'))"
+  ```
+
+  The printed version equals `<version>`. `uv run twine check dist/*`
   validates both distributions' metadata.
-- GitHub Release assets present: `gh release view v<version> --repo
-  phxrus/subshim` lists `subshim-<version>-py3-none-any.whl`,
-  `subshim-<version>.tar.gz` and `SHA256SUMS` (or
-  `gh release view v<version> --repo phxrus/subshim --json assets --jq
-  '.assets[].name'`). `SHA256SUMS` is standard `sha256sum` output for the
-  wheel and sdist; after downloading all three files into one directory,
-  `sha256sum -c SHA256SUMS` checks them. **sha256 is a convenience, not a
-  security boundary**: trust comes from the GitHub Release/tag/provenance,
-  not the checksum file.
-- Docker image tags and OCI labels:
-  `docker buildx imagetools inspect ghcr.io/phxrus/subshim:<version>` and
-  `docker buildx imagetools inspect ghcr.io/phxrus/subshim:v<version>` resolve
-  to the same digest (and `latest` points at that digest when this was the
-  most recent tag push). Inspect the image config for the OCI labels
-  (`docker buildx imagetools inspect ghcr.io/phxrus/subshim:<version>
-  --format '{{json .Image}}'` or `docker inspect` after pulling):
+
+- [ ] **Wheel commit id**: `subshim --version` prints
+  `Subshim <version> (commit <sha>)`, and the commit id in the installed wheel
+  equals the tagged commit:
+
+  ```bash
+  subshim --version
+  python -c "import subshim._version as v; print(v.__commit_id__)"
+  git rev-parse "v<version>^{commit}"
+  ```
+
+  All three report the same SHA. The sdist's `src/subshim/_version.py`
+  carries the same SHA, and rebuilding from the sdist keeps it from
+  `scm_version.json`; a source tree without `.git` or SCM metadata builds
+  with the explicit fallback version `0.0.0` and commit id `None`/`unknown`,
+  never a build failure.
+
+- [ ] **GitHub Release assets and checksums**: the release workflow (not a
+  manual step) creates the GitHub Release for the tag and uploads the wheel,
+  the sdist and `SHA256SUMS`:
+
+  ```bash
+  gh release view "v<version>" --repo phxrus/subshim
+  gh release view "v<version>" --repo phxrus/subshim --json assets --jq '.assets[].name'
+  ```
+
+  The asset list shows `subshim-<version>-py3-none-any.whl`,
+  `subshim-<version>.tar.gz` and `SHA256SUMS`. `SHA256SUMS` is standard
+  `sha256sum` output for the wheel and sdist:
+
+  ```bash
+  work=$(mktemp -d)
+  gh release download "v<version>" --repo phxrus/subshim --dir "$work"
+  (cd "$work" && sha256sum -c SHA256SUMS)
+  ```
+
+  **sha256 is a convenience, not a security boundary**: trust comes from the
+  GitHub Release/tag/provenance, not the checksum file.
+
+- [ ] **Docker image tags and OCI labels**: `X.Y.Z` (`<version>`) and
+  `vX.Y.Z` (`v<version>`) resolve to the same digest, and `latest` points at
+  that digest when this was the most recent tag push:
+
+  ```bash
+  docker buildx imagetools inspect "ghcr.io/phxrus/subshim:<version>"
+  docker buildx imagetools inspect "ghcr.io/phxrus/subshim:v<version>"
+  docker buildx imagetools inspect "ghcr.io/phxrus/subshim:latest"
+  ```
+
+  Inspect the image config for the OCI labels (`--format '{{json .Image}}'`,
+  or `docker inspect` after pulling):
+
+  ```bash
+  docker buildx imagetools inspect "ghcr.io/phxrus/subshim:<version>" \
+    --format '{{json .Image}}'
+  ```
+
   `org.opencontainers.image.version` = `<version>`, `.revision` = the tag
   commit, `.source` = the repository URL, `.licenses` = `MIT`, plus `.title`
   and `.description`.
 
-After the publish run is green, install the published version with the testkit
-extra plus all catalogue providers pinned from PyPI into a fresh venv in an
-empty temp directory (no checkout of this project on disk):
+- [ ] **Clean-venv conformance gate**: after the publish run is green, install
+  the published version with the testkit extra plus all catalogue providers
+  pinned from PyPI into a fresh venv in an empty temp directory (no checkout
+  of this project on disk):
+
+  ```bash
+  work=$(mktemp -d)
+  venv=$(mktemp -d)/venv
+  python -m venv "$venv"
+  "$venv/bin/pip" install "subshim[testkit]==<version>" \
+    subshim-provider-yandex==0.6.5 \
+    subshim-provider-kion==0.2.2 \
+    subshim-provider-zvuk==0.2.0
+  cd "$work"
+  "$venv/bin/pytest" --conformance -v -o addopts=''
+  ```
+
+  The providers resolve from the index and appear in the conformance run.
+  External-provider checks skip when no transport is available, so the passing
+  baseline is 21 passed / 33 skipped (observed in PR #507); no provider tokens
+  are needed and no provider API calls are made. Exit 0 is the gate. The
+  release is done when that passes and its output is linked on the release
+  item, not when the workflow is green. The provider guide explains what the
+  run proves and what its other exit codes mean:
+  [provider-template.md](provider-template.md#5-conformance-testing-with-the-testkit-extra).
+
+### Pre-release dry checks on the release-prep PR
+
+Before a tag exists, a release-prep PR on `main` can be dry-checked without
+publishing anything:
 
 ```bash
-work=$(mktemp -d)
-venv=$(mktemp -d)/venv
-python -m venv "$venv"
-"$venv/bin/pip" install "subshim[testkit]==<version>" \
-  subshim-provider-yandex==0.6.5 \
-  subshim-provider-kion==0.2.2 \
-  subshim-provider-zvuk==0.2.0
-cd "$work"
-"$venv/bin/pytest" --conformance -v -o addopts=''
+uv build
+uv run twine check dist/*
 ```
 
-The providers resolve from the index and appear in the conformance run.
-External-provider checks skip when no transport is available, so the passing
-baseline is 21 passed / 33 skipped (observed in PR #507); no provider tokens
-are needed and no provider API calls are made. Exit 0 is the gate. The release
-is done when that passes and its output is linked on the release item, not
-when the workflow is green. The provider guide explains what the run proves
-and what its other exit codes mean:
-[provider-template.md](provider-template.md#5-conformance-testing-with-the-testkit-extra).
+Install the built wheel in a fresh venv and confirm `subshim --version` prints
+the release-prep head's commit id. The
+[release-image workflow](../.github/workflows/release-image.yml) can be
+triggered with `workflow_dispatch` to confirm the image builds; it runs with
+`push: false` and publishes nothing. These dry checks supplement, never
+replace, the post-release checklist above: the `X.Y.Z`/`vX.Y.Z` image tags,
+GitHub Release assets and PyPI install are only verified at the next tag.
 
 ## Release record
 
