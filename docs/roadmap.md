@@ -1344,6 +1344,97 @@ Gates: every code PR with Reviewer APPROVE on the exact head + 7/7 CI green
 including `windows`; docs-only PRs via the docs-only exception; release prep
 after scope complete (released as `v1.11.0`).
 
+## Milestone 1.13.0 - Subsonic parity: getGenres, stream tagging, album schema - IN PROGRESS
+
+Status: IN PROGRESS. Opened 2026-12-31 after the 1.12.0 release; scope and
+owner decisions approved on items 325/328 (e2794, e2816, 2026-12-30/31);
+scope extended per owner e2875 (item 336; e2830, e2834, Advisor second
+opinion).
+
+Goal: close the core gaps found in the Zvuk tester handoff (handoff sections
+7-8) with additive OpenSubsonic-compatible changes; plugin_api v1.0 stays
+untouched (no new provider capability/ABC change).
+
+Scope (owner e2816/e2830/e2834/e2875): 325 + 317 + 318 + 331 + 339 + 340 +
+333; 297 is NOT in scope (stays backlog with an ADR/question for the owner:
+cross-provider playlist writes semantics — options (a) error, (b) add only
+if track exists at playlist provider, (c) add as external, (d) silently
+ignore).
+
+Tasks (order T1 -> T2 -> T4 -> T3 -> T5 -> T6 -> T7; 331 owns
+created/changed, 318 owns the remaining AlbumEntry fields +
+albumArtist.albumCount check):
+
+- T1 (item 325) /rest/getGenres + getAlbumList2 type=byGenre: add the
+  OpenSubsonic-compatible getGenres endpoint (`genres.genre[]` entries with
+  value/songCount/albumCount) aggregating albums across providers by album
+  genre (albumCount = album count, songCount = sum of track counts, sort
+  albumCount desc); add `byGenre` album list type with `genre` query param
+  filtering albums by genre casefold, sliced with size/offset; verify
+  endpoint/fields against the OpenSubsonic spec; tests + docs
+  (subsonic-api.md, CHANGELOG). Owner decision: approved for 1.13.0 (e2794),
+  verify OpenSubsonic compatibility (e2816).
+- T2 (item 317) stream tagging: requirement from owner e2816 — "if stream
+  caches file, tag it like download; if pure passthrough, nothing to tag".
+  Investigate whether the stream path serves a cached file
+  (downloads_dir/persisted_dir, download.enabled) or proxies provider bytes
+  directly; if a cached file is served, tag it like the download path (same
+  TaggingConfig/apply_tags); if pure passthrough, nothing to tag — record
+  that finding in the spec/CHANGELOG and add tests/docs as appropriate.
+  Additive, plugin_api v1.0 unchanged.
+- T4 (item 331) created/changed timestamps for Music Assistant + libopensonic:
+  AlbumEntry/AlbumDetail get `created` (ISO string; deterministic fallback
+  `1970-01-01T00:00:00Z` when the provider date is absent);
+  PlaylistEntry/PlaylistDetail get `created` + `changed` (`changed` =
+  changed or created); ArtistWithAlbumsID3 where applicable. The
+  subsonic_upstream serialization path must also emit them — pass through
+  created/changed when upstream sends them, else generate from available
+  dates/fallback (`MissingField` = absent, not null). Additive/OpenSubsonic-
+  required fields; plugin_api v1.0 unchanged. Acceptance: tests JSON+XML
+  including subsonic_upstream aggregated album/artist entries; benchmark/all-
+  tests green; PR 7/7 CI green including `windows`.
+- T3 (item 318) AlbumEntry schema fields: add missing Subsonic/OpenSubsonic
+  album fields (album, artists, isDir, isVideo, parent, title, song) for
+  aggregated album lists (`created`/`changed` are owned by T4/item 331) and
+  check albumArtist.albumCount type. Before changing: determine whether
+  albumArtist.albumCount is an existing emitted field whose JSON type changes
+  (type fix) or an added field (additive); report the finding. Rule from
+  owner e2816: if type fix — behavior change, CHANGELOG must explicitly
+  state `albumArtist.albumCount type changed from X to Y`; if additive —
+  normal entry. Verify against OpenSubsonic schema.
+- T5 (item 339) getSimilarSongs2 nested bare ids: canonicalize nested
+  upstream ids per ADR-0033 — `song[].parent`, `artists[].id`,
+  `albumArtists[].id` plus the full list of any other fields leaking bare ids
+  in `/rest/getSimilarSongs2` (and other endpoints that leak); fix all and
+  report the inventory in the PR; tests JSON+XML.
+- T6 (item 340) name = title fallback: getSong, getAlbum and playlist entries
+  emit a non-null OpenSubsonic-required `name` (fallback to `title` when the
+  provider name is absent); check whether playlist entries already emit the
+  playlist name and do not touch it when present; do not duplicate 331
+  created/changed or 318 AlbumEntry fields; tests JSON+XML.
+- T7 (item 333) bare upstream id fallback (both formats): accept bare
+  upstream ids (`al-…`, `ar-…`, track ids) and provider-prefixed ids in
+  getCoverArt, getSong and scrobble — additive fallback only, never remove
+  the prefix; fix the getSong 400 vs scrobble 200 inconsistency; tests +
+  docs.
+
+Verification: every PR head 7/7 CI green including `windows`; Reviewer
+APPROVE on the exact head for code PRs.
+
+Non-goals: 297 (backlog, needs owner ADR decision), 341 (KION provider:
+albumId/artistId null on tracks — separate provider-repo track
+`phxrus/subshim-provider-kion`, parallel, does not gate 1.13.0, must be
+done), 342 (Yandex provider: audiocourse artist="" / artistId=null —
+separate provider-repo track `phxrus/subshim-provider-yandex`), 332 (no-op
+getNowPlaying/getPlayQueue/savePlayQueue — backlog pending tester
+confirmation that MA fails on these methods; 1.14.0 candidate only if
+confirmed), 334 (SUBSHIM_LYRICS__TIMEOUT_SECONDS default 3 — 1.14.0), 343
+(negative cache for failed id lookups — 1.14.0), 344 (getArtists aggregation
+cache — 1.14.0), Zvuk 0.3.0 provider track (separate repo, not gating
+1.13.0), backlog 303/304/236/142/267.
+
+Release: tag/release only after owner go-ahead post-scope-complete.
+
 ## Milestone 1.12.0 - Release provenance and distribution consistency - DONE
 
 Status: released and closed. Tag `v1.12.0` was cut on
