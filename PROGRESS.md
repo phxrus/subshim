@@ -3,6 +3,45 @@
 Baseline: 2026-12-12, `main` at `4ddc0ed` — `ruff check`, `ruff format --check`,
 `mypy` and `pytest -q` are green (459 passed).
 
+### 2026-12-30 — Zvuk provider 0.1.0 released + milestone 1.10.0 complete
+
+Facts:
+- Provider repo phxrus/subshim-provider-zvuk implemented in PRs #1/#2/#3,
+  merged on main `0bb0809ec2c376d65b0b16f4bb509e76c6428700`; package
+  `subshim-provider-zvuk==0.1.0`, entry point
+  `zvuk = subshim_provider_zvuk.provider:ZvukProvider`, provider id `zvuk`,
+  library `zvuk-music[async]==0.6.6`, Requires-Python >=3.12.
+- Capabilities declared: `SEARCH`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`,
+  `STREAM`, `COVER_ART`, `LYRICS`, `PLAYLISTS` (read: user + editorial
+  playlists). Deferred conditional capabilities (not declared):
+  `SEARCH_OFFSETS`, `LIBRARY_TRACKS`, `STARRED`, playlist writes,
+  `SIMILAR_SONGS` (out of MVP).
+- Config: `token` / `extra.token` / `SUBSHIM_ZVUK_TOKEN` (manual token, no
+  OAuth/QR); `extra.quality` / `SUBSHIM_ZVUK_QUALITY`, default `high`
+  (MP3 320) with mid fallback; `LOSSLESS` selects non-DRM `flac`
+  (FLAC-in-MP4, `audio/mp4`); `flacdrm` never selected. Rate limit 5 req/s;
+  429 `Retry-After` cooldown (fallback 60 s, cap 300 s); 418 anti-bot
+  challenge -> provider unavailable, no retry; covers from image CDN without
+  `X-Auth-Token` or root `Referer`; token never logged.
+- Live smoke (item 247): 12 PASS / 0 FAIL (plugins list loaded, 8
+  capabilities, 30 editorial playlists, cover JPEG without token, default
+  `audio/mpeg` + `LOSSLESS` non-DRM `audio/mp4`, lyrics synced, search,
+  playlist-by-id, no secret leakage); owner smoke/live sign-off e2426.
+- Release: annotated tag `v0.1.0` tag object
+  `1baee100aaaaccfe088a981d453c52cfafc14990` on
+  `0bb0809ec2c376d65b0b16f4bb509e76c6428700`; Release workflow run 52693448137
+  success; GitHub Release
+  https://github.com/phxrus/subshim-provider-zvuk/releases/tag/v0.1.0.
+- PyPI `subshim-provider-zvuk` 0.1.0 published: wheel
+  `subshim_provider_zvuk-0.1.0-py3-none-any.whl` sha256
+  `4ce6d332e78377f5c33b117271ae0a909fc336a3567a8a6b5ebcde2531a22fd4`
+  (15663 bytes), sdist `subshim_provider_zvuk-0.1.0.tar.gz` sha256
+  `21cd04bfb98badd85f955fd2fd50fb6b3cdf9d17acb917aa811e1679c00ec57f`
+  (27434 bytes).
+- Core docs/catalogue PR (#505): Zvuk added to `docs/providers.md` and
+  `docs/configuration.md`; milestone 1.10.0 recorded as DONE in
+  `docs/roadmap.md`; no core contract or source changes.
+
 ### 2026-12-30 — core subshim 1.9.0 released + 1.10.0 milestone opened
 
 Facts:

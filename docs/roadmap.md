@@ -1172,34 +1172,62 @@ Verification / status:
   0 error.
 - Next milestone: 1.10.0 opened below.
 
-## Milestone 1.10.0 - Zvuk provider - IN PROGRESS
+## Milestone 1.10.0 - Zvuk provider - DONE
 
-Status: IN PROGRESS. Opened 2026-12-30 after the 1.9.0 release; approved by
-the owner (chat + item 231) and started in parallel.
+Status: DONE. Released 2026-12-30: provider `subshim-provider-zvuk` 0.1.0
+tagged, published on PyPI, and released on GitHub; core docs/catalogue PR
+records the provider (#505). Opened 2026-12-30 after the 1.9.0 release;
+approved by the owner (chat + item 231) and started in parallel.
 
-Approved scope:
+Goal: add Zvuk (SberZvuk) as an external provider package without core
+contract changes, plus catalogue and configuration documentation.
+
+Approved scope / delivered:
 
 - New external repo `phxrus/subshim-provider-zvuk` created from the provider
-  template (initial commit `2978f9a`); Developer implementing the MVP.
-- Provider id `zvuk`; library `zvuk-music[async]==0.6.6`.
-- Auth: `SUBSHIM_ZVUK_TOKEN` (manual token, no OAuth/QR in MVP).
-- Capabilities: SEARCH / GET_TRACK / GET_ALBUM / GET_ARTIST / STREAM (high
-  MP3 320 default, mid fallback, FLAC opt-in non-DRM only, audio/mp4) /
-  COVER_ART / LYRICS / PLAYLISTS read.
-- Conditional capabilities requiring live verification before declaration:
-  SEARCH_OFFSETS (per-type offsets/counts), LIBRARY_TRACKS
-  (`get_all_artists` hierarchy), STARRED (`get_starred`+`star`+`unstar`),
-  playlist writes (disposable target only).
-- Rate limits: 5 req/s + 429 cooldown; 418 -> provider unavailable, no retry.
-- No core contract changes.
-- Advisor conditions: no core pins/docs for Zvuk until `v1.9.0` tagged (now
-  satisfied); provider releases/pins after provider MVP.
+  template (initial commit `2978f9a`); implemented in provider PRs #1/#2/#3,
+  merged on main `0bb0809ec2c376d65b0b16f4bb509e76c6428700`.
+- Provider id `zvuk`; package `subshim-provider-zvuk==0.1.0`; entry point
+  `zvuk = subshim_provider_zvuk.provider:ZvukProvider`; library
+  `zvuk-music[async]==0.6.6`; Requires-Python >=3.12.
+- Auth: `SUBSHIM_ZVUK_TOKEN` (config `token` / `extra.token`); manual token,
+  no OAuth/QR in MVP.
+- Capabilities declared: `SEARCH`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`,
+  `STREAM`, `COVER_ART`, `LYRICS`, `PLAYLISTS` (read: user + editorial
+  playlists).
+- Stream quality: config `extra.quality` / `SUBSHIM_ZVUK_QUALITY`, default
+  `high` (MP3 320) with mid fallback; `LOSSLESS` selects non-DRM `flac`
+  (FLAC-in-MP4, `audio/mp4`); `flacdrm` is never selected.
+- Rate limits and safety: 5 req/s; 429 `Retry-After` cooldown (fallback 60 s,
+  cap 300 s); 418 anti-bot challenge -> provider unavailable, no retry;
+  covers fetched from the image CDN without `X-Auth-Token` or root `Referer`;
+  token never logged.
+- Deferred conditional capabilities (not declared): `SEARCH_OFFSETS`
+  (per-type offsets/counts), `LIBRARY_TRACKS` (`get_all_artists` hierarchy),
+  `STARRED` (`get_starred`+`star`+`unstar`), playlist writes (disposable
+  target only), `SIMILAR_SONGS` (out of MVP).
+- No core contract changes. Core docs/catalogue PR (#505) adds
+  `docs/providers.md`, `docs/configuration.md`, this milestone record and the
+  `PROGRESS.md` entry.
 
-Gates:
+Verification / status:
 
-- MVP PR + provider CI/conformance.
-- Owner live smoke.
-- Provider 0.1.0 release + core pins/docs PR.
+- Live smoke (item 247): 12 PASS / 0 FAIL — plugins list loaded, 8
+  capabilities, 30 editorial playlists, cover JPEG without token, default
+  `audio/mpeg` + `LOSSLESS` non-DRM `audio/mp4`, lyrics synced, search,
+  playlist-by-id, no secret leakage.
+- Owner smoke/live sign-off: e2426.
+- Release: annotated tag `v0.1.0` tag object
+  `1baee100aaaaccfe088a981d453c52cfafc14990` on
+  `0bb0809ec2c376d65b0b16f4bb509e76c6428700`; GitHub Release
+  https://github.com/phxrus/subshim-provider-zvuk/releases/tag/v0.1.0;
+  Release workflow run `52693448137` success.
+- PyPI `subshim-provider-zvuk` 0.1.0 published: wheel
+  `subshim_provider_zvuk-0.1.0-py3-none-any.whl` sha256
+  `4ce6d332e78377f5c33b117271ae0a909fc336a3567a8a6b5ebcde2531a22fd4`
+  (15663 bytes), sdist `subshim_provider_zvuk-0.1.0.tar.gz` sha256
+  `21cd04bfb98badd85f955fd2fd50fb6b3cdf9d17acb917aa811e1679c00ec57f`
+  (27434 bytes).
 
 ## Non-goals (do not do without an ADR)
 

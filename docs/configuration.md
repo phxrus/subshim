@@ -1256,6 +1256,43 @@ With the package installed, the settings below work:
   `extra.include_unavailable`, or this env var; `true`/`"true"`/`1`/`yes`;
   default false)
 
+### Zvuk provider (installed plugin)
+
+The `zvuk` provider ships in the external package `subshim-provider-zvuk`
+(`https://github.com/phxrus/subshim-provider-zvuk`), not in core. Install it
+alongside subshim:
+
+```bash
+pip install subshim-provider-zvuk
+```
+
+It registers the `zvuk` entry point
+(`zvuk = subshim_provider_zvuk.provider:ZvukProvider`) in the
+`subshim.providers` group. Configure it as an entry in `upstreams` with
+`type: zvuk`:
+
+```yaml
+upstreams:
+  - name: "zvuk"
+    type: "zvuk"
+    token: "your-zvuk-token"
+    default: true
+    extra:
+      quality: "high"
+```
+
+A `zvuk` upstream only resolves when the package is installed: without the
+`zvuk` entry point, a configured `zvuk` upstream fails at provider selection
+time — the service starts, but that upstream cannot be loaded.
+
+With the package installed, the settings below work:
+- `SUBSHIM_ZVUK_TOKEN` - Zvuk manual token (config `token`, or `extra.token`,
+  or this env var)
+- `SUBSHIM_ZVUK_QUALITY` - default audio quality (config `extra.quality`, or
+  this env var; default `high` (MP3 320) with mid fallback; `LOSSLESS`
+  selects non-DRM `flac` (FLAC-in-MP4, `audio/mp4`); `flacdrm` is never
+  selected)
+
 **Plugin API handshake.** Core declares `PLUGIN_API_VERSION = "1"`. A
 community provider package must declare exactly one `Provides-Extra` extra named
 `subshim-plugin-api-<PLUGIN_API_VERSION>`. A package declaring a different
