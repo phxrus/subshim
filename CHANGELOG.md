@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-30
+
 ### Added
 - Built wheel and sdist distributions now carry the full commit id
   (`subshim._version.__commit_id__`, exposed as `subshim.__commit_id__`);

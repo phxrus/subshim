@@ -1344,11 +1344,13 @@ Gates: every code PR with Reviewer APPROVE on the exact head + 7/7 CI green
 including `windows`; docs-only PRs via the docs-only exception; release prep
 after scope complete (released as `v1.11.0`).
 
-## Milestone 1.12.0 - Release provenance and distribution consistency
+## Milestone 1.12.0 - Release provenance and distribution consistency - DONE
 
-Status: IN PROGRESS. Opened 2026-12-30 after the 1.11.0 release; scope and
-owner decisions approved on item 298 (e2682, 2026-12-30; Advisor second
-opinion msg_077410faed30 recommended Candidate A).
+Status: DONE. Scope complete and release prepared 2026-12-30; not yet
+tagged or released. Release: prepared; tag/PyPI record to follow in post-tag
+record PR. Opened 2026-12-30 after the 1.11.0 release; scope and owner
+decisions approved on item 298 (e2682, 2026-12-30; Advisor second opinion
+msg_077410faed30 recommended Candidate A).
 
 Goal: close the release-pipeline provenance/distribution gaps observed at the
 1.11.0 release; no frozen-contract change (`plugin_api` v1.0 untouched, no ADR
@@ -1390,6 +1392,27 @@ Tasks (strict order R1 -> R2 + R3 -> R4):
   `X.Y.Z` + `vX.Y.Z` same digest + OCI labels, GitHub Release
   assets/checksums, clean-venv conformance gate), so the same three gaps
   cannot recur silently.
+
+Completion record (2026-12-30):
+
+- Scope/decision: Candidate A "release provenance and distribution
+  consistency" (R1-R4), owner e2682 on item 298; release approved by owner
+  e2782 on item 319 (subject to tester Zvuk fixes being accounted for on the
+  separate provider track).
+- Merge SHAs on main:
+  - #518 docs: open milestone 1.12.0 — `12e6fade3b75c20a02a4e2453d8b53f556de0487`
+  - #519 R1: commit provenance in built distributions (item 303) —
+    `d842d7e265661ddafc3657f784733a8af445668d`
+  - #520 docs: clarify PLAYLISTS optional playlist write methods (ADR-0033) —
+    `23548cdb621b5f217ddcb121b77462a1429dc8c1`
+  - #522 R2+R3: version image tags, OCI labels and release assets (item
+    313) — `d200f3d50b2995dfae197898944e1f71d074e804`
+  - #523 R4: release verification checklist —
+    `8ef170745fc827d6660a7a0eedb4a44bdeb075be`
+- Verification: every merged PR head had 7/7 CI green including `windows`.
+  R2/R3 tag-push behavior (published image tags/labels and GitHub Release
+  assets) is verified at the next tag (`v1.12.0`); `workflow_dispatch` only
+  dry-runs the image build.
 
 Separate provider track (not gating 1.12.0):
 

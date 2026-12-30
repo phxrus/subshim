@@ -3,6 +3,44 @@
 Baseline: 2026-12-12, `main` at `4ddc0ed` — `ruff check`, `ruff format --check`,
 `mypy` and `pytest -q` are green (459 passed).
 
+### 2026-12-30 — Milestone 1.12.0 scope complete, release prep (CHANGELOG + roadmap + PROGRESS)
+
+Facts:
+- Milestone 1.12.0 R1-R4 complete on main; release-prep docs PR updates
+  CHANGELOG (`## [1.12.0] - 2026-12-30`), `docs/roadmap.md` (milestone 1.12.0
+  DONE with completion record) and this entry. Release: prepared only;
+  tag/PyPI/post-tag record pending (not tagged or released by this PR).
+- Owner decisions: e2682 (milestone 1.12.0 scope Candidate A, item 298);
+  e2782 (release 1.12.0 approved provided tester Zvuk fixes are accounted
+  for, item 319).
+- Merged PRs since 1.11.0 (merge SHAs; each PR head had 7/7 CI green
+  including `windows`):
+  - #518 docs: open milestone 1.12.0 — `12e6fade3b75c20a02a4e2453d8b53f556de0487`
+  - #519 R1: commit provenance in built distributions (item 303) —
+    `d842d7e265661ddafc3657f784733a8af445668d`
+  - #520 docs: clarify PLAYLISTS optional playlist write methods (ADR-0033) —
+    `23548cdb621b5f217ddcb121b77462a1429dc8c1`
+  - #522 R2+R3: version image tags, OCI labels and release assets (item
+    313) — `d200f3d50b2995dfae197898944e1f71d074e804`
+  - #523 R4: release verification checklist —
+    `8ef170745fc827d6660a7a0eedb4a44bdeb075be`
+- Tester Zvuk fixes are on the separate `subshim-provider-zvuk` track
+  (provider PRs #8 playlist mutations and #10 search limit cap + track
+  genre/number, 0.3.0 release-prep PR #9), not part of core 1.12.0; core
+  still pins `subshim-provider-zvuk==0.2.0`, and a pin bump + docs update is
+  a separate manual core PR after the provider release.
+- R2/R3 tag-push behavior (published image tags/labels and GitHub Release
+  assets) is verified at the next tag (`v1.12.0`); `workflow_dispatch` only
+  dry-runs the image build.
+- Post-tag checklist from `docs/release.md` ("Verifying a release" and
+  "Release record") pending: PyPI metadata/install, wheel commit id,
+  GitHub Release assets and `SHA256SUMS`, `X.Y.Z`/`vX.Y.Z` same digest plus
+  OCI labels, clean-venv conformance gate; record annotated tag object SHA
+  and target commit, CI run id and release workflow run id, PyPI filenames
+  and sha256 hashes, GitHub Release URL and asset names, image digest and
+  labels check, conformance output link. No tag or release performed by this
+  docs PR.
+
 ### 2026-12-30 — Milestone 1.12.0 R1-R4 complete (pending release)
 
 Facts:
