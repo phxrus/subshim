@@ -15,6 +15,9 @@ from subshim.api.models import (
     AlbumList,
     AlbumList2Response,
     AlbumListResponse,
+    GenreEntry,
+    Genres,
+    GenresResponse,
     RandomSongs,
     RandomSongsResponse,
     SongsByGenre,
@@ -74,10 +77,20 @@ async def _album_list_entries(
     from_year: int | None = None,
     to_year: int | None = None,
     music_folder_ids: list[str] | None = None,
+    genre: str | None = None,
+    support_by_genre: bool = False,
 ) -> list[AlbumEntry]:
     if list_type == "byGenre":
-        # OpenSubsonic byGenre is not supported: return empty list instead of 400.
-        return []
+        if not support_by_genre:
+            # Legacy getAlbumList keeps the empty-list behavior.
+            return []
+        albums = await routes.get_library().get_albums_by_genre(
+            genre,
+            size=size,
+            offset=offset,
+            music_folder_ids=music_folder_ids,
+        )
+        return [album_entry_from_album(album) for album in albums]
     if list_type not in ALBUM_LIST_TYPES:
         raise SubsonicError(code=10, message=f"Invalid album list type: {list_type}")
     resolved_from: int | None = None
@@ -148,6 +161,7 @@ async def get_album_list2(
     musicFolderId: list[str] | None = Query(None),  # noqa: B008 - repeated Subsonic param
     fromYear: int | None = Query(None),
     toYear: int | None = Query(None),
+    genre: str | None = Query(None),
 ) -> Response:
     try:
         entries = await _album_list_entries(
@@ -157,12 +171,44 @@ async def get_album_list2(
             from_year=fromYear,
             to_year=toYear,
             music_folder_ids=_music_folder_ids(musicFolderId),
+            genre=genre,
+            support_by_genre=True,
         )
     except ProviderUnavailableError as exc:
         logger.warning("get_album_list_failed", error=str(exc))
         return _provider_unavailable_response(f)
     return routes.render_response(
         AlbumList2Response(albumList2=AlbumList(album=entries)), f
+    )
+
+
+# --- Genres ---
+@router.get("/getGenres")
+@router.get("/getGenres.view")
+async def get_genres(
+    request: Request,
+    f: str = Depends(routes.get_format),
+    client: str = Depends(get_current_client),
+) -> Response:
+    try:
+        summaries = await routes.get_library().get_genres()
+    except ProviderUnavailableError as exc:
+        logger.warning("get_genres_failed", error=str(exc))
+        return _provider_unavailable_response(f)
+    return routes.render_response(
+        GenresResponse(
+            genres=Genres(
+                genre=[
+                    GenreEntry(
+                        value=summary.value,
+                        songCount=summary.song_count,
+                        albumCount=summary.album_count,
+                    )
+                    for summary in summaries
+                ]
+            )
+        ),
+        f,
     )
 
 

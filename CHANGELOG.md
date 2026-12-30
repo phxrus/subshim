@@ -4,6 +4,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- `/rest/getGenres` (OpenSubsonic-compatible `genres.genre[]` with `value`,
+  `songCount`, `albumCount`) and `getAlbumList2?type=byGenre&genre=...`
+  (case-insensitive genre filter over the aggregated album list, preserving
+  title order and existing offset/size slicing). Additive change approved by
+  the owner (e2794); no `plugin_api` change and no new `ProviderFeature`, so
+  providers need no changes: item 325.
+
 ## [1.12.0] - 2026-12-30
 
 ### Added
