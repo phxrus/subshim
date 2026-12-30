@@ -18,6 +18,15 @@ is stored in GitHub.
    - runs `twine check dist/*` to validate metadata
    - publishes to PyPI via [pypa/gh-action-pypi-publish](https://github.com/pypa/gh-action-pypi-publish)
      using OIDC (`id-token: write`, `environment: pypi`)
+   - after PyPI publish succeeds, ensures the GitHub Release for the tag
+     exists and uploads the release assets: the wheel, the sdist and a
+     generated `SHA256SUMS`. If the release does not exist yet, the workflow
+     (not a manual step) creates it, taking the release body from the matching
+     `CHANGELOG.md` section when present or a minimal fallback body otherwise.
+     Assets are uploaded with `gh release upload --clobber` using the
+     workflow's `GITHUB_TOKEN`; `contents: write` is scoped to this job and
+     `id-token: write` stays for PyPI. Re-running the workflow is idempotent:
+     the existing release is reused and assets are replaced in place.
 
 3. The version is derived from the tag by [setuptools-scm](https://github.com/pypa/setuptools-scm)
    (`v0.2.0` -> `0.2.0`). See `pyproject.toml` `[tool.setuptools_scm]`.
@@ -44,6 +53,33 @@ argument (default `unknown`); the release-image workflow passes the git sha:
 docker build --build-arg SUBSHIM_VERSION=0.2.0 \
   --build-arg SUBSHIM_COMMIT=$(git rev-parse --short HEAD) -t subshim:0.2.0 .
 ```
+
+The [release-image workflow](../.github/workflows/release-image.yml) runs on
+`v*.*.*` tag pushes and pushes one multi-arch manifest list
+(linux/amd64, linux/arm64) under exactly three tags, all pointing at the same
+digest:
+
+| Tag | Policy |
+|---|---|
+| `X.Y.Z` | Primary version tag, with the leading `v` stripped; matches the PyPI version and the pull lines in the docs. |
+| `vX.Y.Z` | Compatibility alias for the same digest, kept so existing pulls of `vX.Y.Z` keep working. |
+| `latest` | Most recent `v*.*.*` tag push. Mutable; pin `X.Y.Z` for reproducible deployments. |
+
+No other tags are pushed. The workflow normalizes `SUBSHIM_VERSION` to
+`X.Y.Z` (leading `v` stripped) so the in-image version equals the PyPI
+version, and sets these OCI labels via `docker/build-push-action`:
+
+- `org.opencontainers.image.title` = `Subshim`
+- `org.opencontainers.image.description` = project description
+- `org.opencontainers.image.version` = `X.Y.Z`
+- `org.opencontainers.image.revision` = tagged commit SHA
+- `org.opencontainers.image.source` = repository URL
+- `org.opencontainers.image.licenses` = `MIT`
+
+A manual `workflow_dispatch` run builds the image without publishing
+(`push: false`). Existing image tags and digests are never rewritten or
+retagged (for example, the `v1.11.0` image keeps its original tags); a
+workflow change is verified at the next tag push.
 
 ## One-time PyPI trusted-publisher configuration (owner only)
 
@@ -77,6 +113,25 @@ After the workflow finishes, check:
   metadata builds with the explicit fallback version `0.0.0` and commit id
   `None`/`unknown`, never a build failure. `uv run twine check dist/*`
   validates both distributions' metadata.
+- GitHub Release assets present: `gh release view v<version> --repo
+  phxrus/subshim` lists `subshim-<version>-py3-none-any.whl`,
+  `subshim-<version>.tar.gz` and `SHA256SUMS` (or
+  `gh release view v<version> --repo phxrus/subshim --json assets --jq
+  '.assets[].name'`). `SHA256SUMS` is standard `sha256sum` output for the
+  wheel and sdist; after downloading all three files into one directory,
+  `sha256sum -c SHA256SUMS` checks them. **sha256 is a convenience, not a
+  security boundary**: trust comes from the GitHub Release/tag/provenance,
+  not the checksum file.
+- Docker image tags and OCI labels:
+  `docker buildx imagetools inspect ghcr.io/phxrus/subshim:<version>` and
+  `docker buildx imagetools inspect ghcr.io/phxrus/subshim:v<version>` resolve
+  to the same digest (and `latest` points at that digest when this was the
+  most recent tag push). Inspect the image config for the OCI labels
+  (`docker buildx imagetools inspect ghcr.io/phxrus/subshim:<version>
+  --format '{{json .Image}}'` or `docker inspect` after pulling):
+  `org.opencontainers.image.version` = `<version>`, `.revision` = the tag
+  commit, `.source` = the repository URL, `.licenses` = `MIT`, plus `.title`
+  and `.description`.
 
 After the publish run is green, install the published version with the testkit
 extra plus all catalogue providers pinned from PyPI into a fresh venv in an
@@ -103,10 +158,25 @@ when the workflow is green. The provider guide explains what the run proves
 and what its other exit codes mean:
 [provider-template.md](provider-template.md#5-conformance-testing-with-the-testkit-extra).
 
+## Release record
+
+The GitHub Release is created by the release workflow (not manually by the
+release item or owner); the release record is written after verification and
+includes:
+
+- annotated tag object SHA and the commit it points at
+- CI run id (7/7 green including `windows`) and release workflow run id
+  (including the GitHub Release assets step)
+- PyPI filenames and sha256 hashes for the wheel and sdist
+- GitHub Release URL and asset names from `gh release view` (wheel, sdist,
+  `SHA256SUMS`)
+- image digest for `X.Y.Z`/`vX.Y.Z`/`latest` and the OCI labels check result
+- clean-venv conformance run output link
+
 ## What a release PR may contain
 
 `src/subshim/_version.py` is generated at build time by setuptools-scm and is never committed; the version comes from the tag. Before approving, check that the file is absent on `origin/main` and on the head (`git ls-tree`), and that `uv build` produces the tag's version rather than a value written into a file. The CHANGELOG section goes under `## [Unreleased]`, never above it.
 
 ## A tag is cut once, from a verified head
 
-Create the tag in its own step, from a green `origin/main` head, after the release PR merges and the built version is verified. Never cut it as part of a multi-PR batch. A pushed tag is never deleted or moved: if a tag is wrong, publish the next patch version. Record the tag's SHA on the release item before pushing it.
+Create the tag in its own step, from a green `origin/main` head, after the release PR merges and the built version is verified. Never cut it as part of a multi-PR batch. A pushed tag is never deleted or moved: if a tag is wrong, publish the next patch version. Record the tag's SHA on the release item before pushing it. Published image tags and digests are equally immutable: never rewrite or retag an existing version's image; if an image is wrong, publish the next patch version.

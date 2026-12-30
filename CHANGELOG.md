@@ -11,6 +11,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   The CI `check` job asserts the built wheel and sdist version and commit id
   match the computed SCM version and `HEAD` SHA, and `docs/release.md` adds
   the provenance check to release verification (R1, item 303).
+- Release images are published under three tags pointing at the same
+  multi-arch digest: `X.Y.Z` (primary, matching the PyPI version and docs),
+  `vX.Y.Z` (compatibility alias) and `latest`; `SUBSHIM_VERSION` is normalized
+  without the leading `v` and the image carries OCI labels
+  (`org.opencontainers.image.title`, `.description`, `.version`, `.revision`,
+  `.source`, `.licenses`). Existing image tags are never rewritten or
+  retagged (R2, item 313).
+- The release workflow attaches the wheel, sdist and a generated `SHA256SUMS`
+  (standard `sha256sum` format) to the GitHub Release for the pushed tag,
+  creating the release from the matching CHANGELOG section if absent and
+  re-uploading with `--clobber` on re-runs (R3, item 313).
+
+### Changed
+- `docs/release.md` documents the image tag set and `latest` policy, the
+  GitHub Release assets and verification (`gh release view`, image digest and
+  OCI labels via `docker buildx imagetools inspect`), states that sha256 is a
+  convenience, not a security boundary, and updates the release checklist and
+  release record fields (R2+R3, item 313).
 
 ### Fixed
 - Release builds no longer lose `__commit_id__` when the wheel is built from
