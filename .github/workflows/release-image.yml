@@ -24,18 +24,39 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Normalize version
+        id: version
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="0.0.0"
+          fi
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+
       - name: Build and push multi-arch image
         # Builds linux/amd64 and linux/arm64 and pushes a single multi-arch
         # manifest list. Push only happens on tag pushes; a manual
         # workflow_dispatch run builds without publishing (tag-only publishing).
+        # Tag pushes publish X.Y.Z (primary), vX.Y.Z (compatibility alias) and
+        # latest, all pointing at the same digest. Existing image tags are
+        # never rewritten or retagged.
         uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           push: ${{ startsWith(github.ref, 'refs/tags/') }}
           tags: |
+            ghcr.io/${{ github.repository }}:${{ steps.version.outputs.version }}
             ghcr.io/${{ github.repository }}:${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'dry-run' }}
             ghcr.io/${{ github.repository }}:latest
+          labels: |
+            org.opencontainers.image.title=Subshim
+            org.opencontainers.image.description=Subsonic-compatible music server with a provider plugin system
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.licenses=MIT
           build-args: |
-            SUBSHIM_VERSION=${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '0.0.0' }}
+            SUBSHIM_VERSION=${{ steps.version.outputs.version }}
             SUBSHIM_COMMIT=${{ github.sha }}
