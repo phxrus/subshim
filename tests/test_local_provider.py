@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import errno
+import pathlib
 from pathlib import Path
 from typing import Any
 
@@ -428,3 +430,173 @@ async def test_get_album_list_by_year_offset_and_size(
         from_year=2000, to_year=2020, size=1, offset=1
     )
     assert len(result) == 1
+
+
+async def test_search_matches_fields_case_insensitive_and_limit(
+    tagged_provider: LocalProvider,
+) -> None:
+    """search() matches title/artist/album/id case-insensitively and honors limit."""
+    by_title = await tagged_provider.search("SONG A")
+    assert [t.id for t in by_title] == ["local:Artist1/Album2000/01 Song A.flac"]
+
+    by_artist = await tagged_provider.search("artist2")
+    assert {t.id for t in by_artist} == {"local:Artist2/Album2020/04 Song D.flac"}
+
+    by_album = await tagged_provider.search("albumunknown")
+    assert {t.id for t in by_album} == {"local:Artist3/AlbumUnknown/05 Song E.mp3"}
+
+    assert len(await tagged_provider.search("song", limit=2)) == 2
+    assert await tagged_provider.search("no-such-track") == []
+
+
+async def test_search_all_tracks_artists_albums_and_counts(
+    tagged_provider: LocalProvider,
+) -> None:
+    """search_all() returns filtered tracks, artists and albums with counts."""
+    result = await tagged_provider.search_all("artist")
+    assert len(result.tracks) == 5
+    assert {a.name for a in result.artists} == {"Artist1", "Artist2", "Artist3"}
+    assert {a.title for a in result.albums} == {
+        "Album2000",
+        "Album2010",
+        "Album2020",
+        "AlbumUnknown",
+    }
+
+    limited = await tagged_provider.search_all(
+        "artist", limit=2, artist_count=2, album_count=1
+    )
+    assert len(limited.tracks) == 2
+    assert len(limited.artists) == 2
+    assert len(limited.albums) == 1
+
+    songs = await tagged_provider.search_all("Song")
+    assert len(songs.tracks) == 5
+    assert songs.artists == []
+    assert songs.albums == []
+
+
+async def test_get_album_and_artist_id_prefix_handling(
+    tagged_provider: LocalProvider,
+) -> None:
+    """get_album/get_artist accept both prefixed and bare external ids."""
+    bare_album = await tagged_provider.get_album("Artist1/Album2000")
+    prefixed_album = await tagged_provider.get_album("local:Artist1/Album2000")
+    assert bare_album is not None
+    assert prefixed_album is not None
+    assert prefixed_album.id == bare_album.id == "local:Artist1/Album2000"
+    assert await tagged_provider.get_album("local:No/Such") is None
+
+    bare_artist = await tagged_provider.get_artist("Artist2")
+    prefixed_artist = await tagged_provider.get_artist("local:Artist2")
+    assert bare_artist is not None
+    assert prefixed_artist is not None
+    assert prefixed_artist.id == bare_artist.id == "local:Artist2"
+    assert await tagged_provider.get_artist("local:Missing") is None
+
+
+@pytest.fixture
+def genre_music_root(tmp_path: Path) -> Path:
+    """Tracks with known genres/years plus one untagged track."""
+    root = tmp_path / "music"
+    layouts = [
+        ("Artist1", "AlbumRock", "01 Rock Old.flac", {"GENRE": "Rock", "DATE": "2000"}),
+        (
+            "Artist1",
+            "AlbumRock2",
+            "02 Rock New.flac",
+            {"GENRE": "rock", "DATE": "2010"},
+        ),
+        ("Artist2", "AlbumJazz", "03 Jazz.flac", {"GENRE": "Jazz", "DATE": "2010"}),
+        ("Artist3", "AlbumNone", "04 Untagged.mp3", None),
+    ]
+    for artist, album, name, extra in layouts:
+        path = root / artist / album / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if extra is None:
+            path.write_bytes(b"\x00" * 128)
+        else:
+            tags = {"TITLE": name, "ARTIST": artist, "ALBUM": album, **extra}
+            path.write_bytes(_flac_with_tags(tags))
+    return root
+
+
+async def test_get_random_songs_genre_and_year_filters(
+    genre_music_root: Path,
+) -> None:
+    """get_random_songs filters by genre/year and caps size."""
+    provider = LocalProvider({"url": str(genre_music_root)})
+
+    rock = await provider.get_random_songs(genre="ROCK")
+    assert {t.title for t in rock} == {"01 Rock Old.flac", "02 Rock New.flac"}
+
+    rock_new = await provider.get_random_songs(
+        genre="rock", from_year=2005, to_year=2010
+    )
+    assert [t.title for t in rock_new] == ["02 Rock New.flac"]
+
+    rock_old = await provider.get_random_songs(genre="rock", to_year=2000)
+    assert [t.title for t in rock_old] == ["01 Rock Old.flac"]
+
+    everything = await provider.get_random_songs(size=10)
+    assert len(everything) == 4
+    assert len(await provider.get_random_songs(size=2)) == 2
+    assert await provider.get_random_songs(genre="NoSuchGenre") == []
+
+
+async def test_get_songs_by_genre_case_insensitive_and_paged(
+    genre_music_root: Path,
+) -> None:
+    """get_songs_by_genre matches case-insensitively and applies offset/count."""
+    provider = LocalProvider({"url": str(genre_music_root)})
+
+    rock = await provider.get_songs_by_genre("rock")
+    assert {t.title for t in rock} == {"01 Rock Old.flac", "02 Rock New.flac"}
+
+    first = await provider.get_songs_by_genre("Rock", count=1, offset=0)
+    second = await provider.get_songs_by_genre("Rock", count=1, offset=1)
+    assert len(first) == 1 and len(second) == 1
+    assert first[0].id != second[0].id
+
+    assert await provider.get_songs_by_genre("rock", offset=5) == []
+    assert await provider.get_songs_by_genre("blues") == []
+
+
+async def test_untagged_track_at_library_root_falls_back_to_stem(
+    tmp_path: Path,
+) -> None:
+    """A root-level untagged track gets Unknown artist and stem album."""
+    (tmp_path / "loose.mp3").write_bytes(b"\x00" * 128)
+    provider = LocalProvider({"url": str(tmp_path)})
+
+    track = await provider.get_track("loose.mp3")
+
+    assert track is not None
+    assert track.title == "loose"
+    assert track.artist == "Unknown"
+    assert track.album == "loose"
+
+
+async def test_parse_track_stat_oserror_sets_size_and_mtime_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stat() OSError in _parse_track leaves size and downloaded_at None."""
+    target = tmp_path / "Artist" / "Album" / "track.mp3"
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"\x00" * 128)
+    provider = LocalProvider({"url": str(tmp_path)})
+    original_stat = pathlib.Path.stat
+
+    def failing_stat(self: pathlib.Path, *args: Any, **kwargs: Any) -> Any:
+        if self == target:
+            raise OSError(errno.ENOENT, "stat failed")
+        return original_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(pathlib.Path, "stat", failing_stat)
+
+    track = provider._parse_track(target, tmp_path)
+
+    assert track is not None
+    assert track.file_size is None
+    assert track.downloaded_at is None
+    assert track.title == "track"
