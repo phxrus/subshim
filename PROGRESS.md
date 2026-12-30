@@ -3,6 +3,22 @@
 Baseline: 2026-12-12, `main` at `4ddc0ed` — `ruff check`, `ruff format --check`,
 `mypy` and `pytest -q` are green (459 passed).
 
+### 2026-12-31 — Milestone 1.13.0 scope updated (T4-T7 added)
+
+Facts:
+- `docs/roadmap.md` milestone 1.13.0 updated (docs-only PR): scope =
+  325 + 317 + 318 + 331 + 339 + 340 + 333 (owner e2875, item 336; owner
+  e2816/e2830/e2834, Advisor second opinion). Added T4 (item 331
+  created/changed timestamps for Music Assistant + libopensonic, including
+  subsonic_upstream serialization pass-through-or-generate), T5 (item 339
+  getSimilarSongs2 nested bare ids), T6 (item 340 name = title fallback),
+  T7 (item 333 bare upstream id fallback in getSong/getCoverArt, both
+  formats); order T1 -> T2 -> T4 -> T3 -> T5 -> T6 -> T7.
+- Non-goals: 341/342 separate provider-repo tracks (KION/Yandex); 332
+  (backlog pending tester confirmation), 334, 343, 344 -> 1.14.0; 297
+  backlog (ADR); stale docs fixes (docs/compatibility.md D-01, roadmap
+  byGenre-empty text) deferred until PR #527 merges.
+
 ### 2026-12-31 — Milestone 1.13.0 opened (Subsonic parity: getGenres, stream tagging, album schema)
 
 Facts:
