@@ -1344,6 +1344,75 @@ Gates: every code PR with Reviewer APPROVE on the exact head + 7/7 CI green
 including `windows`; docs-only PRs via the docs-only exception; release prep
 after scope complete (released as `v1.11.0`).
 
+## Milestone 1.12.0 - Release provenance and distribution consistency
+
+Status: IN PROGRESS. Opened 2026-12-30 after the 1.11.0 release; scope and
+owner decisions approved on item 298 (e2682, 2026-12-30; Advisor second
+opinion msg_077410faed30 recommended Candidate A).
+
+Goal: close the release-pipeline provenance/distribution gaps observed at the
+1.11.0 release; no frozen-contract change (`plugin_api` v1.0 untouched, no ADR
+needed).
+
+Owner decision: scope = Candidate A "release provenance and distribution
+consistency" (R1-R4); Zvuk 0.3.0 runs as a separate provider track (separate
+repo, does not gate core); backlog items 267 and 297 stay backlog until the
+owner defines specs (no dispatch without spec).
+
+Tasks (strict order R1 -> R2 + R3 -> R4):
+
+- R1 commit provenance: diagnose why the built wheel/sdist loses
+  `__commit_id__` (setuptools-scm config vs build env), fix in build config
+  so the wheel/sdist carries the commit id; expose it in CLI `--version`
+  and/or startup log only (no Subsonic response change); add a CI assertion
+  on the built wheel that version matches the tag-derived version and commit
+  id equals the tagged SHA. Must not break `pip install subshim==X.Y.Z` from
+  PyPI: package metadata stays valid (`twine check`), clean-venv install
+  after release works, SHA is readable via `importlib.metadata` /
+  `subshim._version`. Never commit generated `src/subshim/_version.py`.
+- R2 image tags and labels: release-image workflow publishes the version tag
+  `X.Y.Z` as the primary tag (matches docs
+  `ghcr.io/phxrus/subshim:<version>`) and `vX.Y.Z` as a compatibility alias
+  for the same digest (do not multiply tags beyond these two plus `latest`),
+  documents the `latest` policy; passes `SUBSHIM_VERSION` normalized without
+  the leading `v` so the in-image version equals `X.Y.Z`; adds OCI labels
+  `org.opencontainers.image.version` / `revision` / `source`. Existing
+  v1.11.0 image tags are never rewritten or retagged; verification happens at
+  the next tag (`workflow_dispatch` builds without publishing).
+- R3 release assets: release workflow uploads wheel + sdist + `SHA256SUMS` to
+  the GitHub Release; `docs/release.md` states explicitly "sha256 is
+  convenience, not a security boundary" — trust comes from the GitHub
+  Release/tag/provenance, not the checksum file; release record
+  template/checklist updated; verified with `gh release view` at the next
+  tag.
+- R4 release checklist: `docs/release.md` verification checklist gains
+  provenance checks (wheel commit id, PyPI metadata/install, image tags
+  `X.Y.Z` + `vX.Y.Z` same digest + OCI labels, GitHub Release
+  assets/checksums, clean-venv conformance gate), so the same three gaps
+  cannot recur silently.
+
+Separate provider track (not gating 1.12.0):
+
+- Zvuk 0.3.0 — review/merge provider PR #7 (token-gated live smoke script +
+  `workflow_dispatch`/nightly workflow) first; live probe on the disposable
+  account BEFORE dispatch of playlist mutations and `SIMILAR_SONGS`; playlist
+  mutations use the existing optional `MusicProvider` methods
+  `create_playlist` / `update_playlist` / `delete_playlist` (ADR-0033) — no
+  new capability, no ADR, no new `ProviderFeature`; `SIMILAR_SONGS` uses the
+  existing `ProviderFeature.SIMILAR_SONGS` / `get_similar_songs` hook
+  (ADR-0028) — no new capability, no ADR; if the probe shows a new capability
+  would be needed, it stops and returns to the owner (ADR, not 1.12.0). Core
+  pin bump + `docs/providers.md` after the provider release in a separate
+  manual PR.
+
+Backlog: items 267 (`musicFolderId` for getStarred/getStarred2/scrobble) and
+297 (playlist write routing vs provider-qualified ids) stay backlog until the
+owner defines specs.
+
+Gates: every code PR Reviewer APPROVE on the exact head + 7/7 CI green
+including `windows`; docs-only PRs via the docs-only exception; release prep
+after scope complete; tag only after a verified green head.
+
 ## Non-goals (do not do without an ADR)
 
 - Pure proxy architecture: standalone remains the primary mode; gateway is a

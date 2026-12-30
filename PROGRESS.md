@@ -3,6 +3,33 @@
 Baseline: 2026-12-12, `main` at `4ddc0ed` — `ruff check`, `ruff format --check`,
 `mypy` and `pytest -q` are green (459 passed).
 
+### 2026-12-30 — Milestone 1.12.0 opened (release provenance and distribution consistency)
+
+Facts:
+- Milestone 1.12.0 opened in `docs/roadmap.md` (IN PROGRESS, core-only; Zvuk
+  0.3.0 is a separate provider track in its own repo and does not gate
+  1.12.0) after 1.11.0 released. Scope and owner decisions approved on item
+  298 (e2682, 2026-12-30; Advisor second opinion msg_077410faed30: Candidate
+  A recommended): Candidate A "release provenance and distribution
+  consistency" (R1-R4): R1 commit provenance in wheel/sdist + CI assertion;
+  R2 image tags `X.Y.Z` + `vX.Y.Z` alias + OCI labels; R3 release assets
+  (wheel/sdist/SHA256SUMS) with checksum-as-convenience statement; R4
+  provenance checks in the release checklist. No frozen-contract change
+  (`plugin_api` v1.0 untouched, no ADR).
+- Owner decisions recorded (e2682): backlog items 267 (`musicFolderId` for
+  getStarred/getStarred2/scrobble) and 297 (playlist write routing vs
+  provider-qualified ids) stay backlog until the owner defines specs (no
+  dispatch without spec); Zvuk 0.3.0 scope (provider PR #7 first; live probe
+  before playlist mutations and `SIMILAR_SONGS`; uses existing optional
+  `MusicProvider` methods per ADR-0033 / `ProviderFeature.SIMILAR_SONGS` per
+  ADR-0028, no new capability or ADR; stops and returns to the owner if a new
+  capability is needed; core pin bump + `docs/providers.md` in a separate
+  manual PR). ADR-0026 status normalized to Accepted (owner approved
+  2026-12-30 on item 298).
+- Gates: code PRs need Reviewer APPROVE on the exact head and 7/7 CI green
+  including `windows`; docs-only PRs via the docs-only exception; release
+  prep after scope complete; tag only after a verified green head.
+
 ### 2026-12-30 — core subshim 1.11.0 released
 
 Facts:
