@@ -335,7 +335,7 @@ Tagged as `v1.3.0` on 2026-12-23.
 
 Work items (this milestone):
 
-- #371 core patches: `SubsonicError` code 70 logged at debug instead of warning (patch 5), `getAlbumList`/`getAlbumList2` with `type=byGenre` returns an empty album list without calling the provider (patch 9), stream resume via `Range` requests on `httpx.HTTPError` (patch 10).
+- #371 core patches: `SubsonicError` code 70 logged at debug instead of warning (patch 5), `getAlbumList`/`getAlbumList2` with `type=byGenre` returns an empty album list without calling the provider (patch 9; superseded for `getAlbumList2` by 1.13.0 T1 / PR #527, which added native `byGenre` filtering; legacy `getAlbumList` keeps the empty list), stream resume via `Range` requests on `httpx.HTTPError` (patch 10).
 - #374 `getSimilarSongs`/`getSimilarSongs2` radio API per ADR-0028 (MusicProvider.get_similar_songs default [], ProviderFeature.SIMILAR_SONGS + CAPABILITY_METHOD_MAP, relay fallback with prefix strip).
 - #378 tagging fixes: ID3NoHeaderError fallback + standard ReplayGain TXXX frames from metadata.extra; Vorbis/MP4 symmetric.
 - provider-yandex 0.6.0: metadata mapping, HMAC get_file_info, 429 hardening, auth headers, floor >=1.3.0.
@@ -1365,15 +1365,19 @@ Tasks (order T1 -> T2 -> T4 -> T3 -> T5 -> T6 -> T7; 331 owns
 created/changed, 318 owns the remaining AlbumEntry fields +
 albumArtist.albumCount check):
 
-- T1 (item 325) /rest/getGenres + getAlbumList2 type=byGenre: add the
-  OpenSubsonic-compatible getGenres endpoint (`genres.genre[]` entries with
-  value/songCount/albumCount) aggregating albums across providers by album
-  genre (albumCount = album count, songCount = sum of track counts, sort
-  albumCount desc); add `byGenre` album list type with `genre` query param
-  filtering albums by genre casefold, sliced with size/offset; verify
-  endpoint/fields against the OpenSubsonic spec; tests + docs
-  (subsonic-api.md, CHANGELOG). Owner decision: approved for 1.13.0 (e2794),
-  verify OpenSubsonic compatibility (e2816).
+- T1 (item 325) /rest/getGenres + getAlbumList2 type=byGenre — DONE (PR #527):
+  native OpenSubsonic-compatible getGenres endpoint (`genres.genre[]` entries
+  with value/songCount/albumCount) aggregating albums across providers by
+  album genre (albumCount = album count, songCount = sum of track counts,
+  grouped case-insensitively, sorted albumCount desc then value.casefold asc);
+  getAlbumList2 supports `type=byGenre` with `genre` query param filtering
+  albums by genre casefold, preserving title order and slicing with
+  size/offset; missing/blank/unknown genre returns an empty album list with
+  status ok; legacy getAlbumList byGenre keeps the old empty-list behavior.
+  Endpoint/fields verified against the OpenSubsonic spec; tests + docs
+  (subsonic-api.md, CHANGELOG) merged. Owner decision: approved for 1.13.0
+  (e2794), verify OpenSubsonic compatibility (e2816). D-01 follow-up done:
+  docs/compatibility.md updated to the native getGenres/byGenre behavior.
 - T2 (item 317) stream tagging: requirement from owner e2816 — "if stream
   caches file, tag it like download; if pure passthrough, nothing to tag".
   Investigate whether the stream path serves a cached file

@@ -21,7 +21,7 @@ Subshim does not implement it natively and relays it to the configured Subsonic
 upstream (only when an upstream exists); `unsupported` = Subshim neither
 implements nor relays it.
 
-All 34 natively implemented endpoints are marked `native`. The 10 missing
+All 35 natively implemented endpoints are marked `native`. The 10 missing
 client calls below are marked `relayed` where an upstream exists; without an
 upstream they return the Subsonic error envelope instead of 404
 ([ADR-0013](adr/0013-deployment-modes-and-passthrough.md)).
@@ -46,6 +46,7 @@ extension are recorded in
 | Album list | `GET /rest/getAlbumList`, `GET /rest/getAlbumList2` | native | supported | unknown | unknown | unknown | unknown |
 | Random songs | `GET /rest/getRandomSongs` | native | supported | unknown | unknown | unknown | unknown |
 | Songs by genre | `GET /rest/getSongsByGenre` | native | supported | unknown | unknown | unknown | unknown |
+| Genres | `GET /rest/getGenres` | native | supported | unknown | unknown | unknown | unknown |
 | Search | `GET /rest/search`, `GET /rest/search2`, `GET /rest/search3` | native | supported | unknown | unknown | unknown | unknown |
 | Stream | `GET /rest/stream` | native | supported | unknown | unknown | unknown | unknown |
 | Download | `GET /rest/download` | native | supported | unknown | unknown | unknown | unknown |
@@ -117,8 +118,10 @@ keeps full aggregation.
   `search_target: true` no longer contributes even if it overrides
   `get_album_list`. Pagination is exact for a single participant and
   approximate with several (same precedent as ADR-0026 search). `byYear`
-  forwarding is per participant (see below). `type=byGenre` stays an
-  unconditional empty list and unknown types return code 10.
+  forwarding is per participant (see below). `getAlbumList2` `type=byGenre`
+  filters the aggregated `alphabeticalByName` album list (see D-01); legacy
+  `getAlbumList` `type=byGenre` stays an unconditional empty list and unknown
+  types return code 10.
 - **Search** (`search`, `search2`, `search3`): the default provider is now
   always included even when `search_target: false`, and with no search-target
   provider the default provider serves search instead of returning an empty
@@ -145,14 +148,26 @@ unless the configured providers advertise the capability. `getAlbumList` and
 `getAlbumList2` accept `type=highest` and forward it to each participant's
 album list.
 
-### D-01: `byGenre` returns empty list (no blanket catch)
+### D-01: `getGenres` and `byGenre`
 
-`getAlbumList`/`getAlbumList2` with `type=byGenre` returns an empty album
-list (`status: ok`, `album: []`) without calling any provider.
-`byGenre` is not in the provider's album list types, so no provider is
-expected to implement it. The empty list is returned unconditionally — it is
-not a `try`/`except` that would swallow real provider errors from `local` or
-`subsonic_upstream`. Other list types (e.g. `byYear`, `newest`) still call
+`GET /rest/getGenres` is native (JSON, XML `f=xml`, and `.view`) and returns
+`genres.genre[]` entries with `value`, `songCount`, and `albumCount`,
+aggregated from the same ADR-0034 album-list path as the album list endpoints.
+Albums without a genre are skipped, genres are grouped case-insensitively
+(`casefold`), and entries are sorted by `albumCount` descending then
+`value.casefold()` ascending. An empty library or no genres returns an empty
+`genres.genre` envelope with HTTP 200; the endpoint is never relayed to an
+upstream passthrough.
+
+`getAlbumList2` with `type=byGenre` accepts the `genre` query parameter and
+filters the aggregated `alphabeticalByName` album list (case-insensitive genre
+match, title order preserved, then `offset`/`size` sliced). A missing, blank,
+or unknown `genre` returns an empty album list (`status: ok`, `album: []`), an
+intentional additive deviation. Legacy `getAlbumList` with `type=byGenre` keeps
+the old behavior: an empty album list (`status: ok`, `album: []`) without
+calling any provider. The legacy empty list is returned unconditionally — it
+is not a `try`/`except` that would swallow real provider errors from `local`
+or `subsonic_upstream`. Other list types (e.g. `byYear`, `newest`) still call
 the participants with the ADR-0034 failure isolation: partial failures return
 `status: ok`, and when every participant fails the endpoint returns the
 existing `status: failed` envelope (code 0) instead of propagating a provider
@@ -160,8 +175,9 @@ existing `status: failed` envelope (code 0) instead of propagating a provider
 
 | Client | Endpoint | subshim (server) | Note |
 |---|---|---|---|
-| Navidrome reference | `getAlbumList` `type=byGenre` | code=10 "Invalid album list type" | Navidrome rejects unknown types |
-| subshim | `getAlbumList` `type=byGenre` | ok, `album: []` | Intentional deviation: byGenre unsupported, empty list returned |
+| Navidrome reference | `getAlbumList` `type=byGenre` | code=10 "Invalid album list type" | Navidrome rejects legacy byGenre |
+| subshim | `getAlbumList` `type=byGenre` | ok, `album: []` | Intentional deviation: legacy endpoint keeps empty-list behavior |
+| subshim | `getAlbumList2` `type=byGenre` without `genre` (or blank/unknown) | ok, `album: []` | Intentional additive deviation: missing/blank/unknown genre returns an empty list |
 
 ### D-02: `byYear` without `fromYear`/`toYear`
 
@@ -275,7 +291,7 @@ envelope. See [subsonic-api.md](subsonic-api.md#optional-relayed-endpoints).
 |---|---|
 | supported | Subshim implements and serves this endpoint (verified in `src/subshim/api/routers/`). |
 | unknown | The repository does not contain data on this client's support for the feature. Not claimed either way. |
-| native | Subshim serves the endpoint itself (one of the 34 natively implemented endpoints). |
+| native | Subshim serves the endpoint itself (one of the 35 natively implemented endpoints). |
 | relayed | Subshim relays the endpoint to the configured Subsonic upstream; only applies when an upstream exists. |
 | unsupported | Subshim neither implements nor relays the endpoint. |
 
