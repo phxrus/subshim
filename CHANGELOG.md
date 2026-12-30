@@ -4,6 +4,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+- Stream/download tagging behavior is pinned by tests and documented (item
+  317): HTTP `/rest/stream` and `/rest/download` serve cached files from
+  `downloads_dir`/`persisted_dir` already tagged at download/promotion time
+  (`_tag_downloaded_file` + `apply_tags`, `tagging.enabled`), with
+  `Content-Length`/`Range` reflecting the tagged file and no per-request
+  re-tagging. With `download.enabled: false` (default) a cache miss is pure
+  provider passthrough (for example raw zvuk/yandex CDN streams), so bytes are
+  forwarded untagged; tagging failures keep serving the untagged file and log
+  `tagging_failed` without HTTP 500: PR #528.
+
 ## [1.12.0] - 2026-12-30
 
 ### Added

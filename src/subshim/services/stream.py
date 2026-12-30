@@ -308,6 +308,12 @@ class StreamService:
            it exists; otherwise fall back to proxying the provider and
            scheduling the download in the background.
 
+        Cached files are tagged once at download/promotion time
+        (``download_track`` / ``_tag_downloaded_file``, when
+        ``tagging.enabled``); requests never re-tag, and Content-Length/Range
+        are computed from the tagged file. Provider passthrough bytes are
+        forwarded unchanged and untagged because no file is written.
+
         A single response is either entirely a proxy or entirely the local
         file - never a proxy that turns into a local file mid-stream. When
         ``range_header`` is set it is forwarded to providers that accept it;

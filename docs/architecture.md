@@ -332,9 +332,10 @@ class PathTemplate:
     Vorbis comment (+ `Picture` for FLAC); `.m4a`/`.m4b`/`.mp4` -> MP4  
     atoms. Unknown extension -> `ValueError`.
 - Field-to-tag mapping documented in `docs/tag-mapping.md`.
-- Called from `StreamService._tag_downloaded_file` after a download,  
-    only when `tagging.enabled`. Tagging errors are logged and never  
-    fail the download.
+- Called from `StreamService._tag_downloaded_file` after a download and  
+    before promotion/serving, only when `tagging.enabled`. Tagging errors  
+    are logged and never fail the download or produce HTTP 500; provider  
+    passthrough (no file written) stays untagged.
 - Cover is embedded only when `tagging.embed_cover` is on and its size  
     is at most `tagging.cover_max_size` (larger covers are skipped, not  
     resized). Cover bytes come from `get_cover` (the same disk cache).
@@ -451,23 +452,46 @@ Client -> HTTP layer (parse + auth + Range header)
        -> Client
 ```
 
-`StreamService.download_track` **(implemented in the service, but the  
-HTTP layer does not call it yet):**
+`StreamService.download_track` (the cache/promotion path, also called by  
+`open_stream` and `subshim download`):
 
 ```text
 download_track -> Storage.get(track_id) -> file already present? return mapping
               -> Provider.get_track(track_id) -> metadata
               -> PathTemplate.render(metadata) -> target path
               -> Provider.open_stream(track_id) -> .part file
-              -> os.replace(.part -> final)
+              -> validate .part (see below)
+              -> os.replace(.part -> .tagging)
               -> _tag_downloaded_file -> apply_tags (when tagging.enabled)
+              -> os.replace(.tagging -> final)
               -> Storage.upsert(mapping)
 ```
 
-This is the **background mode** ((planned)): a download may take  
-minutes and the client should not wait. Today, HTTP `stream`/`download`  
-only proxy from the provider without saving; wiring `download_track`  
-into the API is the next iteration.
+With `download.enabled: true`, a cache-miss `open_stream` (used by HTTP  
+`stream` and `download`) schedules this shared task and waits up to 8 s for  
+it. When the download finishes in time, that response and every later one  
+serve the local file from `downloads_dir` (or `persisted_dir` after  
+promotion); if the download is slower than 8 s or fails, that response  
+proxies the provider stream unchanged while the background download  
+continues. A single response is either entirely a proxy or entirely the  
+local file.
+
+Stream tagging follows the cache path, never the request path. Cached files  
+are tagged once at download/promotion time by `_tag_downloaded_file`  
+(`apply_tags` + `TaggingConfig`, when `tagging.enabled`) while still  
+`.tagging`, before the atomic move to `final_path` and before  
+`Storage.upsert`; therefore HTTP `stream`/`download` serve the tagged bytes  
+with `Content-Length` and `Range` computed from the tagged file and never  
+re-tag on each request. If tagging fails, `tagging_failed` is logged, the  
+untagged file is promoted and served normally, and the request never  
+returns HTTP 500.
+
+With `download.enabled: false` (default), a cache miss is pure passthrough:  
+HTTP `stream` and `download` proxy provider bytes without writing a file.  
+Provider CDN streams (for example zvuk/yandex) are therefore served untagged,  
+because there is no cached file to tag; an explicit `subshim download` still  
+runs `download_track` and tags the cached file, which subsequent stream  
+requests serve from cache even with background downloads disabled.
 
 Download integrity: after the provider stream finishes, the `.part` file is  
 validated before tagging or promotion. It must be non-empty, and when the  

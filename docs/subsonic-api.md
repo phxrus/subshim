@@ -588,9 +588,28 @@ Subsonic song objects.
 ```
 ### stream
 - Returns a binary stream (`audio/flac`, `audio/mpeg`, and so on).
-- Headers: `Content-Type`, `Content-Length`, `Accept-Ranges: bytes`,  
+- Headers: `Content-Type`, `Content-Length`, `Accept-Ranges: bytes`,
     `Content-Range` (when it is a Range request).
 - Supports `Range: bytes=0-` for seeking.
+- Both `/rest/stream` and `/rest/download` go through
+  `StreamService.open_stream`. A cached file in `downloads_dir` or
+  `persisted_dir` is served directly, with `Content-Length` and `Range`
+  computed from that file; it is tagged once at download/promotion time
+  (`_tag_downloaded_file` / `apply_tags`, when `tagging.enabled`) and is never
+  re-tagged per request.
+- With `download.enabled: true`, a cache miss waits up to 8 s for the shared
+  background download and serves the tagged local file when it completes. On
+  timeout or download failure that response proxies provider bytes while the
+  download continues in the background; the next request serves the tagged
+  cache.
+- With `download.enabled: false` (default), a cache miss is pure passthrough:
+  provider bytes, including raw provider CDN streams such as zvuk/yandex, are
+  forwarded unchanged and untagged and no file is written. `/rest/download`
+  also proxies provider bytes on a cache miss in this mode; it does not tag on
+  the fly. An explicit `subshim download` (`download_track`) still caches and
+  tags the file, and later stream requests serve it from cache.
+- Tagging failures log `tagging_failed` and serve the untagged cached file;
+  the request never fails with HTTP 500.
 
 ### getCoverArt
 - Returns a binary image (`image/jpeg`, `image/png`).
