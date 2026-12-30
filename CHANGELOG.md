@@ -20,7 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   object's `downloaded_at`, `added_at`, `changed`, release `year` as
   January 1 midnight UTC, then `1970-01-01T00:00:00Z`. `subsonic_upstream`
   album, artist and playlist conversion now preserves these timestamps so
-  aggregated entries use the same date logic (item 331).
+  aggregated entries use the same date logic (item 331, PR #530).
 
 ## [1.12.0] - 2026-12-30
 
