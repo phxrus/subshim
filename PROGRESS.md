@@ -3,6 +3,41 @@
 Baseline: 2026-12-12, `main` at `4ddc0ed` — `ruff check`, `ruff format --check`,
 `mypy` and `pytest -q` are green (459 passed).
 
+### 2026-12-31 — Milestone 1.13.0 released (v1.13.0)
+
+Facts:
+- 1.13.0 release record: annotated tag `v1.13.0` tag object
+  `3d21a7ba6ece50646d746bcdb5e4d862f7c96417` on
+  `06ad05c98552ed637d669e8a78e96b528fde9ab3`; main CI run `52949207091`
+  success and Benchmarks run `52949207054` success; Release workflow run
+  `52950930784` success and Release image workflow run `52950930823`
+  success; GitHub Release
+  https://github.com/phxrus/subshim/releases/tag/v1.13.0 (created
+  2026-12-31T10:48:40Z).
+- Release-prep PR #538 (docs-only, docs-only exception) merged as
+  `06ad05c98552ed637d669e8a78e96b528fde9ab3` (main head after merge).
+- GitHub Release assets: `SHA256SUMS`,
+  `subshim-1.13.0-py3-none-any.whl` (318650 bytes),
+  `subshim-1.13.0.tar.gz` (1213385 bytes); `SHA256SUMS` matches PyPI hashes.
+- PyPI `subshim` 1.13.0 published: wheel
+  `subshim-1.13.0-py3-none-any.whl` sha256
+  `13ef71b00a258ce8c1d204dfad66d3e7d6115556524afd2fbe7e414718a0ea17`;
+  sdist `subshim-1.13.0.tar.gz` sha256
+  `012c11056d642439a185d9610c68d88b33a8238258a1ff75896d1e399f897c3f`;
+  Requires-Python >=3.12.
+- Image: ghcr.io/phxrus/subshim tags `1.13.0`, `v1.13.0` (compatibility
+  alias) and `latest` all resolve to the same digest
+  `sha256:b5fb7626dcf86b9c144035b2280bd3b87e6efceeec003c4feb64a3a9c37738ab`;
+  OCI labels: title=Subshim, description=Subsonic-compatible music server
+  with a provider plugin system, version=1.13.0, revision=06ad05c...,
+  source=https://github.com/phxrus/subshim, licenses=MIT.
+- Provenance: `subshim --version` =
+  `Subshim 1.13.0 (commit 06ad05c98552ed637d669e8a78e96b528fde9ab3)`.
+- Clean-venv conformance gate: fresh venv in empty temp dir, CPython
+  3.12.14, `subshim[testkit]==1.13.0` + `subshim-provider-yandex==0.6.5` +
+  `subshim-provider-kion==0.2.2` + `subshim-provider-zvuk==0.3.0` ->
+  `pytest --conformance -q -o addopts=''` = 48 passed, 66 skipped, exit 0.
+
 ### 2026-12-31 — Milestone 1.13.0 scope complete, release prep (CHANGELOG + roadmap + PROGRESS)
 
 Facts:
