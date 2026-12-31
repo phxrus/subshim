@@ -46,6 +46,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   lenient HTTP 200. `getLyricsBySongId` inherits the same bare track lookup;
   prefixed routing and all other endpoints are unchanged (item 333, PR #536).
 
+### Changed
+- Conformance and release clean-venv gate pins bumped from
+  `subshim-provider-zvuk==0.2.0` to `subshim-provider-zvuk==0.3.0` for the
+  Zvuk provider 0.3.0 release (PR #537).
+
 ### Fixed
 - Relayed `getSimilarSongs`/`getSimilarSongs2` fallback and `getTopSongs`
   responses now canonicalize nested `song` references: `parent` maps to

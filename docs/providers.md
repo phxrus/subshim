@@ -211,7 +211,7 @@ upstream `bitRate` parameter; `LOSSLESS` means no transcoding.
 |---|---|---|---|---|
 | Yandex Music | `subshim-provider-yandex` | `0.6.5` | `SEARCH`, `SEARCH_OFFSETS`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`, `STREAM`, `COVER_ART`, `LIBRARY_TRACKS`, `PLAYLISTS`, `STARRED`, `LYRICS`, `SIMILAR_SONGS` | External package; OAuth token via `SUBSHIM_YANDEX_OAUTH_TOKEN`; virtual folders (`get_folder`: root, waves, catalog, collection, pinned, history) and personal playlists |
 | KION Music | `subshim-provider-kion` | `0.2.2` | `SEARCH`, `SEARCH_OFFSETS`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`, `STREAM`, `COVER_ART`, `LIBRARY_TRACKS`, `PLAYLISTS`, `STARRED`, `LYRICS`, `SIMILAR_SONGS` | External package; OAuth token via `SUBSHIM_KION_OAUTH_TOKEN`; KION Plus required for lossless |
-| Zvuk (SberZvuk) | `subshim-provider-zvuk` | `0.2.0` | `SEARCH`, `SEARCH_OFFSETS`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`, `STREAM`, `COVER_ART`, `LYRICS`, `PLAYLISTS`, `LIBRARY_TRACKS`, `STARRED` | External package; manual token via `SUBSHIM_ZVUK_TOKEN`; editorial + user playlists; collection-based library; liked tracks/likes; also overrides the optional playlist write methods (`create_playlist`/`update_playlist`/`delete_playlist`, the `createPlaylist`/`updatePlaylist`/`deletePlaylist` endpoints) under `PLAYLISTS`; comment/description not writable |
+| Zvuk (SberZvuk) | `subshim-provider-zvuk` | `0.3.0` | `SEARCH`, `SEARCH_OFFSETS`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`, `STREAM`, `COVER_ART`, `LYRICS`, `PLAYLISTS`, `LIBRARY_TRACKS`, `STARRED`, `SIMILAR_SONGS` | External package; manual token via `SUBSHIM_ZVUK_TOKEN`; editorial + user playlists; editorial album pool for `getAlbumList2`; search count enrichment + editorial `get_all_artists`; track genre and release-order number; `SIMILAR_SONGS` radio via two-artist synthesis playlist; liked tracks/likes; also overrides the optional playlist write methods (`create_playlist`/`update_playlist`/`delete_playlist`, the `createPlaylist`/`updatePlaylist`/`deletePlaylist` endpoints) under `PLAYLISTS`; comment/description not writable |
 | Example (template) | `subshim-provider-example` | `0.1.0` | `SEARCH`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`, `STREAM`, `COVER_ART` | Reference scaffold from the template repo; offline, bundled media |
 
 ### Yandex Music (`yandex`, `subshim-provider-yandex==0.6.5`)
@@ -284,12 +284,12 @@ that upstream fails to load).
 
 Source: https://github.com/phxrus/subshim-provider-kion
 
-### Zvuk (`zvuk`, `subshim-provider-zvuk==0.2.0`)
+### Zvuk (`zvuk`, `subshim-provider-zvuk==0.3.0`)
 
 Installed separately:
 
 ```bash
-pip install subshim-provider-zvuk==0.2.0
+pip install subshim-provider-zvuk==0.3.0
 ```
 
 It registers the `zvuk` entry point
@@ -298,10 +298,22 @@ It registers the `zvuk` entry point
 above. `PLAYLISTS` reads user and editorial playlists; `SEARCH_OFFSETS`
 honors per-kind counts and offsets in `search_page` (first 100 results
 locally, then opaque per-kind cursors with id dedupe); `LIBRARY_TRACKS`
-builds the artist -> albums -> tracks hierarchy from the user's Zvuk
-collection and likes, not the full catalog; `STARRED` lists liked tracks and
-adds/removes likes (`star`/`unstar`). It is built on
-`zvuk-music[async]==0.6.6`. Settings (config or env):
+builds the artist -> albums -> tracks hierarchy with `get_all_artists` from
+the editorial album pool (derived from editorial playlists, not the full
+Zvuk catalog); `STARRED` lists liked tracks and adds/removes likes
+(`star`/`unstar`); `SIMILAR_SONGS` returns radio tracks via Zvuk's
+two-artist synthesis playlist (ephemeral, not persisted as a user playlist).
+In 0.3.0, `search_all` enriches album results with full releases (track
+count and tracks) and artist results with `album_count` (`search_page` is
+unchanged); `get_track` fills missing genre and 1-based release-order track
+number from the full release; every search path clips the request limit to
+Zvuk's server maximum of 100; `get_album_list` (used by Subsonic
+`getAlbumList2`) is a provider override backed by an editorial playlist
+album pool (not a declared capability). The playlist write overrides
+(`create_playlist`/`update_playlist`/`delete_playlist`) stay under
+`PLAYLISTS` per ADR-0033, with `comment`/description ignored on update
+because Zvuk has no such field. It is built on `zvuk-music[async]==0.6.6`.
+Settings (config or env):
 
 - `SUBSHIM_ZVUK_TOKEN` — Zvuk manual token (config `token` or `extra.token`)
 - `SUBSHIM_ZVUK_QUALITY` — default stream quality (config `extra.quality`),
