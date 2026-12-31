@@ -6,12 +6,14 @@ import asyncio
 import datetime
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
+from xml.etree import ElementTree as ET
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from subshim.api.main import get_app
+from subshim.api.models import album_entry_from_album
 from subshim.core.models import Album, Quality, Track
 from subshim.core.provider import (
     MusicProvider,
@@ -890,3 +892,117 @@ def test_album_list_bygenre_returns_empty_without_provider_call(
     assert body["status"] == "ok"
     assert body[container]["album"] == []
     provider.get_album_list.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("path", "container"),
+    [
+        ("/rest/getAlbumList", "albumList"),
+        ("/rest/getAlbumList2", "albumList2"),
+    ],
+)
+def test_aggregated_album_entries_emit_open_subsonic_fields_json_and_xml(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    container: str,
+) -> None:
+    first = _mock_album_provider("first", [_album("a1", "Album One")])
+    second = _mock_album_provider("second", [_album("b1", "Album Two")])
+    registry = ProviderRegistry()
+    registry.register(first, default=True, search_target=True)
+    registry.register(second, default=False, search_target=True)
+    _patch_services(monkeypatch, registry)
+
+    response = client.get(path)
+
+    assert response.status_code == 200
+    body = response.json()["subsonic-response"]
+    assert body["status"] == "ok"
+    albums = body[container]["album"]
+    assert [a["name"] for a in albums] == ["Album One", "Album Two"]
+    entry = albums[0]
+    assert entry["album"] == "Album One"
+    assert entry["title"] == "Album One"
+    assert entry["parent"] == "mock:artist:artist-a1"
+    assert entry["isDir"] is True
+    assert entry["isVideo"] is False
+    assert entry["artists"] == [{"id": "mock:artist:artist-a1", "name": "Test Artist"}]
+    assert entry["song"] == []
+    assert entry["created"] == "2020-01-01T00:00:00Z"
+
+    xml_response = client.get(path, params={"f": "xml"})
+
+    assert xml_response.status_code == 200
+    root = ET.fromstring(xml_response.text)  # noqa: S314 - server XML
+    xml_albums = root.findall(f"{container}/album")
+    assert len(xml_albums) == 2
+    xml_entry = xml_albums[0]
+    assert xml_entry.findtext("name") == "Album One"
+    assert xml_entry.findtext("album") == "Album One"
+    assert xml_entry.findtext("title") == "Album One"
+    assert xml_entry.findtext("parent") == "mock:artist:artist-a1"
+    assert xml_entry.findtext("isDir") == "true"
+    assert xml_entry.findtext("isVideo") == "false"
+    assert xml_entry.findtext("artists/id") == "mock:artist:artist-a1"
+    assert xml_entry.findtext("artists/name") == "Test Artist"
+    assert xml_entry.findtext("created") == "2020-01-01T00:00:00Z"
+
+
+@pytest.mark.parametrize("response_format", ["json", "xml"])
+def test_bygenre_album_entries_emit_open_subsonic_fields(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    response_format: str,
+) -> None:
+    provider = _mock_album_provider("mock", [_album("a1", "Rock Album")])
+    registry = ProviderRegistry()
+    registry.register(provider, default=True, search_target=True)
+    _patch_services(monkeypatch, registry)
+    params = {"type": "byGenre", "genre": "Rock", "f": response_format}
+
+    response = client.get("/rest/getAlbumList2", params=params)
+
+    assert response.status_code == 200
+    if response_format == "json":
+        body = response.json()["subsonic-response"]
+        assert body["status"] == "ok"
+        entry = body["albumList2"]["album"][0]
+        assert entry["album"] == "Rock Album"
+        assert entry["title"] == "Rock Album"
+        assert entry["parent"] == "mock:artist:artist-a1"
+        assert entry["isDir"] is True
+        assert entry["isVideo"] is False
+        assert entry["artists"] == [
+            {"id": "mock:artist:artist-a1", "name": "Test Artist"}
+        ]
+        assert entry["song"] == []
+    else:
+        root = ET.fromstring(response.text)  # noqa: S314 - server XML
+        xml_entry = root.find("albumList2/album")
+        assert xml_entry is not None
+        assert xml_entry.findtext("album") == "Rock Album"
+        assert xml_entry.findtext("title") == "Rock Album"
+        assert xml_entry.findtext("parent") == "mock:artist:artist-a1"
+        assert xml_entry.findtext("isDir") == "true"
+        assert xml_entry.findtext("isVideo") == "false"
+        assert xml_entry.findtext("artists/id") == "mock:artist:artist-a1"
+        assert xml_entry.findtext("artists/name") == "Test Artist"
+
+
+def test_album_entry_without_artist_id_omits_parent_and_artists() -> None:
+    album = Album(id="mock:a1", provider="mock", title="No Artist", track_count=1)
+
+    dumped = album_entry_from_album(album).model_dump(
+        mode="json", by_alias=True, exclude_none=True
+    )
+
+    assert dumped["album"] == "No Artist"
+    assert dumped["title"] == "No Artist"
+    assert dumped["artist"] == ""
+    assert dumped["artistId"] == ""
+    assert "parent" not in dumped
+    assert dumped["artists"] == []
+    assert dumped["song"] == []
+    assert dumped["isDir"] is True
+    assert dumped["isVideo"] is False
