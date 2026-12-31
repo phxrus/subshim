@@ -21,6 +21,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   January 1 midnight UTC, then `1970-01-01T00:00:00Z`. `subsonic_upstream`
   album, artist and playlist conversion now preserves these timestamps so
   aggregated entries use the same date logic (item 331, PR #530).
+- Aggregated album entries (`getAlbumList`, `getAlbumList2` including
+  `type=byGenre`, `search`/`search2`/`search3`, `getArtist` albums, and
+  `getStarred`/`getStarred2`) now also emit the Subsonic album fields
+  `album`, `title`, `parent`, `isDir`, `isVideo`, `song` and `artists`
+  (the album artist as a minimal ArtistID3 `{id, name}` reference) in JSON
+  and XML. Additive and OpenSubsonic-compatible; artist `albumCount`
+  remains an integer per the OpenSubsonic schema (item 318, PR #533).
 
 ### Fixed
 - Relayed `getSimilarSongs`/`getSimilarSongs2` fallback and `getTopSongs`

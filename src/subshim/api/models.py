@@ -368,32 +368,58 @@ class ArtistDetail(_CreatedDateMixin):
     album: list[AlbumEntry] = []
 
 
+class AlbumArtistEntry(BaseModel):
+    """Minimal ArtistID3 reference for an album's ``artists`` list."""
+
+    id: str
+    name: str
+
+
 class AlbumEntry(_CreatedDateMixin):
     id: str
     name: str
+    album: str = ""
+    title: str = ""
     coverArt: str | None = None
     artist: str
     artistId: str
+    parent: str | None = None
+    isDir: bool = True
+    isVideo: bool = False
     songCount: int = 0
     duration: int = 0
     year: int | None = None
     genre: str | None = None
+    artists: list[AlbumArtistEntry] = []
+    song: list[ChildEntry] = []
 
 
 def album_entry_from_album(album: Album) -> AlbumEntry:
     """Map an internal album to a Subsonic ``AlbumEntry``."""
+    artist_id = (
+        canonical_entity_id(album.artist_id, "artist") if album.artist_id else ""
+    )
+    artists = (
+        [AlbumArtistEntry(id=artist_id, name=album.artist)]
+        if artist_id and album.artist
+        else []
+    )
     return AlbumEntry(
         id=canonical_entity_id(album.id, "album"),
         name=album.title,
+        album=album.title,
+        title=album.title,
         coverArt=album.cover_url,
         artist=album.artist or "",
-        artistId=(
-            canonical_entity_id(album.artist_id, "artist") if album.artist_id else ""
-        ),
+        artistId=artist_id,
+        parent=artist_id or None,
+        isDir=True,
+        isVideo=False,
         songCount=album.track_count,
         duration=album.duration_seconds,
         year=album.year,
         genre=album.genre,
+        artists=artists,
         created=iso_created(
             album.created,
             album.year,

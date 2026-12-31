@@ -135,6 +135,24 @@ optional fields the provider does not supply are omitted. The local provider
 derives `roles` (`albumartist`, `artist`, `maincredit`) and `sortName` from its
 scanned folders.
 
+Album entries returned in `getAlbumList` (`albumList.album[]`),
+`getAlbumList2` (`albumList2.album[]`, including `type=byGenre`),
+`search`/`search2`/`search3` (`searchResult*.album[]`), `getArtist`
+(`artist.album[]`), and `getStarred`/`getStarred2` (`starred*.album[]`)
+carry the Subsonic/OpenSubsonic album fields: `id`, `name`, `album`, `title`,
+`coverArt`, `artist`, `artistId`, `parent`, `isDir`, `isVideo`, `songCount`,
+`duration`, `year`, `genre`, `artists`, `song` and `created` (`created` is
+always present; see
+[Required created/changed timestamps](#required-createdchanged-timestamps)).
+`album` and `title` mirror the album name; `parent` is the canonical artist
+id when the album has a known artist id (omitted otherwise); `isDir` is
+`true` and `isVideo` is `false`; `artists` is a list of minimal ArtistID3
+references (`id` and `name` only, the required fields) for the album artist
+when its id is known (empty otherwise); `song` is an array of song entries
+(empty for aggregated album lists). `created` is normalized as described
+above; artist `albumCount` values remain integers per the OpenSubsonic
+schema.
+
 ### Search
 
 |Method|Parameters|Description|
