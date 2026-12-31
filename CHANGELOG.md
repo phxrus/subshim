@@ -31,7 +31,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   local media responses expose `ETag` and `Last-Modified` consistently across
   full and Range requests, with post-tag `Content-Length`/Range and no
   per-request re-tagging; `download.enabled=false` remains pure passthrough
-  (item 317).
+  (item 317, PR #532).
 
 ## [1.12.0] - 2026-12-30
 
