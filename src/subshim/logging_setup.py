@@ -216,7 +216,6 @@ _AUTH_HEADER_RE = re.compile(
 )
 _BEARER_RE = re.compile(r"(?i)\b(?P<scheme>basic|bearer)\s+[A-Za-z0-9._~+/=-]+")
 _URL_USERINFO_RE = re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://)[^\s/@]+@")
-_JSON_KEY_SPAN_RE = re.compile(r'"(?:[^"\\\r\n]|\\.)*"\s*:')
 _PARAM_KEY_SPAN_RE = re.compile(r"(?P<prefix>^|[?&\s])(?P<key>[^=&\s]+)=")
 _STANDARD_RECORD_ATTRS = frozenset(
     {
@@ -299,15 +298,59 @@ def _configured_secrets() -> list[str]:
     return sorted((s for s in secrets if s and s != "***"), key=len, reverse=True)
 
 
+def _json_key_spans(text: str) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
+    stack: list[str] = []
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if char in "{[":
+            stack.append(char)
+            index += 1
+            continue
+        if char in "}]":
+            if stack:
+                stack.pop()
+            index += 1
+            continue
+        if char != '"':
+            index += 1
+            continue
+        start = index
+        index += 1
+        while index < len(text) and text[index] not in '"\r\n':
+            index += 2 if text[index] == "\\" else 1
+        if index >= len(text) or text[index] != '"':
+            index = start + 1
+            continue
+        index += 1
+        before = start - 1
+        while before >= 0 and text[before].isspace():
+            before -= 1
+        after = index
+        while after < len(text) and text[after].isspace():
+            after += 1
+        if (
+            stack
+            and stack[-1] == "{"
+            and before >= 0
+            and text[before] in "{,"
+            and after < len(text)
+            and text[after] == ":"
+        ):
+            spans.append((start, index))
+    return spans
+
+
 def _protected_key_spans(text: str) -> list[tuple[int, int]]:
-    spans = [match.span() for match in _JSON_KEY_SPAN_RE.finditer(text)]
+    spans = _json_key_spans(text)
     spans.extend(match.span("key") for match in _PARAM_KEY_SPAN_RE.finditer(text))
     return spans
 
 
 def _replace_configured_secret(text: str, secret: str) -> str:
-    prefix = r"(?<!\w)" if re.match(r"\w", secret[0]) else ""
-    suffix = r"(?!\w)" if re.match(r"\w", secret[-1]) else ""
+    prefix = r"(?<![^\W_])" if re.match(r"[^\W_]", secret[0]) else ""
+    suffix = r"(?![^\W_])" if re.match(r"[^\W_]", secret[-1]) else ""
     pattern = re.compile(rf"{prefix}{re.escape(secret)}{suffix}")
     spans = _protected_key_spans(text)
 

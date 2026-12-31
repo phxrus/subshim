@@ -320,7 +320,7 @@ def _user_secret_settings() -> Settings:
                 type="subsonic",
                 url="https://up.example",
                 username="user",
-                password="pass",
+                password="user_secret",
             )
         ],
         clients=[ClientConfig(username="user", password="pass")],
@@ -351,6 +351,9 @@ def test_configured_secrets_preserve_json_and_query_field_names(
             "p": "***",
         },
     }
+    assert json.loads(redact_text('{"user_secret": "user_secret"}')) == {
+        "user_secret": "***"
+    }
 
     query = (
         "/rest/search3?available_for_premium_users=true&user_info=ok&user-id=1"
@@ -361,6 +364,12 @@ def test_configured_secrets_preserve_json_and_query_field_names(
         "&u=***&p=***&t=***&s=***&password=***&token=***"
     )
     assert redact_text("connected as user with pass") == "connected as *** with ***"
+    assert redact_text('login failed for "user": bad') == 'login failed for "***": bad'
+    assert (
+        redact_text('trace back "user_secret": invalid') == 'trace back "***": invalid'
+    )
+    assert redact_text("note prefix_user_secret_suffix") == "note prefix_***_suffix"
+    assert redact_text("token scope x_user_secret") == "token scope x_***"
 
 
 def test_configured_secrets_preserve_structlog_field_names(
