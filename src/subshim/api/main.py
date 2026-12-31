@@ -14,6 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from subshim import __version__, build_commit
+from subshim.access_log import AccessLogSink
 from subshim.adapters.lrclib import LrclibClient
 from subshim.api.errors import SubsonicErrorMiddleware, register_error_handlers
 from subshim.api.routes import router as api_router
@@ -393,6 +394,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             name="playlist-sync-auto-update",
         )
 
+    access_log_sink: AccessLogSink | None = getattr(app.state, "access_log_sink", None)
+    if access_log_sink is not None:
+        try:
+            await access_log_sink.start()
+        except Exception as exc:
+            logger.warning(
+                "access_log_startup_failed",
+                error=str(exc) or type(exc).__name__,
+            )
+
     yield
 
     # Shutdown: platform-neutral graceful shutdown orchestration (B11).
@@ -402,6 +413,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         auto_update_stop=auto_update_stop,
         cache_sweep_task=cache_sweep_task,
         orphan_sweep_task=orphan_sweep_task,
+        access_log_sink=access_log_sink,
     )
 
 
@@ -412,6 +424,7 @@ async def _run_shutdown(
     auto_update_stop: asyncio.Event | None = None,
     cache_sweep_task: asyncio.Task[None] | None = None,
     orphan_sweep_task: asyncio.Task[None] | None = None,
+    access_log_sink: AccessLogSink | None = None,
 ) -> None:
     """Shut the server down gracefully (B11).
 
@@ -487,6 +500,8 @@ async def _run_shutdown(
         # shut-down one — this keeps independent server runs (e.g. across tests)
         # from polluting each other.
         _provider_registry = None
+        if access_log_sink is not None:
+            await _bounded_close(access_log_sink.stop(), timeout, "access_log")
         if _storage is not None:
             await _bounded_close(_storage.close(), timeout, "storage")
     finally:
@@ -624,11 +639,16 @@ class _RequestLoggingMiddleware:
     (query masked per R3, secrets scrubbed), ``status`` and ``dur`` (ms,
     one decimal). Applies to all routes including errors and 503s; suppressed
     when ``logging.access`` is false. No duplicate line: exactly one emit per
-    request, even on exceptions.
+    request, even on exceptions. When an optional persistent access-log sink
+    is configured, the same requests are enqueued as sanitized JSONL records
+    independently of ``logging.access``.
     """
 
-    def __init__(self, app: ASGIApp) -> None:
+    def __init__(
+        self, app: ASGIApp, *, access_log_sink: AccessLogSink | None = None
+    ) -> None:
         self.app = app
+        self.access_log_sink = access_log_sink
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -636,13 +656,16 @@ class _RequestLoggingMiddleware:
             return
 
         settings = get_settings()
+        stdout_enabled = settings.logging.access
+        sink = self.access_log_sink
 
         # Reject new HTTP requests once shutdown has begun so the bounded
         # drain can complete without new work arriving. The rejection is one
         # access-log INFO line with status=503 (R4/R7), not a WARN.
         if _shutting_down:
             started = time.perf_counter()
-            path = _access_path(scope)
+            path = _access_path(scope) if stdout_enabled else ""
+            body = b"Service Unavailable"
             await send(
                 {
                     "type": "http.response.start",
@@ -650,24 +673,33 @@ class _RequestLoggingMiddleware:
                     "headers": [[b"content-type", b"text/plain"]],
                 }
             )
-            await send({"type": "http.response.body", "body": b"Service Unavailable"})
-            if settings.logging.access:
+            await send({"type": "http.response.body", "body": body})
+            duration_ms = (time.perf_counter() - started) * 1000.0
+            if stdout_enabled:
                 logger.info(
                     "access",
                     method=str(scope.get("method", "")),
                     path=path,
                     status=503,
-                    dur=round((time.perf_counter() - started) * 1000, 1),
+                    dur=round(duration_ms, 1),
+                )
+            if sink is not None:
+                sink.log_request(
+                    scope,
+                    status=503,
+                    duration_ms=duration_ms,
+                    response_size=len(body),
                 )
             return
 
-        if not settings.logging.access:
+        if not stdout_enabled and sink is None:
             await self.app(scope, receive, send)
             return
 
-        masked_path = _access_path(scope)
+        masked_path = _access_path(scope) if stdout_enabled else ""
         started = time.perf_counter()
         response_status: int | None = None
+        response_size = 0
         logged = False
 
         def emit(status: int) -> None:
@@ -684,11 +716,16 @@ class _RequestLoggingMiddleware:
             )
 
         async def send_wrapper(message: Message) -> None:
-            nonlocal response_status
+            nonlocal response_status, response_size
             if message["type"] == "http.response.start":
                 response_status = int(message["status"])
-                emit(response_status)
+                if stdout_enabled:
+                    emit(response_status)
             await send(message)
+            if message["type"] == "http.response.body":
+                body = message.get("body")
+                if body:
+                    response_size += len(body)
 
         request_task: asyncio.Task[None] | None = None
         try:
@@ -697,12 +734,20 @@ class _RequestLoggingMiddleware:
                 _active_requests.add(request_task)
             await self.app(scope, receive, send_wrapper)
         except Exception:
-            if not logged:
+            if stdout_enabled and not logged:
                 emit(response_status or 500)
             raise
         finally:
-            if not logged:
+            if stdout_enabled and not logged:
                 emit(response_status or 500)
+            if sink is not None:
+                final_status = response_status if response_status is not None else 500
+                sink.log_request(
+                    scope,
+                    status=final_status,
+                    duration_ms=(time.perf_counter() - started) * 1000.0,
+                    response_size=response_size,
+                )
             if request_task is not None:
                 _active_requests.discard(request_task)
 
@@ -807,9 +852,16 @@ def create_app(config_path: Path | None = None) -> FastAPI:
     # the relay routes via request.app.state — no module-level singleton.
     app.state.upstream_state = UpstreamState()
     app.state.metrics = app_metrics
+    access_log_sink: AccessLogSink | None = None
+    if settings.logging.access_log.enabled:
+        access_log_sink = AccessLogSink(
+            Path(settings.logging.access_log.dir),
+            retention_days=settings.logging.access_log.retention_days,
+        )
+    app.state.access_log_sink = access_log_sink
     app.add_middleware(SubsonicErrorMiddleware)
     # Outermost so it records the status after error-layer envelope mapping.
-    app.add_middleware(_RequestLoggingMiddleware)
+    app.add_middleware(_RequestLoggingMiddleware, access_log_sink=access_log_sink)
     app.add_middleware(
         _MetricsMiddleware,
         metrics=app_metrics,

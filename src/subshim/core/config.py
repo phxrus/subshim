@@ -5,7 +5,7 @@ import math
 import os
 import platform
 from collections.abc import Mapping
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, ClassVar, Literal
 
 import yaml
@@ -142,6 +142,46 @@ class StorageConfig(BaseSettings):
     cover_cache_max_size: int = 536870912  # 512 MB
 
 
+class AccessLogConfig(BaseSettings):
+    """Persistent JSONL access log settings (ADR-0037)."""
+
+    model_config = SettingsConfigDict(extra="ignore")
+
+    enabled: bool = False
+    dir: str = ""
+    retention_days: int = 14
+
+    @field_validator("retention_days", mode="before")
+    @classmethod
+    def validate_retention_days_type(cls, v: Any) -> int:
+        if isinstance(v, bool):
+            raise ValueError(
+                f"logging.access_log.retention_days must be an integer >= 1, got {v!r}"
+            )
+        if isinstance(v, int):
+            return v
+        if isinstance(v, str):
+            try:
+                return int(v.strip())
+            except ValueError:
+                raise ValueError(
+                    "logging.access_log.retention_days must be an integer >= 1, "
+                    f"got {v!r}"
+                ) from None
+        raise ValueError(
+            f"logging.access_log.retention_days must be an integer >= 1, got {v!r}"
+        )
+
+    @field_validator("retention_days", mode="after")
+    @classmethod
+    def validate_retention_days(cls, v: int) -> int:
+        if v < 1:
+            raise ValueError(
+                f"logging.access_log.retention_days must be >= 1, got {v!r}"
+            )
+        return v
+
+
 class LoggingConfig(BaseSettings):
     level: str = "info"
     format: str = "console"
@@ -150,6 +190,7 @@ class LoggingConfig(BaseSettings):
     component_levels: dict[str, str] = Field(default_factory=dict)
     upstream_interval: int = 60
     access: bool = True
+    access_log: AccessLogConfig = Field(default_factory=AccessLogConfig)
 
     @model_validator(mode="before")
     @classmethod
@@ -632,6 +673,12 @@ class Settings(BaseSettings):
         else:
             effective_data_dir = "/data"
 
+        self.logging.access_log.dir = resolve_access_log_dir(
+            effective_data_dir,
+            self.logging.access_log.dir,
+            cwd=os.getcwd(),
+        )
+
         if explicit_cache and self.cache_dir:
             effective_cache_dir = _normalize_dir(self.cache_dir)
         else:
@@ -864,6 +911,43 @@ def _normalize_dir(value: str) -> str:
     """Strip trailing slashes while keeping the filesystem root intact."""
     stripped = value.rstrip("/")
     return stripped if stripped else "/" if value.startswith("/") else value
+
+
+def _looks_windows_path(value: str) -> bool:
+    """Return True for a Windows drive, UNC or backslash path string."""
+    if value.startswith("\\\\"):
+        return True
+    return bool(PureWindowsPath(value).drive)
+
+
+def resolve_access_log_dir(
+    data_dir: str,
+    explicit_dir: str,
+    *,
+    cwd: str | None = None,
+) -> str:
+    """Resolve the access-log directory (ADR-0037).
+
+    An empty ``logging.access_log.dir`` defaults to ``{data_dir}/logs/access``.
+    An explicit relative path is resolved against the process working
+    directory; an explicit absolute path is returned as-is. Pure path objects
+    keep POSIX and Windows path strings deterministic on every host.
+    """
+    working_dir = cwd if cwd is not None else os.getcwd()
+    if explicit_dir:
+        if _looks_windows_path(explicit_dir):
+            if PureWindowsPath(explicit_dir).is_absolute():
+                return explicit_dir
+            return (PureWindowsPath(working_dir) / explicit_dir).as_posix()
+        if PurePosixPath(explicit_dir).is_absolute():
+            return explicit_dir
+        if _looks_windows_path(working_dir):
+            return (PureWindowsPath(working_dir) / explicit_dir).as_posix()
+        return (PurePosixPath(working_dir) / explicit_dir).as_posix()
+
+    if _looks_windows_path(data_dir):
+        return (PureWindowsPath(data_dir) / "logs" / "access").as_posix()
+    return (PurePosixPath(data_dir) / "logs" / "access").as_posix()
 
 
 def _cache_dir_is_writable(path: Path) -> bool:

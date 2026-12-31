@@ -45,6 +45,11 @@ storage:
 logging:
   level: "info"
   format: "console"
+  # Optional persistent JSONL access log (ADR-0037), independent of logging.access.
+  # access_log:
+  #   enabled: false
+  #   dir: ""                    # empty = {effective data dir}/logs/access
+  #   retention_days: 14
 
 observability:
   metrics_enabled: true
