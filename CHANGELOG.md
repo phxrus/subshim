@@ -13,7 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `SUBSHIM_SUBSONIC__EXPOSE_PROVIDER_IDENTIFIERS`); setting it `false`
   suppresses provider-only emission. Enrichment-only fields such as `genres`
   stay enrichment-gated, provider values win over enrichment values, and all
-  other endpoints are unchanged (ADR-0036).
+  other endpoints are unchanged (ADR-0036, item 382, PR #541).
 
 ## [1.13.0] - 2026-12-31
 
