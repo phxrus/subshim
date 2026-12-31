@@ -66,6 +66,7 @@ NUMERIC_CONSTRAINTS: dict[tuple[str, ...], dict[str, Any]] = {
     ("playlist_sync", "interval_seconds"): {"exclusiveMinimum": 0},
     ("promote_min_rating",): {"minimum": 0, "maximum": 5},
     ("cache_ttl",): {"minimum": 0},
+    ("logging", "access_log", "retention_days"): {"minimum": 1},
 }
 
 ENUM_CONSTRAINTS: dict[tuple[str, ...], list[str]] = {

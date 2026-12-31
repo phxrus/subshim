@@ -174,6 +174,9 @@ INVALID_CONFIGS = [
     {"cache_ttl": -1},
     {"logging": {"level": "verbose"}},
     {"logging": {"format": "xml"}},
+    {"logging": {"access_log": {"retention_days": 0}}},
+    {"logging": {"access_log": {"retention_days": -1}}},
+    {"logging": {"access_log": {"retention_days": 1.5}}},
     {"storage_mode": "temp"},
 ]
 
@@ -204,6 +207,16 @@ VALID_CONFIGS = [
     {"cache_ttl": 0},
     {"logging": {"level": "warn"}},
     {"logging": {"format": "console"}},
+    {
+        "logging": {
+            "access_log": {
+                "enabled": True,
+                "dir": "/var/log/subshim",
+                "retention_days": 1,
+            }
+        }
+    },
+    {"logging": {"access_log": {"retention_days": 14}}},
     {"storage_mode": "persist"},
     {"upstream_type": "local"},
     {"data_dir": "/data"},

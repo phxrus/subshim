@@ -135,6 +135,11 @@ logging:
     - "httpcore"
     - "httpx2"
     - "httpcore2"
+  # Optional persistent JSONL access log (ADR-0037); opt-in, independent of logging.access.
+  # access_log:
+  #   enabled: false
+  #   dir: ""                    # empty = {effective data dir}/logs/access
+  #   retention_days: 14
 
 # observability - monitoring and metrics
 observability:
@@ -447,6 +452,9 @@ upstream client):
 |`logging.component_levels`|object|`{}`|per-component minimum level overrides, e.g. `{"relay": "debug"}`; keys are component names (last logger segment), values are any valid `logging.level`; case-insensitive. Env alias: `LOG_LEVEL_<COMPONENT>=debug`|
 |`logging.upstream_interval`|int|`60`|seconds between `upstream still down` WARN repeats while an upstream stays down; `0` disables still-down periodic logging (R5). First failure (`upstream unreachable`) and recovery (`upstream recovered`) are logged once per state change; JSON `state_event` keeps `upstream_unreachable`/`upstream_still_down`/`upstream_recovered`|
 |`logging.access`|bool|`true`|when `true`, emits one INFO access line per HTTP request (`method`, `path` with masked query params, `status`, `dur` ms); when `false`, no per-request access lines are emitted (errors still logged via error handlers)|
+|`logging.access_log.enabled`|bool|`false`|when `true`, enables the persistent JSONL access log (ADR-0037); independent of `logging.access` and `logging.level`; `false` creates no directory, file, queue or writer|
+|`logging.access_log.dir`|str|`""`|directory for daily `requests-YYYY-MM-DD.jsonl` files; empty = `{effective data dir}/logs/access` (for example `/data/logs/access`); relative paths resolve against the process working directory; absolute paths are used as-is|
+|`logging.access_log.retention_days`|int|`14`|UTC days of daily access log files to keep including today (`>= 1`); older matching files are deleted at startup and on each UTC day rollover|
 
 All logs go to stdout, except the MCP stdio server (`subshim mcp serve`),
 which writes them to stderr so stdout stays reserved for JSON-RPC. JSON lines
@@ -581,6 +589,87 @@ rendered as text in `console` format.
 Expected upstream errors are logged at warning/info without a traceback.
 Successful requests and upstream calls are debug-only, so `info` keeps normal
 operation quiet.
+
+### Persistent access log (`logging.access_log`)
+
+`logging.access_log` is an opt-in durable access trail (ADR-0037), independent
+of the stdout `logging.access` line and of Prometheus metrics. When
+`enabled: true`, every HTTP request handled by the app (including `/health`,
+`/metrics`, `/docs`, unknown paths, error responses and shutdown `503`
+rejections; excluding WebSocket and lifespan events) appends one JSON object
+line to a daily UTC file `requests-YYYY-MM-DD.jsonl` directly inside
+`logging.access_log.dir`:
+
+```yaml
+logging:
+  access_log:
+    enabled: true
+    dir: ""          # empty = {effective data dir}/logs/access
+    retention_days: 14
+```
+
+With an empty `dir`, the directory resolves to `{effective data dir}/logs/access`
+(for example `/data/logs/access` on Linux, or the Windows data directory
+under `%LOCALAPPDATA%/Subshim`). A non-empty relative path is resolved against
+the process working directory; an absolute path is used as-is. The directory
+is created only when `enabled: true`, with parents as needed. The access-log
+directory is not part of startup directory preflight: an unwritable or
+uncreatable directory logs a warning and does not fail startup or requests.
+`logging.access_log.retention_days` must be an integer `>= 1`; disable the
+feature with `enabled: false` rather than `retention_days: 0`.
+
+Each JSONL record has exactly these fields (no BOM, no header line, one
+object terminated by `\n`, UTF-8):
+
+| Field | Type | Value |
+|---|---|---|
+| `timestamp` | string | Request completion time in UTC, `YYYY-MM-DDTHH:MM:SS.mmmZ`; also selects the file's UTC date |
+| `client` | string | Direct peer IP without port (never `X-Forwarded-For`); `""` when unavailable |
+| `method` | string | HTTP method as received |
+| `path` | string | Request path only (no query string), sanitized |
+| `params` | object | Decoded query parameters; values sanitized strings, repeated names become arrays of strings, `{}` when absent |
+| `status` | int | HTTP status sent to the client (`500` if an exception escapes before a response starts, `503` for shutdown rejections) |
+| `duration_ms` | number | Non-negative request duration in milliseconds (fractional allowed) |
+| `response_size` | int | Non-negative response body bytes actually sent (counted from `http.response.body` chunks; `0` when none) |
+| `user_agent` | string | `User-Agent` header or `""`, sanitized |
+
+Example:
+
+```json
+{"timestamp":"2026-12-31T12:34:56.789Z","client":"192.0.2.10","method":"GET","path":"/rest/search3","params":{"u":"***","t":"***","s":"***","c":"my-client","v":"1.16.1","f":"json","query":"radiohead"},"status":200,"duration_ms":42.3,"response_size":18432,"user_agent":"MyClient/1.0"}
+```
+
+Files are opened lazily on the first record for a UTC day in append mode, so a
+same-day restart appends; when the UTC date changes the writer switches to the
+new day's file without a restart. Records are flushed as complete
+newline-terminated lines. Retention keeps today and the previous
+`retention_days - 1` UTC dates (at most `retention_days` files), deleting
+regular files directly in the directory whose names exactly match
+`requests-YYYY-MM-DD.jsonl` with a valid older date where
+`(today_utc - file_date).days >= retention_days`. Cleanup runs at startup and
+on each UTC day rollover; it never recurses or follows symlinks and leaves
+unrelated, malformed, future-dated and symlinked entries untouched. Cleanup
+errors are logged and do not fail requests or prevent logging.
+
+Sanitization is applied to every string before JSON encoding. Query parameter
+names match case-insensitively with `-`/`_` normalized: `p`, `t`, `s`,
+`password`, `token` and the existing logging scrubber credential keys and
+markers have their values replaced with `***`. The parameter names themselves
+are preserved, and non-credential values such as `c`, `v`, `f`, `id`, `query`,
+`albumId`, `artistId`, `limit` and `offset` remain visible. URL userinfo
+(`scheme://user:pass@host` -> `scheme://***@host`) and configured secret values
+(client/upstream passwords, tokens and usernames from settings/environment)
+are scrubbed from any logged string. Only `User-Agent` is recorded from
+request headers; `Authorization`, `Proxy-Authorization`, `Cookie` and
+`Set-Cookie` headers, request bodies and response bodies are never logged.
+The files contain privacy-sensitive metadata (IPs, paths, search terms, user
+agents): restrict access to the log directory and do not serve or share it.
+
+With `enabled: true`, the request path only enqueues the completed record to a
+bounded in-process queue; a dedicated background writer performs the appends
+off the event loop. Queue-full and write/open errors log warnings at a
+bounded rate and may drop records, but never change the request's status or
+body. `enabled: false` creates no directory, file, queue or writer task.
 
 ---
 
@@ -850,6 +939,9 @@ variables work without a double underscore.
 |`SUBSHIM_LOGGING__SUPPRESS`|logging.suppress|JSON array of logger names to drop (default `["httpx","httpcore","httpx2","httpcore2"]`)|
 |`SUBSHIM_LOGGING__UPSTREAM_INTERVAL`|logging.upstream_interval|seconds between `upstream still down` WARN repeats while an upstream stays down; `0` disables still-down periodic logging (R5)|
 |`SUBSHIM_LOGGING__ACCESS`|logging.access|`true` enables INFO access lines per HTTP request; `false` disables them (alias: `LOG_ACCESS=0`)|
+|`SUBSHIM_LOGGING__ACCESS_LOG__ENABLED`|logging.access_log.enabled|`true` enables the persistent JSONL access log (default `false`)|
+|`SUBSHIM_LOGGING__ACCESS_LOG__DIR`|logging.access_log.dir|access log directory (default `{effective data dir}/logs/access`; relative paths resolve against the working directory)|
+|`SUBSHIM_LOGGING__ACCESS_LOG__RETENTION_DAYS`|logging.access_log.retention_days|UTC days of access log files to keep including today (default `14`, must be >= 1)|
 |`SUBSHIM_LOGGING__COMPONENT_LEVELS`|logging.component_levels|per-component level overrides as a JSON object (alias per component: `LOG_LEVEL_<COMPONENT>=debug`)|
 |`SUBSHIM_OBSERVABILITY__METRICS_ENABLED`|observability.metrics_enabled|enable `/metrics`|
 |`SUBSHIM_OBSERVABILITY__METRICS_PATH`|observability.metrics_path|metrics endpoint path|
@@ -919,6 +1011,9 @@ of each checked writable directory (plugins are excluded). Mounted
 volumes/directories must be writable by uid 1000, because the container runs as
 uid 1000. Other CLI commands (`plugins list`, `library index`, …) do not run
 this preflight and still work with read-only data directories.
+`logging.access_log.dir` is not part of this preflight: when the persistent
+access log is enabled, its directory is created by the access-log sink at
+startup and directory failures are non-fatal warnings.
 
 ## Configuration CLI (`subshim config validate` / `dump`)
 
@@ -946,7 +1041,9 @@ file value wins over the matching plain environment variable. The `--host` /
   configuration passes full schema and cross-field validation. It also prints
   the effective directories (`cache_dir`, `storage.sqlite_path`,
   `storage.cover_cache_dir`, `download.downloads_dir`,
-  `download.persisted_dir`).
+  `download.persisted_dir`). `logging.access_log.dir` is resolved in the
+  effective configuration but is not created or path-validated by this
+  command.
 - Exits non-zero and prints **every** validation error, each with its
   configuration key path (for example `server.port: Input should be a valid
   integer`, `upstreams.0.ca_bundle: ...`, or `config: Value error, ...` for a
@@ -964,6 +1061,7 @@ file value wins over the matching plain environment variable. The `--host` /
 - Prints the effective merged configuration (all canonical sections and their
   defaults, after YAML and environment overlay) to stdout as parseable YAML;
   includes the effective `cache_dir`, `storage`, and `download` directories;
+  includes `logging.access_log` with its resolved `dir`;
   flat environment shortcut fields are resolved into their canonical
   sections and are not repeated as top-level keys.
 - All secret values are masked with `***` using the B8 masker

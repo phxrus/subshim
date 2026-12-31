@@ -1,5 +1,29 @@
 {
   "$defs": {
+    "AccessLogConfig": {
+      "additionalProperties": true,
+      "description": "Persistent JSONL access log settings (ADR-0037).",
+      "properties": {
+        "dir": {
+          "default": "",
+          "title": "Dir",
+          "type": "string"
+        },
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "retention_days": {
+          "default": 14,
+          "minimum": 1,
+          "title": "Retention Days",
+          "type": "integer"
+        }
+      },
+      "title": "AccessLogConfig",
+      "type": "object"
+    },
     "AuthConfig": {
       "additionalProperties": true,
       "description": "Authentication settings (docs/configuration.md).",
@@ -209,6 +233,9 @@
           "default": true,
           "title": "Access",
           "type": "boolean"
+        },
+        "access_log": {
+          "$ref": "#/$defs/AccessLogConfig"
         },
         "component_levels": {
           "additionalProperties": {
