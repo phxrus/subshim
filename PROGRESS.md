@@ -3,6 +3,48 @@
 Baseline: 2026-12-12, `main` at `4ddc0ed` — `ruff check`, `ruff format --check`,
 `mypy` and `pytest -q` are green (459 passed).
 
+### 2026-12-31 — Milestone 1.13.0 scope complete, release prep (CHANGELOG + roadmap + PROGRESS)
+
+Facts:
+- Milestone 1.13.0 scope complete on main; release-prep docs PR updates
+  CHANGELOG (`## [1.13.0] - 2026-12-31`), `docs/roadmap.md` (milestone 1.13.0
+  DONE with completion record) and this entry. Release: prepared only;
+  tag/PyPI/post-tag record pending (not tagged or released by this PR).
+- Owner decisions: e2794/e2816 (items 325/328; scope 325+317+318); e2875
+  (item 336; e2830/e2834, Advisor second opinion; scope extended with T4-T7:
+  331, 339, 340, 333).
+- Merged PRs since 1.12.0 (merge SHAs; each PR head had 7/7 CI green
+  including `windows`):
+  - #526 docs: open milestone 1.13.0 — `458dcd9852aaae0967bfac0e9f80e153a1b8cab4`
+  - #527 T1: getGenres endpoint and byGenre album list filter (item 325) —
+    `1f8f51e0cb3d0b3213d9bb4c8d46287ed567574b`
+  - #529 docs: roadmap 1.13.0 scope + T4-T7 + non-goals —
+    `4e2948d7aba1f71351203688fd061632b303099d`
+  - #530 T4: required OpenSubsonic created/changed dates (item 331) —
+    `f4143cb71b693691211057347ae7fc7d20c605c4`
+  - #531 docs: sync stale docs after getGenres/byGenre merge —
+    `62fe2e7363c8f684137c1e9f3d1d32a88eb0edd8`
+  - #532 T2: FLAC-in-MP4 stream cache tagging and content-type (item 317) —
+    `621a92af91d9e9cbdd8de5dea90e26bbc3102c8a`
+  - #533 T3: OpenSubsonic album entry fields for aggregated album lists (item
+    318) — `f4125f764c419605ad16915ce9056d860eff843e`
+  - #534 T5: canonicalize nested upstream IDs in relayed song lists (item
+    339) — `3b7dc2c83ba786fa1d3bf2a121d05c61ecfbccc3`
+  - #535 T6: OpenSubsonic name with title fallback (item 340) —
+    `30194c7b4143abfd8de59f32dfef977636f16f9f`
+  - #536 T7: bare upstream ID fallback in getSong/getCoverArt/scrobble (item
+    333) — `1f52e3e342e4bdc232d4a53021c8ad23d951e538`
+  - #537 chore: bump Zvuk provider pin to 0.3.0 —
+    `dcba881b0684d4c183c9842a28177281d8e41f52`
+- Post-tag checklist from `docs/release.md` ("Verifying a release" and
+  "Release record") pending: PyPI metadata/install, wheel commit id,
+  GitHub Release assets and `SHA256SUMS`, `X.Y.Z`/`vX.Y.Z` same digest plus
+  OCI labels, clean-venv conformance gate; record annotated tag object SHA
+  and target commit, CI run id and release workflow run id, PyPI filenames
+  and sha256 hashes, GitHub Release URL and asset names, image digest and
+  labels check, conformance output link. No tag or release performed by this
+  docs PR.
+
 ### 2026-12-31 — Milestone 1.13.0 scope updated (T4-T7 added)
 
 Facts:

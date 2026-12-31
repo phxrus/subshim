@@ -4,13 +4,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-31
+
 ### Added
 - `/rest/getGenres` (OpenSubsonic-compatible `genres.genre[]` with `value`,
   `songCount`, `albumCount`) and `getAlbumList2?type=byGenre&genre=...`
   (case-insensitive genre filter over the aggregated album list, preserving
   title order and existing offset/size slicing). Additive change approved by
   the owner (e2794); no `plugin_api` change and no new `ProviderFeature`, so
-  providers need no changes: item 325.
+  providers need no changes (item 325, PR #527).
 - OpenSubsonic album, artist and playlist responses now always emit their
   required timestamps in JSON and XML: `created` on AlbumID3 /
   AlbumID3WithSongs (`AlbumEntry` / `AlbumDetail`) and ArtistID3 /
