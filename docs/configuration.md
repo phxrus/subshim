@@ -797,6 +797,7 @@ variables work without a double underscore.
 |`SUBSHIM_CLIENT_PASS`|clients[0].password|player password|
 |`SUBSHIM_CLIENT_PASS_FILE`|client password (file)|path to a file whose content (exactly one trailing newline stripped) is the client password; wins over `SUBSHIM_CLIENT_PASS`; a missing, unreadable or empty file fails config load naming the variable and path, never the secret|
 |`SUBSHIM_AUTH__GUEST_MODE`|auth.guest_mode|accept missing or arbitrary credentials as the synthetic `guest` user (default `false`); UNSAFE for public exposure|
+|`SUBSHIM_SUBSONIC__EXPOSE_PROVIDER_IDENTIFIERS`|subsonic.expose_provider_identifiers|emit provider-sourced `isrc` and `musicBrainzId` on `search3` song entries when the provider supplied them, independent of enrichment (default `true`)|
 |`SUBSHIM_DATA_DIR`|data_dir|state directory: `library.db`, `covers/` (media falls back here if `/cache` is unavailable)|
 |`SUBSHIM_CACHE_DIR`|cache_dir|media cache directory (default: `/cache` when it exists and is writable, else the effective data directory)|
 |`SUBSHIM_PLUGINS_DIR`|— (environment only)|plugin directory: appended to the end of `sys.path` before plugin discovery for both `subshim.providers` and `subshim.enrichers` (baked as `/plugins` in the image); default target for `subshim plugins sync --target`; unset or empty/whitespace disables the loader; a missing directory is ignored|
@@ -1432,6 +1433,36 @@ disabled, no enricher is enabled, or the track id is unknown; enricher failures
 are printed from the isolated result and the command still exits zero. See
 [docs/plugin-api/enricher.md](plugin-api/enricher.md#manual-trigger-subshim-enrich)
 for the plugin-facing details.
+
+---
+## Subsonic response identifiers (`subsonic`)
+
+`subsonic.expose_provider_identifiers` controls additive provider-sourced
+identifiers on `/rest/search3` song entries (ADR-0036). When `true` (default),
+search3 emits `isrc` from `Track.isrc` and `musicBrainzId` from
+`Track.musicbrainz_trackid` (trimmed) when the provider supplied them, without
+enabling enrichment. Absent, `None` or whitespace-only values omit the field.
+Both fields remain strings.
+
+The switch is independent of `enrichment.enabled`. It lifts the
+`has_subsonic_values` gate only for `isrc` and `musicBrainzId`; `genres` and
+other enrichment-only fields stay gated as before. Provider values win over
+enrichment values when both exist. Setting the switch to `false` suppresses
+provider-only emission while keeping existing enrichment-sourced behavior. All
+other endpoints are unchanged.
+
+```yaml
+subsonic:
+  expose_provider_identifiers: true
+```
+
+|Field|Type|Default|What it does|
+|---|---|---|---|
+|`subsonic.expose_provider_identifiers`|bool|`true`|emit provider-sourced `isrc` and `musicBrainzId` on `search3` song entries when the provider supplied them, independent of enrichment|
+
+Environment variable:
+
+- `SUBSHIM_SUBSONIC__EXPOSE_PROVIDER_IDENTIFIERS`
 
 ---
 ## Cover cache (`storage.cover_cache_*`)

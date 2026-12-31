@@ -604,6 +604,21 @@ field. Malformed, partial, or absent enrichment never breaks responses; fields
 with no value are omitted. Enrichment `genre` and `year` are not exposed in
 Subsonic song objects.
 
+In `search3` song entries only, `isrc` and `musicBrainzId` are also emitted
+from the provider-supplied `Track` fields (`Track.isrc` and
+`Track.musicbrainz_trackid`, trimmed) when `subsonic.expose_provider_identifiers`
+is `true` (default). This is independent of `enrichment.enabled`: it lifts the
+`has_subsonic_values` enrichment gate for these two fields only and does not
+expose enrichment-only fields such as `genres`, which stay enrichment-gated.
+Provider values win over enrichment values when both exist. Absent, `None` or
+whitespace-only values omit the field; an empty string is never emitted. Both
+fields remain strings. When `subsonic.expose_provider_identifiers` is `false`,
+provider-sourced identifiers are not emitted independently of enrichment and
+enrichment-sourced values keep their existing behavior. All other endpoints
+(`search`, `search2`, `getSong`, album songs, `getMusicDirectory`, starred,
+random and genre songs, playlist entries, similar songs and relayed
+responses) are unchanged.
+
 ### search3
 
 ```json

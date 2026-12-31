@@ -47,6 +47,7 @@ _CONFIG_SECTIONS: tuple[str, ...] = (
     "download",
     "circuit_breaker",
     "enrichment",
+    "subsonic",
     "library",
     "playlist_sync",
 )

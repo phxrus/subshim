@@ -19,6 +19,7 @@ from subshim.api.models import (
     child_entry_from_track,
 )
 from subshim.api.routers.browse import _music_folder_ids
+from subshim.core.config import get_settings
 from subshim.services.library import ProviderUnavailableError
 
 router: APIRouter = APIRouter()
@@ -41,6 +42,7 @@ async def _search_payload(
     album_count: int,
     album_offset: int,
     music_folder_ids: list[str] | None = None,
+    expose_provider_identifiers: bool = False,
 ) -> SearchResult3 | Response:
     library = routes.get_library()
     capped_song_count = min(song_count, MAX_SONG_COUNT)
@@ -72,7 +74,12 @@ async def _search_payload(
         ],
         album=[album_entry_from_album(album) for album in result.albums[:album_count]],
         song=[
-            child_entry_from_track(track, hires=hires.get(track.id)) for track in songs
+            child_entry_from_track(
+                track,
+                hires=hires.get(track.id),
+                expose_provider_identifiers=expose_provider_identifiers,
+            )
+            for track in songs
         ],
     )
 
@@ -131,6 +138,7 @@ async def search3(
         album_count=albumCount,
         album_offset=albumOffset,
         music_folder_ids=_music_folder_ids(musicFolderId),
+        expose_provider_identifiers=get_settings().subsonic.expose_provider_identifiers,
     )
     if isinstance(payload, Response):
         return payload

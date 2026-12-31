@@ -4,7 +4,7 @@
 Dev-only tool. The schema is JSON Schema 2020-12 and describes every key of
 the effective configuration (server, upstreams, clients, auth, storage,
 logging, observability, path_templates, tagging, lyrics, negative_cache,
-download, circuit_breaker, enrichment, library, playlist_sync plus the flat
+download, circuit_breaker, enrichment, subsonic, library, playlist_sync plus the flat
 SUBSHIM_* fields), as implemented in src/subshim/core/config.py.
 
 Run without arguments to (re)generate the committed schema:
@@ -41,7 +41,7 @@ SCHEMA_DESCRIPTION = (
     "in src/subshim/core/config.py by scripts/generate_config_schema.py. "
     "Covers all config keys (server, upstreams, clients, auth, storage, "
     "logging, observability, path_templates, tagging, lyrics, negative_cache, "
-    "download, circuit_breaker, enrichment, library, playlist_sync) plus the "
+    "download, circuit_breaker, enrichment, subsonic, library, playlist_sync) plus the "
     "flat SUBSHIM_* environment fields. Unknown keys are allowed (forward "
     "compat; they are warnings at load time, not errors). Regenerate with "
     "scripts/generate_config_schema.py after any config-model change."

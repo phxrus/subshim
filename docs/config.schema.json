@@ -540,6 +540,19 @@
       "title": "StorageConfig",
       "type": "object"
     },
+    "SubsonicConfig": {
+      "additionalProperties": true,
+      "description": "Inbound Subsonic response options (docs/configuration.md).",
+      "properties": {
+        "expose_provider_identifiers": {
+          "default": true,
+          "title": "Expose Provider Identifiers",
+          "type": "boolean"
+        }
+      },
+      "title": "SubsonicConfig",
+      "type": "object"
+    },
     "TaggingConfig": {
       "additionalProperties": true,
       "properties": {
@@ -684,7 +697,7 @@
   "$id": "https://subshim.org/config.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": true,
-  "description": "Subshim effective configuration schema, generated from the config model in src/subshim/core/config.py by scripts/generate_config_schema.py. Covers all config keys (server, upstreams, clients, auth, storage, logging, observability, path_templates, tagging, lyrics, negative_cache, download, circuit_breaker, enrichment, library, playlist_sync) plus the flat SUBSHIM_* environment fields. Unknown keys are allowed (forward compat; they are warnings at load time, not errors). Regenerate with scripts/generate_config_schema.py after any config-model change.",
+  "description": "Subshim effective configuration schema, generated from the config model in src/subshim/core/config.py by scripts/generate_config_schema.py. Covers all config keys (server, upstreams, clients, auth, storage, logging, observability, path_templates, tagging, lyrics, negative_cache, download, circuit_breaker, enrichment, subsonic, library, playlist_sync) plus the flat SUBSHIM_* environment fields. Unknown keys are allowed (forward compat; they are warnings at load time, not errors). Regenerate with scripts/generate_config_schema.py after any config-model change.",
   "properties": {
     "auth": {
       "$ref": "#/$defs/AuthConfig"
@@ -812,6 +825,9 @@
       ],
       "title": "Storage Mode",
       "type": "string"
+    },
+    "subsonic": {
+      "$ref": "#/$defs/SubsonicConfig"
     },
     "tagging": {
       "$ref": "#/$defs/TaggingConfig"

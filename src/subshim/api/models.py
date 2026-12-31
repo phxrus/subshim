@@ -271,6 +271,7 @@ def child_entry_from_track(
     parent: str | None = None,
     starred: str | None = None,
     hires: HiresInfo | None = None,
+    expose_provider_identifiers: bool = False,
 ) -> ChildEntry:
     """Map an internal track to a Subsonic ``ChildEntry``."""
     enrichment = read_enrichment_values(track.extra)
@@ -288,6 +289,9 @@ def child_entry_from_track(
         )
         if not genres:
             genres = None
+    elif expose_provider_identifiers:
+        musicbrainz_id = _optional_text(track.musicbrainz_trackid)
+        isrc = _optional_text(track.isrc)
     return ChildEntry(
         id=track.id,
         title=track.title,

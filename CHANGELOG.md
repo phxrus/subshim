@@ -4,6 +4,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- `search3` song entries now emit `isrc` from `Track.isrc` and
+  `musicBrainzId` from `Track.musicbrainz_trackid` (trimmed, omitted when
+  absent/empty/whitespace) when the provider supplied them, independent of
+  enrichment. Controlled by the new `subsonic.expose_provider_identifiers`
+  boolean config key (default `true`; env
+  `SUBSHIM_SUBSONIC__EXPOSE_PROVIDER_IDENTIFIERS`); setting it `false`
+  suppresses provider-only emission. Enrichment-only fields such as `genres`
+  stay enrichment-gated, provider values win over enrichment values, and all
+  other endpoints are unchanged (ADR-0036, item 382, PR #541).
+
 ## [1.13.0] - 2026-12-31
 
 ### Added
