@@ -34,7 +34,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   native song-bearing responses fall back to `title` when the provider name
   is absent or blank, then to the entity `id`, then `Unknown`. Album
   entries/details use the same fallback; playlist entries and playlist
-  details keep the playlist name untouched (item 340).
+  details keep the playlist name untouched (item 340, PR #535).
 
 ### Fixed
 - Cached stream/download files now derive their extension and serving
