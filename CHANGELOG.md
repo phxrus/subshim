@@ -4,6 +4,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+- Configured-secret log redaction now matches whole tokens and preserves JSON
+  and query field names (for example `available_for_premium_users` and
+  `user_info` are no longer mangled) while still masking secret values and
+  credential parameters (`u`, `p`, `t`, `s`, `password`, `token`).
+
 ## [1.14.0] - 2027-01-01
 
 ### Added

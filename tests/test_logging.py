@@ -312,6 +312,88 @@ def test_configured_secrets_are_redacted(
         assert secret not in redacted
 
 
+def _user_secret_settings() -> Settings:
+    return Settings(
+        upstreams=[
+            UpstreamConfig(
+                name="up",
+                type="subsonic",
+                url="https://up.example",
+                username="user",
+                password="pass",
+            )
+        ],
+        clients=[ClientConfig(username="user", password="pass")],
+        _env_file=None,  # type: ignore[call-arg]
+    )
+
+
+def test_configured_secrets_preserve_json_and_query_field_names(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(config_module, "settings", _user_secret_settings())
+
+    payload = json.dumps(
+        {
+            "available_for_premium_users": True,
+            "user_info": {
+                "available_for_premium_users": True,
+                "u": "user",
+                "p": "pass",
+            },
+        }
+    )
+    assert json.loads(redact_text(payload)) == {
+        "available_for_premium_users": True,
+        "user_info": {
+            "available_for_premium_users": True,
+            "u": "***",
+            "p": "***",
+        },
+    }
+
+    query = (
+        "/rest/search3?available_for_premium_users=true&user_info=ok&user-id=1"
+        "&u=user&p=pass&t=tok&s=salt&password=pass&token=pass"
+    )
+    assert redact_text(query) == (
+        "/rest/search3?available_for_premium_users=true&user_info=ok&user-id=1"
+        "&u=***&p=***&t=***&s=***&password=***&token=***"
+    )
+    assert redact_text("connected as user with pass") == "connected as *** with ***"
+
+
+def test_configured_secrets_preserve_structlog_field_names(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(config_module, "settings", _user_secret_settings())
+    configure_logging(LoggingConfig(level="debug", format="json", suppress=[]))
+
+    structlog.get_logger("subshim.tests").info(
+        "masking_probe",
+        available_for_premium_users=True,
+        user_info={
+            "available_for_premium_users": True,
+            "u": "user",
+            "password": "pass",
+        },
+        url="/rest/search3?available_for_premium_users=true&u=user&p=pass",
+    )
+
+    events = _json_events(capsys.readouterr().out)
+    event = next(item for item in events if item["event"] == "masking_probe")
+    assert event["available_for_premium_users"] is True
+    assert event["user_info"] == {
+        "available_for_premium_users": True,
+        "u": "***",
+        "password": "***",
+    }
+    assert event["url"] == (
+        "/rest/search3?available_for_premium_users=true&u=***&p=***"
+    )
+
+
 def test_redact_text_without_loaded_settings(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

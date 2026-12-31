@@ -216,6 +216,8 @@ _AUTH_HEADER_RE = re.compile(
 )
 _BEARER_RE = re.compile(r"(?i)\b(?P<scheme>basic|bearer)\s+[A-Za-z0-9._~+/=-]+")
 _URL_USERINFO_RE = re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://)[^\s/@]+@")
+_JSON_KEY_SPAN_RE = re.compile(r'"(?:[^"\\\r\n]|\\.)*"\s*:')
+_PARAM_KEY_SPAN_RE = re.compile(r"(?P<prefix>^|[?&\s])(?P<key>[^=&\s]+)=")
 _STANDARD_RECORD_ATTRS = frozenset(
     {
         "args",
@@ -297,6 +299,27 @@ def _configured_secrets() -> list[str]:
     return sorted((s for s in secrets if s and s != "***"), key=len, reverse=True)
 
 
+def _protected_key_spans(text: str) -> list[tuple[int, int]]:
+    spans = [match.span() for match in _JSON_KEY_SPAN_RE.finditer(text)]
+    spans.extend(match.span("key") for match in _PARAM_KEY_SPAN_RE.finditer(text))
+    return spans
+
+
+def _replace_configured_secret(text: str, secret: str) -> str:
+    prefix = r"(?<!\w)" if re.match(r"\w", secret[0]) else ""
+    suffix = r"(?!\w)" if re.match(r"\w", secret[-1]) else ""
+    pattern = re.compile(rf"{prefix}{re.escape(secret)}{suffix}")
+    spans = _protected_key_spans(text)
+
+    def replace(match: re.Match[str]) -> str:
+        start, end = match.span()
+        if any(left <= start and end <= right for left, right in spans):
+            return match.group(0)
+        return "***"
+
+    return pattern.sub(replace, text)
+
+
 def redact_text(text: str) -> str:
     """Scrub credential values and auth headers from ``text``."""
     redacted = _SECRET_PARAM_RE.sub(
@@ -307,7 +330,7 @@ def redact_text(text: str) -> str:
     redacted = _BEARER_RE.sub(lambda m: f"{m.group('scheme')} ***", redacted)
     redacted = _URL_USERINFO_RE.sub(r"\1***@", redacted)
     for secret in _configured_secrets():
-        redacted = redacted.replace(secret, "***")
+        redacted = _replace_configured_secret(redacted, secret)
     return redacted
 
 

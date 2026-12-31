@@ -454,6 +454,75 @@ def test_configured_secrets_and_url_userinfo_are_scrubbed(
         assert secret not in serialized
 
 
+def test_configured_secrets_preserve_access_log_field_names(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = _settings(clients=[{"username": "user", "password": "pass"}])
+    monkeypatch.setattr(config_module, "settings", settings)
+    scope = _scope(
+        path="/rest/search3",
+        query=(
+            b"available_for_premium_users=true&user_info=ok&user-id=1"
+            b"&u=user&p=pass&t=token123&s=salt12&password=pass&token=token123"
+            b"&fields=%7B%22available_for_premium_users%22%3Atrue%2C"
+            b"%22user_info%22%3A%22ok%22%7D"
+        ),
+    )
+    record = build_access_record(
+        scope,
+        status=200,
+        duration_ms=1.0,
+        response_size=0,
+        timestamp=dt.datetime(2026, 12, 31, tzinfo=dt.UTC),
+    )
+    assert list(record) == [
+        "timestamp",
+        "client",
+        "method",
+        "path",
+        "params",
+        "status",
+        "duration_ms",
+        "response_size",
+        "user_agent",
+    ]
+    assert record["path"] == "/rest/search3"
+    assert record["params"] == {
+        "available_for_premium_users": "true",
+        "user_info": "ok",
+        "user-id": "1",
+        "u": "***",
+        "p": "***",
+        "t": "***",
+        "s": "***",
+        "password": "***",
+        "token": "***",
+        "fields": '{"available_for_premium_users":true,"user_info":"ok"}',
+    }
+    serialized = json.dumps(record)
+    for secret in ("token123", "salt12"):
+        assert secret not in serialized
+
+
+def test_middleware_access_path_preserves_field_names_with_configured_secrets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = _settings(clients=[{"username": "user", "password": "pass"}])
+    app = _middleware_app(None, settings=settings, monkeypatch=monkeypatch)
+    with TestClient(app) as client, capture_logs() as logs:
+        response = client.get(
+            "/ok?available_for_premium_users=true&user_info=ok&user-id=1"
+            "&u=user&p=pass&t=token123&s=salt12&password=pass&token=token123"
+        )
+        assert response.status_code == 200
+    access_events = [event for event in logs if event["event"] == "access"]
+    assert len(access_events) == 1
+    assert access_events[0]["path"] == (
+        "/ok?available_for_premium_users=true&user_info=ok&user-id=1"
+        "&u=***&p=***&t=***&s=***&password=***&token=***"
+    )
+
+
 def test_request_and_response_bodies_and_auth_headers_are_not_in_record() -> None:
     scope = _scope(
         method="POST",
