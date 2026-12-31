@@ -50,12 +50,13 @@ curl "${common[@]}" "${BASE_URL}/rest/search3.view" \
 [ "$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['subsonic-response']['status'])" "${tmp}/search.json")" = "ok" ] || fail "search3 status != ok"
 echo "search3 status=ok"
 
-FLAC_PATH="Fake Artist/Fake Song.mp3"
+FLAC_PATH="Fake Artist/Fake Song.flac"
 # Both modes use the local provider, whose track ids are
 # local:<relative path of the fixture file> — i.e.
 # local:Fake Artist/Fake Album/01 - Fake Song.flac. download_track renders
-# {artist}/{title} + .mp3 → Fake Artist/Fake Song.mp3, which is what FLAC_PATH
-# checks. All API calls (star, setRating) must use the real track id.
+# {artist}/{title} + the container suffix derived from the provider handle
+# content type (audio/flac) → Fake Artist/Fake Song.flac, which is what
+# FLAC_PATH checks. All API calls (star, setRating) must use the real track id.
 TRACK_ID="local:Fake Artist/Fake Album/01 - Fake Song.flac"
 
 echo "search3: TRACK_ID=${TRACK_ID}"
