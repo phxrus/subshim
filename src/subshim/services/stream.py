@@ -10,6 +10,7 @@ from collections.abc import AsyncIterator
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from email.utils import formatdate
 from pathlib import Path
 from typing import Any, cast
 
@@ -62,13 +63,63 @@ class DownloadValidationError(RuntimeError):
     def __init__(
         self, reason: str, *, expected_bytes: int | None, actual_bytes: int
     ) -> None:
-        self.reason = reason
-        self.expected_bytes = expected_bytes
-        self.actual_bytes = actual_bytes
         super().__init__(
             f"Download validation failed ({reason}): "
             f"expected {expected_bytes} bytes, got {actual_bytes}"
         )
+        self.reason = reason
+        self.expected_bytes = expected_bytes
+        self.actual_bytes = actual_bytes
+
+
+_SUFFIX_BY_CONTENT_TYPE = {
+    "audio/mpeg": ".mp3",
+    "audio/mp3": ".mp3",
+    "audio/flac": ".flac",
+    "audio/x-flac": ".flac",
+    "audio/mp4": ".mp4",
+    "audio/x-m4a": ".m4a",
+    "audio/m4a": ".m4a",
+    "audio/ogg": ".ogg",
+    "audio/opus": ".opus",
+    "audio/wav": ".wav",
+    "audio/x-wav": ".wav",
+}
+
+_CONTENT_TYPE_BY_SUFFIX = {
+    ".flac": "audio/flac",
+    ".mp3": "audio/mpeg",
+    ".mp4": "audio/mp4",
+    ".m4a": "audio/mp4",
+    ".m4b": "audio/mp4",
+    ".ogg": "audio/ogg",
+    ".opus": "audio/opus",
+    ".wav": "audio/wav",
+}
+
+
+def _download_suffix(handle: Any, quality: Quality | None) -> str:
+    """Pick the download suffix from the provider handle's container first.
+
+    Providers may expose an explicit ``extension``; otherwise map
+    ``StreamHandle.content_type``. Only fall back to the requested quality
+    when neither identifies a supported container (for providers/handles
+    that do not report content type).
+    """
+    extension = getattr(handle, "extension", None)
+    if isinstance(extension, str):
+        normalized = extension.strip().lower()
+        if normalized and not normalized.startswith("."):
+            normalized = "." + normalized
+        if normalized in _CONTENT_TYPE_BY_SUFFIX:
+            return normalized
+    content_type = getattr(handle, "content_type", None)
+    if isinstance(content_type, str):
+        media_type = content_type.split(";", 1)[0].strip().lower()
+        suffix = _SUFFIX_BY_CONTENT_TYPE.get(media_type)
+        if suffix is not None:
+            return suffix
+    return ".flac" if quality == Quality.LOSSLESS else ".mp3"
 
 
 def _existing_ancestor(path: Path) -> Path:
@@ -238,6 +289,10 @@ async def _slice_handle(
     ranged = StreamHandle(ranged_iterator(), handle.content_type, length)
     ranged.status_code = 206  # type: ignore[attr-defined]
     ranged.content_range = content_range  # type: ignore[attr-defined]
+    for attr in ("etag", "last_modified"):
+        value = getattr(handle, attr, None)
+        if value is not None:
+            setattr(ranged, attr, value)
     return ranged
 
 
@@ -576,23 +631,23 @@ class StreamService:
 
         # Determine content-type by extension
         suffix = full_path.suffix.lower()
-        content_type_map = {
-            ".flac": "audio/flac",
-            ".mp3": "audio/mpeg",
-            ".m4a": "audio/mp4",
-            ".ogg": "audio/ogg",
-            ".opus": "audio/opus",
-            ".wav": "audio/wav",
-        }
-        content_type = content_type_map.get(suffix, "application/octet-stream")
-        content_length = full_path.stat().st_size
+        content_type = _CONTENT_TYPE_BY_SUFFIX.get(suffix, "application/octet-stream")
+        stat_result = full_path.stat()
+        content_length = stat_result.st_size
 
         async def file_iterator() -> AsyncIterator[bytes]:
             async with aiofiles.open(full_path, "rb") as f:
                 while chunk := await f.read(8192):
                     yield chunk
 
-        return StreamHandle(file_iterator(), content_type, content_length)
+        handle = StreamHandle(file_iterator(), content_type, content_length)
+        handle.etag = (  # type: ignore[attr-defined]
+            f'"{stat_result.st_size:x}-{stat_result.st_mtime_ns:x}"'
+        )
+        handle.last_modified = formatdate(  # type: ignore[attr-defined]
+            stat_result.st_mtime, usegmt=True
+        )
+        return handle
 
     async def get_cover(self, cover_id: str) -> bytes | None:
         """Get cover art by ID, caching it on disk.
@@ -982,37 +1037,21 @@ class StreamService:
         template = settings.path_template or "{artist}/{title}"
         rendered = PathTemplate(template).render(track)
 
-        # File suffix
-        suffix = ".flac" if quality == Quality.LOSSLESS else ".mp3"
-        if not str(rendered).endswith(suffix):
-            rendered = rendered.with_suffix(suffix)
-
-        rel_path = str(rendered)
-
-        # Download path
+        # Download path. The suffix is provisional until the provider handle
+        # is open: the free-space guard runs before opening a provider stream,
+        # then the handle's container/content type decides the real suffix.
         downloads_dir = Path(settings.download.downloads_dir)
-        final_path = downloads_dir / rel_path
-        if not _has_min_free_space(final_path, settings.download.min_free_bytes):
+        provisional = rendered
+        provisional_suffix = ".flac" if quality == Quality.LOSSLESS else ".mp3"
+        if not str(provisional).endswith(provisional_suffix):
+            provisional = provisional.with_suffix(provisional_suffix)
+        if not _has_min_free_space(
+            downloads_dir / str(provisional), settings.download.min_free_bytes
+        ):
             raise InsufficientSpaceError(
                 f"Insufficient free space for download in {downloads_dir}: "
                 f"requires at least {settings.download.min_free_bytes} free bytes"
             )
-        downloads_dir.mkdir(parents=True, exist_ok=True)
-        final_path.parent.mkdir(parents=True, exist_ok=True)
-
-        part_path = final_path.with_suffix(final_path.suffix + ".part")
-        tag_path = final_path.with_name(
-            final_path.stem + ".tagging" + final_path.suffix
-        )
-
-        # These temp paths belong to an active download: the orphan sweep must
-        # never delete them even if they are older than the threshold.
-        self._active_temp_paths.add(part_path)
-        self._active_temp_paths.add(tag_path)
-
-        def _release_temp_paths() -> None:
-            self._active_temp_paths.discard(part_path)
-            self._active_temp_paths.discard(tag_path)
 
         # Stream the download into a temporary .part file
         stream_handle = await call_provider(
@@ -1020,36 +1059,59 @@ class StreamService:
         )
         expected_bytes: int | None = getattr(stream_handle, "content_length", None)
         try:
-            async with aiofiles.open(part_path, "wb") as f:
-                async for chunk in stream_handle:
-                    await f.write(chunk)
-                    progress.bytes_downloaded += len(chunk)
-            reason, actual_bytes = _download_validation_reason(
-                part_path, expected_bytes
+            suffix = _download_suffix(stream_handle, quality)
+            if not str(rendered).endswith(suffix):
+                rendered = rendered.with_suffix(suffix)
+            rel_path = str(rendered)
+            final_path = downloads_dir / rel_path
+            downloads_dir.mkdir(parents=True, exist_ok=True)
+            final_path.parent.mkdir(parents=True, exist_ok=True)
+
+            part_path = final_path.with_suffix(final_path.suffix + ".part")
+            tag_path = final_path.with_name(
+                final_path.stem + ".tagging" + final_path.suffix
             )
-            if reason is not None:
-                logger.warning(
-                    "download_validation_failed",
-                    provider=provider.id,
+
+            # These temp paths belong to an active download: the orphan sweep
+            # must never delete them even if older than the threshold.
+            self._active_temp_paths.add(part_path)
+            self._active_temp_paths.add(tag_path)
+
+            def _release_temp_paths() -> None:
+                self._active_temp_paths.discard(part_path)
+                self._active_temp_paths.discard(tag_path)
+
+            try:
+                async with aiofiles.open(part_path, "wb") as f:
+                    async for chunk in stream_handle:
+                        await f.write(chunk)
+                        progress.bytes_downloaded += len(chunk)
+                reason, actual_bytes = _download_validation_reason(
+                    part_path, expected_bytes
+                )
+                if reason is not None:
+                    logger.warning(
+                        "download_validation_failed",
+                        provider=provider.id,
+                        external_id=external_id,
+                        target=str(final_path),
+                        reason=reason,
+                        expected_bytes=expected_bytes,
+                        actual_bytes=actual_bytes,
+                    )
+                    raise DownloadValidationError(
+                        reason,
+                        expected_bytes=expected_bytes,
+                        actual_bytes=actual_bytes,
+                    )
+            except BaseException:
+                # A failed or invalid download must leave no temp files behind.
+                _cleanup_download_temps(
+                    (part_path, tag_path),
+                    provider_id=provider.id,
                     external_id=external_id,
-                    target=str(final_path),
-                    reason=reason,
-                    expected_bytes=expected_bytes,
-                    actual_bytes=actual_bytes,
                 )
-                raise DownloadValidationError(
-                    reason,
-                    expected_bytes=expected_bytes,
-                    actual_bytes=actual_bytes,
-                )
-        except BaseException:
-            # A failed or invalid download must leave no temp files behind.
-            _cleanup_download_temps(
-                (part_path, tag_path),
-                provider_id=provider.id,
-                external_id=external_id,
-            )
-            raise
+                raise
         finally:
             await stream_handle.close()
 

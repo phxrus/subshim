@@ -40,7 +40,7 @@ def _audio() -> StreamHandle:
     async def gen() -> AsyncIterator[bytes]:
         yield AUDIO
 
-    return StreamHandle(gen(), "audio/flac", len(AUDIO))
+    return StreamHandle(gen(), "audio/mpeg", len(AUDIO))
 
 
 def _open_stream(*args: Any, **kwargs: Any) -> StreamHandle:

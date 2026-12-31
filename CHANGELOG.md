@@ -22,6 +22,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   album, artist and playlist conversion now preserves these timestamps so
   aggregated entries use the same date logic (item 331, PR #530).
 
+### Fixed
+- Cached stream/download files now derive their extension and serving
+  `Content-Type` from the provider stream container instead of the requested
+  quality alone: FLAC-in-MP4 streams (for example zvuk LOSSLESS `audio/mp4`)
+  are saved and tagged as `.mp4` through the MP4 atom writer and served as
+  `audio/mp4`, while real MP3 and FLAC files keep `.mp3` and `.flac`. Cached
+  local media responses expose `ETag` and `Last-Modified` consistently across
+  full and Range requests, with post-tag `Content-Length`/Range and no
+  per-request re-tagging; `download.enabled=false` remains pure passthrough
+  (item 317).
+
 ## [1.12.0] - 2026-12-30
 
 ### Added

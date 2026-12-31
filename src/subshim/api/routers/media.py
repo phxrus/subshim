@@ -152,6 +152,12 @@ async def stream(
         headers["Content-Range"] = str(content_range)
     if handle.content_length is not None:
         headers["Content-Length"] = str(handle.content_length)
+    etag = getattr(handle, "etag", None)
+    if etag:
+        headers["ETag"] = str(etag)
+    last_modified = getattr(handle, "last_modified", None)
+    if last_modified:
+        headers["Last-Modified"] = str(last_modified)
 
     # Enrichment runs off the request path: fire and forget, never await.
     asyncio.create_task(_enrich_after_stream(id))
@@ -192,6 +198,12 @@ async def download(
     }
     if handle.content_length:
         headers["Content-Length"] = str(handle.content_length)
+    etag = getattr(handle, "etag", None)
+    if etag:
+        headers["ETag"] = str(etag)
+    last_modified = getattr(handle, "last_modified", None)
+    if last_modified:
+        headers["Last-Modified"] = str(last_modified)
 
     # Enrichment runs off the request path: fire and forget, never await.
     asyncio.create_task(_enrich_after_stream(id))
