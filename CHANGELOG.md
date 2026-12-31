@@ -36,6 +36,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   entries/details use the same fallback; playlist entries and playlist
   details keep the playlist name untouched (item 340, PR #535).
 
+### Changed
+- Conformance and release clean-venv gate pins bumped from
+  `subshim-provider-zvuk==0.2.0` to `subshim-provider-zvuk==0.3.0` for the
+  Zvuk provider 0.3.0 release.
+
 ### Fixed
 - Relayed `getSimilarSongs`/`getSimilarSongs2` fallback and `getTopSongs`
   responses now canonicalize nested `song` references: `parent` maps to
