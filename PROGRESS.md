@@ -3,6 +3,47 @@
 Baseline: 2026-12-12, `main` at `4ddc0ed` — `ruff check`, `ruff format --check`,
 `mypy` and `pytest -q` are green (459 passed).
 
+### 2027-01-01 — Milestone 1.14.0 scope complete, release prep (CHANGELOG + roadmap + PROGRESS)
+
+Facts:
+- Milestone 1.14.0 scope complete on main; release-prep docs PR updates
+  CHANGELOG (`## [1.14.0] - 2027-01-01`), `docs/roadmap.md` (milestone 1.14.0
+  DONE with completion record) and this entry. Release: prepared only;
+  tag/PyPI/post-tag record pending (not tagged or released by this PR).
+- Owner decisions: 2026-12-31 (chat) opened 1.14.0 with scope 367 + 368
+  (items 334/343/344 not in scope); 2027-01-01 (chat) approved releasing
+  core 1.14.0 now and proceeding to milestone 1.15.0 (smart quality
+  upgrade, items 369/370).
+- Merged PRs since 1.13.0 (merge SHAs; each PR head had 7/7 CI green
+  including `windows`):
+  - #540 docs: add ADR-0036 provider identifiers in search3 —
+    `4d33fd4aa2f0de21cfbeaafcd78f5ee5e499a1e3`
+  - #541 feat: expose provider identifiers in search3 (ADR-0036, item 382) —
+    `a902268159742769d878cae25c8a4b1ba1e863f1`
+  - #542 docs: open milestone 1.14.0 (scope and owner decisions) —
+    `00b0097404e306aaf009fac50277a7d3af9db903`
+  - #543 docs: add ADR-0037 access log JSONL —
+    `7798b4b3921ea552a8f09bfd4dc33d0c2b7d5928`
+  - #544 T2: per-provider debug duration profiling (item 368) —
+    `ae1266bf1a0e2ce48518b1b352a7c7125092587d`
+  - #545 T1: optional persistent JSONL access log (ADR-0037, item 367) —
+    `350dfe0f82c03c089fbf557433d2529c8b10f28e`
+  - #546 chore: bump provider pins to yandex 0.6.6, kion 0.2.3, zvuk 0.3.1
+    (item 388) — `a16e7f1b178ab5358185d71f8bada5791371c824`
+- Provider track: released separately (yandex 0.6.6, kion 0.2.3, zvuk 0.3.1)
+  and pinned in core by #546.
+- Main CI run `53019811759` success and Benchmarks run `53019811780` success
+  on `a16e7f1b178ab5358185d71f8bada5791371c824`.
+- Post-tag checklist from `docs/release.md` ("Verifying a release" and
+  "Release record") pending: tag `v1.14.0`, Release + Release image
+  workflows, PyPI + GitHub Release, wheel commit id, GitHub Release assets
+  and `SHA256SUMS`, `X.Y.Z`/`vX.Y.Z` same digest plus OCI labels,
+  clean-venv conformance gate with pins yandex 0.6.6 / kion 0.2.3 / zvuk
+  0.3.1; record annotated tag object SHA and target commit, CI run id and
+  release workflow run id, PyPI filenames and sha256 hashes, GitHub Release
+  URL and asset names, image digest and labels check, conformance output
+  link; post-tag record PR. No tag or release performed by this docs PR.
+
 ### 2026-12-31 — Milestone 1.14.0 opened (Observability and per-provider profiling)
 
 Facts:
