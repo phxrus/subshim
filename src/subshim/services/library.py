@@ -40,6 +40,12 @@ from subshim.core.storage import (
 from subshim.core.tagging import read_audio_info
 from subshim.services.cover_sidecar import COVER_SIDECAR_NAMES, write_cover_sidecar
 from subshim.services.dedupe import dedupe_tracks
+from subshim.services.id_resolution import (
+    ENTITY_KINDS,
+    fallback_providers,
+    resolve_provider_id,
+    strip_track_kind_segment,
+)
 
 logger = structlog.get_logger()
 
@@ -204,39 +210,27 @@ class LibraryService:
         self._registry = provider_registry
         self._storage = storage
 
-    def _resolve_provider(self, track_id: str) -> tuple[MusicProvider, str]:
-        """Extracts the provider and external_id from a composite ID.
-
-        track_id format: "provider:external_id"; a canonical "song:" or
-        "track:" kind segment is stripped from the external id.
-        """
-        if ":" not in track_id:
-            # Fallback: use the default provider
-            provider = self._registry.get_default()
-            if not provider:
-                raise ValueError("No providers available")
-            logger.debug(
-                "provider_resolved",
-                requested_id=track_id,
-                provider=provider.id,
-                default=True,
-            )
-            return provider, track_id
-
-        provider_id, external_id = track_id.split(":", 1)
-        for prefix in ("song:", "track:"):
-            if external_id.startswith(prefix):
-                external_id = external_id[len(prefix) :]
-                break
-        provider = self._registry.get(provider_id)
-        if not provider:
-            raise ValueError(f"Provider not found: {provider_id}")
+    def _resolve_provider_info(self, track_id: str) -> tuple[MusicProvider, str, bool]:
+        """Resolve an ID and report whether it is a bare upstream ID."""
+        provider, external_id, is_bare = resolve_provider_id(
+            track_id, self._registry, strip_track_kind=True
+        )
         logger.debug(
             "provider_resolved",
             requested_id=track_id,
             provider=provider.id,
-            default=False,
+            default=is_bare,
         )
+        return provider, external_id, is_bare
+
+    def _resolve_provider(self, track_id: str) -> tuple[MusicProvider, str]:
+        """Extract the provider and external_id from a composite or bare ID.
+
+        A canonical ``song:``/``track:`` kind segment is stripped from the
+        external ID. Bare IDs route to the default provider here; callers that
+        should try fallback providers use :meth:`_resolve_provider_info`.
+        """
+        provider, external_id, _is_bare = self._resolve_provider_info(track_id)
         return provider, external_id
 
     async def search(self, query: str, *, limit: int = 20) -> list[Track]:
@@ -594,11 +588,10 @@ class LibraryService:
         if failures and len(failures) == total:
             raise ProviderUnavailableError(failures)
 
-    async def get_track(self, track_id: str) -> Track | None:
-        """Get a track by composite ID."""
-        provider, external_id = self._resolve_provider(track_id)
-
-        # Check the storage cache first
+    async def _get_track_from(
+        self, provider: MusicProvider, external_id: str
+    ) -> Track | None:
+        """Fetch one track from a specific provider (storage cache first)."""
         cached = await self._storage.get(provider.id, external_id)
         if cached:
             logger.debug(
@@ -622,6 +615,43 @@ class LibraryService:
             await call_metadata(self._registry, provider, "get_track", external_id),
         )
         return track
+
+    async def get_track(self, track_id: str) -> Track | None:
+        """Get a track by composite ID or bare upstream ID.
+
+        Prefixed IDs route only to the named provider. Bare IDs probe the
+        default provider first, then the remaining providers in registration
+        order; the first match wins. If no provider resolves a bare ID, the
+        endpoint's normal "Song not found" result is returned.
+        """
+        provider, external_id, is_bare = self._resolve_provider_info(track_id)
+        if not is_bare:
+            return await self._get_track_from(provider, external_id)
+
+        candidates = [provider, *fallback_providers(self._registry, provider)]
+        for candidate in candidates:
+            try:
+                track = await self._get_track_from(candidate, external_id)
+            except Exception as exc:  # noqa: BLE001 - bare IDs probe every provider
+                logger.debug(
+                    "bare_id_probe_failed",
+                    requested_id=track_id,
+                    provider=candidate.id,
+                    operation="get_track",
+                    error=str(exc),
+                )
+                continue
+            if track is not None:
+                if candidate is not provider:
+                    logger.debug(
+                        "provider_resolved",
+                        requested_id=track_id,
+                        provider=candidate.id,
+                        default=False,
+                        fallback=True,
+                    )
+                return track
+        return None
 
     async def find_track_by_artist_title(self, artist: str, title: str) -> Track | None:
         """Find a stored library track matching artist/title with a local path.
@@ -1575,7 +1605,9 @@ class LibraryService:
         time: int | None = None,
     ) -> None:
         """Proxy a scrobble when supported and record the play locally."""
-        provider, provider_id, external_id = self._resolve_provider_optional(track_id)
+        provider, provider_id, external_id = await self._resolve_scrobble_target(
+            track_id
+        )
         if provider is not None and self._has_capability(
             provider, ProviderFeature.RATINGS
         ):
@@ -1588,6 +1620,44 @@ class LibraryService:
                 time=time,
             )
         await self._storage.record_play(provider_id, external_id, played_at)
+
+    async def _resolve_scrobble_target(
+        self, track_id: str
+    ) -> tuple[MusicProvider | None, str, str]:
+        """Resolve a scrobble ID using the same bare-ID rule as getSong.
+
+        Prefixed IDs keep their exact provider (or absent-provider local
+        behaviour) with a ``song:``/``track:`` kind stripped. Bare IDs probe
+        providers in deterministic order; an unresolved bare ID stays lenient
+        and records against the default provider.
+        """
+        if ":" in track_id:
+            prefix, remainder = track_id.split(":", 1)
+            provider = self._registry.get(prefix)
+            if provider is not None or prefix not in ENTITY_KINDS:
+                return provider, prefix, strip_track_kind_segment(remainder)
+
+        external_id = strip_track_kind_segment(track_id)
+        default = self._registry.get_default()
+        if default is None:
+            prefix, remainder = track_id.split(":", 1)
+            return None, prefix, strip_track_kind_segment(remainder)
+        candidates = [default, *fallback_providers(self._registry, default)]
+        for candidate in candidates:
+            try:
+                track = await self._get_track_from(candidate, external_id)
+            except Exception as exc:  # noqa: BLE001 - scrobble is always lenient
+                logger.debug(
+                    "bare_id_probe_failed",
+                    requested_id=track_id,
+                    provider=candidate.id,
+                    operation="get_track",
+                    error=str(exc),
+                )
+                continue
+            if track is not None:
+                return candidate, candidate.id, external_id
+        return default, default.id, external_id
 
     @staticmethod
     def _local_album(mapping: AlbumMapping) -> Album:

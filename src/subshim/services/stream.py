@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import inspect
+import json
 import os
 import shutil
 import time
@@ -28,6 +29,7 @@ from subshim.core.storage import TrackIndex, TrackMapping
 from subshim.core.tagging import apply_tags, read_audio_info
 from subshim.services.cache import DownloadQuotaSweeper
 from subshim.services.cover_sidecar import write_cover_sidecar
+from subshim.services.id_resolution import fallback_providers, resolve_provider_id
 from subshim.services.lyrics import (
     LyricsResult,
     LyricsService,
@@ -314,34 +316,25 @@ class StreamService:
         self._active_temp_paths: set[Path] = set()
         self._active_download_paths: set[Path] = set()
 
-    def _resolve_provider(
+    def _resolve_provider_info(
         self, track_id: str, *, strip_track_kind: bool = True
-    ) -> tuple[MusicProvider, str]:
-        if ":" not in track_id:
-            provider = self._registry.get_default()
-            if not provider:
-                raise ValueError("No providers available")
-            logger.debug(
-                "provider_resolved",
-                requested_id=track_id,
-                provider=provider.id,
-                default=True,
-            )
-            return provider, track_id
-        provider_id, external_id = track_id.split(":", 1)
-        if strip_track_kind:
-            for prefix in ("song:", "track:"):
-                if external_id.startswith(prefix):
-                    external_id = external_id[len(prefix) :]
-                    break
-        provider = self._registry.get(provider_id)
-        if not provider:
-            raise ValueError(f"Provider not found: {provider_id}")
+    ) -> tuple[MusicProvider, str, bool]:
+        provider, external_id, is_bare = resolve_provider_id(
+            track_id, self._registry, strip_track_kind=strip_track_kind
+        )
         logger.debug(
             "provider_resolved",
             requested_id=track_id,
             provider=provider.id,
-            default=False,
+            default=is_bare,
+        )
+        return provider, external_id, is_bare
+
+    def _resolve_provider(
+        self, track_id: str, *, strip_track_kind: bool = True
+    ) -> tuple[MusicProvider, str]:
+        provider, external_id, _is_bare = self._resolve_provider_info(
+            track_id, strip_track_kind=strip_track_kind
         )
         return provider, external_id
 
@@ -667,7 +660,7 @@ class StreamService:
         the canonical entity does not exist or has no artwork.
         """
         try:
-            provider, external_id = self._resolve_provider(
+            provider, external_id, is_bare = self._resolve_provider_info(
                 cover_id, strip_track_kind=False
             )
         except ValueError:
@@ -677,14 +670,8 @@ class StreamService:
         settings = get_settings()
         cache_dir = settings.storage.cover_cache_dir
         if not cache_dir:
-            cover_target = await self._resolve_cover_target(provider, external_id)
-            if cover_target is None:
-                return None
-            return cast(
-                bytes | None,
-                await call_provider(
-                    self._registry, provider, "get_cover", cover_target
-                ),
+            return await self._fetch_cover(
+                provider, external_id, cover_id=cover_id, is_bare=is_bare
             )
 
         url_hash = hashlib.sha256(cover_id.encode()).hexdigest()[:32]
@@ -711,13 +698,9 @@ class StreamService:
             external_id=external_id,
             cache="cover",
         )
-        # Not in the cache — ask the provider
-        cover_target = await self._resolve_cover_target(provider, external_id)
-        if cover_target is None:
-            return None
-        cover_bytes = cast(
-            bytes | None,
-            await call_provider(self._registry, provider, "get_cover", cover_target),
+        # Not in the cache — ask the provider(s)
+        cover_bytes = await self._fetch_cover(
+            provider, external_id, cover_id=cover_id, is_bare=is_bare
         )
         if cover_bytes is None:
             return None
@@ -733,6 +716,79 @@ class StreamService:
                 error=str(exc),
             )
         return cover_bytes
+
+    async def _fetch_cover(
+        self,
+        provider: MusicProvider,
+        external_id: str,
+        *,
+        cover_id: str,
+        is_bare: bool,
+    ) -> bytes | None:
+        """Fetch artwork from one provider, or probe candidates for bare IDs."""
+        if not is_bare:
+            cover_target = await self._resolve_cover_target(provider, external_id)
+            if cover_target is None:
+                return None
+            return cast(
+                bytes | None,
+                await call_provider(
+                    self._registry, provider, "get_cover", cover_target
+                ),
+            )
+
+        candidates = [provider, *fallback_providers(self._registry, provider)]
+        first_error_envelope: bytes | None = None
+        for candidate in candidates:
+            try:
+                cover_target = await self._resolve_cover_target(candidate, external_id)
+                if cover_target is None:
+                    continue
+                fetched = cast(
+                    bytes | None,
+                    await call_provider(
+                        self._registry, candidate, "get_cover", cover_target
+                    ),
+                )
+            except Exception as exc:  # noqa: BLE001 - bare IDs probe every provider
+                logger.debug(
+                    "bare_id_probe_failed",
+                    requested_id=cover_id,
+                    provider=candidate.id,
+                    operation="get_cover",
+                    error=str(exc),
+                )
+                continue
+            if fetched is None:
+                continue
+            if self._is_error_envelope(fetched):
+                if first_error_envelope is None:
+                    first_error_envelope = fetched
+                continue
+            if candidate is not provider:
+                logger.debug(
+                    "provider_resolved",
+                    requested_id=cover_id,
+                    provider=candidate.id,
+                    default=False,
+                    fallback=True,
+                )
+            return fetched
+        return first_error_envelope
+
+    @staticmethod
+    def _is_error_envelope(data: bytes) -> bool:
+        """Return whether provider bytes are a failed Subsonic JSON envelope."""
+        if not data[:64].lstrip().startswith(b"{"):
+            return False
+        try:
+            payload = json.loads(data)
+        except (UnicodeDecodeError, ValueError):
+            return False
+        if not isinstance(payload, dict):
+            return False
+        body = payload.get("subsonic-response")
+        return isinstance(body, dict) and body.get("status") == "failed"
 
     @staticmethod
     def _is_not_found(error: BaseException) -> bool:

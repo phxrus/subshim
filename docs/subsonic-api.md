@@ -111,7 +111,7 @@ the `subsonic_upstream` provider.
 |`GET /rest/getMusicDirectory`|`id` (required)|Contents of a folder/album/artist by ID. Strictly single-provider: provider-prefixed IDs route to that provider, unprefixed IDs to the default provider, provider roots and virtual folders are provider-scoped, and there is no global root or cross-provider aggregation (see `getMusicDirectory` below). Accepts canonical IDs and raw upstream artist/album IDs.|
 |`GET /rest/getAlbum`|`id` (required)|Album info plus track list.|
 |`GET /rest/getArtist`|`id` (required)|Artist info plus albums.|
-|`GET /rest/getSong`|`id` (required)|Song metadata (`song`).|
+|`GET /rest/getSong`|`id` (required)|Song metadata (`song`). Accepts provider-prefixed and bare upstream IDs: prefixed IDs route only to that provider; bare IDs probe the default provider first, then the remaining providers in registration/config order (first provider that resolves wins).|
 |`GET /rest/getAlbumList`|`type` (`newest`, `random`, `frequent`, `recent`, `alphabeticalByName`, `alphabeticalByArtist`, `highest`, `starred`, `byYear`), `size`, `offset`, `musicFolderId`, `fromYear`, `toYear`|Album lists (`albumList`). Aggregated across the ADR-0034 participants (enabled+loaded `search_target: true` providers in config order plus the default provider always included; default-only fallback when no search target; empty list when no provider is loaded). The same `size`/`offset` (and resolved `byYear` bounds) are forwarded to every participant concurrently under its per-provider timeout and failure isolation. Results are deduplicated by exact canonical album ID (first occurrence in participant order wins), interleaved round-robin across participants in participant order, and truncated to `size` after interleaving; `type=random` merges each participant's random slice the same way. `NotImplementedError`/`UnsupportedOperation` from a participant counts as empty; partial failures return `status: ok` with a warning; all participants failing returns the existing `status: failed` envelope (code 0). Repeated `musicFolderId` restricts participants as described in `musicFolderId filtering` below.|
 |`GET /rest/getAlbumList2`|`type` (`newest`, `random`, `frequent`, `recent`, `alphabeticalByName`, `alphabeticalByArtist`, `highest`, `starred`, `byYear`, `byGenre`), `size`, `offset`, `musicFolderId`, `fromYear`, `toYear`, `genre`|Album lists in ID3 format (`albumList2`, OpenSubsonic), with the same aggregation, forwarding, merge, dedupe, truncation and failure semantics as `getAlbumList`. `type=byGenre` requires `genre` and filters the aggregated `alphabeticalByName` album list (case-insensitive genre match, title order preserved, then `offset`/`size` sliced); unknown or missing `genre` returns an empty list (`status: ok`).|
 |`GET /rest/getGenres`|—|All genres (`genres.genre[]`, OpenSubsonic), aggregated from the same album list path: each entry has `value` (display genre string as supplied), `songCount` (sum of albums' track counts) and `albumCount` (number of albums); albums without a genre are skipped and genres are grouped case-insensitively (`casefold`), sorted by `albumCount` descending then `value.casefold()` ascending. Native endpoint: never relayed to an upstream passthrough; returns an empty `genres.genre` envelope with HTTP 200 when the library has no albums/genres (relay catch-all is not used when the native route is mounted).|
@@ -262,7 +262,7 @@ aggregation across all participants; clients that need folder restriction use
 
 |Method|Parameters|Description|
 |---|---|---|
-|`GET /rest/getCoverArt`|`id` (required), `size` (optional)|Album/track/artist cover art. Accepts canonical IDs and raw cover art IDs; HTTP 404 when artwork is missing.|
+|`GET /rest/getCoverArt`|`id` (required), `size` (optional)|Album/track/artist cover art. Accepts canonical IDs, raw cover art IDs, and bare upstream IDs (default provider first, then remaining providers in registration/config order; prefixed IDs never fall back); HTTP 404 when artwork is missing.|
 
 ### Playlists, ratings, scrobble
 
@@ -276,7 +276,7 @@ aggregation across all participants; clients that need folder restriction use
 |`GET /rest/star`|`id`, `albumId`, `artistId`|Add to favourites.|
 |`GET /rest/unstar`|`id`, `albumId`, `artistId`|Remove from favourites.|
 |`GET /rest/setRating`|`id`, `rating` (0–5)|Rate a track.|
-|`GET /rest/scrobble`|`id`, `submission`, `time`|Record a play.|
+|`GET /rest/scrobble`|`id`, `submission`, `time`|Record a play. Accepts provider-prefixed and bare upstream IDs (bare IDs probe the default provider first, then remaining providers in registration/config order); always answers HTTP 200.|
 |`GET /rest/getStarred`|—|Favourites (v1 format).|
 |`GET /rest/getStarred2`|—|Favourites (ID3 format).|
 
@@ -670,10 +670,11 @@ Subsonic song objects.
 - Returns a binary image (`image/jpeg`, `image/png`).
 - Headers: `Content-Type`, `Content-Length`,  
     `Cache-Control: public, max-age=31536000`.
-- The `id` is split at the first `:` into a provider prefix and a remainder.
-  The remainder is treated as a canonical entity ID only when it starts with
-  `artist:`, `album:`, `song:` or `track:`; any other colons stay part of the
-  external or artwork ID. Resolution order:
+- A provider-prefixed `id` is split at the first `:` into a registered
+  provider prefix and a remainder. The remainder is treated as a canonical
+  entity ID only when it starts with `artist:`, `album:`, `playlist:`,
+  `song:` or `track:`; any other colons stay part of the external or artwork
+  ID. Resolution order:
   1. `<provider>:<kind>:<external>` resolves the entity through
      `get_artist`/`get_album`/`get_track` and passes the entity's `cover_url`
      (with any provider prefix stripped) to the provider's `get_cover`.
@@ -681,13 +682,22 @@ Subsonic song objects.
      provider's `get_cover`; this includes raw IDs (`ar-...`, `al-...`,
      `mf-...`, `pl-...`, with or without the upstream hash) and relayed
      `<provider>:<artwork-id>` values.
-  3. An unqualified raw ID (no `:`) routes to the default provider and is
-     passed unchanged.
-  4. When a canonical `song`/`track` entity lookup misses or the entity has
+  3. When a canonical `song`/`track` entity lookup misses or the entity has
      no `cover_url`, its kind-stripped external ID is tried as raw artwork;
      if that returns nothing, the artwork is unavailable.
-- An unknown provider prefix resolves to no artwork and does not fall back to
-  another provider.
+- A bare upstream ID (no `:` or a canonical kind prefix without a provider
+  prefix, for example `al-1`, `mf-1`, `album:al-1` or `song:tr-1`) probes the
+  default provider first, then the remaining enabled providers in
+  registration/configuration order. Each candidate follows the canonical or
+  raw rules above (a provider error or missing artwork is a probe miss); the
+  first candidate that returns artwork wins, so ID collisions are
+  deterministic.
+- An unknown explicit provider prefix resolves to no artwork, does not fall
+  back to another provider, and makes no provider calls.
+- If no provider resolves a bare ID, the response is HTTP 404 with the
+  Subsonic error envelope (`code: 70`, `Cover art not available`) in the
+  requested format, exactly like other missing artwork. The cover cache key
+  remains the requested `id`.
 - Only one primary `coverArt` per entity is supported: the core models,
   provider contract and response schema carry a single `cover_url`, with no
   disc-keyed or non-primary cover metadata or method (ADR-0033 §4). Disc and
@@ -724,6 +734,47 @@ Examples:
 
 Clients must not parse them — they just pass them back in subsequent  
 requests.
+
+### Bare upstream IDs
+
+In addition to provider-prefixed IDs, `getSong`, `getCoverArt` and
+`scrobble` accept bare upstream IDs: an external ID without a registered
+provider prefix, optionally carrying a canonical kind such as `artist:`,
+`album:`, `song:` or `track:`. This covers clients and saved IDs that pass
+through raw upstream IDs (for example `7CtA4xTTmKHiUZnfM18W5W`, `al-1`,
+`album:al-1`, `song:tr-1`).
+
+Resolution rule (deterministic ambiguity rule): a bare ID probes the default
+provider first, then the remaining enabled providers in registration/config
+order. The first provider that resolves the ID wins:
+
+- `getSong` resolves via `get_track`; the provider receives the raw external
+  ID with any `song:`/`track:` kind stripped. An unknown bare ID returns HTTP
+  200 with the Subsonic error envelope (`code: 70`, `Song not found`) in
+  JSON or XML.
+- `getCoverArt` resolves canonical entity kinds through
+  `get_artist`/`get_album`/`get_track`, or treats the ID as raw artwork as
+  described above. An unknown bare ID returns HTTP 404 with code 70 `Cover
+  art not available`.
+- `scrobble` resolves the owning provider via `get_track`, then forwards the
+  raw external ID to that provider's `scrobble` only when it declares
+  `ProviderFeature.RATINGS`; the local play is recorded under the resolved
+  provider and raw external ID. An unresolved bare ID keeps the default
+  provider and the endpoint's lenient HTTP 200 success response.
+
+Provider-prefixed IDs (`<provider>:<kind>:<external>` and the legacy
+`<provider>:<external>`) keep their exact single-provider routing and never
+fall back to another provider. An unknown explicit provider prefix keeps the
+existing error behaviour (for `getCoverArt`, no artwork and no provider
+calls). External IDs sent upstream never carry a doubled provider prefix or
+`song:`/`track:` kind segment.
+
+`getLyricsBySongId` shares the `getSong` track lookup and therefore inherits
+the same bare-ID fallback. Other ID-taking endpoints — `getMusicDirectory`,
+`getAlbum`, `getArtist`, `stream`, `download`, playlists, `star`/`unstar`,
+`setRating`, `getSimilarSongs`/`getSimilarSongs2` and the relayed Info
+endpoints — keep their existing ID rules: provider-prefixed routing or the
+default provider for unqualified IDs, with no cross-provider probing.
 
 Relayed `getArtistInfo2`/`getAlbumInfo2` and legacy `getArtistInfo`/
 `getAlbumInfo` accept canonical `subsonic_upstream` IDs as well as raw

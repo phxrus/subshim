@@ -35,6 +35,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   is absent or blank, then to the entity `id`, then `Unknown`. Album
   entries/details use the same fallback; playlist entries and playlist
   details keep the playlist name untouched (item 340, PR #535).
+- `getSong`, `getCoverArt` and `scrobble` now accept bare upstream IDs
+  (without a `<provider>:` prefix, including canonical kind forms such as
+  `song:tr-1` or `album:al-1`) in addition to provider-prefixed IDs, without
+  removing prefix support. A bare ID probes the default provider first, then
+  the remaining providers in registration/config order; the first provider
+  that resolves it wins (deterministic ambiguity rule). Unknown bare IDs
+  return the existing `Song not found` (code 70, HTTP 200) / HTTP 404
+  `Cover art not available` errors (JSON and XML) and `scrobble` stays
+  lenient HTTP 200. `getLyricsBySongId` inherits the same bare track lookup;
+  prefixed routing and all other endpoints are unchanged (item 333, PR #536).
 
 ### Changed
 - Conformance and release clean-venv gate pins bumped from
@@ -59,6 +69,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   full and Range requests, with post-tag `Content-Length`/Range and no
   per-request re-tagging; `download.enabled=false` remains pure passthrough
   (item 317, PR #532).
+- Provider-prefixed `scrobble` IDs carrying a canonical `song:`/`track:`
+  kind now send the raw external ID to the owning provider instead of
+  forwarding the kind segment, and bare `scrobble` IDs resolve to the owning
+  provider rather than always assuming the default. Bare `getSong` lookups
+  no longer produce a 400/500 inconsistency and fall back across providers
+  deterministically (item 333, PR #536).
 
 ## [1.12.0] - 2026-12-30
 
