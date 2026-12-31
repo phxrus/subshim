@@ -1504,10 +1504,11 @@ Releases:
 
 ## Milestone 1.14.0 - Observability and per-provider profiling - DONE
 
-Status: DONE. Scope complete and release prepared 2027-01-01; not yet
-tagged or released. Release: prepared; tag/PyPI record to follow in post-tag
-record PR after owner go-ahead. Opened 2026-12-31 after the 1.13.0 release;
-owner decision 2026-12-31 (chat) approved starting milestone 1.14.0.
+Status: released and closed. Tag `v1.14.0` was cut on
+`f43df19080d079c2ef06b8b298657cfb8352f080` on 2027-01-01; 1.14.0 is
+tagged, published on PyPI, and released on GitHub. Opened 2026-12-31 after
+the 1.13.0 release; owner decision 2026-12-31 (chat) approved starting
+milestone 1.14.0.
 
 Goal: add observability (access log JSONL) and per-provider profiling
 (per-provider `duration_ms` and extended `--debug` breakdown) as additive
@@ -1567,10 +1568,92 @@ Completion record (2027-01-01):
   `windows` and Reviewer APPROVE on the exact head; main CI run
   `53019811759` success and Benchmarks run `53019811780` success on
   `a16e7f1b178ab5358185d71f8bada5791371c824`.
+- Main CI on `f43df19080d079c2ef06b8b298657cfb8352f080`: run `53031431592`
+  success (6/6 jobs incl `windows`); Benchmarks run `53031431607` success.
+- Release: annotated tag `v1.14.0` tag object
+  `1891f5d808e8a11fadee2b41ab55a748adb59852` on
+  `f43df19080d079c2ef06b8b298657cfb8352f080` (main head after release-prep
+  PR #547 merged); GitHub Release
+  https://github.com/phxrus/subshim/releases/tag/v1.14.0 (published
+  2026-12-31T20:25:04Z); Release workflow run `53032910654` success and
+  Release image workflow run `53032910564` success.
+- GitHub Release assets: `SHA256SUMS` (186 bytes), wheel
+  `subshim-1.14.0-py3-none-any.whl` (324137 bytes), sdist
+  `subshim-1.14.0.tar.gz` (1249238 bytes); `SHA256SUMS` matches PyPI
+  hashes. PyPI `subshim` 1.14.0 published: wheel sha256
+  `1e7e25ec5fdabcb49204405ea476b8145c35ccddba55f7bd17cd3a9572c46407`,
+  sdist sha256
+  `04379245dade046dfc1fbaa4cc1cc7217ebbd957d15579a91e8136b4c415cde2`;
+  Requires-Python >=3.12.
+- Image: ghcr.io/phxrus/subshim tags `1.14.0`, `v1.14.0` (compatibility
+  alias) and `latest` all resolve to the same digest
+  `sha256:5742dd22d04513ba4d77204626e1b3e61267ecd956d24bb2686a03dc59a187bf`;
+  OCI labels version=1.14.0, revision=f43df19..., title=Subshim,
+  licenses=MIT, source=https://github.com/phxrus/subshim.
+- Provenance: `subshim --version` = `Subshim 1.14.0 (commit
+  f43df19080d079c2ef06b8b298657cfb8352f080)`.
+- Clean-venv conformance gate: fresh venv in empty temp dir, CPython
+  3.12.14, `subshim[testkit]==1.14.0` + `subshim-provider-yandex==0.6.6` +
+  `subshim-provider-kion==0.2.3` + `subshim-provider-zvuk==0.3.1` ->
+  `pytest --conformance -q -o addopts=''` = 21 passed, 33 skipped, exit 0
+  (matches the 21/33 baseline in `docs/release.md`).
+- Release-prep PR #547 (docs-only, docs-only exception) merged as
+  `f43df19080d079c2ef06b8b298657cfb8352f080`.
 - Provider track: released separately (yandex 0.6.6, kion 0.2.3, zvuk
   0.3.1) and pinned in core by #546.
-- Release: v1.14.0 is prepared (`## [1.14.0] - 2027-01-01` in CHANGELOG)
-  and tag/PyPI are pending at the time of this PR.
+
+Releases:
+
+- subshim v1.14.0 @ `f43df19` (PyPI + GitHub Releases published 2027-01-01).
+
+## Milestone 1.15.0 - Smart quality upgrade of the cached library - IN PROGRESS
+
+Status: IN PROGRESS. Opened 2027-01-01 after the 1.14.0 release; owner
+decision 2027-01-01 (chat) approved moving on to milestone 1.15.0 and not
+waiting for pending tests ("тесты не ждем. догонят позднее").
+
+Goal: smart quality upgrade of the cached library: upgrade cached files on
+playback and periodically, sharing the DB logic, gated by exact-match
+identity signals.
+
+Scope: item 369 (smart quality upgrade on playback, ADR + implementation),
+item 370 (periodic library quality re-check batch sharing the DB logic) and
+item 379 (coverage run 200-300 tracks per provider, record share with
+non-empty isrc/mbid as input for the doctor reliable-match threshold).
+Milestone 1.16.0 is subshim-doctor (item 366).
+
+Owner decisions 2026-12-31 (item 372):
+
+- Exact-match signal via `search3` provider `isrc`/`musicBrainzId` (ADR-0036,
+  PR #540; implementation PR #541).
+- Yandex/Zvuk ISRC mapping done (provider releases yandex 0.6.6 / kion 0.2.3
+  / zvuk 0.3.1; core pin bump #546).
+- Coverage run 200-300 tracks per provider before any doctor threshold.
+- Target Navidrome v0.66.0+.
+- Fallback title+artist+duration ±2s allowed ONLY in 1.15.0 with guards:
+  exact first, normalized title+artist, duration ±2s required else skip, no
+  album/track-number third signal, `mode exact|exact+fallback` default
+  `exact`, both identities recorded in state.
+- subshim-doctor v1 (1.16.0) exact only.
+- MusicBrainz enrichment stays optional.
+- No cross-provider merge.
+
+Tasks:
+
+- T1 (item 369) smart quality upgrade on playback: ADR-0038 draft PR
+  (Proposed, pending owner acceptance), then implementation default off with
+  TTL 30 days, old file to trash, new config keys
+  `library.quality_upgrade.*` and DB columns `quality_checked_at`,
+  `best_quality`, `best_provider`.
+- T2 (item 370) periodic library quality re-check: batch/periodic re-check
+  sharing the DB logic; schedule mechanism decided in the ADR.
+- T3 (item 379) coverage run: 200-300 tracks per provider, recording the
+  share with non-empty `isrc`/`mbid` as input for the doctor reliable-match
+  threshold.
+
+Gates: every code PR Reviewer APPROVE on the exact head + 7/7 CI green
+including `windows`; new config keys need an ADR with owner approval;
+docs-only PRs via the docs-only exception; tests + docs.
 
 ## Milestone 1.12.0 - Release provenance and distribution consistency - DONE
 
