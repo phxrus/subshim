@@ -3,6 +3,16 @@
 Baseline: 2026-12-12, `main` at `4ddc0ed` — `ruff check`, `ruff format --check`,
 `mypy` and `pytest -q` are green (459 passed).
 
+### 2027-01-01 — Log masking preserves field names (item 396)
+
+Facts:
+- Configured-secret redaction in `src/subshim/logging_setup.py` now replaces
+  whole tokens outside JSON and query parameter names, so
+  `available_for_premium_users` and `user_info` pass through unchanged while
+  secret values and credential parameters remain `***`.
+- Regression tests cover JSON, query, nested structlog and access-log records;
+  `CHANGELOG.md` records the fix under `[Unreleased]`.
+
 ### 2027-01-01 — Milestone 1.15.0 opened (Smart quality upgrade of the cached library)
 
 Facts:
