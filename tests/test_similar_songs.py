@@ -44,8 +44,8 @@ def test_similar_songs_serialization() -> None:
     data = songs.model_dump(mode="json", by_alias=True, exclude_defaults=True)
     assert data == {
         "song": [
-            {"id": "1", "title": "Track One"},
-            {"id": "2", "title": "Track Two"},
+            {"id": "1", "title": "Track One", "name": "Track One"},
+            {"id": "2", "title": "Track Two", "name": "Track Two"},
         ],
     }
 

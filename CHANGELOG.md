@@ -28,6 +28,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   (the album artist as a minimal ArtistID3 `{id, name}` reference) in JSON
   and XML. Additive and OpenSubsonic-compatible; artist `albumCount`
   remains an integer per the OpenSubsonic schema (item 318, PR #533).
+- OpenSubsonic song (`Child`) and album responses now always emit a
+  non-empty `name` field in JSON and XML: `getSong`, album songs, playlist
+  entries, directory children, search results, starred songs and all other
+  native song-bearing responses fall back to `title` when the provider name
+  is absent or blank, then to the entity `id`, then `Unknown`. Album
+  entries/details use the same fallback; playlist entries and playlist
+  details keep the playlist name untouched (item 340).
 
 ### Fixed
 - Cached stream/download files now derive their extension and serving
