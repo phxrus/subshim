@@ -347,6 +347,9 @@ class PathTemplate:
 **Observability — (decided):**
 - Logs: `structlog` -> JSON -> stdout. Fields: `timestamp`, `level`,  
     `event`, `trace_id`, `provider`, `duration_ms`.
+- Debug profiling adds per-provider `duration_ms` to `search_all`, `get_track`
+    and stream opens, and a `download_profile` breakdown for path template,
+    tagger and storage timing.
 - `/health`: `{"status":"ok","version":"1.0.0"}` (the installed package version).
 - `/metrics`: enabled by  
     `settings.observability.metrics_enabled` (default `true`); path is  

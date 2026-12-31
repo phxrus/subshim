@@ -302,9 +302,13 @@ class LibraryService:
         if not targets:
             return SearchResult()
 
-        outcomes = await asyncio.gather(
-            *(
-                self._search_all_target(
+        search_started = time.perf_counter()
+        provider_durations: dict[str, float] = {}
+
+        async def _timed_search_all_target(provider: MusicProvider) -> SearchResult:
+            started = time.perf_counter()
+            try:
+                return await self._search_all_target(
                     provider,
                     query,
                     limit=limit,
@@ -314,8 +318,13 @@ class LibraryService:
                     artist_offset=artist_offset,
                     album_offset=album_offset,
                 )
-                for provider in targets
-            ),
+            finally:
+                provider_durations[provider.id] = round(
+                    (time.perf_counter() - started) * 1000, 1
+                )
+
+        outcomes = await asyncio.gather(
+            *(_timed_search_all_target(provider) for provider in targets),
             return_exceptions=True,
         )
 
@@ -323,13 +332,27 @@ class LibraryService:
         artist_lists: list[list[Artist]] = []
         album_lists: list[list[Album]] = []
         failures: list[str] = []
+        providers: dict[str, dict[str, float | int]] = {}
         for provider, outcome in zip(targets, outcomes, strict=True):
             if isinstance(outcome, BaseException):
                 failures.append(provider.id)
-                continue
-            track_lists.append(outcome.tracks)
-            artist_lists.append(outcome.artists)
-            album_lists.append(outcome.albums)
+                results = 0
+            else:
+                track_lists.append(outcome.tracks)
+                artist_lists.append(outcome.artists)
+                album_lists.append(outcome.albums)
+                results = (
+                    len(outcome.tracks) + len(outcome.artists) + len(outcome.albums)
+                )
+            providers[provider.id] = {
+                "duration_ms": provider_durations[provider.id],
+                "results": results,
+            }
+        logger.debug(
+            "search_all_completed",
+            duration_ms=round((time.perf_counter() - search_started) * 1000, 1),
+            providers=providers,
+        )
         self._raise_if_all_failed(failures, len(targets))
 
         # A single search-target provider returns its own order unchanged.
@@ -592,29 +615,42 @@ class LibraryService:
         self, provider: MusicProvider, external_id: str
     ) -> Track | None:
         """Fetch one track from a specific provider (storage cache first)."""
-        cached = await self._storage.get(provider.id, external_id)
-        if cached:
+        started = time.perf_counter()
+        found = False
+        try:
+            cached = await self._storage.get(provider.id, external_id)
+            if cached:
+                logger.debug(
+                    "cache_hit",
+                    provider=provider.id,
+                    external_id=external_id,
+                    cache="metadata",
+                )
+                # Convert TrackMapping to Track
+                found = True
+                return self._mapping_to_track(cached, provider.id)
+
             logger.debug(
-                "cache_hit",
+                "cache_miss",
                 provider=provider.id,
                 external_id=external_id,
                 cache="metadata",
             )
-            # Convert TrackMapping to Track
-            return self._mapping_to_track(cached, provider.id)
-
-        logger.debug(
-            "cache_miss",
-            provider=provider.id,
-            external_id=external_id,
-            cache="metadata",
-        )
-        # Not in the cache — go to the provider
-        track = cast(
-            Track | None,
-            await call_metadata(self._registry, provider, "get_track", external_id),
-        )
-        return track
+            # Not in the cache — go to the provider
+            track = cast(
+                Track | None,
+                await call_metadata(self._registry, provider, "get_track", external_id),
+            )
+            found = track is not None
+            return track
+        finally:
+            logger.debug(
+                "get_track_completed",
+                provider=provider.id,
+                external_id=external_id,
+                found=found,
+                duration_ms=round((time.perf_counter() - started) * 1000, 1),
+            )
 
     async def get_track(self, track_id: str) -> Track | None:
         """Get a track by composite ID or bare upstream ID.

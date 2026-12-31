@@ -362,8 +362,34 @@ class StreamService:
         if the upstream ignores it, the stream is sliced locally so the
         response still carries the correct status and Content-Length.
         """
-        byte_range = parse_range_header(range_header) if range_header else None
+        started = time.perf_counter()
         provider, external_id = self._resolve_provider(track_id)
+        try:
+            return await self._open_stream_for_provider(
+                provider,
+                external_id,
+                quality=quality,
+                cache=cache,
+                range_header=range_header,
+            )
+        finally:
+            logger.debug(
+                "stream_open_completed",
+                provider=provider.id,
+                external_id=external_id,
+                duration_ms=round((time.perf_counter() - started) * 1000, 1),
+            )
+
+    async def _open_stream_for_provider(
+        self,
+        provider: MusicProvider,
+        external_id: str,
+        *,
+        quality: Quality | None = None,
+        cache: bool = True,
+        range_header: str | None = None,
+    ) -> StreamHandle:
+        byte_range = parse_range_header(range_header) if range_header else None
 
         # Check the local cache
         mapping = await self._storage.get(provider.id, external_id)
@@ -1079,6 +1105,7 @@ class StreamService:
                 return existing
 
         progress.started = True
+        download_started = time.perf_counter()
         try:
             get_metrics().download_started()
         except Exception:
@@ -1090,8 +1117,10 @@ class StreamService:
             raise ValueError(f"Track not found: {track_id}")
 
         # Render the relative path from the template
+        template_started = time.perf_counter()
         template = settings.path_template or "{artist}/{title}"
         rendered = PathTemplate(template).render(track)
+        template_duration_ms = round((time.perf_counter() - template_started) * 1000, 1)
 
         # Download path. The suffix is provisional until the provider handle
         # is open: the free-space guard runs before opening a provider stream,
@@ -1179,8 +1208,11 @@ class StreamService:
         # tagging completes.
         os.replace(part_path, tag_path)
         cover_bytes: bytes | None = None
+        tagger_duration_ms = 0.0
+        storage_duration_ms = 0.0
         self._active_download_paths.add(final_path)
         try:
+            tagger_started = time.perf_counter()
             try:
                 cover_bytes = await self._tag_downloaded_file(
                     provider,
@@ -1191,6 +1223,7 @@ class StreamService:
                 os.replace(tag_path, final_path)
             finally:
                 _release_temp_paths()
+            tagger_duration_ms = round((time.perf_counter() - tagger_started) * 1000, 1)
             tagging = settings.tagging
             if tagging.write_cover_sidecar:
                 await write_cover_sidecar(
@@ -1252,10 +1285,26 @@ class StreamService:
                 state=state,
                 extra=track.extra,
             )
+            storage_started = time.perf_counter()
             await self._storage.upsert(mapping)
+            storage_duration_ms = round(
+                (time.perf_counter() - storage_started) * 1000, 1
+            )
             self._enforce_download_quota(downloads_dir)
         finally:
             self._active_download_paths.discard(final_path)
+
+        logger.debug(
+            "download_profile",
+            provider=provider.id,
+            external_id=external_id,
+            duration_ms=round((time.perf_counter() - download_started) * 1000, 1),
+            breakdown={
+                "path_template": {"duration_ms": template_duration_ms},
+                "tagger": {"duration_ms": tagger_duration_ms},
+                "storage": {"duration_ms": storage_duration_ms},
+            },
+        )
 
         # Lyrics must not sit on the playback path: the .lrc sidecar is
         # written in the background, after the file is published and indexed.
