@@ -56,8 +56,10 @@ Owner decisions already made (items 372, 2026-12-31):
 - Exact matching uses provider-sourced ISRC and MusicBrainz recording ID.
   ADR-0036 (PR #540, implementation PR #541) exposes
   `subsonic.expose_provider_identifiers` (default `true`) for search3;
-  providers map ISRC/MBID where available (yandex 0.6.6 ISRC, kion 0.2.3,
-  zvuk 0.3.1).
+  only Yandex 0.6.6 and KION 0.2.3 map ISRC; Zvuk 0.3.1 has no ISRC
+  mapping, and no provider maps MBID. Exact identifier coverage is
+  therefore partial, and tracks/candidates from providers without a mapped
+  identifier rely on the guarded fallback mode when the owner enables it.
 - Title + artist + duration fallback is allowed only in 1.15.0, only with
   the guards in this ADR, only when the match mode permits it, and never as
   a fuzzy match. Mode values are `exact` (default) and `exact+fallback`.
@@ -75,9 +77,10 @@ Owner decisions already made (items 372, 2026-12-31):
 The change must preserve the frozen plugin_api v1.0 contract (no
 `MusicProvider` ABC change, no new provider capability, no plugin-facing
 surface change), must not change Subsonic responses, and must not make
-playback depend on quality-upgrade work. Item 344 established the
-precedent that heavy synchronous work does not belong on the playback
-path.
+playback depend on quality-upgrade work: item 369 requires the upgrade on
+stream/download without blocking playback, and the existing media router
+already schedules enrichment and similar work as fire-and-forget tasks
+(`api/routers/media.py:163,209`).
 
 ## Decision
 
@@ -114,7 +117,7 @@ callback, named per track so it can be logged and deduplicated, and
 wrapped so every failure is logged without propagating to the request.
 The response bytes and Subsonic headers do not wait for the check.
 
-`library.quality_upgrade.on_playback` (proposed default `true`; see
+`library.quality_upgrade.on_playback` (default `true` when enabled; see
 section 5) controls the two request-triggered paths. With
 `on_playback: false`, `/stream` and `/download` do not schedule checks;
 only the batch command and an explicit check run do. The background task
@@ -143,8 +146,8 @@ quality=...)` methods only. There is no provider search-by-identifier
 filter in plugin_api v1.0, so identifiers are passed as query strings and
 the returned `Track` objects are verified locally. Providers that do not
 map ISRC/MBID simply return no exact identifier match; they are not
-failures. The search result limit is a fixed internal limit (proposed
-10), not a new config key.
+failures. The search result limit is a fixed internal limit of 10, not a
+new config key.
 
 **Current-track identity.** The current track's snapshot is built without
 enrichment:
@@ -264,9 +267,9 @@ case-insensitively and stored uppercase, exactly like the existing
 `library.min_quality` validator. If neither is set, the automatic check
 is a no-op (no eligible tracks), matching the existing rule that an unset
 threshold means no candidates. For an eligible track, a candidate must
-rank strictly above the current file; the proposed default also requires
-the candidate to rank at or above the effective threshold (see open
-question 1).
+rank strictly above the current file, and must rank at or above the
+effective threshold. A strictly better copy that is still below the
+threshold is not an upgrade.
 
 **Candidate quality.** From the matched provider `Track`: if it carries a
 named quality (for example via `TrackQuality.from_quality_name` at the
@@ -323,7 +326,7 @@ columns to `tracks`:
 | `best_provider` | TEXT, nullable | Provider ID of the best candidate or `NULL`. |
 | `quality_match` | TEXT (JSON object), nullable | The match kind, normalized values used, and matched candidate identity; `NULL` when no usable match. |
 
-`quality_match` schema (proposed):
+`quality_match` schema:
 
 ```json
 {
@@ -406,11 +409,11 @@ All keys live under the existing `library` section, nested in
 | Key | Env | Type | Default | Meaning |
 |---|---|---|---|---|
 | `library.quality_upgrade.enabled` | `SUBSHIM_LIBRARY__QUALITY_UPGRADE__ENABLED` | bool | `false` | Master switch; off means no checks, no provider queries, no writes. |
-| `library.quality_upgrade.on_playback` | `SUBSHIM_LIBRARY__QUALITY_UPGRADE__ON_PLAYBACK` | bool | `true` (proposed) | When enabled, schedule background checks on `/stream` and `/download`; when false, only batch/explicit checks run. |
+| `library.quality_upgrade.on_playback` | `SUBSHIM_LIBRARY__QUALITY_UPGRADE__ON_PLAYBACK` | bool | `true` | When enabled, schedule background checks on `/stream` and `/download`; when false, only batch/explicit checks run. |
 | `library.quality_upgrade.match_mode` | `SUBSHIM_LIBRARY__QUALITY_UPGRADE__MATCH_MODE` | `exact` \| `exact+fallback` | `exact` (owner-fixed) | Exact ISRC/MBID only, or exact first plus guarded title/artist/duration fallback. |
 | `library.quality_upgrade.ttl_days` | `SUBSHIM_LIBRARY__QUALITY_UPGRADE__TTL_DAYS` | int >= 1 | `30` (owner-fixed) | Days a completed check is reused before re-querying. |
-| `library.quality_upgrade.min_quality` | `SUBSHIM_LIBRARY__QUALITY_UPGRADE__MIN_QUALITY` | named quality or null | `null` (inherit `library.min_quality`) (proposed) | Threshold for eligible tracks; named quality from `QUALITY_NAMES`, case-insensitive. |
-| `library.quality_upgrade.keep_original_days` | `SUBSHIM_LIBRARY__QUALITY_UPGRADE__KEEP_ORIGINAL_DAYS` | int >= 0 | `30` (proposed) | Retention for originals moved to `.trash/`; `0` keeps them forever. |
+| `library.quality_upgrade.min_quality` | `SUBSHIM_LIBRARY__QUALITY_UPGRADE__MIN_QUALITY` | named quality or null | `null` (inherit `library.min_quality`) | Override threshold for eligible tracks; named quality from `QUALITY_NAMES`, case-insensitive. |
+| `library.quality_upgrade.keep_original_days` | `SUBSHIM_LIBRARY__QUALITY_UPGRADE__KEEP_ORIGINAL_DAYS` | int >= 0 | `30` | Retention for originals moved to `.trash/`; `0` keeps them forever. |
 
 Validation rules: `enabled`/`on_playback` must be booleans; `match_mode`
 must be exactly `exact` or `exact+fallback` (unknown value fails startup
@@ -486,15 +489,15 @@ remains playable and the temp file is removed when safe. Batch runs report
 the failure per track and continue.
 
 **Trash retention.** The old file goes through the existing
-`<library_root>/.trash/` mechanism, not a new directory. The proposed
-default `keep_original_days` is 30, matching the existing
+`<library_root>/.trash/` mechanism, not a new directory.
+`keep_original_days` defaults to 30, matching the existing
 `library.trash_retention_days` default; `0` means keep originals forever.
 Because the existing purge command has one retention setting per library
-root, this ADR proposes that when `library.quality_upgrade.keep_original_days`
-is explicitly set it is the effective retention for `.trash/` purges,
-otherwise `library.trash_retention_days` applies; both still use the one
-`library trash purge` sweep and no second purge command. This interaction
-is called out in open question 2.
+root, when `library.quality_upgrade.keep_original_days` is explicitly set
+it wins over `library.trash_retention_days` and is the effective retention
+for `.trash/` purges; otherwise `library.trash_retention_days` applies.
+Both still use the one `library trash purge` sweep and no second purge
+command.
 
 **Tags and naming.** No path template or filename change is performed by
 an upgrade. If tagging is on, the new bytes are tagged with the existing
@@ -589,8 +592,8 @@ This ADR changes no public contracts:
 ## Consequences
 
 - Cached high-quality libraries can be upgraded in the background without
-  adding latency to `/stream`, `/stream.view` or `/download`; item 344's
-  rule is respected.
+  adding latency to `/stream`, `/stream.view` or `/download`, as required
+  by item 369.
 - Provider identifiers now have a consumer beyond display: exact ISRC/MBID
   matches can replace a track with a better copy while unknown or missing
   qualities stay untouched.
@@ -637,8 +640,8 @@ This ADR changes no public contracts:
   provider identifiers first, optional enrichment never required.
 - **Synchronous bounded search on the playback path.** Even a bounded
   provider search adds latency to every eligible stream and competes with
-  playback; item 344 establishes no heavy synchronous work there.
-  Rejected in favor of fire-and-forget tasks and TTL claims.
+  playback, violating the item 369 requirement that the upgrade not block
+  playback. Rejected in favor of fire-and-forget tasks and TTL claims.
 - **In-process scheduler or Orca automation.** Couples batch work to the
   server lifetime or to Orca (not available in arbitrary deployments);
   rejected for external cron/systemd plus CLI, consistent with trash
@@ -663,35 +666,6 @@ This ADR changes no public contracts:
 - Fixing unrelated quality/trash behavior outside the new upgrade path;
   the implementation PR may share helpers only where needed and must
   keep the scope of the new feature.
-
-## Open questions for owner
-
-1. **`min_quality` semantics and precedence.** This ADR proposes
-   `library.quality_upgrade.min_quality` as an override for
-   `library.min_quality`; both select tracks strictly below the threshold,
-   and a replacement must be strictly better than the current file and at
-   or above the threshold. If both are unset, automatic checks do
-   nothing. Should an upgrade be allowed to a strictly better copy that is
-   still below the threshold (for example MP3_192 -> MP3_256 under
-   MP3_320), or must the candidate reach the threshold? (Proposed: must
-   reach the threshold, preserving existing `library upgrade` semantics.)
-2. **Trash retention precedence.** The existing `library trash purge`
-   reads one retention (`library.trash_retention_days`) for `.trash/`.
-   Proposed: `quality_upgrade.keep_original_days` defaults to 30 and,
-   when explicitly set, is the effective `.trash/` retention for the
-   shared purge; otherwise `library.trash_retention_days` applies. Is a
-   single retention acceptable, or should quality-upgrade originals have
-   a retention independent of duplicate-moved files?
-3. **`on_playback` default.** Proposed `true` when
-   `quality_upgrade.enabled: true` (the background task does not affect
-   playback latency and the master switch remains `false`); alternatively
-   default `false` so enabling the feature only enables batch until the
-   operator opts into request-triggered checks.
-4. **Existing `library upgrade` CLI evolution.** Proposed to extend the
-   existing `subshim library upgrade` as the item 370 batch entry point
-   (shared service, main state DB, existing flags) rather than adding a
-   second command. Confirm that changing its current free-text behavior
-   in 1.15.0 is acceptable.
 
 ## Tests (implementation PR)
 
