@@ -749,9 +749,15 @@ segment (`subsonic_upstream:artist:<id>` and
 `subsonic_upstream:song:<id>` reach the upstream as `<id>`); the
 `getSimilarSongs` relay fallback also keeps stripping a non-`subsonic_upstream`
 provider prefix as before. Relayed `song` entries rewrite `id`, `artistId`
-and `albumId` to `<subsonic_upstream>:<kind>:<external>` and `coverArt` to
-`<subsonic_upstream>:<artwork-id>` in the hashless `mf-<id>` form; empty ID
-fields and empty `coverArt` are omitted and the `-1` sentinel is preserved.
+`parent` and `albumId` to canonical `<subsonic_upstream>:<kind>:<external>`
+IDs (`parent` uses the album kind) and `coverArt` to
+`<subsonic_upstream>:<artwork-id>` in the hashless `mf-<id>` form. Nested
+artist references in `artists[]`, `albumArtists[]` and
+`contributors[].artist` have their `id` rewritten to
+`<subsonic_upstream>:artist:<external>` and their `coverArt` to the same
+hashless form. The rewrites are idempotent (already canonical
+`subsonic_upstream:` IDs are unchanged); empty ID fields and empty `coverArt`
+(top-level or nested) are omitted and the `-1` sentinel is preserved.
 Response envelope identity normalization and degraded empty responses are
 unchanged. `getTopTracks` is not implemented and remains catch-all relay
 passthrough.
