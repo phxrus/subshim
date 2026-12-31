@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.14.0] - 2027-01-01
+
 ### Added
 - Debug diagnostics now include per-provider `duration_ms` profiling:
   `search_all` logs a `search_all_completed` event whose `providers` map reports

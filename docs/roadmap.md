@@ -1502,10 +1502,12 @@ Releases:
 
 - subshim v1.13.0 @ `06ad05c` (PyPI + GitHub Releases published 2026-12-31).
 
-## Milestone 1.14.0 - Observability and per-provider profiling - IN PROGRESS
+## Milestone 1.14.0 - Observability and per-provider profiling - DONE
 
-Status: IN PROGRESS. Opened 2026-12-31 after the 1.13.0 release; owner
-decision 2026-12-31 (chat) approved starting milestone 1.14.0.
+Status: DONE. Scope complete and release prepared 2027-01-01; not yet
+tagged or released. Release: prepared; tag/PyPI record to follow in post-tag
+record PR after owner go-ahead. Opened 2026-12-31 after the 1.13.0 release;
+owner decision 2026-12-31 (chat) approved starting milestone 1.14.0.
 
 Goal: add observability (access log JSONL) and per-provider profiling
 (per-provider `duration_ms` and extended `--debug` breakdown) as additive
@@ -1540,6 +1542,35 @@ Separate provider track (not gating 1.14.0): provider ISRC mapping items
 Gates: every code PR Reviewer APPROVE on the exact head + 7/7 CI green
 including `windows`; new config keys need an ADR; docs-only PRs via the
 docs-only exception; release prep after scope complete.
+
+Completion record (2027-01-01):
+
+- Scope/decision: T1 item 367 + T2 item 368 (owner decision 2026-12-31,
+  chat; items 334/343/344 not in scope); owner decision 2027-01-01 (chat):
+  release core 1.14.0 now and move on to milestone 1.15.0.
+- Merge SHAs on main:
+  - #540 docs: add ADR-0036 provider identifiers in search3 —
+    `4d33fd4aa2f0de21cfbeaafcd78f5ee5e499a1e3`
+  - #541 feat: expose provider identifiers in search3 (ADR-0036, item 382) —
+    `a902268159742769d878cae25c8a4b1ba1e863f1`
+  - #542 docs: open milestone 1.14.0 (scope and owner decisions) —
+    `00b0097404e306aaf009fac50277a7d3af9db903`
+  - #543 docs: add ADR-0037 access log JSONL —
+    `7798b4b3921ea552a8f09bfd4dc33d0c2b7d5928`
+  - #544 T2: per-provider debug duration profiling (item 368) —
+    `ae1266bf1a0e2ce48518b1b352a7c7125092587d`
+  - #545 T1: optional persistent JSONL access log (ADR-0037, item 367) —
+    `350dfe0f82c03c089fbf557433d2529c8b10f28e`
+  - #546 chore: bump provider pins to yandex 0.6.6, kion 0.2.3, zvuk 0.3.1
+    (item 388) — `a16e7f1b178ab5358185d71f8bada5791371c824`
+- Verification: every merged code PR head had 7/7 CI green including
+  `windows` and Reviewer APPROVE on the exact head; main CI run
+  `53019811759` success and Benchmarks run `53019811780` success on
+  `a16e7f1b178ab5358185d71f8bada5791371c824`.
+- Provider track: released separately (yandex 0.6.6, kion 0.2.3, zvuk
+  0.3.1) and pinned in core by #546.
+- Release: v1.14.0 is prepared (`## [1.14.0] - 2027-01-01` in CHANGELOG)
+  and tag/PyPI are pending at the time of this PR.
 
 ## Milestone 1.12.0 - Release provenance and distribution consistency - DONE
 
