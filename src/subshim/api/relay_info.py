@@ -50,7 +50,9 @@ _SONG_ENTITY_FIELDS = (
     ("id", "song"),
     ("artistId", "artist"),
     ("albumId", "album"),
+    ("parent", "album"),
 )
+_SONG_ARTIST_COLLECTIONS = ("artists", "albumArtists")
 
 
 def endpoint_name(path: str) -> str:
@@ -241,30 +243,99 @@ def translate_info_response(path: str, kind: str, body: bytes) -> bytes | None:
     return None
 
 
+def _translate_json_field(
+    entry: dict[str, Any],
+    field: str,
+    translate: Callable[[str], str],
+) -> bool:
+    if field not in entry:
+        return False
+    raw_value = entry[field]
+    if raw_value in ("", None):
+        del entry[field]
+        return True
+    if not isinstance(raw_value, str):
+        return False
+    translated = translate(raw_value)
+    if translated == raw_value:
+        return False
+    entry[field] = translated
+    return True
+
+
+def _dict_items(value: Any) -> list[dict[str, Any]]:
+    if isinstance(value, dict):
+        return [value]
+    if isinstance(value, list):
+        return [item for item in value if isinstance(item, dict)]
+    return []
+
+
+def _translate_artist_json(artist: dict[str, Any]) -> bool:
+    changed = False
+    changed = (
+        _translate_json_field(artist, "id", _entity_id_translator("artist")) or changed
+    )
+    changed = (
+        _translate_json_field(artist, "coverArt", upstream_to_canonical_cover_art)
+        or changed
+    )
+    return changed
+
+
+def _translate_nested_json(entry: dict[str, Any]) -> bool:
+    changed = False
+    for field in _SONG_ARTIST_COLLECTIONS:
+        for artist in _dict_items(entry.get(field)):
+            changed = _translate_artist_json(artist) or changed
+    for contributor in _dict_items(entry.get("contributors")):
+        for artist in _dict_items(contributor.get("artist")):
+            changed = _translate_artist_json(artist) or changed
+    return changed
+
+
 def _translate_song_entry_json(entry: dict[str, Any]) -> bool:
     changed = False
     for field, entity_kind in _SONG_ENTITY_FIELDS:
-        if field not in entry:
-            continue
-        raw_value = entry[field]
-        if raw_value in ("", None):
-            del entry[field]
-            changed = True
-        elif isinstance(raw_value, str):
-            translated = upstream_to_canonical_entity_id(raw_value, entity_kind)
-            if translated != raw_value:
-                entry[field] = translated
-                changed = True
-    if "coverArt" in entry:
-        raw_cover = entry["coverArt"]
-        if raw_cover in ("", None):
-            del entry["coverArt"]
-            changed = True
-        elif isinstance(raw_cover, str):
-            translated = upstream_to_canonical_cover_art(raw_cover)
-            if translated != raw_cover:
-                entry["coverArt"] = translated
-                changed = True
+        changed = (
+            _translate_json_field(entry, field, _entity_id_translator(entity_kind))
+            or changed
+        )
+    changed = (
+        _translate_json_field(entry, "coverArt", upstream_to_canonical_cover_art)
+        or changed
+    )
+    return _translate_nested_json(entry) or changed
+
+
+def _translate_artist_element(artist: Element) -> bool:
+    changed = False
+    changed = (
+        _translate_element_field(artist, "id", _entity_id_translator("artist"))
+        or changed
+    )
+    changed = (
+        _translate_element_field(artist, "coverArt", upstream_to_canonical_cover_art)
+        or changed
+    )
+    return changed
+
+
+def _translate_nested_xml(entry: Element) -> bool:
+    changed = False
+    for field in _SONG_ARTIST_COLLECTIONS:
+        for wrapper in _child_elements(entry, field):
+            changed = _translate_artist_element(wrapper) or changed
+            for child in _child_elements(wrapper):
+                changed = _translate_artist_element(child) or changed
+    for wrapper in _child_elements(entry, "contributors"):
+        for node in _child_elements(wrapper):
+            if _local_name(node) == "artist":
+                changed = _translate_artist_element(node) or changed
+            for artist in _child_elements(node, "artist"):
+                changed = _translate_artist_element(artist) or changed
+    for artist in _child_elements(entry, "artist"):
+        changed = _translate_artist_element(artist) or changed
     return changed
 
 
@@ -283,7 +354,7 @@ def _translate_song_entry_element(entry: Element) -> bool:
         _translate_element_field(entry, "coverArt", upstream_to_canonical_cover_art)
         or changed
     )
-    return changed
+    return _translate_nested_xml(entry) or changed
 
 
 def _entity_id_translator(kind: str) -> Callable[[str], str]:

@@ -785,9 +785,24 @@ _TOP_SONGS_JSON = {
                 {
                     "id": "tr-1",
                     "title": "Top One",
+                    "parent": "al-1",
                     "artistId": "ar-1",
                     "albumId": "al-1",
                     "coverArt": "mf-1_0123456789abcdef",
+                    "artists": [{"id": "ar-1", "name": "Artist", "coverArt": "ar-1"}],
+                    "albumArtists": [
+                        {
+                            "id": "subsonic_upstream:artist:ar-2",
+                            "name": "Album Artist",
+                            "coverArt": "",
+                        }
+                    ],
+                    "contributors": [
+                        {
+                            "role": "composer",
+                            "artist": {"id": "ar-3", "coverArt": "ar-3"},
+                        }
+                    ],
                 },
                 {
                     "id": "-1",
@@ -805,8 +820,18 @@ _TOP_SONGS_XML = b"""<?xml version="1.0" encoding="UTF-8"?>
 <subsonic-response xmlns="http://subsonic.org/restapi" status="ok"
  version="1.16.1" type="subsonic" serverVersion="0.65.0">
   <topSongs>
-    <song id="tr-1" title="Top One" artistId="ar-1" albumId="al-1"
-     coverArt="mf-1_0123456789abcdef"/>
+    <song id="tr-1" title="Top One" parent="al-1" artistId="ar-1"
+     albumId="al-1" coverArt="mf-1_0123456789abcdef">
+      <artists><artist id="ar-1" name="Artist" coverArt="ar-1"/></artists>
+      <albumArtists>
+        <artist id="subsonic_upstream:artist:ar-2" name="Album Artist"/>
+      </albumArtists>
+      <contributors>
+        <contributor role="composer">
+          <artist id="ar-3" name="Composer" coverArt="ar-3"/>
+        </contributor>
+      </contributors>
+    </song>
     <song id="-1" title="Unknown" artistId="-1" coverArt=""/>
   </topSongs>
 </subsonic-response>
@@ -834,9 +859,29 @@ async def test_relay_top_songs_rewrites_ids_and_request(
     assert envelope["serverVersion"] == subshim.__version__
     songs = envelope["topSongs"]["song"]
     assert songs[0]["id"] == "subsonic_upstream:song:tr-1"
+    assert songs[0]["parent"] == "subsonic_upstream:album:al-1"
     assert songs[0]["artistId"] == "subsonic_upstream:artist:ar-1"
     assert songs[0]["albumId"] == "subsonic_upstream:album:al-1"
     assert songs[0]["coverArt"] == "subsonic_upstream:mf-1"
+    assert songs[0]["artists"] == [
+        {
+            "id": "subsonic_upstream:artist:ar-1",
+            "name": "Artist",
+            "coverArt": "subsonic_upstream:ar-1",
+        }
+    ]
+    assert songs[0]["albumArtists"] == [
+        {"id": "subsonic_upstream:artist:ar-2", "name": "Album Artist"}
+    ]
+    assert songs[0]["contributors"] == [
+        {
+            "role": "composer",
+            "artist": {
+                "id": "subsonic_upstream:artist:ar-3",
+                "coverArt": "subsonic_upstream:ar-3",
+            },
+        }
+    ]
     assert songs[1]["id"] == "-1"
     assert songs[1]["artistId"] == "-1"
     assert "albumId" not in songs[1]
@@ -864,9 +909,21 @@ async def test_relay_top_songs_rewrites_xml_ids_and_request(
     assert root.get("serverVersion") == subshim.__version__
     songs = root.findall(f"{ns}topSongs/{ns}song")
     assert songs[0].get("id") == "subsonic_upstream:song:tr-1"
+    assert songs[0].get("parent") == "subsonic_upstream:album:al-1"
     assert songs[0].get("artistId") == "subsonic_upstream:artist:ar-1"
     assert songs[0].get("albumId") == "subsonic_upstream:album:al-1"
     assert songs[0].get("coverArt") == "subsonic_upstream:mf-1"
+    artist = songs[0].find(f"{ns}artists/{ns}artist")
+    assert artist is not None
+    assert artist.get("id") == "subsonic_upstream:artist:ar-1"
+    assert artist.get("coverArt") == "subsonic_upstream:ar-1"
+    album_artist = songs[0].find(f"{ns}albumArtists/{ns}artist")
+    assert album_artist is not None
+    assert album_artist.get("id") == "subsonic_upstream:artist:ar-2"
+    contributor = songs[0].find(f"{ns}contributors/{ns}contributor/{ns}artist")
+    assert contributor is not None
+    assert contributor.get("id") == "subsonic_upstream:artist:ar-3"
+    assert contributor.get("coverArt") == "subsonic_upstream:ar-3"
     assert songs[1].get("id") == "-1"
     assert songs[1].get("artistId") == "-1"
     assert songs[1].get("coverArt") is None
