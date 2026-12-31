@@ -512,7 +512,8 @@ def _record(
 @pytest.mark.asyncio
 async def test_sink_writes_exact_jsonl_and_flushes(tmp_path: Path) -> None:
     log_dir = tmp_path / "new" / "access"
-    sink = AccessLogSink(log_dir)
+    today = dt.datetime(2026, 12, 31, 12, 0, tzinfo=dt.UTC)
+    sink = AccessLogSink(log_dir, clock=lambda: today)
     assert not log_dir.exists()
     await sink.start()
     scope = _scope(query=b"u=alice&p=secret&c=my-client&query=hello")
@@ -521,7 +522,7 @@ async def test_sink_writes_exact_jsonl_and_flushes(tmp_path: Path) -> None:
 
     files = sorted(log_dir.iterdir())
     assert len(files) == 1
-    assert files[0].name == f"requests-{dt.datetime.now(dt.UTC).date()}.jsonl"
+    assert files[0].name == "requests-2026-12-31.jsonl"
     raw = files[0].read_bytes()
     assert not raw.startswith(b"\xef\xbb\xbf")
     assert raw.endswith(b"\n")
@@ -548,6 +549,29 @@ async def test_sink_writes_exact_jsonl_and_flushes(tmp_path: Path) -> None:
     }
     assert record["status"] == 200
     assert record["response_size"] == 5
+
+
+@pytest.mark.asyncio
+async def test_sink_injected_clock_controls_record_date(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        access_log_module,
+        "utc_now",
+        lambda: dt.datetime(2027, 1, 2, 12, 0, tzinfo=dt.UTC),
+    )
+    log_dir = tmp_path / "logs"
+    day = dt.datetime(2026, 12, 31, 23, 59, 59, tzinfo=dt.UTC)
+    sink = AccessLogSink(log_dir, clock=lambda: day)
+    await sink.start()
+    sink.log_request(_scope(), status=200, duration_ms=1, response_size=1)
+    await sink.stop()
+
+    path = log_dir / "requests-2026-12-31.jsonl"
+    assert path.exists()
+    assert not (log_dir / "requests-2027-01-02.jsonl").exists()
+    record = json.loads(path.read_text(encoding="utf-8"))
+    assert record["timestamp"] == "2026-12-31T23:59:59.000Z"
 
 
 @pytest.mark.asyncio
@@ -890,9 +914,8 @@ def _middleware_app(
     return app
 
 
-def _read_records(log_dir: Path, date: dt.date | None = None) -> list[dict[str, Any]]:
-    file_date = date if date is not None else dt.datetime.now(dt.UTC).date()
-    path = log_dir / f"requests-{file_date}.jsonl"
+def _read_records(log_dir: Path, date: dt.date) -> list[dict[str, Any]]:
+    path = log_dir / f"requests-{date}.jsonl"
     if not path.exists():
         return []
     return [
@@ -916,7 +939,8 @@ def test_middleware_records_all_requests_streaming_errors_and_no_secrets(
             "access_log": {"enabled": True, "dir": str(log_dir)},
         }
     )
-    sink = AccessLogSink(log_dir)
+    today = dt.datetime(2026, 12, 31, 12, 0, tzinfo=dt.UTC)
+    sink = AccessLogSink(log_dir, clock=lambda: today)
     app = _middleware_app(sink, settings=settings, monkeypatch=monkeypatch)
     with TestClient(app, raise_server_exceptions=False) as client:
         response = client.get(
@@ -940,7 +964,7 @@ def test_middleware_records_all_requests_streaming_errors_and_no_secrets(
         assert client.get("/error").status_code == 500
         assert client.get("/unknown-path").status_code == 404
 
-    records = _read_records(log_dir)
+    records = _read_records(log_dir, today.date())
     assert len(records) == 5
     by_path = {record["path"]: record for record in records}
     ok = by_path["/ok"]
@@ -986,14 +1010,15 @@ def test_middleware_stdout_and_file_both_emit_exactly_once(
             "access_log": {"enabled": True, "dir": str(log_dir)},
         }
     )
-    sink = AccessLogSink(log_dir)
+    today = dt.datetime(2026, 12, 31, 12, 0, tzinfo=dt.UTC)
+    sink = AccessLogSink(log_dir, clock=lambda: today)
     app = _middleware_app(sink, settings=settings, monkeypatch=monkeypatch)
     with TestClient(app) as client, capture_logs() as logs:
         assert client.get("/ok").status_code == 200
     access_events = [event for event in logs if event["event"] == "access"]
     assert len(access_events) == 1
     assert access_events[0]["status"] == 200
-    records = _read_records(log_dir)
+    records = _read_records(log_dir, today.date())
     assert len(records) == 1
     assert records[0]["path"] == "/ok"
     assert records[0]["status"] == 200
@@ -1012,12 +1037,13 @@ def test_middleware_file_logging_independent_of_stdout_access_false(
             "access_log": {"enabled": True, "dir": str(log_dir)},
         }
     )
-    sink = AccessLogSink(log_dir)
+    today = dt.datetime(2026, 12, 31, 12, 0, tzinfo=dt.UTC)
+    sink = AccessLogSink(log_dir, clock=lambda: today)
     app = _middleware_app(sink, settings=settings, monkeypatch=monkeypatch)
     with TestClient(app) as client, capture_logs() as logs:
         assert client.get("/ok").status_code == 200
     assert not any(event["event"] == "access" for event in logs)
-    records = _read_records(log_dir)
+    records = _read_records(log_dir, today.date())
     assert len(records) == 1
     assert records[0]["status"] == 200
 
@@ -1035,14 +1061,15 @@ def test_middleware_shutdown_503_is_recorded(
             "access_log": {"enabled": True, "dir": str(log_dir)},
         }
     )
-    sink = AccessLogSink(log_dir)
+    today = dt.datetime(2026, 12, 31, 12, 0, tzinfo=dt.UTC)
+    sink = AccessLogSink(log_dir, clock=lambda: today)
     app = _middleware_app(sink, settings=settings, monkeypatch=monkeypatch)
     monkeypatch.setattr(main_module, "_shutting_down", True)
     with TestClient(app) as client, capture_logs() as logs:
         response = client.get("/ping?u=alice&p=secret")
         assert response.status_code == 503
         assert response.content == b"Service Unavailable"
-    records = _read_records(log_dir)
+    records = _read_records(log_dir, today.date())
     assert len(records) == 1
     assert records[0]["status"] == 503
     assert records[0]["response_size"] == len(b"Service Unavailable")
@@ -1059,7 +1086,8 @@ async def test_middleware_aborted_response_counts_only_sent_chunks(
     settings = _settings(logging={"access": False, "access_log": {"enabled": True}})
     monkeypatch.setattr(config_module, "settings", settings)
     log_dir = tmp_path / "logs"
-    sink = AccessLogSink(log_dir)
+    today = dt.datetime(2026, 12, 31, 12, 0, tzinfo=dt.UTC)
+    sink = AccessLogSink(log_dir, clock=lambda: today)
 
     async def aborted_app(scope: Any, receive: Any, send: Any) -> None:
         await send(
@@ -1092,7 +1120,7 @@ async def test_middleware_aborted_response_counts_only_sent_chunks(
     assert queue is not None
     await queue.join()
     await sink.stop()
-    records = _read_records(log_dir)
+    records = _read_records(log_dir, today.date())
     assert len(records) == 1
     assert records[0]["status"] == 200
     assert records[0]["response_size"] == 3
@@ -1110,7 +1138,8 @@ def test_middleware_does_no_blocking_file_io_on_event_loop_thread(
             "access_log": {"enabled": True, "dir": str(log_dir)},
         }
     )
-    sink = AccessLogSink(log_dir)
+    today = dt.datetime(2026, 12, 31, 12, 0, tzinfo=dt.UTC)
+    sink = AccessLogSink(log_dir, clock=lambda: today)
     io_threads: list[int] = []
     loop_threads: set[int] = set()
     recording = [True]
@@ -1161,7 +1190,7 @@ def test_middleware_does_no_blocking_file_io_on_event_loop_thread(
     assert io_threads
     assert loop_threads
     assert all(thread_id not in loop_threads for thread_id in io_threads)
-    assert len(_read_records(log_dir)) == 1
+    assert len(_read_records(log_dir, today.date())) == 1
 
 
 def test_access_log_disabled_creates_no_directory_or_file(
@@ -1214,6 +1243,8 @@ def test_create_app_enabled_records_health_metrics_and_unknown(
     monkeypatch.setattr(config_module, "settings", settings)
     monkeypatch.setattr(main_module, "_app", None)
     monkeypatch.setattr(main_module, "_provider_registry", None)
+    today = dt.datetime(2026, 12, 31, 12, 0, tzinfo=dt.UTC)
+    monkeypatch.setattr(access_log_module, "utc_now", lambda: today)
     app = main_module.create_app()
     assert isinstance(app.state.access_log_sink, AccessLogSink)
     with TestClient(app) as client:
@@ -1221,7 +1252,7 @@ def test_create_app_enabled_records_health_metrics_and_unknown(
         assert health.status_code == 200
         assert client.get("/metrics").status_code == 200
         assert client.get("/does-not-exist").status_code == 404
-    records = _read_records(log_dir)
+    records = _read_records(log_dir, today.date())
     assert len(records) == 3
     by_path = {record["path"]: record for record in records}
     assert by_path["/health"]["status"] == 200
@@ -1243,10 +1274,12 @@ def test_lifespan_shutdown_stops_sink(
     monkeypatch.setattr(config_module, "settings", settings)
     monkeypatch.setattr(main_module, "_app", None)
     monkeypatch.setattr(main_module, "_provider_registry", None)
+    today = dt.datetime(2026, 12, 31, 12, 0, tzinfo=dt.UTC)
+    monkeypatch.setattr(access_log_module, "utc_now", lambda: today)
     app = main_module.create_app()
     with TestClient(app) as client:
         assert client.get("/health").status_code == 200
-    assert len(_read_records(log_dir)) == 1
+    assert len(_read_records(log_dir, today.date())) == 1
 
 
 def test_existing_logging_behavior_unchanged_without_access_log() -> None:

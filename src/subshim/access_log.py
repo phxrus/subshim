@@ -255,6 +255,7 @@ class AccessLogSink:
                 status=status,
                 duration_ms=duration_ms,
                 response_size=response_size,
+                timestamp=self._current_time(),
             )
         except Exception as exc:
             self._warn("access_log_record_failed", exc)
