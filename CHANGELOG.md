@@ -11,7 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   with `results: 0`); `get_track` and stream opens log per-provider
   `duration_ms`; and successful downloads log a `download_profile` breakdown for
   path template, tagger and storage timing (item 368, PR #544).
-- Optional persistent JSONL access log (ADR-0037, item 367): new
+- Optional persistent JSONL access log (ADR-0037, item 367, PR #545): new
   `logging.access_log` settings (`enabled`, `dir`, `retention_days`, default
   disabled) write one sanitized JSON object per HTTP request to daily UTC
   files `requests-YYYY-MM-DD.jsonl` with startup/rollover retention cleanup,
