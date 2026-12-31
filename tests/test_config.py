@@ -580,6 +580,31 @@ def test_playlist_sync_config_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.playlist_sync.playlists == []
 
 
+def test_subsonic_expose_provider_identifiers_defaults_true(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Absent subsonic config exposes provider identifiers by default."""
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
+
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    assert settings.subsonic.expose_provider_identifiers is True
+
+
+def test_subsonic_expose_provider_identifiers_env_override(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """SUBSHIM_SUBSONIC__EXPOSE_PROVIDER_IDENTIFIERS overrides the default."""
+    monkeypatch.setenv("SUBSHIM_UPSTREAM_URL", "https://example.com")
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "test")
+    monkeypatch.setenv("SUBSHIM_SUBSONIC__EXPOSE_PROVIDER_IDENTIFIERS", "false")
+
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+
+    assert settings.subsonic.expose_provider_identifiers is False
+
+
 def test_playlist_sync_yaml_config(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

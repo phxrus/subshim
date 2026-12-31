@@ -30,6 +30,7 @@ CORE_SECTIONS = (
     "download",
     "circuit_breaker",
     "enrichment",
+    "subsonic",
     "library",
     "playlist_sync",
 )

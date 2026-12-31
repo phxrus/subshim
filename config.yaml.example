@@ -94,3 +94,9 @@ promote_min_rating: 5            # 0-5: rating threshold for promotion
 #     ai_tagger:
 #       enabled: false
 #       priority: 100
+
+# Inbound Subsonic responses (unrelated to the subsonic_upstream provider)
+subsonic:
+  # Emit provider-sourced isrc/musicBrainzId on search3 song entries,
+  # independent of enrichment (default true).
+  expose_provider_identifiers: true

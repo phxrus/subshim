@@ -324,6 +324,12 @@ class EnrichmentConfig(BaseSettings):
     enrichers: dict[str, EnricherConfig] = Field(default_factory=dict)
 
 
+class SubsonicConfig(BaseSettings):
+    """Inbound Subsonic response options (docs/configuration.md)."""
+
+    expose_provider_identifiers: bool = True
+
+
 class CircuitBreakerConfig(BaseSettings):
     """Per-upstream circuit breaker settings (docs/configuration.md, ADR-0029)."""
 
@@ -518,6 +524,7 @@ class Settings(BaseSettings):
     download: DownloadConfig = Field(default_factory=DownloadConfig)
     circuit_breaker: CircuitBreakerConfig = Field(default_factory=CircuitBreakerConfig)
     enrichment: EnrichmentConfig = Field(default_factory=EnrichmentConfig)
+    subsonic: SubsonicConfig = Field(default_factory=SubsonicConfig)
     library: LibraryConfig = Field(default_factory=LibraryConfig)
     playlist_sync: PlaylistSyncConfig = PlaylistSyncConfig()
 
