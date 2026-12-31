@@ -205,9 +205,40 @@ async def test_get_track_debug_logs_per_provider_duration_on_probe(
         if event["event"] == "get_track_completed"
     ]
     assert [event["provider"] for event in events] == ["primary", "backup"]
+    assert [event["external_id"] for event in events] == ["bare", "bare"]
     assert [event["found"] for event in events] == [False, True]
     assert all(event["duration_ms"] >= 0 for event in events)
     assert events[1]["duration_ms"] >= 30
+
+
+async def test_get_track_debug_logs_provider_miss_on_probe(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    configure_logging(LoggingConfig(level="debug", format="json", suppress=[]))
+    primary = MagicMock(spec=MusicProvider)
+    primary.id = "primary"
+    primary.get_track = AsyncMock(return_value=None)
+    backup = MagicMock(spec=MusicProvider)
+    backup.id = "backup"
+    backup.get_track = AsyncMock(return_value=_track("backup"))
+    registry = ProviderRegistry()
+    registry.register(primary, default=True)
+    registry.register(backup)
+    storage = MagicMock()
+    storage.get = AsyncMock(return_value=None)
+
+    track = await LibraryService(registry, storage).get_track("bare")
+
+    assert track is not None and track.provider == "backup"
+    events = [
+        event
+        for event in _json_events(capsys.readouterr().out)
+        if event["event"] == "get_track_completed"
+    ]
+    assert [event["provider"] for event in events] == ["primary", "backup"]
+    assert [event["external_id"] for event in events] == ["bare", "bare"]
+    assert [event["found"] for event in events] == [False, True]
+    assert all(event["duration_ms"] >= 0 for event in events)
 
 
 async def test_stream_open_debug_logs_provider_duration(
@@ -243,6 +274,7 @@ async def test_stream_open_debug_logs_provider_duration(
     ]
     assert len(events) == 1
     assert events[0]["provider"] == "mock"
+    assert events[0]["external_id"] == "1"
     assert events[0]["duration_ms"] >= 30
 
 
@@ -272,6 +304,7 @@ async def test_stream_open_debug_logs_duration_on_failure(
         if event["event"] == "stream_open_completed"
     )
     assert event["provider"] == "mock"
+    assert event["external_id"] == "1"
     assert event["duration_ms"] >= 15
 
 

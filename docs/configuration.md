@@ -570,12 +570,14 @@ status, bytes), cache hit/miss on read, and error codes returned to clients.
 Per-provider profiling events add a `duration_ms` breakdown: `search_all_completed`
 carries the total `duration_ms` plus a `providers` map whose entries report
 per-provider `duration_ms` and `results` (failed providers still report timing
-with `results: 0`); `get_track_completed` and `stream_open_completed` report the
-resolved `provider` and its `duration_ms` (plus `found`/`external_id` for
-`get_track`); and successful downloads log `download_profile` with the total
-`duration_ms` and a `breakdown` map covering `path_template`, `tagger` and
-`storage`. Nested maps are preserved in `json` log format and rendered as text
-in `console` format.
+with `results: 0`), and is logged before an all-failed error is raised. Both
+`get_track_completed` and `stream_open_completed` emit `provider`,
+`external_id` and `duration_ms` at debug level, including on failures;
+`get_track_completed` also emits `found` and is logged once per attempted
+provider (including probe misses). Successful downloads log `download_profile`
+with the total `duration_ms` and a `breakdown` map covering `path_template`,
+`tagger` and `storage`. Nested maps are preserved in `json` log format and
+rendered as text in `console` format.
 Expected upstream errors are logged at warning/info without a traceback.
 Successful requests and upstream calls are debug-only, so `info` keeps normal
 operation quiet.
