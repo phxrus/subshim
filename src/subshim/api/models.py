@@ -21,6 +21,19 @@ from subshim.core.models import Album, Artist, HiresInfo, Track, canonical_entit
 _SONG_COVER_ART_HASH_RE = re.compile(
     r"^(?:(?P<prefix>.+):)?(?P<id>mf-.+)_[0-9a-f]{16}$"
 )
+UNKNOWN_NAME = "Unknown"
+
+
+def resolved_name(
+    name: object,
+    title: object,
+    entity_id: object,
+) -> str:
+    """Return a non-empty Subsonic ``name``: name, title, entity id, "Unknown"."""
+    for candidate in (name, title, entity_id):
+        if isinstance(candidate, str) and candidate.strip():
+            return candidate
+    return UNKNOWN_NAME
 
 
 class SubsonicStatus(str, Enum):  # noqa: UP042 - StrEnum changes str() output
@@ -130,6 +143,21 @@ class _CreatedDateMixin(BaseModel):
         return data
 
 
+class _NameFallbackMixin(BaseModel):
+    @model_validator(mode="before")
+    @classmethod
+    def _ensure_name(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            values = dict(data)
+            values["name"] = resolved_name(
+                values.get("name"),
+                values.get("title"),
+                values.get("id"),
+            )
+            return values
+        return data
+
+
 class _PlaylistDatesMixin(BaseModel):
     created: str | None = None
     changed: str | None = None
@@ -186,9 +214,10 @@ class Directory(BaseModel):
     song: list[ChildEntry] = []
 
 
-class ChildEntry(BaseModel):
+class ChildEntry(_NameFallbackMixin):
     id: str
     title: str
+    name: str = ""
     artist: str | None = None
     album: str | None = None
     duration: int | None = None
@@ -336,7 +365,7 @@ class AlbumResponse(SubsonicResponseBase):
     album: AlbumDetail
 
 
-class AlbumDetail(_CreatedDateMixin):
+class AlbumDetail(_CreatedDateMixin, _NameFallbackMixin):
     id: str
     name: str
     coverArt: str | None = None
@@ -375,7 +404,7 @@ class AlbumArtistEntry(BaseModel):
     name: str
 
 
-class AlbumEntry(_CreatedDateMixin):
+class AlbumEntry(_CreatedDateMixin, _NameFallbackMixin):
     id: str
     name: str
     album: str = ""

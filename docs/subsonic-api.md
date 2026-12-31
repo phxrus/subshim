@@ -562,6 +562,14 @@ directory-level fields `coverArt`, `albumCount`, `roles`, `sortName`,
 `musicBrainzId` and `artistImageUrl`, and `directory.child` contains the
 artist's albums. Album and root directories omit those fields.
 
+Every natively serialized `Child` (song) object and every `AlbumEntry` /
+`AlbumDetail` always emits a non-empty `name` field in JSON and XML. The
+provider's name is preserved when present; otherwise `name` falls back to the
+object's `title` (for songs and albums), then its canonical `id`, then
+`"Unknown"`. `PlaylistEntry` and `PlaylistDetail` keep the playlist name as
+`name`; songs inside `getPlaylist` use the same `Child` fallback. Relayed
+upstream responses are untouched.
+
 Song objects across song-bearing responses (`getSong`, album songs,
 `getMusicDirectory` children, `search`/`search2`/`search3`, starred songs,
 random songs, genre songs, playlist entries and similar songs) may include
