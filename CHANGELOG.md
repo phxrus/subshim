@@ -27,7 +27,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `album`, `title`, `parent`, `isDir`, `isVideo`, `song` and `artists`
   (the album artist as a minimal ArtistID3 `{id, name}` reference) in JSON
   and XML. Additive and OpenSubsonic-compatible; artist `albumCount`
-  remains an integer per the OpenSubsonic schema (item 318, PR #TBD).
+  remains an integer per the OpenSubsonic schema (item 318, PR #533).
 
 ## [1.12.0] - 2026-12-30
 
