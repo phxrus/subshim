@@ -30,7 +30,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `coverArt` rewritten to canonical provider-prefixed IDs (hashless
   `mf-<id>` artwork form). Rewrites are idempotent, `-1` is preserved, and
   empty ID/`coverArt` fields are omitted; JSON and XML responses are both
-  covered (item 339).
+  covered (item 339, PR #534).
 - Cached stream/download files now derive their extension and serving
   `Content-Type` from the provider stream container instead of the requested
   quality alone: FLAC-in-MP4 streams (for example zvuk LOSSLESS `audio/mp4`)
