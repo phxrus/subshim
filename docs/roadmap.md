@@ -1346,12 +1346,12 @@ after scope complete (released as `v1.11.0`).
 
 ## Milestone 1.13.0 - Subsonic parity: getGenres, stream tagging, album schema - DONE
 
-Status: DONE. Scope complete and release prepared 2026-12-31; not yet
-tagged or released. Release: prepared; tag/PyPI record to follow in post-tag
-record PR. Opened 2026-12-31 after the 1.12.0 release; scope and
-owner decisions approved on items 325/328 (e2794, e2816, 2026-12-30/31);
-scope extended per owner e2875 (item 336; e2830, e2834, Advisor second
-opinion).
+Status: released and closed. Tag `v1.13.0` was cut on
+`06ad05c98552ed637d669e8a78e96b528fde9ab3` on 2026-12-31; 1.13.0 is
+tagged, published on PyPI, and released on GitHub. Opened 2026-12-31 after
+the 1.12.0 release; scope and owner decisions approved on items 325/328
+(e2794, e2816, 2026-12-30/31); scope extended per owner e2875 (item 336;
+e2830, e2834, Advisor second opinion).
 
 Goal: close the core gaps found in the Zvuk tester handoff (handoff sections
 7-8) with additive OpenSubsonic-compatible changes; plugin_api v1.0 stays
@@ -1455,6 +1455,36 @@ Completion record (2026-12-31):
   - #537 chore: bump Zvuk provider pin to 0.3.0 —
     `dcba881b0684d4c183c9842a28177281d8e41f52`
 - Verification: every merged PR head had 7/7 CI green including `windows`.
+- Main CI on `06ad05c98552ed637d669e8a78e96b528fde9ab3`: run `52949207091`
+  success; Benchmarks run `52949207054` success.
+- Release: annotated tag `v1.13.0` tag object
+  `3d21a7ba6ece50646d746bcdb5e4d862f7c96417` on
+  `06ad05c98552ed637d669e8a78e96b528fde9ab3` (main head after release-prep
+  PR #538 merged); GitHub Release
+  https://github.com/phxrus/subshim/releases/tag/v1.13.0 (created
+  2026-12-31T10:48:40Z); Release workflow run `52950930784` success and
+  Release image workflow run `52950930823` success.
+- GitHub Release assets: wheel `subshim-1.13.0-py3-none-any.whl` (318650
+  bytes), sdist `subshim-1.13.0.tar.gz` (1213385 bytes), `SHA256SUMS`
+  (content matches PyPI hashes). PyPI `subshim` 1.13.0 published: wheel
+  sha256 `13ef71b00a258ce8c1d204dfad66d3e7d6115556524afd2fbe7e414718a0ea17`,
+  sdist sha256
+  `012c11056d642439a185d9610c68d88b33a8238258a1ff75896d1e399f897c3f`;
+  Requires-Python >=3.12.
+- Image: ghcr.io/phxrus/subshim tags `1.13.0`, `v1.13.0` (compatibility
+  alias) and `latest` all resolve to the same digest
+  `sha256:b5fb7626dcf86b9c144035b2280bd3b87e6efceeec003c4feb64a3a9c37738ab`;
+  OCI labels title=Subshim, description=Subsonic-compatible music server
+  with a provider plugin system, version=1.13.0, revision=06ad05c...,
+  source=https://github.com/phxrus/subshim, licenses=MIT.
+- Provenance: `subshim --version` = `Subshim 1.13.0 (commit
+  06ad05c98552ed637d669e8a78e96b528fde9ab3)`.
+- Clean-venv conformance gate: fresh venv in empty temp dir, CPython
+  3.12.14, `subshim[testkit]==1.13.0` + `subshim-provider-yandex==0.6.5` +
+  `subshim-provider-kion==0.2.2` + `subshim-provider-zvuk==0.3.0` ->
+  `pytest --conformance -q -o addopts=''` = 48 passed, 66 skipped, exit 0.
+- Release-prep PR #538 (docs-only, docs-only exception) merged as
+  `06ad05c98552ed637d669e8a78e96b528fde9ab3`.
 
 Non-goals: 297 (backlog, needs owner ADR decision), 341 (KION provider:
 albumId/artistId null on tracks — separate provider-repo track
@@ -1468,8 +1498,9 @@ confirmed), 334 (SUBSHIM_LYRICS__TIMEOUT_SECONDS default 3 — 1.14.0), 343
 cache — 1.14.0), Zvuk 0.3.0 provider track (separate repo, not gating
 1.13.0), backlog 303/304/236/142/267.
 
-Release: prepared; tag/PyPI record to follow in post-tag record PR after
-owner go-ahead.
+Releases:
+
+- subshim v1.13.0 @ `06ad05c` (PyPI + GitHub Releases published 2026-12-31).
 
 ## Milestone 1.12.0 - Release provenance and distribution consistency - DONE
 
