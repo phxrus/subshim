@@ -1344,9 +1344,11 @@ Gates: every code PR with Reviewer APPROVE on the exact head + 7/7 CI green
 including `windows`; docs-only PRs via the docs-only exception; release prep
 after scope complete (released as `v1.11.0`).
 
-## Milestone 1.13.0 - Subsonic parity: getGenres, stream tagging, album schema - IN PROGRESS
+## Milestone 1.13.0 - Subsonic parity: getGenres, stream tagging, album schema - DONE
 
-Status: IN PROGRESS. Opened 2026-12-31 after the 1.12.0 release; scope and
+Status: DONE. Scope complete and release prepared 2026-12-31; not yet
+tagged or released. Release: prepared; tag/PyPI record to follow in post-tag
+record PR. Opened 2026-12-31 after the 1.12.0 release; scope and
 owner decisions approved on items 325/328 (e2794, e2816, 2026-12-30/31);
 scope extended per owner e2875 (item 336; e2830, e2834, Advisor second
 opinion).
@@ -1425,6 +1427,35 @@ albumArtist.albumCount check):
 Verification: every PR head 7/7 CI green including `windows`; Reviewer
 APPROVE on the exact head for code PRs.
 
+Completion record (2026-12-31):
+
+- Scope/decision: scope 325+317+318 (owner e2794/e2816, items 325/328)
+  extended with T4-T7 331/339/340/333 (owner e2875, item 336; e2830/e2834,
+  Advisor second opinion).
+- Merge SHAs on main:
+  - #526 docs: open milestone 1.13.0 — `458dcd9852aaae0967bfac0e9f80e153a1b8cab4`
+  - #527 T1: getGenres endpoint and byGenre album list filter (item 325) —
+    `1f8f51e0cb3d0b3213d9bb4c8d46287ed567574b`
+  - #529 docs: roadmap 1.13.0 scope + T4-T7 + non-goals —
+    `4e2948d7aba1f71351203688fd061632b303099d`
+  - #530 T4: required OpenSubsonic created/changed dates (item 331) —
+    `f4143cb71b693691211057347ae7fc7d20c605c4`
+  - #531 docs: sync stale docs after getGenres/byGenre merge —
+    `62fe2e7363c8f684137c1e9f3d1d32a88eb0edd8`
+  - #532 T2: FLAC-in-MP4 stream cache tagging and content-type (item 317) —
+    `621a92af91d9e9cbdd8de5dea90e26bbc3102c8a`
+  - #533 T3: OpenSubsonic album entry fields for aggregated album lists (item
+    318) — `f4125f764c419605ad16915ce9056d860eff843e`
+  - #534 T5: canonicalize nested upstream IDs in relayed song lists (item
+    339) — `3b7dc2c83ba786fa1d3bf2a121d05c61ecfbccc3`
+  - #535 T6: OpenSubsonic name with title fallback (item 340) —
+    `30194c7b4143abfd8de59f32dfef977636f16f9f`
+  - #536 T7: bare upstream ID fallback in getSong/getCoverArt/scrobble (item
+    333) — `1f52e3e342e4bdc232d4a53021c8ad23d951e538`
+  - #537 chore: bump Zvuk provider pin to 0.3.0 —
+    `dcba881b0684d4c183c9842a28177281d8e41f52`
+- Verification: every merged PR head had 7/7 CI green including `windows`.
+
 Non-goals: 297 (backlog, needs owner ADR decision), 341 (KION provider:
 albumId/artistId null on tracks — separate provider-repo track
 `phxrus/subshim-provider-kion`, parallel, does not gate 1.13.0, must be
@@ -1437,7 +1468,8 @@ confirmed), 334 (SUBSHIM_LYRICS__TIMEOUT_SECONDS default 3 — 1.14.0), 343
 cache — 1.14.0), Zvuk 0.3.0 provider track (separate repo, not gating
 1.13.0), backlog 303/304/236/142/267.
 
-Release: tag/release only after owner go-ahead post-scope-complete.
+Release: prepared; tag/PyPI record to follow in post-tag record PR after
+owner go-ahead.
 
 ## Milestone 1.12.0 - Release provenance and distribution consistency - DONE
 
