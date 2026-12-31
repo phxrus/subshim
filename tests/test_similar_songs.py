@@ -6,6 +6,7 @@ import asyncio
 import json
 from typing import Any
 from unittest.mock import MagicMock
+from xml.etree import ElementTree as ET
 
 import httpx
 import pytest
@@ -320,16 +321,48 @@ def test_relay_fallback_rejects_kind_leak_and_roundtrips_ids(
                         {
                             "id": "tr-1",
                             "title": "Similar One",
+                            "parent": "al-1",
                             "artistId": "ar-1",
                             "albumId": "al-1",
                             "coverArt": "mf-1_0123456789abcdef",
+                            "artists": [
+                                {
+                                    "id": "ar-1",
+                                    "name": "Artist",
+                                    "coverArt": "ar-1",
+                                },
+                                {
+                                    "id": "subsonic_upstream:artist:ar-9",
+                                    "name": "Canonical",
+                                    "coverArt": "",
+                                },
+                            ],
+                            "albumArtists": [
+                                {
+                                    "id": "ar-2",
+                                    "name": "Album Artist",
+                                    "coverArt": "mf-2_0123456789abcdef",
+                                }
+                            ],
+                            "contributors": [
+                                {
+                                    "role": "composer",
+                                    "artist": {
+                                        "id": "ar-3",
+                                        "name": "Composer",
+                                        "coverArt": "ar-3",
+                                    },
+                                }
+                            ],
                         },
                         {
                             "id": "-1",
                             "title": "Unknown",
+                            "parent": "-1",
                             "artistId": "-1",
                             "albumId": "",
                             "coverArt": "",
+                            "artists": [{"id": "-1", "coverArt": ""}],
                         },
                     ]
                 },
@@ -370,13 +403,153 @@ def test_relay_fallback_rejects_kind_leak_and_roundtrips_ids(
     assert body["serverVersion"] == subshim.__version__
     songs = body[container]["song"]
     assert songs[0]["id"] == "subsonic_upstream:song:tr-1"
+    assert songs[0]["parent"] == "subsonic_upstream:album:al-1"
     assert songs[0]["artistId"] == "subsonic_upstream:artist:ar-1"
     assert songs[0]["albumId"] == "subsonic_upstream:album:al-1"
     assert songs[0]["coverArt"] == "subsonic_upstream:mf-1"
+    artists = songs[0]["artists"]
+    assert artists[0] == {
+        "id": "subsonic_upstream:artist:ar-1",
+        "name": "Artist",
+        "coverArt": "subsonic_upstream:ar-1",
+    }
+    assert artists[1] == {
+        "id": "subsonic_upstream:artist:ar-9",
+        "name": "Canonical",
+    }
+    assert songs[0]["albumArtists"] == [
+        {
+            "id": "subsonic_upstream:artist:ar-2",
+            "name": "Album Artist",
+            "coverArt": "subsonic_upstream:mf-2",
+        }
+    ]
+    assert songs[0]["contributors"] == [
+        {
+            "role": "composer",
+            "artist": {
+                "id": "subsonic_upstream:artist:ar-3",
+                "name": "Composer",
+                "coverArt": "subsonic_upstream:ar-3",
+            },
+        }
+    ]
+    assert songs[1]["parent"] == "-1"
     assert songs[1]["id"] == "-1"
     assert songs[1]["artistId"] == "-1"
     assert "albumId" not in songs[1]
     assert "coverArt" not in songs[1]
+    assert songs[1]["artists"] == [{"id": "-1"}]
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "container"),
+    [
+        ("getSimilarSongs", "similarSongs"),
+        ("getSimilarSongs2", "similarSongs2"),
+    ],
+)
+def test_relay_fallback_canonicalizes_nested_ids_xml(
+    monkeypatch: pytest.MonkeyPatch,
+    endpoint: str,
+    container: str,
+) -> None:
+    from subshim.api.routers import relay as relay_module
+    from subshim.core.config import UpstreamConfig
+
+    app = _make_app_with_relay(None)
+    client = TestClient(app)
+    upstream = UpstreamConfig(
+        name="navidrome",
+        type="subsonic",
+        url="http://navidrome.test:4533",
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = f"""<?xml version="1.0" encoding="UTF-8"?>
+<subsonic-response xmlns="http://subsonic.org/restapi" status="ok"
+ version="1.16.1" type="subsonic" serverVersion="0.65.0">
+  <{container}>
+    <song id="tr-1" title="Similar One" parent="al-1" artistId="ar-1"
+     albumId="al-1" coverArt="mf-1_0123456789abcdef">
+      <artists>
+        <artist id="ar-1" name="Artist" coverArt="ar-1"/>
+        <artist id="subsonic_upstream:artist:ar-9" name="Canonical"/>
+      </artists>
+      <albumArtists>
+        <artist><id>ar-2</id><name>Album Artist</name>
+          <coverArt>ar-2</coverArt></artist>
+      </albumArtists>
+      <contributors>
+        <contributor role="composer">
+          <artist id="ar-3" name="Composer" coverArt="ar-3"/>
+        </contributor>
+      </contributors>
+    </song>
+    <song id="-1" title="Unknown" parent="-1" artistId="-1"
+     albumId="" coverArt="">
+      <artists><artist id="-1" coverArt=""/></artists>
+    </song>
+  </{container}>
+</subsonic-response>"""
+        return httpx.Response(
+            200,
+            headers={"content-type": "application/xml"},
+            content=body.encode(),
+        )
+
+    monkeypatch.setattr(relay_module, "_select_upstream", lambda: upstream)
+    monkeypatch.setattr(
+        relay_module,
+        "create_relay_client",
+        lambda timeout: httpx.AsyncClient(
+            transport=httpx.MockTransport(handler),
+            timeout=httpx.Timeout(timeout),
+            follow_redirects=False,
+        ),
+    )
+
+    response = client.get(
+        f"/rest/{endpoint}",
+        params={
+            "id": "subsonic_upstream:song:tr-1",
+            "count": 2,
+            "f": "xml",
+            **GOOD,
+        },
+    )
+    routes.get_provider_registry = app._similar_songs_registry_restore
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/xml"
+    root = ET.fromstring(response.content)  # noqa: S314 - test parses server XML
+    ns = "{http://subsonic.org/restapi}"
+    songs = root.findall(f"{ns}{container}/{ns}song")
+    assert songs[0].get("id") == "subsonic_upstream:song:tr-1"
+    assert songs[0].get("parent") == "subsonic_upstream:album:al-1"
+    assert songs[0].get("artistId") == "subsonic_upstream:artist:ar-1"
+    assert songs[0].get("albumId") == "subsonic_upstream:album:al-1"
+    assert songs[0].get("coverArt") == "subsonic_upstream:mf-1"
+    artists = songs[0].findall(f"{ns}artists/{ns}artist")
+    assert artists[0].get("id") == "subsonic_upstream:artist:ar-1"
+    assert artists[0].get("coverArt") == "subsonic_upstream:ar-1"
+    assert artists[1].get("id") == "subsonic_upstream:artist:ar-9"
+    album_artist = songs[0].find(f"{ns}albumArtists/{ns}artist")
+    assert album_artist is not None
+    assert album_artist.findtext(f"{ns}id") == "subsonic_upstream:artist:ar-2"
+    assert album_artist.findtext(f"{ns}coverArt") == "subsonic_upstream:ar-2"
+    contributor = songs[0].find(f"{ns}contributors/{ns}contributor/{ns}artist")
+    assert contributor is not None
+    assert contributor.get("id") == "subsonic_upstream:artist:ar-3"
+    assert contributor.get("coverArt") == "subsonic_upstream:ar-3"
+    unknown = songs[1]
+    assert unknown.get("parent") == "-1"
+    assert unknown.get("albumId") is None
+    assert unknown.get("coverArt") is None
+    unknown_artist = unknown.find(f"{ns}artists/{ns}artist")
+    assert unknown_artist is not None
+    assert unknown_artist.get("id") == "-1"
+    assert unknown_artist.get("coverArt") is None
 
 
 def test_route_get_similar_songs2_uses_songs2_field() -> None:
