@@ -27,6 +27,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   stay enrichment-gated, provider values win over enrichment values, and all
   other endpoints are unchanged (ADR-0036, item 382, PR #541).
 
+### Changed
+- Conformance and release clean-venv gate pins bumped from
+  `subshim-provider-yandex==0.6.5`, `subshim-provider-kion==0.2.2`, and
+  `subshim-provider-zvuk==0.3.0` to `subshim-provider-yandex==0.6.6`,
+  `subshim-provider-kion==0.2.3`, and `subshim-provider-zvuk==0.3.1`
+  for the Yandex 0.6.6, KION 0.2.3, and Zvuk 0.3.1 provider releases
+  (item 388, PR #546).
+
 ## [1.13.0] - 2026-12-31
 
 ### Added
