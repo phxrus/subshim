@@ -5,6 +5,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- Debug diagnostics now include per-provider `duration_ms` profiling:
+  `search_all` logs a `search_all_completed` event whose `providers` map reports
+  `duration_ms` and `results` per provider (failed providers still report timing
+  with `results: 0`); `get_track` and stream opens log per-provider
+  `duration_ms`; and successful downloads log a `download_profile` breakdown for
+  path template, tagger and storage timing (item 368, PR #544).
 - `search3` song entries now emit `isrc` from `Track.isrc` and
   `musicBrainzId` from `Track.musicbrainz_trackid` (trimmed, omitted when
   absent/empty/whitespace) when the provider supplied them, independent of
