@@ -3,6 +3,22 @@
 Baseline: 2026-12-12, `main` at `4ddc0ed` — `ruff check`, `ruff format --check`,
 `mypy` and `pytest -q` are green (459 passed).
 
+### 2026-12-31 — Milestone 1.14.0 opened (Observability and per-provider profiling)
+
+Facts:
+- Milestone 1.14.0 opened in `docs/roadmap.md` (IN PROGRESS, docs-only PR)
+  after the 1.13.0 release; owner decision 2026-12-31 (chat) approved
+  starting milestone 1.14.0.
+- Scope: item 367 (access log JSONL) + item 368 (per-provider `duration_ms`
+  profiling / `--debug` breakdown). Items 334/343/344 are NOT in 1.14.0
+  scope. Milestone 1.15.0 (smart quality upgrade, items 369/370) follows
+  1.14.0; 1.16.0 is subshim-doctor (item 366).
+- Provider ISRC mapping items 377/378 run as a separate provider track, not
+  gating 1.14.0.
+- Gates: code PRs need Reviewer APPROVE on the exact head and 7/7 CI green
+  including `windows`; new config keys need an ADR; docs-only PRs via the
+  docs-only exception; release prep after scope complete.
+
 ### 2026-12-31 — Milestone 1.13.0 released (v1.13.0)
 
 Facts:

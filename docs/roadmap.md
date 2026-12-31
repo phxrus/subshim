@@ -1502,6 +1502,45 @@ Releases:
 
 - subshim v1.13.0 @ `06ad05c` (PyPI + GitHub Releases published 2026-12-31).
 
+## Milestone 1.14.0 - Observability and per-provider profiling - IN PROGRESS
+
+Status: IN PROGRESS. Opened 2026-12-31 after the 1.13.0 release; owner
+decision 2026-12-31 (chat) approved starting milestone 1.14.0.
+
+Goal: add observability (access log JSONL) and per-provider profiling
+(per-provider `duration_ms` and extended `--debug` breakdown) as additive
+changes; no existing response shapes change.
+
+Scope (owner decision 2026-12-31): 367 + 368; items 334/343/344 are NOT in
+1.14.0 scope. Milestone 1.15.0 (smart quality upgrade, items 369/370)
+follows 1.14.0; 1.16.0 is subshim-doctor (item 366).
+
+Tasks:
+
+- T1 (item 367) access log JSONL: add config keys
+  `logging.access_log.enabled`, `logging.access_log.dir` and
+  `logging.access_log.retention_days` (new config keys need an ADR first,
+  with owner approval, before implementation); write JSONL with one line per
+  HTTP request (client, method, path, params sanitized, status, duration_ms,
+  response_size, user_agent); daily rotation to
+  `requests-YYYY-MM-DD.jsonl`; sanitize params `p`, `t`, `s`, `password`,
+  `token` to `***`; clean up files older than `retention_days`.
+- T2 (item 368) per-provider duration_ms profiling: add per-provider
+  `duration_ms` breakdown in `search_all` (`providers: {yandex:
+  {duration_ms, results}, ...}`); per-provider `duration_ms` for
+  `stream`/`get_track`; extend `--debug` output with breakdown (path
+  template, tagger, storage); additive only, tests + docs.
+
+Verification: every PR head 7/7 CI green including `windows`; Reviewer
+APPROVE on the exact head for code PRs.
+
+Separate provider track (not gating 1.14.0): provider ISRC mapping items
+377/378 run as a separate provider track.
+
+Gates: every code PR Reviewer APPROVE on the exact head + 7/7 CI green
+including `windows`; new config keys need an ADR; docs-only PRs via the
+docs-only exception; release prep after scope complete.
+
 ## Milestone 1.12.0 - Release provenance and distribution consistency - DONE
 
 Status: released and closed. Tag `v1.12.0` was cut on
