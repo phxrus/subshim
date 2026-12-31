@@ -14,7 +14,7 @@ Three provider types exist:
 |---|---|---|---|
 | Local folder | `local` | core (`subshim`) | Audio files in a local folder |
 | Subsonic upstream | `subsonic_upstream` (alias `subsonic`) | core (`subshim`) | Another Subsonic-compatible server (Navidrome, Airsonic, Gonic, Supysonic) |
-| Yandex Music | `yandex` | external package `subshim-provider-yandex==0.6.5` | Yandex Music |
+| Yandex Music | `yandex` | external package `subshim-provider-yandex==0.6.6` | Yandex Music |
 
 Built-in providers declare capabilities on their class (`ProviderFeature`):
 - `local` — `SEARCH`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`, `STREAM`, `COVER_ART`, `LIBRARY_TRACKS`, `WRITE`, `DELETE`
