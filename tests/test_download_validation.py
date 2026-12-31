@@ -32,7 +32,7 @@ def _handle(data: bytes, content_length: int | None) -> StreamHandle:
     async def gen() -> AsyncIterator[bytes]:
         yield data
 
-    return StreamHandle(gen(), "audio/flac", content_length)
+    return StreamHandle(gen(), "audio/mpeg", content_length)
 
 
 def _track() -> Track:
