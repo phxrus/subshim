@@ -16,7 +16,7 @@ Facts:
 ### 2027-01-01 — ADR-0038 item 369 implementation (playback-triggered quality upgrade)
 
 Facts:
-- Implemented item 369 in this PR (implementation, docs, config schema,
+- Implemented item 369 in PR #552 (implementation, docs, config schema,
   storage schema v7 -> v8, tests): default-off `library.quality_upgrade.*`
   config with env overrides and validation; additive nullable quality state
   columns (`quality_checked_at`, `best_quality`, `best_provider`,

@@ -5,7 +5,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
-- Playback-triggered library quality upgrade (ADR-0038, item 369): opt-in
+- Playback-triggered library quality upgrade (ADR-0038, item 369, PR #552): opt-in
   `library.quality_upgrade` settings (`enabled` default `false`, `on_playback`,
   `match_mode` `exact` or `exact+fallback`, `ttl_days`, `min_quality` override,
   `keep_original_days`) backed by the state schema v8 columns
