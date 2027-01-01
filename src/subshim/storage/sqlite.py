@@ -876,7 +876,7 @@ class SQLiteTrackIndex(TrackIndex):
         where_clause = " WHERE " + " AND ".join(conditions) if conditions else ""
         sql = (
             f"{_TRACK_SELECT}{where_clause} "
-            "ORDER BY t.downloaded_at DESC LIMIT ? OFFSET ?"
+            "ORDER BY t.downloaded_at DESC, t.id ASC LIMIT ? OFFSET ?"
         )
         params.extend([str(limit), str(offset)])
         cursor = self._conn.execute(sql, params)
@@ -903,7 +903,8 @@ class SQLiteTrackIndex(TrackIndex):
         assert self._conn is not None
         cursor = self._conn.execute(
             f"{_FLAGGED_TRACK_SELECT} WHERE f.starred = 1 "
-            "ORDER BY f.updated_at DESC, f.external_id LIMIT ? OFFSET ?",
+            "ORDER BY f.updated_at DESC, f.external_id, f.provider "
+            "LIMIT ? OFFSET ?",
             (limit, offset),
         )
         return [self._row_to_mapping(row) for row in cursor.fetchall()]
@@ -951,7 +952,7 @@ class SQLiteTrackIndex(TrackIndex):
             " AND f.external_id = t.external_id"
             " WHERE f.starred = 1 AND t.album IS NOT NULL AND t.album <> ''"
             " GROUP BY t.provider, t.album"
-            " ORDER BY MAX(f.updated_at) DESC, t.album"
+            " ORDER BY MAX(f.updated_at) DESC, t.album, t.provider"
             " LIMIT ? OFFSET ?",
             (limit, offset),
         )
@@ -997,7 +998,7 @@ class SQLiteTrackIndex(TrackIndex):
             " AND f.external_id = t.external_id"
             " WHERE f.starred = 1 AND t.artist IS NOT NULL AND t.artist <> ''"
             " GROUP BY t.provider, t.artist"
-            " ORDER BY MAX(f.updated_at) DESC, t.artist"
+            " ORDER BY MAX(f.updated_at) DESC, t.artist, t.provider"
             " LIMIT ? OFFSET ?",
             (limit, offset),
         )

@@ -163,6 +163,48 @@ async def test_search(storage: SQLiteTrackIndex) -> None:
 
 
 @pytest.mark.asyncio
+async def test_search_offset_paging_equal_downloaded_at_is_deterministic(
+    storage: SQLiteTrackIndex,
+) -> None:
+    total = 450
+    same_downloaded_at = "2026-01-01T00:00:00Z"
+    for i in range(total):
+        await storage.upsert(
+            TrackMapping(
+                provider="yandex",
+                external_id=f"{i:04d}",
+                local_path=f"path{i}.flac",
+                title=f"Track {i}",
+                artist="Artist",
+                downloaded_quality="high",
+                downloaded_at=same_downloaded_at,
+            )
+        )
+
+    expected = [f"{i:04d}" for i in range(total)]
+    first_page = await storage.search(limit=200, offset=0)
+    second_page = await storage.search(limit=200, offset=200)
+    third_page = await storage.search(limit=200, offset=400)
+
+    combined = first_page + second_page + third_page
+    assert [m.external_id for m in combined] == expected
+    assert len({m.external_id for m in combined}) == total
+
+    # Repeated calls and a paginated loop preserve the same total order.
+    repeated = await storage.search(limit=200, offset=0)
+    assert [m.external_id for m in repeated] == [m.external_id for m in first_page]
+    loop_ids: list[str] = []
+    offset = 0
+    while True:
+        page = await storage.search(limit=200, offset=offset)
+        if not page:
+            break
+        loop_ids.extend(m.external_id for m in page)
+        offset += len(page)
+    assert loop_ids == expected
+
+
+@pytest.mark.asyncio
 async def test_get_by_hash(storage: SQLiteTrackIndex) -> None:
     mapping = TrackMapping(
         provider="yandex",
