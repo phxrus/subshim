@@ -363,7 +363,7 @@ jobs:
         run: |
           python -m venv .venv
           .venv/bin/python -m pip install --upgrade pip
-          .venv/bin/python -m pip install dist/*.whl subshim-provider-yandex==0.6.6 subshim-provider-kion==0.2.3 subshim-provider-zvuk==0.3.1 pytest
+          .venv/bin/python -m pip install dist/*.whl subshim-provider-yandex==0.6.7 subshim-provider-kion==0.2.3 subshim-provider-zvuk==0.3.1 pytest
 
       - name: Confirm providers resolved from the index (not a path)
         run: |
