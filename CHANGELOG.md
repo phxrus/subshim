@@ -11,6 +11,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   (item 415, PR #557).
 
 ### Fixed
+- Offset-paginated `SQLiteTrackIndex` queries (`search`, `list_starred`,
+  `list_starred_albums`, `list_starred_artists`) now use deterministic
+  tiebreakers after their timestamp columns so paging cannot skip or duplicate
+  rows that share a timestamp (item 408, PR #559).
 - Configured-secret log redaction no longer treats underscores or
   identifier-joining hyphens and dots as token boundaries, so unrelated field
   names containing the configured client username (`hosted_user`,
