@@ -4,6 +4,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- Local file tag reading now exposes ISRC and MUSICBRAINZ_TRACKID in
+  `TagSet` and `LocalProvider` tracks for MP3, FLAC and MP4, so local search3
+  entries emit `isrc`/`musicBrainzId` when provider identifiers are enabled
+  (item 415, PR #557).
+
 ### Fixed
 - `search3` song entries now receive persisted enrichment from stored library
   mappings, so enrichment-sourced `isrc` and `musicBrainzId` reach live search

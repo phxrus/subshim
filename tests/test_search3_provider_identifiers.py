@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 from xml.etree import ElementTree as ET
@@ -10,14 +11,17 @@ from xml.etree import ElementTree as ET
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from smoke.make_fixture import flac_bytes
 from test_search_fanout import FakeProvider
 
 from subshim.api.main import get_app
 from subshim.api.models import child_entry_from_track
 from subshim.core.config import get_settings
-from subshim.core.models import Track
+from subshim.core.models import Track, TrackMetadata
 from subshim.core.provider import ProviderRegistry, SearchResult
 from subshim.core.storage import TrackMapping
+from subshim.core.tagging import apply_tags
+from subshim.providers.local.provider import LocalProvider
 from subshim.services.library import LibraryService
 
 
@@ -427,3 +431,41 @@ def test_shared_builder_keeps_provider_identifiers_gated() -> None:
     exposed = child_entry_from_track(track, expose_provider_identifiers=True)
     assert exposed.isrc == "USRC12345678"
     assert exposed.musicBrainzId == "mb-track-1"
+
+
+def test_local_tag_identifiers_flow_to_search3_when_enabled(
+    tmp_path: Path,
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "Artist" / "Album" / "track.flac"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(flac_bytes())
+    apply_tags(
+        path,
+        TrackMetadata(
+            title="Local Song",
+            artist="Local Artist",
+            album="Local Album",
+            isrc="USRC12345678",
+            musicbrainz_trackid="mb-local-1",
+            extra=_enrichment(
+                {"isrc": "USRC12345678", "musicbrainz_trackid": "mb-local-1"}
+            ),
+        ),
+        embed_cover=False,
+    )
+    provider = LocalProvider({"url": str(tmp_path)})
+    track = provider._parse_track(path, tmp_path)
+    assert track is not None
+    _mock_search(monkeypatch, track)
+
+    monkeypatch.setattr(get_settings().subsonic, "expose_provider_identifiers", True)
+    song = _song_json(client)
+    assert song["isrc"] == "USRC12345678"
+    assert song["musicBrainzId"] == "mb-local-1"
+
+    monkeypatch.setattr(get_settings().subsonic, "expose_provider_identifiers", False)
+    song = _song_json(client)
+    assert "isrc" not in song
+    assert "musicBrainzId" not in song
