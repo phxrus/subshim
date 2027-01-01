@@ -4,6 +4,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+- Conformance and release clean-venv gate pins bumped from
+  `subshim-provider-yandex==0.6.6` to `subshim-provider-yandex==0.6.7`
+  for the Yandex 0.6.7 provider release (item 407, PR #551).
+
 ### Fixed
 - Configured-secret log redaction now matches whole tokens and preserves JSON
   and query field names (for example `available_for_premium_users` and
