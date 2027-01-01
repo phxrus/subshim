@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.15.0] - 2027-01-01
+
 ### Added
 - Playback-triggered library quality upgrade (ADR-0038, item 369, PR #552): opt-in
   `library.quality_upgrade` settings (`enabled` default `false`, `on_playback`,
@@ -46,6 +48,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `user_info` are no longer mangled) while still masking secret values and
   credential parameters (`u`, `p`, `t`, `s`, `password`, `token`)
   (item 396, PR #550).
+
+### Tests & CI
+- Live provider identifier coverage measured for the 1.15.0 exact-match
+  threshold input (item 379): 200 Yandex, 300 Zvuk and 200 KION unique tracks
+  with enrichment off had 0 non-empty ISRC and 0 non-empty MusicBrainz ID
+  (0.0% per provider), so exact-only matching currently matches nothing on
+  live provider data.
 
 ## [1.14.0] - 2027-01-01
 

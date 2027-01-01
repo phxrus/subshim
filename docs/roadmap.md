@@ -1606,11 +1606,13 @@ Releases:
 
 - subshim v1.14.0 @ `f43df19` (PyPI + GitHub Releases published 2027-01-01).
 
-## Milestone 1.15.0 - Smart quality upgrade of the cached library - IN PROGRESS
+## Milestone 1.15.0 - Smart quality upgrade of the cached library - DONE
 
-Status: IN PROGRESS. Opened 2027-01-01 after the 1.14.0 release; owner
-decision 2027-01-01 (chat) approved moving on to milestone 1.15.0 and not
-waiting for pending tests ("тесты не ждем. догонят позднее").
+Status: DONE. Scope complete and release prepared 2027-01-01; not yet
+tagged or released. Release: prepared; tag/PyPI record to follow in post-tag
+record PR after owner go-ahead. Opened 2027-01-01 after the 1.14.0 release;
+owner decision 2027-01-01 (chat) approved moving on to milestone 1.15.0 and
+not waiting for pending tests ("тесты не ждем. догонят позднее").
 
 Goal: smart quality upgrade of the cached library: upgrade cached files on
 playback and periodically, sharing the DB logic, gated by exact-match
@@ -1654,6 +1656,37 @@ Tasks:
 Gates: every code PR Reviewer APPROVE on the exact head + 7/7 CI green
 including `windows`; new config keys need an ADR with owner approval;
 docs-only PRs via the docs-only exception; tests + docs.
+
+Completion record (2027-01-01):
+
+- Scope/decision: T1 item 369 done, T2 item 370 done, T3 item 379 done;
+  owner decisions 2026-12-31 (item 372) and 2027-01-01 (chat); owner
+  acceptance of ADR-0038.
+- Merge SHAs on main:
+  - #549 docs: record 1.14.0 release and open milestone 1.15.0 —
+    `093710d80e652cd11cc60c90d89fa38c4b8ab110`
+  - #548 docs: add ADR-0038 library quality upgrade (1.15.0) —
+    `33c7a174d04bd3a020430f4746c8c0d9fb4fbe13`
+  - #550 fix: preserve field names in log secret masking (item 396) —
+    `bab08fd67202a10d42985f07dfa96dda2466cde3`
+  - #551 chore: bump yandex provider pin to 0.6.7 (item 407) —
+    `6457d63b6925bde5223f3a376d9cd68d33c06964`
+  - #552 feat: implement playback-triggered library quality upgrade
+    (ADR-0038) — `ffb6b1a67561886c1fa5ece148a591b43afdc825`
+  - #553 feat: shared batch library quality upgrade CLI (item 370) —
+    `26537574fe6258a6b28b3fe0703bcf75e44e853a`
+- Verification: every merged code PR head had 7/7 CI green including
+  `windows` and Reviewer APPROVE on the exact head; main CI run
+  `53100334546` success and Benchmarks run `53100334590` success on
+  `26537574fe6258a6b28b3fe0703bcf75e44e853a`.
+- Coverage run (item 379): live measurement on released subshim 1.14.0 +
+  yandex 0.6.6 + zvuk 0.3.1 + kion 0.2.3, enrichment off, 700 unique provider
+  tracks (yandex 200, zvuk 300, kion 200): 0 non-empty ISRC (0.0%) and 0
+  non-empty MusicBrainz ID (0.0%) per provider; exact-only matching matches
+  nothing on live data today, so the subshim-doctor dry-run PR (item 404)
+  remains gated until identifiers appear in search3.
+- Release: v1.15.0 is prepared (`## [1.15.0] - 2027-01-01` in CHANGELOG)
+  and tag/PyPI are pending at the time of this PR.
 
 ## Milestone 1.12.0 - Release provenance and distribution consistency - DONE
 
