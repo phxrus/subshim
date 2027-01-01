@@ -4,6 +4,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+- `search3` song entries now receive persisted enrichment from stored library
+  mappings, so enrichment-sourced `isrc` and `musicBrainzId` reach live search
+  results; provider-sourced values still take precedence and invalid or empty
+  enrichment is omitted (item 414, PR #556).
+
 ## [1.15.0] - 2027-01-01
 
 ### Added

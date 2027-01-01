@@ -6,13 +6,14 @@ import time
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TypeVar, cast
+from typing import Any, TypeVar, cast
 
 import aiofiles
 import structlog
 
 from subshim.core.circuit_breaker import call_provider
 from subshim.core.config import get_settings
+from subshim.core.enrichment_consumer import ENRICHMENT_KEY, read_enrichment_values
 from subshim.core.models import (
     Album,
     Artist,
@@ -98,6 +99,19 @@ def _qualify_cover(provider_id: str, cover_url: str | None) -> str | None:
     if not cover_url or ":" in cover_url or "/" in cover_url:
         return cover_url
     return f"{provider_id}:{cover_url}"
+
+
+def _valid_persisted_enrichment(
+    extra: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    """Return ``extra["enrichment"]`` when the consumer contract accepts it."""
+    if not isinstance(extra, dict):
+        return None
+    values = read_enrichment_values(extra)
+    if not values.has_subsonic_values:
+        return None
+    enrichment = extra.get(ENRICHMENT_KEY)
+    return enrichment if isinstance(enrichment, dict) else None
 
 
 def mapping_to_track(mapping: TrackMapping, provider_id: str) -> Track:
@@ -367,11 +381,13 @@ class LibraryService:
         return merged
 
     async def _overlay_stored_facts(self, tracks: list[Track]) -> list[Track]:
-        """Replace provider quality claims with facts of the stored local file.
+        """Overlay stored local-file facts and persisted enrichment.
 
         Search results and track serialization must report the real
         ``file_size``/``bitrate``/``codec`` recorded for a downloaded track,
-        not the provider's nominal upload claim.
+        not the provider's nominal upload claim. Persisted enrichment on the
+        stored mapping is attached to ``Track.extra["enrichment"]`` when valid,
+        preserving unrelated extra keys.
         """
         overlaid: list[Track] = []
         for track in tracks:
@@ -380,16 +396,22 @@ class LibraryService:
                 overlaid.append(track)
                 continue
             mapping = await self._storage.get(provider_id, external_id)
-            if mapping is None or not mapping.local_path:
+            if mapping is None:
                 overlaid.append(track)
                 continue
             updates: dict[str, object] = {}
-            if mapping.file_size is not None:
-                updates["file_size"] = mapping.file_size
-            if mapping.bitrate is not None:
-                updates["bitrate"] = mapping.bitrate
-            if mapping.codec:
-                updates["codec"] = mapping.codec
+            if mapping.local_path:
+                if mapping.file_size is not None:
+                    updates["file_size"] = mapping.file_size
+                if mapping.bitrate is not None:
+                    updates["bitrate"] = mapping.bitrate
+                if mapping.codec:
+                    updates["codec"] = mapping.codec
+            enrichment = _valid_persisted_enrichment(mapping.extra)
+            if enrichment is not None:
+                extra = dict(track.extra)
+                extra[ENRICHMENT_KEY] = enrichment
+                updates["extra"] = extra
             overlaid.append(track.model_copy(update=updates) if updates else track)
         return overlaid
 

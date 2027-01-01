@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 from xml.etree import ElementTree as ET
@@ -9,12 +10,15 @@ from xml.etree import ElementTree as ET
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from test_search_fanout import FakeProvider
 
 from subshim.api.main import get_app
 from subshim.api.models import child_entry_from_track
 from subshim.core.config import get_settings
 from subshim.core.models import Track
-from subshim.core.provider import SearchResult
+from subshim.core.provider import ProviderRegistry, SearchResult
+from subshim.core.storage import TrackMapping
+from subshim.services.library import LibraryService
 
 
 @pytest.fixture
@@ -68,6 +72,31 @@ def _mock_search(monkeypatch: pytest.MonkeyPatch, *tracks: Track) -> MagicMock:
     )
     monkeypatch.setattr(routes_module, "get_library", lambda: mock_lib)
     return mock_lib
+
+
+def _stored_mapping(*, extra: dict[str, Any] | None = None) -> TrackMapping:
+    return TrackMapping(
+        provider="subsonic_upstream",
+        external_id="track1",
+        local_path="Artist/Song.flac",
+        extra=extra,
+    )
+
+
+def _real_search_library(
+    monkeypatch: pytest.MonkeyPatch, *, track: Track, mapping: TrackMapping | None
+) -> LibraryService:
+    import subshim.api.routes as routes_module
+
+    registry = ProviderRegistry()
+    registry.register(
+        FakeProvider("subsonic_upstream", tracks=[track]), search_target=True
+    )
+    storage = MagicMock()
+    storage.get = AsyncMock(return_value=mapping)
+    library = LibraryService(registry, storage)
+    monkeypatch.setattr(routes_module, "get_library", lambda: library)
+    return library
 
 
 def _song_json(client: TestClient, endpoint: str = "search3") -> dict[str, Any]:
@@ -222,6 +251,123 @@ def test_search3_enrichment_only_and_genres_gate_unchanged(
     assert song["isrc"] == "ENRICHEDISRC"
     assert song["musicBrainzId"] == "enriched-track"
     assert song["genres"] == ["Rock", "Alternative"]
+
+
+def test_search3_merges_persisted_stored_enrichment_end_to_end(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    enrichment = _enrichment(
+        {
+            "isrc": "ENRICHEDISRC",
+            "musicbrainz_trackid": "enriched-track",
+            "artist_genres": ["Rock"],
+        }
+    )
+    _real_search_library(
+        monkeypatch,
+        track=_track(extra={"provider_flag": "keep"}),
+        mapping=_stored_mapping(extra=enrichment),
+    )
+
+    song = _song_json(client)
+    assert song["isrc"] == "ENRICHEDISRC"
+    assert song["musicBrainzId"] == "enriched-track"
+    assert song["genres"] == ["Rock"]
+
+    xml_song = _song_xml(client)
+    assert _xml_field(xml_song, "isrc") == "ENRICHEDISRC"
+    assert _xml_field(xml_song, "musicBrainzId") == "enriched-track"
+
+
+def test_search_all_persisted_enrichment_preserves_unrelated_extra_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    enrichment = _enrichment({"isrc": "ENRICHEDISRC"})
+    library = _real_search_library(
+        monkeypatch,
+        track=_track(extra={"provider_flag": "keep"}),
+        mapping=_stored_mapping(
+            extra={**enrichment, "unrelated_mapping_key": "ignore"}
+        ),
+    )
+
+    merged = asyncio.run(library.search_all("test"))
+    assert len(merged.tracks) == 1
+    extra = merged.tracks[0].extra
+    assert extra["provider_flag"] == "keep"
+    assert extra["enrichment"] == enrichment["enrichment"]
+    assert "unrelated_mapping_key" not in extra
+
+
+def test_search3_persisted_enrichment_provider_value_wins(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _real_search_library(
+        monkeypatch,
+        track=_track(isrc="PROVIDERISRC", musicbrainz_trackid="provider-track"),
+        mapping=_stored_mapping(
+            extra=_enrichment(
+                {"isrc": "ENRICHEDISRC", "musicbrainz_trackid": "enriched-track"}
+            )
+        ),
+    )
+
+    song = _song_json(client)
+    assert song["isrc"] == "PROVIDERISRC"
+    assert song["musicBrainzId"] == "provider-track"
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"enrichment": {"version": 2, "fields": {"isrc": "BAD"}, "sources": {}}},
+        {"enrichment": {"version": 1, "fields": [], "sources": {}}},
+        {"enrichment": {"version": 1, "fields": {}, "sources": {"isrc": []}}},
+        _enrichment({"isrc": "   ", "musicbrainz_trackid": ""}),
+        _enrichment({}),
+    ],
+)
+def test_search3_omits_invalid_or_empty_persisted_enrichment(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, extra: dict[str, Any]
+) -> None:
+    _real_search_library(
+        monkeypatch,
+        track=_track(),
+        mapping=_stored_mapping(extra=extra),
+    )
+
+    song = _song_json(client)
+    assert "isrc" not in song
+    assert "musicBrainzId" not in song
+    assert "genres" not in song
+    xml_song = _song_xml(client)
+    assert _xml_field(xml_song, "isrc") is None
+    assert _xml_field(xml_song, "musicBrainzId") is None
+
+
+@pytest.mark.parametrize(
+    "mapping",
+    [
+        None,
+        _stored_mapping(extra=None),
+        _stored_mapping(extra={"unrelated_mapping_key": "ignore"}),
+    ],
+)
+def test_search3_without_stored_mapping_or_enrichment_unchanged(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    mapping: TrackMapping | None,
+) -> None:
+    _real_search_library(
+        monkeypatch,
+        track=_track(isrc="PROVIDERISRC", musicbrainz_trackid="provider-track"),
+        mapping=mapping,
+    )
+
+    song = _song_json(client)
+    assert song["isrc"] == "PROVIDERISRC"
+    assert song["musicBrainzId"] == "provider-track"
+    assert "genres" not in song
 
 
 def test_search3_explicit_provider_genres_gate_unchanged(
