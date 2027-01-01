@@ -42,6 +42,14 @@ class TrackMapping:
     last_played: str | None = None
     extra: dict[str, Any] | None = None
     """JSON-compatible provider fields; persistence only (not part of content_hash)."""
+    quality_checked_at: str | None = None
+    """ISO 8601 UTC time of the last quality-upgrade check claim (ADR-0038)."""
+    best_quality: str | None = None
+    """Serialized best candidate descriptor: ``<codec>[:<bitrate>]``."""
+    best_provider: str | None = None
+    """Provider ID of the ``best_quality`` candidate."""
+    quality_match: dict[str, Any] | None = None
+    """Identity values and candidate used for the recorded match (JSON)."""
 
     @property
     def composite_id(self) -> str:
@@ -272,3 +280,47 @@ class TrackIndex(ABC):
         No record - create a placeholder (state='known', local_path='').
         Record exists - only set starred=1, without touching path/state.
         """
+
+    async def claim_quality_check(
+        self,
+        provider: str,
+        external_id: str,
+        *,
+        now: str,
+        cutoff: str,
+    ) -> bool:
+        """Atomically claim a stale quality check; default backends opt out."""
+        return False
+
+    async def update_quality_result(
+        self,
+        provider: str,
+        external_id: str,
+        *,
+        best_quality: str | None,
+        best_provider: str | None,
+        quality_match: dict[str, Any] | None,
+    ) -> None:
+        """Store the best candidate found by a check; default backend no-op."""
+        return None
+
+    async def update_quality_after_replace(
+        self,
+        provider: str,
+        external_id: str,
+        *,
+        content_hash: str | None,
+        file_size: int | None,
+        bitrate: int | None,
+        codec: str | None,
+        quality_checked_at: str,
+        best_quality: str | None,
+        best_provider: str | None,
+        quality_match: dict[str, Any] | None,
+    ) -> None:
+        """Refresh file facts and quality state after replacement."""
+        return None
+
+    async def reset_quality_state(self, provider: str, external_id: str) -> None:
+        """Clear the four quality columns after a fresh download."""
+        return None

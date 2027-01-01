@@ -1,5 +1,5 @@
 ---
-modified: 2026-12-06T20:00:00+05:00
+modified: 2027-01-01T12:00:00+05:00
 ---
 
 # Subshim Configuration Reference
@@ -1626,6 +1626,62 @@ forever (nothing is ever auto-deleted). Negative values fail startup with a
 **not** built in: it is a documentation recipe (a cron job), and the manual
 command is `subshim library trash purge`.
 
+### Automatic quality upgrade on playback (`library.quality_upgrade`)
+
+ADR-0038 adds an opt-in automatic quality upgrade. It is disabled by default
+(`enabled: false`), so deployments that do not configure it see no new provider
+traffic or behavior.
+
+```yaml
+library:
+  min_quality: "MP3_320"
+  trash_retention_days: 30
+  quality_upgrade:
+    enabled: false
+    on_playback: true
+    match_mode: "exact"
+    ttl_days: 30
+    min_quality: null
+    keep_original_days: 30
+```
+
+|Field|Type|Default|What it does|
+|---|---|---|---|
+|`library.quality_upgrade.enabled`|bool|`false`|master switch; when off there are no checks, provider queries or state writes|
+|`library.quality_upgrade.on_playback`|bool|`true`|when enabled, schedule background checks after `/stream` and `/download`; when false only an explicit/batch check can run|
+|`library.quality_upgrade.match_mode`|`exact` or `exact+fallback`|`exact`|exact ISRC/MBID matching only, or exact first plus the guarded normalized title/artist and duration ±2s fallback|
+|`library.quality_upgrade.ttl_days`|int >= 1|`30`|days a completed check is reused before the track is queried again|
+|`library.quality_upgrade.min_quality`|named quality or `null`|`null`|upgrade threshold override; when unset, inherits `library.min_quality`|
+|`library.quality_upgrade.keep_original_days`|int >= 0|`30`|retention for originals moved to `.trash/` by an upgrade; `0` keeps them forever|
+
+Environment variables:
+
+- `SUBSHIM_LIBRARY__QUALITY_UPGRADE__ENABLED`
+- `SUBSHIM_LIBRARY__QUALITY_UPGRADE__ON_PLAYBACK`
+- `SUBSHIM_LIBRARY__QUALITY_UPGRADE__MATCH_MODE`
+- `SUBSHIM_LIBRARY__QUALITY_UPGRADE__TTL_DAYS`
+- `SUBSHIM_LIBRARY__QUALITY_UPGRADE__MIN_QUALITY`
+- `SUBSHIM_LIBRARY__QUALITY_UPGRADE__KEEP_ORIGINAL_DAYS`
+
+The effective upgrade threshold is `library.quality_upgrade.min_quality` when
+set, otherwise `library.min_quality`. If neither is set, automatic checks are a
+no-op. A candidate must rank strictly above the local file's stored audio facts
+(or recognized named quality) and at or above the effective threshold; equal,
+lower or unknown quality never triggers a download or replacement. The check
+runs in the background and never blocks or breaks playback. The matched
+provider's stream is requested with `quality=Quality.LOSSLESS` as a hint and
+the downloaded bytes are verified again by the local audio probe before the
+swap.
+
+The replaced original is moved through the normal non-clobbering `.trash/`
+mechanism (`<stem>-copy<N><suffix>` on name collision), with its mtime stamped
+at replacement time. When `library.quality_upgrade.keep_original_days` is
+explicitly configured in YAML or environment, it overrides
+`library.trash_retention_days` as the effective retention for
+`subshim library trash purge`; otherwise `library.trash_retention_days`
+applies. Both settings keep `0` meaning "keep forever" and share the same
+single purge command.
+
 ---
 ## Playlist sync (`playlist_sync`)
 
@@ -1699,6 +1755,19 @@ Environment variables:
 13. **`download.max_total_bytes`**: integer not less than zero; negative,
     float and boolean values fail startup with a `ValidationError` naming
     `download.max_total_bytes`. `0` disables the size quota.
+14. **`library.quality_upgrade.enabled`** and **`on_playback`**: booleans;
+    boolean-like strings other than canonical `true`/`false`/`1`/`0` and
+    non-boolean values fail startup with a `ValidationError` naming the key.
+15. **`library.quality_upgrade.match_mode`**: `exact` or `exact+fallback`;
+    any other value fails startup naming the key.
+16. **`library.quality_upgrade.ttl_days`**: integer >= 1; negative, zero,
+    float, boolean and non-integer values fail startup naming the key.
+17. **`library.quality_upgrade.min_quality`**: `null` or a known named quality
+    (`QUALITY_NAMES`), matched case-insensitively and normalized to uppercase;
+    unknown names fail startup naming the key.
+18. **`library.quality_upgrade.keep_original_days`**: integer >= 0; `0` keeps
+    originals forever; negative, float, boolean and non-integer values fail
+    startup naming the key.
 
 ---
 

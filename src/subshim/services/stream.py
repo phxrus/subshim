@@ -35,6 +35,7 @@ from subshim.services.lyrics import (
     LyricsService,
     render_lrc,
 )
+from subshim.services.quality_upgrade import QualityUpgradeService
 
 logger = structlog.get_logger()
 
@@ -306,10 +307,12 @@ class StreamService:
         provider_registry: ProviderRegistry,
         storage: TrackIndex,
         lyrics_service: LyricsService | None = None,
+        quality_upgrade_service: QualityUpgradeService | None = None,
     ) -> None:
         self._registry = provider_registry
         self._storage = storage
         self._lyrics_service = lyrics_service
+        self._quality_upgrade_service = quality_upgrade_service
         self._background_tasks: set[asyncio.Task[Any]] = set()
         self._downloads_in_flight: set[str] = set()
         self._download_tasks: dict[str, asyncio.Task[TrackMapping | None]] = {}
@@ -538,7 +541,7 @@ class StreamService:
     ) -> TrackMapping | None:
         """Wrapper around download_track: logs errors instead of raising them."""
         try:
-            return await self.download_track(track_id, quality=quality)
+            mapping = await self.download_track(track_id, quality=quality)
         except InsufficientSpaceError:
             # Already logged as ``download_insufficient_space``: the refusal
             # is an expected outcome, not a background download failure.
@@ -554,6 +557,21 @@ class StreamService:
                 error=str(exc),
             )
             return None
+        if mapping is not None and self._quality_upgrade_service is not None:
+            try:
+                await self._quality_upgrade_service.notify_download_completed(
+                    mapping.provider, mapping.external_id
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - notification must not fail a download
+                logger.warning(
+                    "quality_upgrade_notify_failed",
+                    provider=mapping.provider,
+                    external_id=mapping.external_id,
+                    error=str(exc) or type(exc).__name__,
+                )
+        return mapping
 
     async def aclose(self) -> None:
         """Cancel all background downloads and wait for them to finish."""

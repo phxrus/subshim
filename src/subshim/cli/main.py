@@ -1803,7 +1803,7 @@ async def _library_trash_purge(
             "persisted": Path(settings.download.persisted_dir),
         }
     result = await purge_trash(
-        roots, settings.library.trash_retention_days, dry_run=dry_run
+        roots, settings.library.effective_trash_retention_days(), dry_run=dry_run
     )
     payload = {
         "schema_version": 1,

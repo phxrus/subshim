@@ -12,6 +12,7 @@ Trash location: <library root>/.trash/ (created as needed)
 from __future__ import annotations
 
 import hashlib
+import os
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,6 +20,7 @@ from pathlib import Path
 import structlog
 
 from subshim.core.config import get_settings
+from subshim.services.trash import move_to_trash
 from subshim.storage.sqlite_index import LibraryIndexStore
 
 logger = structlog.get_logger()
@@ -65,6 +67,9 @@ async def replace_track(
     library_root: str,  # 'downloads' or 'persisted'
     library_local_path: str,  # path relative to library root
     index_store: LibraryIndexStore,
+    non_clobbering_trash: bool = False,
+    trash_mtime: float | None = None,
+    atomic_replace: bool = False,
 ) -> None:
     """Replace a library track with verification and rollback safety.
 
@@ -129,10 +134,20 @@ async def replace_track(
         # 3a. Move old → trash (if old exists)
         if old_path.exists():
             try:
-                # Ensure trash subdirectory exists (same filesystem)
-                trashed_path.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(old_path), str(trashed_path))
+                if non_clobbering_trash:
+                    _source, trashed_path = move_to_trash(
+                        library_dir, library_local_path
+                    )
+                else:
+                    # Ensure trash subdirectory exists (same filesystem)
+                    trashed_path.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(old_path), str(trashed_path))
                 trash_move_done = True
+                if trash_mtime is not None:
+                    try:
+                        os.utime(trashed_path, (trash_mtime, trash_mtime))
+                    except OSError as e:
+                        raise ReplaceError(f"Failed to set trash mtime: {e}") from e
                 logger.debug(
                     "moved old file to trash",
                     old=str(old_path),
@@ -146,7 +161,10 @@ async def replace_track(
         try:
             # Ensure destination parent exists
             old_path.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(new_path), str(old_path))
+            if atomic_replace:
+                os.replace(str(new_path), str(old_path))
+            else:
+                shutil.move(str(new_path), str(old_path))
             new_moved_to_library = True
             logger.debug(
                 "moved new file to library",

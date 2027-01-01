@@ -217,6 +217,9 @@
           "default": null,
           "title": "Min Quality"
         },
+        "quality_upgrade": {
+          "$ref": "#/$defs/QualityUpgradeConfig"
+        },
         "trash_retention_days": {
           "default": 30,
           "title": "Trash Retention Days",
@@ -448,6 +451,57 @@
         }
       },
       "title": "PlaylistSyncConfig",
+      "type": "object"
+    },
+    "QualityUpgradeConfig": {
+      "additionalProperties": true,
+      "description": "Smart quality upgrade settings (ADR-0038).",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "keep_original_days": {
+          "default": 30,
+          "minimum": 0,
+          "title": "Keep Original Days",
+          "type": "integer"
+        },
+        "match_mode": {
+          "default": "exact",
+          "enum": [
+            "exact",
+            "exact+fallback"
+          ],
+          "title": "Match Mode",
+          "type": "string"
+        },
+        "min_quality": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Quality"
+        },
+        "on_playback": {
+          "default": true,
+          "title": "On Playback",
+          "type": "boolean"
+        },
+        "ttl_days": {
+          "default": 30,
+          "minimum": 1,
+          "title": "Ttl Days",
+          "type": "integer"
+        }
+      },
+      "title": "QualityUpgradeConfig",
       "type": "object"
     },
     "ServerConfig": {

@@ -30,6 +30,7 @@ def app() -> FastAPI:
     main_module._storage = None
     main_module._library_service = None
     main_module._stream_service = None
+    main_module._quality_upgrade_service = None
 
     from subshim.api.auth import get_current_client
     from subshim.api.main import get_app

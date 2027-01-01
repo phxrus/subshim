@@ -443,6 +443,87 @@ class DownloadConfig(BaseSettings):
         return v
 
 
+class QualityUpgradeConfig(BaseSettings):
+    """Smart quality upgrade settings (ADR-0038)."""
+
+    model_config = SettingsConfigDict(extra="ignore")
+
+    enabled: bool = False
+    on_playback: bool = True
+    match_mode: str = "exact"
+    ttl_days: int = 30
+    min_quality: str | None = None
+    keep_original_days: int = 30
+
+    @field_validator("enabled", "on_playback", mode="before")
+    @classmethod
+    def validate_strict_bool(cls, v: Any, info: ValidationInfo) -> Any:
+        """Accept booleans and the canonical ``true/false/1/0`` string forms."""
+        if isinstance(v, bool):
+            return v
+        if isinstance(v, str):
+            if v.strip().lower() in {"true", "false", "1", "0"}:
+                return v
+        key = info.field_name
+        raise ValueError(f"library.quality_upgrade.{key} must be a boolean, got {v!r}")
+
+    @field_validator("match_mode", mode="after")
+    @classmethod
+    def validate_match_mode(cls, v: str) -> str:
+        if v not in {"exact", "exact+fallback"}:
+            raise ValueError(
+                "library.quality_upgrade.match_mode must be 'exact' or "
+                f"'exact+fallback', got {v!r}"
+            )
+        return v
+
+    @field_validator("ttl_days", "keep_original_days", mode="before")
+    @classmethod
+    def validate_integer_type(cls, v: object, info: ValidationInfo) -> int:
+        if isinstance(v, int) and not isinstance(v, bool):
+            return v
+        if isinstance(v, str):
+            try:
+                return int(v)
+            except ValueError:
+                pass
+        key = info.field_name
+        raise ValueError(f"library.quality_upgrade.{key} must be an integer, got {v!r}")
+
+    @field_validator("ttl_days", mode="after")
+    @classmethod
+    def validate_ttl_days(cls, v: int) -> int:
+        if v < 1:
+            raise ValueError(
+                f"library.quality_upgrade.ttl_days must be >= 1, got {v!r}"
+            )
+        return v
+
+    @field_validator("min_quality", mode="after")
+    @classmethod
+    def validate_min_quality(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        name = v.strip().upper()
+        if quality_rank(name) is None:
+            known = ", ".join(sorted(QUALITY_NAMES))
+            raise ValueError(
+                "library.quality_upgrade.min_quality must be a known quality "
+                f"name ({known}), got {v!r}"
+            )
+        return name
+
+    @field_validator("keep_original_days", mode="after")
+    @classmethod
+    def validate_keep_original_days(cls, v: int) -> int:
+        if v < 0:
+            raise ValueError(
+                "library.quality_upgrade.keep_original_days must be >= 0 "
+                "(0 keeps originals forever)"
+            )
+        return v
+
+
 class LibraryConfig(BaseSettings):
     """Library policies (docs/configuration.md, milestone 0.3.0)."""
 
@@ -459,6 +540,18 @@ class LibraryConfig(BaseSettings):
     #: it can match different recordings. Enable with ``fuzzy=True`` at the
     #: call site or via ``SUBSHIM_LIBRARY__DUPLICATE_FUZZY=true``.
     duplicate_fuzzy: bool = False
+
+    quality_upgrade: QualityUpgradeConfig = Field(default_factory=QualityUpgradeConfig)
+
+    def effective_trash_retention_days(self) -> int:
+        """Retention for ``.trash/`` purges (ADR-0038 section 6).
+
+        An explicitly configured ``quality_upgrade.keep_original_days`` wins;
+        otherwise the pre-existing ``trash_retention_days`` applies.
+        """
+        if "keep_original_days" in self.quality_upgrade.model_fields_set:
+            return self.quality_upgrade.keep_original_days
+        return self.trash_retention_days
 
     @field_validator("min_quality", mode="after")
     @classmethod

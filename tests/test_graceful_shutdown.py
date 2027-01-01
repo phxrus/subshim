@@ -327,6 +327,8 @@ async def test_shutdown_close_order_and_idempotent(
 
     stream = MagicMock()
     stream.aclose = AsyncMock(side_effect=lambda: mark("stream"))
+    quality_upgrade = MagicMock()
+    quality_upgrade.aclose = AsyncMock(side_effect=lambda: mark("quality_upgrade"))
     enrichment = MagicMock()
     enrichment.close = AsyncMock(side_effect=lambda: mark("enrichment"))
     provider_registry = MagicMock()
@@ -337,14 +339,23 @@ async def test_shutdown_close_order_and_idempotent(
     storage.close = AsyncMock(side_effect=lambda: mark("storage"))
 
     monkeypatch.setattr(main_module, "_stream_service", stream)
+    monkeypatch.setattr(main_module, "_quality_upgrade_service", quality_upgrade)
     monkeypatch.setattr(main_module, "_enrichment_service", enrichment)
     monkeypatch.setattr(main_module, "_provider_registry", provider_registry)
     monkeypatch.setattr(main_module, "_storage", storage)
 
     await main_module._run_shutdown(settings)
 
-    assert order == ["stream", "enrichment", "provider_registry", "storage"]
+    assert order == [
+        "stream",
+        "quality_upgrade",
+        "enrichment",
+        "provider_registry",
+        "storage",
+    ]
     stream.aclose.assert_awaited_once()
+    quality_upgrade.aclose.assert_awaited_once()
+    assert main_module._quality_upgrade_service is None
     enrichment.close.assert_awaited_once()
     provider_registry.close_all.assert_awaited_once()
     storage.close.assert_awaited_once()
@@ -354,6 +365,7 @@ async def test_shutdown_close_order_and_idempotent(
     main_module._shutdown_started = True
     order.clear()
     stream.aclose.reset_mock()
+    quality_upgrade.aclose.reset_mock()
     enrichment.close.reset_mock()
     provider_registry.close_all.reset_mock()
     storage.close.reset_mock()
@@ -362,6 +374,7 @@ async def test_shutdown_close_order_and_idempotent(
 
     assert order == []
     stream.aclose.assert_not_awaited()
+    quality_upgrade.aclose.assert_not_awaited()
     enrichment.close.assert_not_awaited()
     provider_registry.close_all.assert_not_awaited()
     storage.close.assert_not_awaited()

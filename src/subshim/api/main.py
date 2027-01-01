@@ -46,6 +46,7 @@ from subshim.services.library import LibraryService
 from subshim.services.lyrics import LyricsService
 from subshim.services.orphan_sweep import OrphanSweeper
 from subshim.services.playlist_sync import run_auto_update_pass
+from subshim.services.quality_upgrade import QualityUpgradeService
 from subshim.services.stream import StreamService
 
 logger = structlog.get_logger()
@@ -57,6 +58,7 @@ _provider_candidate_registry: ProviderCandidateRegistry | None = None
 _storage: TrackIndex | None = None
 _library_service: LibraryService | None = None
 _stream_service: StreamService | None = None
+_quality_upgrade_service: QualityUpgradeService | None = None
 _enrichment_service: EnrichmentService | None = None
 _config_path: Path | None = None
 _config_missing: bool = False
@@ -112,6 +114,21 @@ def get_library_service() -> LibraryService:
     return _library_service
 
 
+async def _fetch_cover_for_quality(cover_id: str) -> bytes | None:
+    return await get_stream_service().get_cover(cover_id)
+
+
+def get_quality_upgrade_service() -> QualityUpgradeService:
+    global _quality_upgrade_service
+    if _quality_upgrade_service is None:
+        _quality_upgrade_service = QualityUpgradeService(
+            get_provider_registry(),
+            get_storage(),
+            cover_fetcher=_fetch_cover_for_quality,
+        )
+    return _quality_upgrade_service
+
+
 def get_stream_service() -> StreamService:
     global _stream_service
     if _stream_service is None:
@@ -124,6 +141,7 @@ def get_stream_service() -> StreamService:
                 LrclibClient.create_default(),
                 miss_cache=get_lyrics_miss_cache(),
             ),
+            quality_upgrade_service=get_quality_upgrade_service(),
         )
     return _stream_service
 
@@ -234,7 +252,7 @@ async def _auto_update_loop(
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Startup / shutdown."""
-    global _provider_registry, _storage, _library_service, _stream_service, _enrichment_service  # noqa: PLW0602,E501
+    global _provider_registry, _storage, _library_service, _stream_service, _quality_upgrade_service, _enrichment_service  # noqa: PLW0602,E501
 
     settings = get_settings()
     started = time.perf_counter()
@@ -440,7 +458,7 @@ async def _run_shutdown(
     The guard flag is reset once teardown finishes so independent shutdown
     runs (e.g. across tests) are not blocked by a previous run.
     """
-    global _shutdown_started, _shutting_down, _provider_registry
+    global _shutdown_started, _shutting_down, _provider_registry, _quality_upgrade_service  # noqa: E501
 
     if _shutdown_started:
         return
@@ -484,10 +502,15 @@ async def _run_shutdown(
         await _cancel_and_await(orphan_sweep_task, timeout, "orphan_sweep")
 
         # 3. Close services and resources, each bounded and isolated from the
-        #    others. Stream (background downloads) first, then enrichment, then
-        #    providers, then storage last.
+        #    others. Stream (background downloads) first, then quality upgrade,
+        #    then enrichment, then providers, then storage last.
         if _stream_service is not None:
             await _bounded_close(_stream_service.aclose(), timeout, "stream")
+        if _quality_upgrade_service is not None:
+            await _bounded_close(
+                _quality_upgrade_service.aclose(), timeout, "quality_upgrade"
+            )
+            _quality_upgrade_service = None
         if _enrichment_service is not None:
             await _bounded_close(_enrichment_service.close(), timeout, "enrichment")
         if _provider_registry is not None:
