@@ -43,6 +43,7 @@ from subshim.core.provider_registry import (
 )
 from subshim.core.storage import TrackIndex, TrackMapping
 from subshim.logging_setup import (
+    MAX_LOGGED_VALUE_CHARS,
     _colorize,
     _ConsoleRenderer,
     _LevelFilter,
@@ -140,6 +141,85 @@ def test_info_level_hides_debug_events(capsys: pytest.CaptureFixture[str]) -> No
     output = capsys.readouterr().out
     assert "hidden_event" not in output
     assert "visible_event" in output
+
+
+def test_info_level_hides_large_debug_payload(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    configure_logging(LoggingConfig(level="info", format="json", suppress=[]))
+    structlog.get_logger("subshim.tests").debug("hidden_payload", payload="x" * 5000)
+
+    output = capsys.readouterr().out
+    assert "hidden_payload" not in output
+    assert "x" * 100 not in output
+
+
+@pytest.mark.parametrize("log_format", ["console", "json"])
+def test_large_debug_payload_is_truncated_with_original_length(
+    log_format: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    configure_logging(LoggingConfig(level="debug", format=log_format, suppress=[]))
+    nested = {"raw": "y" * 5000}
+    structlog.get_logger("subshim.tests").debug(
+        "provider_payload", payload="x" * 5000, nested=nested
+    )
+
+    output = capsys.readouterr().out
+    assert "...[truncated, original length 5000 chars]" in output
+    assert len(output) < 5000
+    if log_format == "json":
+        event = next(
+            item for item in _json_events(output) if item["event"] == "provider_payload"
+        )
+        assert len(event["payload"]) == MAX_LOGGED_VALUE_CHARS
+        assert event["payload"].startswith("x" * 100)
+        assert isinstance(event["nested"], str)
+        assert len(event["nested"]) == MAX_LOGGED_VALUE_CHARS
+        nested_length = len(json.dumps(nested))
+        assert (
+            f"...[truncated, original length {nested_length} chars]" in event["nested"]
+        )
+
+
+def test_small_debug_payload_is_unchanged(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    configure_logging(LoggingConfig(level="debug", format="json", suppress=[]))
+    structlog.get_logger("subshim.tests").debug(
+        "provider_small",
+        payload='{"status": "ok"}',
+        nested={"items": [1, 2]},
+    )
+
+    event = next(
+        item
+        for item in _json_events(capsys.readouterr().out)
+        if item["event"] == "provider_small"
+    )
+    assert event["payload"] == '{"status": "ok"}'
+    assert event["nested"] == {"items": [1, 2]}
+    assert "truncated" not in json.dumps(event)
+
+
+def test_oversized_payload_is_redacted_before_truncation(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    configure_logging(LoggingConfig(level="debug", format="json", suppress=[]))
+    payload = "password=hunter2&blob=" + "x" * 5000
+    structlog.get_logger("subshim.tests").debug("redacted_payload", payload=payload)
+
+    event = next(
+        item
+        for item in _json_events(capsys.readouterr().out)
+        if item["event"] == "redacted_payload"
+    )
+    assert "hunter2" not in event["payload"]
+    assert event["payload"].startswith("password=***&blob=")
+    assert len(event["payload"]) == MAX_LOGGED_VALUE_CHARS
+    original_length = len(redact_text(payload))
+    assert (
+        f"...[truncated, original length {original_length} chars]" in event["payload"]
+    )
 
 
 def test_json_format_includes_required_fields_and_extra_fields(

@@ -11,6 +11,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   (item 415, PR #557).
 
 ### Fixed
+- Debug-level log field values are now capped at 2048 characters: oversized
+  strings and structured provider payloads are truncated with a marker that
+  includes the original length, while small values and secret masking are
+  unchanged (item 397, PR #560).
 - Offset-paginated `SQLiteTrackIndex` queries (`search`, `list_starred`,
   `list_starred_albums`, `list_starred_artists`) now use deterministic
   tiebreakers after their timestamp columns so paging cannot skip or duplicate
