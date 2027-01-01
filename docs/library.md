@@ -433,22 +433,25 @@ and the files they name, may call provider `search`/`get_track` to report
 availability, and prints one row per eligible track (status `available`,
 `unavailable` or `failed` in JSON). It writes no claims or quality state, opens
 no provider stream, creates no `library-index.db` entry, and moves or replaces
-no library file. With `--apply`, each candidate is claimed atomically in
-SQLite, fetched into a `.part-*` temp file, verified against its declared size
-and hash, and swapped into place by `replace_track`, updating the state row
-and the disposable library index. The two modes side by side:
+no library file. When the state database path does not exist, a dry run
+reports no candidates and exits 0 without creating the database or loading
+providers; `--apply` opens/initializes the database (creating it if missing).
+With `--apply`, each candidate is claimed atomically in SQLite, fetched into a
+`.part-*` temp file, verified against its declared size and hash, and swapped
+into place by `replace_track`, updating the state row and the disposable
+library index. The two modes side by side:
 
 | | Dry run (`--apply` omitted) | Real run (`--apply`) |
 |---|---|---|
 | Searches providers | yes | yes |
 | Claims stale rows (`quality_checked_at`) | no | yes |
 | Opens provider streams | no | yes |
-| Writes `.part-*` temp files | no | yes (cleaned up on download/verify failure; left in place if replacing the library file fails) |
+| Writes `.part-*` temp files | no | yes (cleaned up on download, verify and replace failures; a cleanup failure is logged) |
 | Moves library files | no | yes |
 | Updates main state DB quality/base columns | no | yes |
 | Updates disposable library index | no | yes |
 | Writes to `downloads/` or `persisted/` | no | yes |
-| Surface errors as `failed` rows | no | yes |
+| Surface errors as `failed` rows | JSON only (`failed` rows, run continues; the dry-run table does not print them) | yes |
 
 ### Concurrency, retries and scheduling
 
