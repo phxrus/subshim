@@ -15,7 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   merging tracks/albums/artists in provider configuration order with
   first-occurrence-wins deduplication; partial provider failures are skipped
   with a warning and all-provider failure still falls back to local flags
-  (item 422).
+  (item 422, PR #565).
 - Relayed `getArtistInfo2` now returns a degraded empty `artistInfo2`
   envelope instead of upstream code 70 for canonical artist IDs belonging to
   non-relayed providers such as `zvuk:artist:201599`, `yandex:artist:*` and
