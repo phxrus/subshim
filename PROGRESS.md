@@ -3,6 +3,51 @@
 Baseline: 2026-12-12, `main` at `4ddc0ed` — `ruff check`, `ruff format --check`,
 `mypy` and `pytest -q` are green (459 passed).
 
+### 2027-01-01 — Milestone 1.15.0 scope complete, release prep (CHANGELOG + roadmap + PROGRESS)
+
+Facts:
+- Milestone 1.15.0 scope complete on main; release-prep docs PR updates
+  CHANGELOG (`## [1.15.0] - 2027-01-01`), `docs/roadmap.md` (milestone 1.15.0
+  DONE with completion record) and this entry. Release: prepared only;
+  tag/PyPI/post-tag record pending (not tagged or released by this PR).
+- Owner decisions: 2026-12-31 (item 372) approved 1.15.0 scope and matching
+  signals; 2027-01-01 owner accepted ADR-0038. Tasks complete: T1 item 369
+  (PR #552), T2 item 370 (PR #553), T3 item 379 (coverage run).
+- Merged PRs since v1.14.0 (merge SHAs; each code PR head had 7/7 CI green
+  including `windows` and Reviewer APPROVE on the exact head):
+  - #549 docs: record 1.14.0 release and open milestone 1.15.0 —
+    `093710d80e652cd11cc60c90d89fa38c4b8ab110`
+  - #548 docs: add ADR-0038 library quality upgrade (1.15.0) —
+    `33c7a174d04bd3a020430f4746c8c0d9fb4fbe13`
+  - #550 fix: preserve field names in log secret masking (item 396) —
+    `bab08fd67202a10d42985f07dfa96dda2466cde3`
+  - #551 chore: bump yandex provider pin to 0.6.7 (item 407) —
+    `6457d63b6925bde5223f3a376d9cd68d33c06964`
+  - #552 feat: implement playback-triggered library quality upgrade
+    (ADR-0038) — `ffb6b1a67561886c1fa5ece148a591b43afdc825`
+  - #553 feat: shared batch library quality upgrade CLI (item 370) —
+    `26537574fe6258a6b28b3fe0703bcf75e44e853a`
+- Coverage run (item 379): live measurement on released subshim 1.14.0 +
+  yandex 0.6.6 + zvuk 0.3.1 + kion 0.2.3, enrichment off,
+  `expose_provider_identifiers=true`, 700 unique provider tracks (yandex 200,
+  zvuk 300, kion 200): 0 non-empty ISRC (0.0%) and 0 non-empty MusicBrainz
+  ID (0.0%) per provider (KION measured via documented
+  `extra.base_url=https://api.music.yandex.net` because the default host
+  returned a CAPTCHA from the test host); exact-only matching matches
+  nothing on live data today, so the subshim-doctor dry-run PR (item 404)
+  remains gated until identifiers appear in search3.
+- Main CI run `53100334546` success and Benchmarks run `53100334590` success
+  on `26537574fe6258a6b28b3fe0703bcf75e44e853a`.
+- Post-tag checklist from `docs/release.md` ("Verifying a release" and
+  "Release record") pending: tag `v1.15.0`, Release + Release image
+  workflows, PyPI + GitHub Release, wheel commit id, GitHub Release assets
+  and `SHA256SUMS`, `X.Y.Z`/`vX.Y.Z` same digest plus OCI labels,
+  clean-venv conformance gate with pins yandex 0.6.7 / kion 0.2.3 / zvuk
+  0.3.1; record annotated tag object SHA and target commit, CI run id and
+  release workflow run id, PyPI filenames and sha256 hashes, GitHub Release
+  URL and asset names, image digest and labels check, conformance output
+  link; post-tag record PR. No tag or release performed by this docs PR.
+
 ### 2027-01-01 — ADR-0038 item 370 implementation (batch/periodic quality re-check)
 
 Facts:
