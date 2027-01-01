@@ -24,6 +24,17 @@ from subshim.services.stream import RangeNotSatisfiableError
 router: APIRouter = APIRouter()
 logger = structlog.get_logger()
 
+_DOWNLOAD_EXTENSION_BY_CONTENT_TYPE = {"audio/mpeg": "mp3"}
+
+
+def _download_extension(content_type: str) -> str:
+    """Return the download filename extension for a media content type."""
+    media_type = content_type.split(";", 1)[0].strip().lower()
+    mapped = _DOWNLOAD_EXTENSION_BY_CONTENT_TYPE.get(media_type)
+    if mapped is not None:
+        return mapped
+    return content_type.split("/")[-1]
+
 
 async def _logged_stream(
     handle: StreamHandle,
@@ -193,7 +204,7 @@ async def download(
     headers = {
         "Content-Type": handle.content_type,
         "Content-Disposition": (
-            f'attachment; filename="track.{handle.content_type.split("/")[-1]}"'
+            f'attachment; filename="track.{_download_extension(handle.content_type)}"'
         ),
         "Accept-Ranges": "bytes",
     }

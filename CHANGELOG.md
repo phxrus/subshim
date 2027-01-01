@@ -11,6 +11,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   (item 415, PR #557).
 
 ### Fixed
+- `download.view` now names MP3 downloads `track.mp3` instead of
+  `track.mpeg` by mapping the `audio/mpeg` content type to the `.mp3`
+  filename extension; other content-type filename extensions and header
+  quoting are unchanged (item 390, PR #567).
 - `getStarred2`/`getStarred` now query `STARRED` providers in parallel while
   merging tracks/albums/artists in provider configuration order with
   first-occurrence-wins deduplication; partial provider failures are skipped
