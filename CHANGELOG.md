@@ -11,6 +11,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   (item 415, PR #557).
 
 ### Fixed
+- Relayed `getArtistInfo2` now returns a degraded empty `artistInfo2`
+  envelope instead of upstream code 70 for canonical artist IDs belonging to
+  non-relayed providers such as `zvuk:artist:201599`, `yandex:artist:*` and
+  `kion:artist:*`. Raw, malformed and `subsonic_upstream` artist IDs keep the
+  upstream error (item 419, PR #563).
 - `getSong` now accepts the kind-first provider-qualified ID form
   `song:<provider>:<id>` (and `track:<provider>:<id>`) consistently across
   providers, routing to the named provider with the raw external ID like
