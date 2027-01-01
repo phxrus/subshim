@@ -17,6 +17,7 @@ import yaml
 from structlog.testing import capture_logs
 
 import subshim.services.quality_upgrade as quality_module
+import subshim.services.upgrade_apply as upgrade_apply_module
 from subshim.core.config import Settings, load_config
 from subshim.core.models import (
     Album,
@@ -109,6 +110,35 @@ class SlowlyOpeningProvider(FakeProvider):
         self.stream_started.set()
         await asyncio.Event().wait()
         raise AssertionError("unreachable")
+
+
+class RecordingIndexStore:
+    def __init__(self) -> None:
+        self.initialized = 0
+        self.closed = 0
+
+    async def initialize(self) -> None:
+        self.initialized += 1
+
+    async def close(self) -> None:
+        self.closed += 1
+
+
+class FailingInitializeStore:
+    def __init__(self) -> None:
+        self.closed = 0
+
+    async def initialize(self) -> None:
+        raise RuntimeError("index init failed")
+
+    async def close(self) -> None:
+        self.closed += 1
+
+
+class CloseFailingStore(LibraryIndexStore):
+    async def close(self) -> None:
+        await super().close()
+        raise RuntimeError("index close failed")
 
 
 def _provider(
@@ -888,3 +918,341 @@ async def test_apply_candidate_uses_registry_timeout_for_open_stream(
         )
     assert slow.stream_started.is_set()
     assert dest.read_bytes() == b"old"
+
+
+@pytest.mark.asyncio
+async def test_service_index_setup_failure_logs_and_stores_best(
+    tmp_path: Path,
+    storage: SQLiteTrackIndex,
+) -> None:
+    settings = _configure(tmp_path, library=_library())
+    await _seed(storage, tmp_path)
+    own = _provider("yandex")
+    other = _provider("other", search_map={"US1": [_track("other", "c1")]})
+
+    def failing_factory() -> LibraryIndexStore:
+        raise RuntimeError("cannot open index")
+
+    service = _service(
+        _registry(own, other),
+        storage,
+        settings,
+        index_store_factory=failing_factory,
+    )
+    with capture_logs() as logs:
+        assert await service.check_track("yandex", "1") is True
+
+    assert any(
+        entry.get("event") == "quality_upgrade_index_setup_failed" for entry in logs
+    )
+    assert (tmp_path / "downloads" / "Artist" / "Track.mp3").read_bytes() == (
+        b"old-bytes"
+    )
+    got = await storage.get("yandex", "1")
+    assert got is not None
+    assert got.best_quality == "flac:1411000"
+
+
+@pytest.mark.asyncio
+async def test_service_index_init_failure_logs_and_closes_store(
+    tmp_path: Path,
+    storage: SQLiteTrackIndex,
+) -> None:
+    settings = _configure(tmp_path, library=_library())
+    await _seed(storage, tmp_path)
+    own = _provider("yandex")
+    other = _provider("other", search_map={"US1": [_track("other", "c1")]})
+    store = FailingInitializeStore()
+    service = _service(
+        _registry(own, other),
+        storage,
+        settings,
+        index_store_factory=lambda: store,
+    )
+    with capture_logs() as logs:
+        assert await service.check_track("yandex", "1") is True
+
+    assert any(
+        entry.get("event") == "quality_upgrade_index_init_failed" for entry in logs
+    )
+    assert store.closed == 1
+    assert (tmp_path / "downloads" / "Artist" / "Track.mp3").read_bytes() == (
+        b"old-bytes"
+    )
+    got = await storage.get("yandex", "1")
+    assert got is not None
+    assert got.best_quality == "flac:1411000"
+
+
+@pytest.mark.asyncio
+async def test_service_prepare_missing_logs_and_closes_store(
+    tmp_path: Path,
+    storage: SQLiteTrackIndex,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = _configure(
+        tmp_path,
+        library=_library(),
+        tagging={"enabled": False, "embed_cover": False},
+    )
+    await _seed(storage, tmp_path)
+    own = _provider("yandex")
+    other = _provider("other", search_map={"US1": [_track("other", "c1")]})
+
+    async def skipped_apply(candidate: Any, **kwargs: Any) -> None:
+        return None
+
+    monkeypatch.setattr(quality_module, "apply_candidate", skipped_apply)
+    store = RecordingIndexStore()
+    service = _service(
+        _registry(own, other),
+        storage,
+        settings,
+        index_store_factory=lambda: store,
+    )
+    with capture_logs() as logs:
+        assert await service.check_track("yandex", "1") is True
+
+    assert any(
+        entry.get("event") == "quality_upgrade_prepare_missing" for entry in logs
+    )
+    assert store.initialized == 1
+    assert store.closed == 1
+    assert (tmp_path / "downloads" / "Artist" / "Track.mp3").read_bytes() == (
+        b"old-bytes"
+    )
+    got = await storage.get("yandex", "1")
+    assert got is not None
+    assert got.best_quality is None
+
+
+@pytest.mark.asyncio
+async def test_service_apply_cancellation_propagates_and_closes_store(
+    tmp_path: Path,
+    storage: SQLiteTrackIndex,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = _configure(tmp_path, library=_library())
+    await _seed(storage, tmp_path)
+    own = _provider("yandex")
+    other = _provider("other", search_map={"US1": [_track("other", "c1")]})
+
+    async def cancelling_apply(candidate: Any, **kwargs: Any) -> None:
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(quality_module, "apply_candidate", cancelling_apply)
+    store = RecordingIndexStore()
+    service = _service(
+        _registry(own, other),
+        storage,
+        settings,
+        index_store_factory=lambda: store,
+    )
+    with pytest.raises(asyncio.CancelledError):
+        await service.check_track("yandex", "1")
+
+    assert store.initialized == 1
+    assert store.closed == 1
+    assert (tmp_path / "downloads" / "Artist" / "Track.mp3").read_bytes() == (
+        b"old-bytes"
+    )
+
+
+@pytest.mark.asyncio
+async def test_service_apply_failure_logs_stranded_path(
+    tmp_path: Path,
+    storage: SQLiteTrackIndex,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = _configure(tmp_path, library=_library())
+    await _seed(storage, tmp_path)
+    own = _provider("yandex")
+    other = _provider("other", search_map={"US1": [_track("other", "c1")]})
+    stranded = tmp_path / "stranded.flac"
+
+    class StrandedError(RuntimeError):
+        def __init__(self) -> None:
+            super().__init__("swap failed")
+            self.rollback = SimpleNamespace(
+                old_restored=False,
+                stranded_at=stranded,
+            )
+
+    async def failing_apply(candidate: Any, **kwargs: Any) -> None:
+        raise StrandedError()
+
+    monkeypatch.setattr(quality_module, "apply_candidate", failing_apply)
+    store = RecordingIndexStore()
+    service = _service(
+        _registry(own, other),
+        storage,
+        settings,
+        index_store_factory=lambda: store,
+    )
+    with capture_logs() as logs:
+        assert await service.check_track("yandex", "1") is True
+
+    entry = next(
+        entry for entry in logs if entry.get("event") == "quality_upgrade_apply_failed"
+    )
+    assert entry.get("stranded_at") == str(stranded)
+    got = await storage.get("yandex", "1")
+    assert got is not None
+    assert got.best_quality == "flac:1411000"
+
+
+@pytest.mark.asyncio
+async def test_service_index_close_failure_does_not_undo_swap(
+    tmp_path: Path,
+    storage: SQLiteTrackIndex,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = _configure(
+        tmp_path,
+        library=_library(),
+        tagging={"enabled": False, "embed_cover": False},
+    )
+    await _seed(storage, tmp_path)
+    new_bytes = b"new-flac-bytes"
+    own = _provider("yandex")
+    other = _provider(
+        "other",
+        search_map={"US1": [_track("other", "c1")]},
+        chunks=[new_bytes],
+        content_type="audio/flac",
+    )
+    monkeypatch.setattr(
+        quality_module,
+        "read_audio_info",
+        lambda path: SimpleNamespace(bitrate=1411000, codec="flac"),
+    )
+    store = CloseFailingStore(tmp_path / "library-index.db")
+    service = _service(
+        _registry(own, other),
+        storage,
+        settings,
+        index_store_factory=lambda: store,
+    )
+    with capture_logs() as logs:
+        assert await service.check_track("yandex", "1") is True
+
+    assert (tmp_path / "downloads" / "Artist" / "Track.mp3").read_bytes() == new_bytes
+    assert any(
+        entry.get("event") == "quality_upgrade_index_close_failed" for entry in logs
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["missing", "unusable"])
+async def test_service_probe_rejects_missing_or_unusable_audio(
+    tmp_path: Path,
+    storage: SQLiteTrackIndex,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+) -> None:
+    settings = _configure(tmp_path, library=_library())
+    await _seed(storage, tmp_path)
+    own = _provider("yandex")
+    other = _provider(
+        "other",
+        search_map={"US1": [_track("other", "c1")]},
+        chunks=[b"new-flac-bytes"],
+        content_type="audio/flac",
+    )
+    probe = None if case == "missing" else SimpleNamespace(bitrate=None, codec=None)
+    monkeypatch.setattr(quality_module, "read_audio_info", lambda path: probe)
+    store = RecordingIndexStore()
+    service = _service(
+        _registry(own, other),
+        storage,
+        settings,
+        index_store_factory=lambda: store,
+    )
+    with capture_logs() as logs:
+        assert await service.check_track("yandex", "1") is True
+
+    assert (tmp_path / "downloads" / "Artist" / "Track.mp3").read_bytes() == (
+        b"old-bytes"
+    )
+    assert any(entry.get("event") == "quality_upgrade_apply_failed" for entry in logs)
+    assert store.closed == 1
+
+
+@pytest.mark.asyncio
+async def test_apply_candidate_prepare_cancellation_cleans_part(
+    tmp_path: Path, index_store: LibraryIndexStore
+) -> None:
+    _configure(tmp_path)
+    dest = tmp_path / "downloads" / "artist" / "track.mp3"
+    dest.parent.mkdir(parents=True)
+    dest.write_bytes(b"old")
+    await _seed_index(index_store, local_path="artist/track.mp3", content=b"old")
+    provider = _provider("other", chunks=[b"new-bytes"], content_type="audio/flac")
+
+    async def cancelling_prepare(
+        path: Path, content_type: str | None
+    ) -> tuple[int, str]:
+        raise asyncio.CancelledError
+
+    with pytest.raises(asyncio.CancelledError):
+        await apply_candidate(
+            UpgradeCandidate(
+                library_root="downloads",
+                library_local_path="artist/track.mp3",
+                provider=provider,
+                provider_track_id="c1",
+            ),
+            index_store=index_store,
+            prepare=cancelling_prepare,
+        )
+    assert dest.read_bytes() == b"old"
+    assert list(dest.parent.glob("*.part-*")) == []
+
+
+@pytest.mark.asyncio
+async def test_apply_candidate_replace_cancellation_cleans_part(
+    tmp_path: Path,
+    index_store: LibraryIndexStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _configure(tmp_path)
+    dest = tmp_path / "downloads" / "artist" / "track.mp3"
+    dest.parent.mkdir(parents=True)
+    dest.write_bytes(b"old")
+    await _seed_index(index_store, local_path="artist/track.mp3", content=b"old")
+    provider = _provider("other", chunks=[b"new-bytes"], content_type="audio/flac")
+
+    async def cancelling_replace(*args: Any, **kwargs: Any) -> Any:
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(upgrade_apply_module, "replace_track", cancelling_replace)
+    with pytest.raises(asyncio.CancelledError):
+        await apply_candidate(
+            UpgradeCandidate(
+                library_root="downloads",
+                library_local_path="artist/track.mp3",
+                provider=provider,
+                provider_track_id="c1",
+            ),
+            index_store=index_store,
+        )
+    assert dest.read_bytes() == b"old"
+    assert list(dest.parent.glob("*.part-*")) == []
+
+
+def test_provider_timeout_defensive_paths() -> None:
+    assert upgrade_apply_module._provider_timeout(None, "p") is None
+    assert (
+        upgrade_apply_module._provider_timeout(
+            SimpleNamespace(timeout_for="not-callable"), "p"
+        )
+        is None
+    )
+
+    def broken(_provider_id: str) -> float:
+        raise RuntimeError("timeout metadata unavailable")
+
+    assert (
+        upgrade_apply_module._provider_timeout(SimpleNamespace(timeout_for=broken), "p")
+        is None
+    )

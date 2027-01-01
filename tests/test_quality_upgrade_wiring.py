@@ -206,3 +206,18 @@ async def test_background_download_propagates_notification_cancellation(
 
     with pytest.raises(asyncio.CancelledError):
         await service._run_background_download("yandex:1", quality=None)
+
+
+@pytest.mark.asyncio
+async def test_fetch_cover_for_quality_delegates_to_stream_service(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    get_cover = AsyncMock(return_value=b"cover")
+    monkeypatch.setattr(
+        main_module,
+        "get_stream_service",
+        lambda: SimpleNamespace(get_cover=get_cover),
+    )
+
+    assert await main_module._fetch_cover_for_quality("yandex:cover-1") == b"cover"
+    get_cover.assert_awaited_once_with("yandex:cover-1")

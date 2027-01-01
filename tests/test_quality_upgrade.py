@@ -1666,3 +1666,372 @@ async def test_metadata_update_failure_is_logged_without_undoing_swap(
     assert any(
         entry.get("event") == "quality_upgrade_metadata_update_failed" for entry in logs
     )
+
+
+# --- Defensive helper branches --------------------------------------------
+
+
+def test_private_parsing_and_snapshot_helpers() -> None:
+    assert quality_module._parse_artist_genres(None) is None
+    assert quality_module._parse_artist_genres("   ") is None
+    assert quality_module._parse_artist_genres('["Rock", " Pop ", "", "  "]') == [
+        "Rock",
+        "Pop",
+    ]
+    assert quality_module._parse_artist_genres("[]") is None
+    assert quality_module._parse_artist_genres('"Jazz"') == ["Jazz"]
+    assert quality_module._parse_artist_genres("Rock, Pop, ,") == ["Rock", "Pop"]
+    assert quality_module._parse_artist_genres(", ,") is None
+
+    assert quality_module._audio_content_type_allowed(None) is True
+    assert quality_module._audio_content_type_allowed(123) is False
+    assert quality_module._audio_content_type_allowed(" ; charset=utf-8") is True
+    assert quality_module._audio_content_type_allowed("audio/mpeg") is True
+    assert quality_module._audio_content_type_allowed("binary/octet-stream") is True
+    assert quality_module._audio_content_type_allowed("text/html") is False
+
+    snapshot = quality_module._snapshot_from_mapping(
+        TrackMapping(provider="p", external_id="1", local_path="a.mp3")
+    )
+    fetched = _track(
+        "p",
+        "1",
+        title="Fetched",
+        artist="Fetched Artist",
+        duration=123,
+        isrc="us1",
+        mbid="MBID-1",
+    )
+    quality_module._fill_snapshot(snapshot, fetched)
+    assert snapshot.title == "Fetched"
+    assert snapshot.artist == "Fetched Artist"
+    assert snapshot.duration_seconds == 123
+    assert snapshot.isrc == "US1"
+    assert snapshot.musicbrainz_trackid == "mbid-1"
+    quality_module._fill_snapshot(snapshot, None)
+
+
+def test_blank_named_quality_and_enum_candidate_quality() -> None:
+    blank = TrackMapping(
+        provider="p",
+        external_id="1",
+        local_path="a.mp3",
+        downloaded_quality="   ",
+    )
+    assert resolve_current_quality(blank) is None
+    candidate = Track(
+        id="x:1",
+        provider="x",
+        title="T",
+        artist="A",
+        downloaded_quality=Quality.LOSSLESS,
+    )
+    assert resolve_candidate_quality(candidate) == TrackQuality(codec="flac")
+
+
+@pytest.mark.asyncio
+async def test_track_index_default_quality_methods_are_noops() -> None:
+    backend = cast(TrackIndex, SimpleNamespace())
+    assert (
+        await TrackIndex.claim_quality_check(
+            backend, "p", "1", now="now", cutoff="cutoff"
+        )
+        is False
+    )
+    await TrackIndex.update_quality_result(
+        backend,
+        "p",
+        "1",
+        best_quality=None,
+        best_provider=None,
+        quality_match=None,
+    )
+    await TrackIndex.update_quality_after_replace(
+        backend,
+        "p",
+        "1",
+        content_hash=None,
+        file_size=None,
+        bitrate=None,
+        codec=None,
+        quality_checked_at="now",
+        best_quality=None,
+        best_provider=None,
+        quality_match=None,
+    )
+    await TrackIndex.reset_quality_state(backend, "p", "1")
+
+
+@pytest.mark.asyncio
+async def test_check_track_early_returns_and_failure_isolation(
+    tmp_path: Path,
+    storage: SQLiteTrackIndex,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    own = _provider("yandex")
+    registry = _registry(own)
+    await _seed(storage, tmp_path, external_id="1")
+
+    disabled = _configure(tmp_path, library={"quality_upgrade": {"enabled": False}})
+    assert (
+        await _service(registry, storage, disabled).check_track("yandex", "1") is False
+    )
+
+    no_threshold = _configure(tmp_path, library=_enabled_library(min_quality=None))
+    assert (
+        await _service(registry, storage, no_threshold).check_track("yandex", "1")
+        is False
+    )
+
+    settings = _configure(tmp_path, library=_enabled_library())
+    service = _service(registry, storage, settings)
+    assert await service.check_track("yandex", "missing") is False
+    await _seed(
+        storage,
+        tmp_path,
+        external_id="2",
+        local_path="missing.mp3",
+        write_file=False,
+    )
+    assert await service.check_track("yandex", "2") is False
+
+    async def broken_get(*args: Any, **kwargs: Any) -> TrackMapping | None:
+        raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(storage, "get", broken_get)
+    with capture_logs() as logs:
+        assert await service.check_track("yandex", "1") is False
+    assert any(
+        entry.get("event") == "quality_upgrade_check_failed"
+        and entry.get("provider") == "yandex"
+        for entry in logs
+    )
+    monkeypatch.undo()
+
+    monkeypatch.setattr(
+        quality_module, "effective_threshold", lambda _settings: "BOGUS"
+    )
+    assert await service.check_track("yandex", "1") is False
+
+
+@pytest.mark.asyncio
+async def test_service_internal_helpers_defensive_paths(
+    tmp_path: Path,
+    storage: SQLiteTrackIndex,
+) -> None:
+    settings = _configure(tmp_path, library=_enabled_library())
+    empty_registry = ProviderRegistry()
+    naive_now = QualityUpgradeService(
+        empty_registry,
+        storage,
+        now_factory=lambda: datetime(2027, 1, 1),
+        settings_getter=lambda: settings,
+    )
+    assert naive_now._now() == datetime(2027, 1, 1, tzinfo=UTC)
+    assert naive_now._participants("yandex") == []
+    assert await naive_now._fetch_current_track("missing", "1") is None
+
+    def broken_timeout(_provider_id: str) -> float:
+        raise RuntimeError("timeout unavailable")
+
+    broken_registry = cast(
+        ProviderRegistry, SimpleNamespace(timeout_for=broken_timeout)
+    )
+    broken_service = QualityUpgradeService(
+        broken_registry, storage, settings_getter=lambda: settings
+    )
+    assert broken_service._timeout_for("yandex") is None
+
+    non_callable_registry = cast(
+        ProviderRegistry, SimpleNamespace(timeout_for="not-callable")
+    )
+    assert (
+        QualityUpgradeService(
+            non_callable_registry, storage, settings_getter=lambda: settings
+        )._timeout_for("yandex")
+        is None
+    )
+
+    persisted_path = tmp_path / "persisted" / "Artist" / "Persisted.mp3"
+    persisted_path.parent.mkdir(parents=True)
+    persisted_path.write_bytes(b"persisted")
+    mapping = TrackMapping(
+        provider="p", external_id="1", local_path="Artist/Persisted.mp3"
+    )
+    assert naive_now._local_location(mapping, settings) == (
+        "persisted",
+        "Artist/Persisted.mp3",
+        persisted_path,
+    )
+    assert (
+        naive_now._local_location(
+            TrackMapping(provider="p", external_id="1", local_path=""), settings
+        )
+        is None
+    )
+    provider_stub = cast(MusicProvider, SimpleNamespace(id="p"))
+    assert (
+        quality_module._extract_external_id(
+            provider_stub, cast(Track, SimpleNamespace(id=123))
+        )
+        is None
+    )
+
+
+@pytest.mark.asyncio
+async def test_fetch_failure_and_search_result_shapes(
+    tmp_path: Path,
+    storage: SQLiteTrackIndex,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = _configure(tmp_path, library=_enabled_library())
+    failing = _provider("yandex", get_track_error=RuntimeError("lookup down"))
+    service = _service(_registry(failing), storage, settings)
+    with capture_logs() as logs:
+        assert await service._fetch_current_track("yandex", "1") is None
+    assert any(
+        entry.get("event") == "quality_upgrade_current_get_track_failed"
+        for entry in logs
+    )
+
+    other = _provider("other")
+    service = _service(_registry(_provider("yandex"), other), storage, settings)
+
+    async def return_none(query: str, *, limit: int = 20) -> Any:
+        return None
+
+    monkeypatch.setattr(other, "search", return_none)
+    assert (
+        await service._search_participant(
+            other,
+            "query",
+            provider_id="yandex",
+            external_id="1",
+            phase="isrc",
+        )
+        == []
+    )
+
+    async def return_tuple(query: str, *, limit: int = 20) -> Any:
+        return (_track("other", "1"), "ignored")
+
+    monkeypatch.setattr(other, "search", return_tuple)
+    hits = await service._search_participant(
+        other, "query", provider_id="yandex", external_id="1", phase="isrc"
+    )
+    assert [hit.id for hit in hits] == ["other:1"]
+
+    async def return_scalar(query: str, *, limit: int = 20) -> Any:
+        return "unexpected"
+
+    monkeypatch.setattr(other, "search", return_scalar)
+    assert (
+        await service._search_participant(
+            other,
+            "query",
+            provider_id="yandex",
+            external_id="1",
+            phase="isrc",
+        )
+        == []
+    )
+
+
+@pytest.mark.asyncio
+async def test_matching_ignores_hits_without_external_id_or_quality(
+    tmp_path: Path, storage: SQLiteTrackIndex
+) -> None:
+    settings = _configure(tmp_path, library=_enabled_library())
+    own = _provider("yandex")
+
+    await _seed(storage, tmp_path, external_id="isrc", isrc="US1")
+    other_isrc = _provider(
+        "other",
+        search_map={
+            "US1": [
+                _track("other", "", isrc="US1", bitrate=320000, codec="mp3"),
+            ]
+        },
+    )
+    service = _service(_registry(own, other_isrc), storage, settings)
+    assert await service.check_track("yandex", "isrc") is True
+    assert other_isrc.search_calls == [("US1", 10)]
+
+    await _seed(storage, tmp_path, external_id="mbid", isrc=None)
+    own_mbid = _provider(
+        "yandex",
+        get_track_map={
+            "mbid": _track("yandex", "mbid", isrc=None, mbid="MBID-1"),
+        },
+    )
+    other_mbid = _provider(
+        "other",
+        search_map={
+            "mbid-1": [
+                _track("other", "", mbid="MBID-1"),
+                _track("other", "no-quality", mbid="MBID-1"),
+            ]
+        },
+    )
+    service = _service(_registry(own_mbid, other_mbid), storage, settings)
+    assert await service.check_track("yandex", "mbid") is True
+    assert other_mbid.search_calls == [("mbid-1", 10)]
+
+    settings = _configure(
+        tmp_path, library=_enabled_library(match_mode="exact+fallback")
+    )
+    await _seed(storage, tmp_path, external_id="fallback", isrc=None)
+    own_fallback = _provider("yandex")
+    other_fallback = _provider(
+        "other",
+        search_map={
+            "Stored Artist Stored Song": [
+                _track(
+                    "other",
+                    "",
+                    title="Stored Song",
+                    artist="Stored Artist",
+                    duration=200,
+                ),
+                _track(
+                    "other",
+                    "no-quality",
+                    title="Stored Song",
+                    artist="Stored Artist",
+                    duration=200,
+                ),
+            ]
+        },
+    )
+    service = _service(_registry(own_fallback, other_fallback), storage, settings)
+    assert await service.check_track("yandex", "fallback") is True
+    assert other_fallback.search_calls == [("Stored Artist Stored Song", 10)]
+    got = await storage.get("yandex", "fallback")
+    assert got is not None
+    assert got.best_quality is None
+
+
+@pytest.mark.asyncio
+async def test_hooks_propagate_cancellation_and_schedule_guard(
+    tmp_path: Path,
+    storage: SQLiteTrackIndex,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    own = _provider("yandex")
+    settings = _configure(tmp_path, library=_enabled_library())
+    service = _service(_registry(own), storage, settings)
+
+    async def cancelled(*args: Any, **kwargs: Any) -> Any:
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(service, "_schedule", cancelled)
+    with pytest.raises(asyncio.CancelledError):
+        await service.trigger_after_playback("yandex:1")
+    with pytest.raises(asyncio.CancelledError):
+        await service.notify_download_completed("yandex", "1")
+
+    disabled = _configure(tmp_path, library={"quality_upgrade": {"enabled": False}})
+    assert (
+        await _service(_registry(own), storage, disabled)._schedule("yandex", "1")
+        is None
+    )
