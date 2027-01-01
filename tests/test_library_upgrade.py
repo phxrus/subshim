@@ -1,9 +1,4 @@
-"""Tests for `subshim library upgrade --dry-run` (task 3.2.2, ADR-0015).
-
-``--dry-run`` is the default and only mode; it reports upgrade candidates
-without writing anything. ``library.min_quality`` absent prints
-``min_quality is not set`` and never lists the whole library.
-"""
+"""CLI tests for shared batch ``subshim library upgrade`` (ADR-0038 section 7)."""
 
 from __future__ import annotations
 
@@ -11,15 +6,17 @@ import asyncio
 import hashlib
 import io
 import json
-import sqlite3
 from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
+import yaml
+from rich.console import Console
 from typer.testing import CliRunner
 
 import subshim.cli.main as main_module
+import subshim.services.quality_upgrade as quality_module
 from subshim.cli.main import _library_upgrade, app
 from subshim.core.config import load_config
 from subshim.core.models import Quality, StreamHandle, Track
@@ -29,294 +26,511 @@ from subshim.storage.sqlite import SQLiteTrackIndex
 
 runner = CliRunner()
 
-_CONFIG = (
-    "upstreams:\n"
-    "  - name: test\n"
-    "    type: local\n"
-    "    default: true\n"
-    "    priority: 10\n"
-    "clients:\n"
-    "  - username: testuser\n"
-    "    password: testpass\n"
-)
-
-
-async def _seed_track(
-    lib_db: Path,
-    local_path: str,
-    *,
-    provider: str = "test",
-    downloaded_quality: str = "MP3_128",
-) -> None:
-    track_index = SQLiteTrackIndex(str(lib_db))
-    try:
-        await track_index.initialize()
-        await track_index.upsert(
-            TrackMapping(
-                provider=provider,
-                external_id=f"ext-{provider}-{local_path.replace('/', '_')}",
-                local_path=local_path,
-                title="t",
-                artist="a",
-                downloaded_quality=downloaded_quality,
-                downloaded_at="2026-01-01T00:00:00Z",
-            )
-        )
-    finally:
-        await track_index.close()
-
-
-def _write_config(config_path: Path, extra: str = "") -> None:
-    config_path.write_text(_CONFIG + extra + "\n", encoding="utf-8")
-
 
 class FakeProvider(MusicProvider):
-    """A provider whose search returns configured Track objects."""
+    id = "other"
+    name = "Other"
+    capabilities: ClassVar[frozenset[ProviderFeature]] = frozenset(
+        {
+            ProviderFeature.SEARCH,
+            ProviderFeature.STREAM,
+            ProviderFeature.GET_TRACK,
+        }
+    )
 
-    id = "fake"
-
-    def __init__(self, tracks: list[Track]) -> None:
-        self._tracks = tracks
-        # Records every write/delete call so dry-run tests can assert
-        # none were made (rather than inferring read-only from the source).
-        self.write_calls: list[str] = []
+    def __init__(
+        self,
+        *,
+        search_map: dict[str, list[Track]] | None = None,
+        chunks: list[bytes] | None = None,
+        fail_ids: set[str] | None = None,
+    ) -> None:
+        self.search_map = search_map or {}
+        self.chunks = chunks or [b"new-flac"]
+        self.fail_ids = fail_ids or set()
+        self.search_queries: list[str] = []
+        self.open_ids: list[str] = []
 
     async def search(self, query: str, *, limit: int = 20) -> list[Track]:
-        return list(self._tracks)
-
-    async def write_track(self, track_id: str, data: bytes) -> None:
-        self.write_calls.append(f"write_track({track_id})")
-
-    async def delete_track(self, track_id: str) -> None:
-        self.write_calls.append(f"delete_track({track_id})")
+        self.search_queries.append(query)
+        return list(self.search_map.get(query, []))
 
     async def get_track(self, track_id: str) -> Track | None:
         return None
 
-    async def get_album(self, album_id: str) -> None:
+    async def get_album(self, album_id: str) -> Any:
         return None
 
-    async def get_artist(self, artist_id: str) -> None:
+    async def get_artist(self, artist_id: str) -> Any:
         return None
 
     async def open_stream(
         self, track_id: str, *, quality: Quality | None = None
     ) -> StreamHandle:
-        return None  # type: ignore[return-value]
+        self.open_ids.append(track_id)
+        if track_id in self.fail_ids:
+            raise RuntimeError("upstream down")
 
+        async def gen() -> AsyncIterator[bytes]:
+            for chunk in self.chunks:
+                yield chunk
 
-class FakeRegistry(ProviderRegistry):
-    """A registry returning one fake provider as a search target."""
-
-    def __init__(self, provider: FakeProvider) -> None:
-        self._provider = provider
-
-    def search_targets(self) -> list[MusicProvider]:
-        return [self._provider]
-
-    def get_default(self) -> FakeProvider | None:
-        return self._provider
-
-
-@pytest.mark.asyncio
-async def test_min_quality_absent_prints_and_no_candidates(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    lib_db = tmp_path / "library.db"
-    await _seed_track(lib_db, "track.flac", downloaded_quality="FLAC")
-
-    config_path = tmp_path / "config.yaml"
-    _write_config(config_path)
-    load_config(config_path)
-
-    captured: dict[Any, Any] = {}
-
-    def fake_print_json(data: object) -> None:
-        if isinstance(data, dict):
-            captured.update(data)
-
-    import subshim.cli.main as main_module
-
-    monkeypatch.setattr(main_module.console, "print_json", fake_print_json)
-
-    await _library_upgrade(config_path, db_path=lib_db, json=True)
-
-    assert captured.get("min_quality") is None
-    assert captured.get("candidates") == []
-
-
-@pytest.mark.asyncio
-async def test_below_threshold_candidates_searched(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    lib_db = tmp_path / "library.db"
-    await _seed_track(lib_db, "low.mp3", downloaded_quality="MP3_128")
-    await _seed_track(lib_db, "high.flac", downloaded_quality="LOSSLESS")
-
-    config_path = tmp_path / "config.yaml"
-    _write_config(config_path, "library:\n  min_quality: LOSSLESS")
-    load_config(config_path)
-
-    better = [
-        Track(
-            id="fake:1",
-            provider="fake",
-            title="t",
-            artist="a",
-            bitrate=0,
-            codec="flac",
+        return StreamHandle(
+            gen(), "audio/flac", sum(len(chunk) for chunk in self.chunks)
         )
-    ]
-
-    provider = FakeProvider(better)
-    registry = FakeRegistry(provider)
-
-    captured: dict[Any, Any] = {}
-
-    def fake_print_json(data: object) -> None:
-        if isinstance(data, dict):
-            captured.update(data)
-
-    import subshim.cli.main as main_module
-
-    monkeypatch.setattr(main_module.console, "print_json", fake_print_json)
-
-    await _library_upgrade(config_path, db_path=lib_db, json=True, registry=registry)
-
-    candidates = captured.get("candidates")
-    assert candidates is not None
-    assert [c["local_path"] for c in candidates] == ["low.mp3"]
-    assert candidates[0]["current_quality"] == "MP3_128"
-    assert candidates[0]["upgrade_available"] is True
 
 
-@pytest.mark.asyncio
-async def test_at_or_above_threshold_not_candidates(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    lib_db = tmp_path / "library.db"
-    await _seed_track(lib_db, "lossless.flac", downloaded_quality="LOSSLESS")
+def _track(
+    external_id: str,
+    *,
+    isrc: str | None = "US1",
+    bitrate: int = 1411000,
+    codec: str = "flac",
+) -> Track:
+    return Track(
+        id=f"other:{external_id}",
+        provider="other",
+        title="Song",
+        artist="Artist",
+        duration_seconds=200,
+        isrc=isrc,
+        bitrate=bitrate,
+        codec=codec,
+    )
 
-    provider = FakeProvider([])
-    registry = FakeRegistry(provider)
 
+def _registry(provider: FakeProvider) -> ProviderRegistry:
+    registry = ProviderRegistry()
+    registry.register(provider, default=True, search_target=True)
+    return registry
+
+
+def _write_config(
+    tmp_path: Path,
+    *,
+    library_min: str | None = "FLAC",
+    upgrade_min: str | None = None,
+    enabled: bool = True,
+    match_mode: str = "exact",
+    ttl_days: int = 30,
+) -> Path:
+    downloads = tmp_path / "downloads"
+    persisted = tmp_path / "persisted"
+    downloads.mkdir(exist_ok=True)
+    persisted.mkdir(exist_ok=True)
+    library: dict[str, Any] = {
+        "quality_upgrade": {
+            "enabled": enabled,
+            "on_playback": True,
+            "match_mode": match_mode,
+            "ttl_days": ttl_days,
+        }
+    }
+    if library_min is not None:
+        library["min_quality"] = library_min
+    if upgrade_min is not None:
+        library["quality_upgrade"]["min_quality"] = upgrade_min
+    data = {
+        "upstreams": [
+            {
+                "name": "test",
+                "type": "local",
+                "default": True,
+                "priority": 10,
+            }
+        ],
+        "clients": [{"username": "testuser", "password": "testpass"}],
+        "storage": {"sqlite_path": str(tmp_path / "state.db")},
+        "download": {
+            "downloads_dir": str(downloads),
+            "persisted_dir": str(persisted),
+        },
+        "library": library,
+        "tagging": {"enabled": False, "embed_cover": False},
+    }
     config_path = tmp_path / "config.yaml"
-    _write_config(config_path, "library:\n  min_quality: LOSSLESS")
-    load_config(config_path)
-
-    captured: dict[Any, Any] = {}
-
-    def fake_print_json(data: object) -> None:
-        if isinstance(data, dict):
-            captured.update(data)
-
-    import subshim.cli.main as main_module
-
-    monkeypatch.setattr(main_module.console, "print_json", fake_print_json)
-
-    await _library_upgrade(config_path, db_path=lib_db, json=True, registry=registry)
-
-    assert captured.get("candidates") == []
+    config_path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    return config_path
 
 
-@pytest.mark.asyncio
-async def test_unknown_quality_not_a_candidate(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+async def _seed_state(
+    db_path: Path,
+    tmp_path: Path,
+    *,
+    provider: str = "yandex",
+    external_id: str = "1",
+    local_path: str = "Artist/Track.mp3",
+    content: bytes = b"old-mp3",
+    **overrides: Any,
 ) -> None:
-    lib_db = tmp_path / "library.db"
-    await _seed_track(lib_db, "mystery.flac", downloaded_quality="BOGUS")
+    index = SQLiteTrackIndex(str(db_path))
+    await index.initialize()
+    try:
+        fields: dict[str, Any] = {
+            "provider": provider,
+            "external_id": external_id,
+            "local_path": local_path,
+            "title": "Song",
+            "artist": "Artist",
+            "duration_seconds": 200,
+            "downloaded_quality": "unknown",
+            "downloaded_at": "2026-01-01T00:00:00Z",
+            "bitrate": 128000,
+            "codec": "mp3",
+            "isrc": "US1",
+        }
+        fields.update(overrides)
+        path = tmp_path / "downloads" / local_path.replace("\\", "/")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+        await index.upsert(TrackMapping(**fields))
+    finally:
+        await index.close()
 
-    provider = FakeProvider([])
-    registry = FakeRegistry(provider)
 
-    config_path = tmp_path / "config.yaml"
-    _write_config(config_path, "library:\n  min_quality: LOSSLESS")
-    load_config(config_path)
-
-    captured: dict[Any, Any] = {}
-
-    def fake_print_json(data: object) -> None:
-        if isinstance(data, dict):
-            captured.update(data)
-
-    import subshim.cli.main as main_module
-
-    monkeypatch.setattr(main_module.console, "print_json", fake_print_json)
-
-    await _library_upgrade(config_path, db_path=lib_db, json=True, registry=registry)
-
-    assert captured.get("candidates") == []
-
-
-@pytest.mark.asyncio
-async def test_json_shape_schema_version(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+async def _seed_index_file(
+    index_db: Path,
+    *,
+    local_path: str,
+    content: bytes,
+    external_id: str = "1",
 ) -> None:
-    lib_db = tmp_path / "library.db"
-    await _seed_track(lib_db, "track.flac", downloaded_quality="MP3_64")
+    from subshim.storage.sqlite_index import LibraryIndexStore
 
-    config_path = tmp_path / "config.yaml"
-    _write_config(config_path, "library:\n  min_quality: LOSSLESS")
-    load_config(config_path)
-
-    better = [
-        Track(
-            id="fake:1",
-            provider="fake",
-            title="t",
-            artist="a",
-            bitrate=0,
-            codec="flac",
+    store = LibraryIndexStore(index_db)
+    await store.initialize()
+    try:
+        await store.upsert_file(
+            root="downloads",
+            local_path=local_path,
+            provider="yandex",
+            external_id=external_id,
+            file_size=len(content),
+            mtime_ns=1_700_000_000_000_000_000,
+            content_hash=hashlib.sha256(content).hexdigest(),
+            first_seen_at="2026-01-01T00:00:00Z",
+            last_seen_at="2026-01-01T00:00:00Z",
+            last_scan_id=1,
         )
-    ]
+    finally:
+        await store.close()
 
-    provider = FakeProvider(better)
-    registry = FakeRegistry(provider)
 
-    captured: dict[Any, Any] = {}
+def _capture_console(
+    monkeypatch: pytest.MonkeyPatch,
+    buf: io.StringIO,
+) -> None:
+    monkeypatch.setattr(
+        main_module,
+        "console",
+        Console(
+            file=buf,
+            width=240,
+            force_terminal=False,
+            color_system=None,
+        ),
+    )
+
+
+@pytest.mark.asyncio
+async def test_min_quality_absent_json_and_table_no_db_access(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_path = _write_config(tmp_path, library_min=None)
+    db_path = tmp_path / "does-not-exist.db"
+    captured: dict[str, Any] = {}
 
     def fake_print_json(data: object) -> None:
-        if isinstance(data, dict):
-            captured.update(data)
-
-    import subshim.cli.main as main_module
+        assert isinstance(data, dict)
+        captured.update(data)
 
     monkeypatch.setattr(main_module.console, "print_json", fake_print_json)
+    await _library_upgrade(config_path, db_path=db_path, json=True)
+    assert captured == {"schema_version": 1, "min_quality": None, "candidates": []}
+    assert not db_path.exists()
 
-    await _library_upgrade(config_path, db_path=lib_db, json=True, registry=registry)
+    buf = io.StringIO()
+    _capture_console(monkeypatch, buf)
+    await _library_upgrade(config_path, db_path=db_path, json=False)
+    assert "min_quality is not set" in buf.getvalue()
+    assert not db_path.exists()
 
-    assert captured.get("schema_version") == 1
-    assert captured.get("min_quality") == "LOSSLESS"
+
+@pytest.mark.asyncio
+async def test_disabled_upgrade_prints_message_and_never_touches_db(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_path = _write_config(tmp_path, enabled=False, library_min="FLAC")
+    db_path = tmp_path / "does-not-exist.db"
+    captured: dict[str, Any] = {}
+
+    def fake_print_json(data: object) -> None:
+        assert isinstance(data, dict)
+        captured.update(data)
+
+    monkeypatch.setattr(main_module.console, "print_json", fake_print_json)
+    await _library_upgrade(config_path, db_path=db_path, json=True)
+    assert captured == {"schema_version": 1, "min_quality": "FLAC", "candidates": []}
+    assert not db_path.exists()
+
+    buf = io.StringIO()
+    _capture_console(monkeypatch, buf)
+    await _library_upgrade(config_path, db_path=db_path, json=False)
+    assert "quality upgrade is disabled" in buf.getvalue()
+    assert not db_path.exists()
 
 
-def test_upgrade_cli_loads_config_before_settings(
+@pytest.mark.asyncio
+async def test_dry_run_cli_serializes_state_db_candidates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_path = _write_config(tmp_path, library_min="MP3_320")
+    load_config(config_path)
+    state_db = tmp_path / "state.db"
+    await _seed_state(state_db, tmp_path)
+    provider = FakeProvider(
+        search_map={"US1": [_track("c1", isrc="US1", bitrate=320000, codec="mp3")]}
+    )
+    captured: dict[str, Any] = {}
+
+    def fake_print_json(data: object) -> None:
+        assert isinstance(data, dict)
+        captured.update(data)
+
+    monkeypatch.setattr(main_module.console, "print_json", fake_print_json)
+    await _library_upgrade(
+        config_path,
+        db_path=state_db,
+        json=True,
+        registry=_registry(provider),
+    )
+
+    assert captured["schema_version"] == 1
+    assert captured["min_quality"] == "MP3_320"
+    assert "summary" not in captured
+    assert len(captured["candidates"]) == 1
+    entry = captured["candidates"][0]
+    assert entry["provider"] == "yandex"
+    assert entry["external_id"] == "1"
+    assert entry["local_path"] == "Artist/Track.mp3"
+    assert entry["current_quality"] == "mp3:128000"
+    assert entry["threshold"] == "MP3_320"
+    assert entry["upgrade_available"] is True
+    assert entry["status"] == "available"
+    assert entry["best_quality"] == "mp3:320000"
+    assert entry["best_provider"] == "other"
+    assert entry["quality_checked_at"] is None
+    assert entry["error"] is None
+    assert provider.search_queries == ["US1"]
+    assert provider.open_ids == []
+
+
+@pytest.mark.asyncio
+async def test_apply_cli_reports_failure_and_continues_with_summary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_path = _write_config(tmp_path, library_min="FLAC")
+    load_config(config_path)
+    state_db = tmp_path / "state.db"
+    old1, old2 = b"old-one", b"old-two"
+    new2 = b"new-two-flac"
+    await _seed_state(
+        state_db,
+        tmp_path,
+        external_id="1",
+        local_path="Artist/One.mp3",
+        isrc="US1",
+        content=old1,
+    )
+    await _seed_state(
+        state_db,
+        tmp_path,
+        external_id="2",
+        local_path="Artist/Two.mp3",
+        isrc="US2",
+        content=old2,
+    )
+    await _seed_index_file(
+        state_db.parent / "library-index.db",
+        local_path="Artist/Two.mp3",
+        content=old2,
+        external_id="2",
+    )
+    provider = FakeProvider(
+        search_map={
+            "US1": [_track("bad", isrc="US1")],
+            "US2": [_track("good", isrc="US2")],
+        },
+        chunks=[new2],
+        fail_ids={"bad"},
+    )
+    monkeypatch.setattr(
+        quality_module,
+        "read_audio_info",
+        lambda path: __import__("types").SimpleNamespace(bitrate=1411000, codec="flac"),
+    )
+    captured: dict[str, Any] = {}
+
+    def fake_print_json(data: object) -> None:
+        assert isinstance(data, dict)
+        captured.update(data)
+
+    monkeypatch.setattr(main_module.console, "print_json", fake_print_json)
+    await _library_upgrade(
+        config_path,
+        db_path=state_db,
+        json=True,
+        apply=True,
+        registry=_registry(provider),
+    )
+
+    assert captured["summary"] == {"applied": 1, "failed": 1, "skipped": 0}
+    failed, applied = captured["candidates"]
+    assert failed["status"] == "failed"
+    assert failed["upgrade_available"] is True
+    assert failed["error"] is not None
+    assert "provider=other/FakeProvider" in failed["candidate"]
+    assert "track=bad" in failed["candidate"]
+    assert failed["candidate"] in failed["error"]
+    assert applied["status"] == "applied"
+    assert applied["error"] is None
+    assert applied["quality_checked_at"] is not None
+    assert (tmp_path / "downloads" / "Artist" / "One.mp3").read_bytes() == old1
+    assert (tmp_path / "downloads" / "Artist" / "Two.mp3").read_bytes() == new2
+
+
+@pytest.mark.asyncio
+async def test_apply_cli_skipped_summary_and_table_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_path = _write_config(tmp_path, library_min="FLAC")
+    load_config(config_path)
+    state_db = tmp_path / "state.db"
+    await _seed_state(state_db, tmp_path)
+    provider = FakeProvider(search_map={})
+    captured: dict[str, Any] = {}
+
+    def fake_print_json(data: object) -> None:
+        assert isinstance(data, dict)
+        captured.update(data)
+
+    monkeypatch.setattr(main_module.console, "print_json", fake_print_json)
+    await _library_upgrade(
+        config_path,
+        db_path=state_db,
+        json=True,
+        apply=True,
+        registry=_registry(provider),
+    )
+    assert captured["summary"] == {"applied": 0, "failed": 0, "skipped": 1}
+    assert captured["candidates"][0]["status"] == "skipped"
+    assert captured["candidates"][0]["candidate"] is None
+
+    buf = io.StringIO()
+    _capture_console(monkeypatch, buf)
+    await _library_upgrade(
+        config_path,
+        db_path=state_db,
+        json=False,
+        apply=True,
+        registry=_registry(provider),
+    )
+    # The fresh row is no longer eligible, so the table has no rows but still
+    # prints the summary line.
+    assert "Applied: 0, Failed: 0, Skipped: 0" in buf.getvalue()
+
+
+@pytest.mark.asyncio
+async def test_apply_cli_appends_identity_to_error_without_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from subshim.storage.sqlite_index import LibraryIndexStore
+
+    config_path = _write_config(tmp_path, library_min="FLAC")
+    load_config(config_path)
+    state_db = tmp_path / "state.db"
+    old = b"old-one"
+    await _seed_state(state_db, tmp_path, external_id="1", content=old)
+    provider = FakeProvider(search_map={"US1": [_track("good", isrc="US1")]})
+
+    async def broken_initialize(self: LibraryIndexStore) -> None:
+        raise RuntimeError("index boom")
+
+    monkeypatch.setattr(LibraryIndexStore, "initialize", broken_initialize)
+    captured: dict[str, Any] = {}
+
+    def fake_print_json(data: object) -> None:
+        assert isinstance(data, dict)
+        captured.update(data)
+
+    monkeypatch.setattr(main_module.console, "print_json", fake_print_json)
+    await _library_upgrade(
+        config_path,
+        db_path=state_db,
+        json=True,
+        apply=True,
+        registry=_registry(provider),
+    )
+    failed = captured["candidates"][0]
+    assert captured["summary"] == {"applied": 0, "failed": 1, "skipped": 0}
+    assert failed["status"] == "failed"
+    assert failed["error"] == ("index boom (provider=other/FakeProvider, track=good)")
+    assert (tmp_path / "downloads" / "Artist" / "Track.mp3").read_bytes() == old
+
+
+@pytest.mark.asyncio
+async def test_dry_run_table_renders_candidates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_path = _write_config(tmp_path, library_min="MP3_320")
+    load_config(config_path)
+    state_db = tmp_path / "state.db"
+    await _seed_state(state_db, tmp_path)
+    provider = FakeProvider(
+        search_map={"US1": [_track("c1", bitrate=320000, codec="mp3")]}
+    )
+    buf = io.StringIO()
+    _capture_console(monkeypatch, buf)
+    await _library_upgrade(
+        config_path,
+        db_path=state_db,
+        json=False,
+        registry=_registry(provider),
+    )
+    output = buf.getvalue()
+    assert "Artist/Track.mp3" in output
+    assert "MP3_320" in output
+    assert "yes" in output
+
+
+def test_upgrade_cli_loads_config_before_settings_and_defaults_to_state_db(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """``library upgrade`` loads config itself; the session fixture is not relied on.
-
-    Reproduces the real CLI path: load_config() has not been called, so
-    subshim.core.config.settings is None and get_settings() would raise
-    RuntimeError("Config not loaded...") unless the command loads it first.
-
-    Fails if the load_config() call is removed from library_upgrade: then the
-    command exits non-zero.
-
-    Does not rely on the session-autouse fixture in tests/conftest.py: the
-    module-level settings are reset before invoking the app.
-    """
     from subshim.core import config as cfg
+    from subshim.core.provider_registry import ProviderCandidateRegistry
 
-    # Reset module-level settings so no prior load_config() (e.g. from another
-    # test or the session fixture) leaks into this run.
     monkeypatch.setattr(cfg, "settings", None)
 
-    # Write a minimal valid config so load_config() succeeds.
-    config = tmp_path / "config.yaml"
-    _write_config(config, "library:\n  min_quality: LOSSLESS")
+    async def no_discovered(
+        self: ProviderCandidateRegistry,
+        registry: ProviderRegistry,
+        settings: Any,
+    ) -> None:
+        assert settings.storage.sqlite_path == str(tmp_path / "state.db")
 
-    lib_db = tmp_path / "library.db"
-    asyncio.run(_seed_track(lib_db, "low.mp3", downloaded_quality="MP3_128"))
+    monkeypatch.setattr(ProviderCandidateRegistry, "load_discovered", no_discovered)
+    config = _write_config(tmp_path, library_min="LOSSLESS")
+    state_db = tmp_path / "state.db"
+    asyncio.run(
+        _seed_state(
+            state_db,
+            tmp_path,
+            downloaded_quality="MP3_128",
+        )
+    )
 
+    buf = io.StringIO()
+    _capture_console(monkeypatch, buf)
     result = runner.invoke(
         app,
         [
@@ -324,374 +538,95 @@ def test_upgrade_cli_loads_config_before_settings(
             "upgrade",
             "--config",
             str(config),
-            "--db",
-            str(lib_db),
             "--json",
+            "--max-candidates",
+            "1",
         ],
     )
     assert result.exit_code == 0, result.output
-    data = json.loads(result.output)
+    data = json.loads(buf.getvalue())
     assert data["schema_version"] == 1
     assert data["min_quality"] == "LOSSLESS"
-    assert [c["local_path"] for c in data["candidates"]] == ["low.mp3"]
+    assert [c["local_path"] for c in data["candidates"]] == ["Artist/Track.mp3"]
+    assert not (tmp_path / "library-index.db").exists()
 
 
-@pytest.mark.asyncio
-async def test_min_quality_absent_non_json_prints_message(
+def test_upgrade_cli_rejects_max_candidates_below_one(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """``library upgrade`` without min_quality prints a message in table mode.
-
-    Covers the non-JSON branch: min_quality is None, so it returns before
-    touching the database; db_path is intentionally not passed.
-    """
-    config_path = tmp_path / "config.yaml"
-    _write_config(config_path)  # no library.min_quality -> None
-    load_config(config_path)
-
+    config = _write_config(tmp_path)
     buf = io.StringIO()
-    import subshim.cli.main as main_module
-
-    monkeypatch.setattr(main_module.console, "file", buf)
-
-    await _library_upgrade(config_path, json=False)
-
-    assert "min_quality is not set" in buf.getvalue()
+    _capture_console(monkeypatch, buf)
+    result = runner.invoke(
+        app,
+        [
+            "library",
+            "upgrade",
+            "--config",
+            str(config),
+            "--max-candidates",
+            "0",
+        ],
+    )
+    assert result.exit_code == 1
+    assert "must be at least 1" in buf.getvalue()
 
 
 @pytest.mark.asyncio
-async def test_non_json_renders_candidate_table(
+async def test_cli_threshold_override_and_db_flag_is_state_db(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """``library upgrade`` renders the candidate table in table mode.
-
-    Passes db_path=None so the default data_dir path is used (SUBSHIM_DATA_DIR
-    points at tmp_path), covering the default-db branch and the table render.
-    """
-    lib_db = tmp_path / "library-index.db"
-    await _seed_track(lib_db, "low.mp3", downloaded_quality="MP3_128")
-
-    config_path = tmp_path / "config.yaml"
-    _write_config(config_path, "library:\n  min_quality: LOSSLESS")
+    config_path = _write_config(tmp_path, library_min="MP3_320", upgrade_min="FLAC")
     load_config(config_path)
+    explicit_db = tmp_path / "custom-state.db"
+    await _seed_state(
+        explicit_db,
+        tmp_path,
+        downloaded_quality="MP3_320",
+        bitrate=320000,
+    )
+    provider = FakeProvider(search_map={})
+    captured: dict[str, Any] = {}
 
-    better = [
-        Track(
-            id="fake:1",
-            provider="fake",
-            title="t",
-            artist="a",
-            bitrate=0,
-            codec="flac",
-        )
-    ]
-    provider = FakeProvider(better)
-    registry = FakeRegistry(provider)
+    def fake_print_json(data: object) -> None:
+        assert isinstance(data, dict)
+        captured.update(data)
 
-    monkeypatch.setenv("SUBSHIM_DATA_DIR", str(tmp_path))
-
-    buf = io.StringIO()
-    import subshim.cli.main as main_module
-
-    main_module.console.file = buf
-
-    await _library_upgrade(config_path, db_path=None, json=False, registry=registry)
-
-    output = buf.getvalue()
-    assert "low.mp3" in output
-    assert "yes" in output
+    monkeypatch.setattr(main_module.console, "print_json", fake_print_json)
+    await _library_upgrade(
+        config_path,
+        db_path=explicit_db,
+        json=True,
+        registry=_registry(provider),
+    )
+    assert captured["min_quality"] == "FLAC"
+    assert [c["external_id"] for c in captured["candidates"]] == ["1"]
+    assert captured["candidates"][0]["threshold"] == "FLAC"
+    assert not (tmp_path / "state.db").exists()
+    assert provider.search_queries == ["US1"]
 
 
 @pytest.mark.asyncio
-async def test_dry_run_does_not_modify_index_rows(
+async def test_dry_run_missing_state_db_is_not_created(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A dry run leaves the index row count unchanged (read-only proven on the DB).
-
-    Counts tracks before and after the run; any future write call would change
-    the count and fail this test.
-    """
-    lib_db = tmp_path / "library.db"
-    await _seed_track(lib_db, "low.mp3", downloaded_quality="MP3_128")
-
-    config_path = tmp_path / "config.yaml"
-    _write_config(config_path, "library:\n  min_quality: LOSSLESS")
+    config_path = _write_config(tmp_path, library_min="FLAC")
     load_config(config_path)
-
-    provider = FakeProvider([])
-    registry = FakeRegistry(provider)
-
-    monkeypatch.setenv("SUBSHIM_DATA_DIR", str(tmp_path))
-
-    index_before = SQLiteTrackIndex(str(lib_db))
-    await index_before.initialize()
-    before = await index_before.count()
-    await index_before.close()
-
-    await _library_upgrade(config_path, db_path=lib_db, json=False, registry=registry)
-
-    index_after = SQLiteTrackIndex(str(lib_db))
-    await index_after.initialize()
-    after = await index_after.count()
-    await index_after.close()
-
-    assert before == after == 1
-
-
-@pytest.mark.asyncio
-async def test_dry_run_invoke_no_provider_writes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A dry run never calls provider write/delete methods.
-
-    Asserts on the fake's recorded calls rather than on the absence of a line
-    in the source, so a future write call would fail this test.
-    """
-    lib_db = tmp_path / "library.db"
-    await _seed_track(lib_db, "low.mp3", downloaded_quality="MP3_128")
-
-    config_path = tmp_path / "config.yaml"
-    _write_config(config_path, "library:\n  min_quality: LOSSLESS")
-    load_config(config_path)
-
-    better = [
-        Track(
-            id="fake:1",
-            provider="fake",
-            title="t",
-            artist="a",
-            bitrate=0,
-            codec="flac",
-        )
-    ]
-    provider = FakeProvider(better)
-    registry = FakeRegistry(provider)
-
-    monkeypatch.setenv("SUBSHIM_DATA_DIR", str(tmp_path))
-
-    buf = io.StringIO()
-    import subshim.cli.main as main_module
-
-    main_module.console.file = buf
-
-    await _library_upgrade(config_path, db_path=lib_db, json=False, registry=registry)
-
-    assert provider.write_calls == []
-    # Still produces normal output: the dry run reports candidates, nothing more.
-    assert "low.mp3" in buf.getvalue()
-
-
-class ApplyProvider(FakeProvider):
-    capabilities = frozenset({ProviderFeature.STREAM})
-
-    def __init__(
-        self, hits: list[Track], data: bytes, *, fail: set[str] | None = None
-    ) -> None:
-        super().__init__(hits)
-        self.data, self.fail = data, fail or set()
-        self.search_calls = 0
-
-    async def search(self, query: str, *, limit: int = 20) -> list[Track]:
-        self.search_calls += 1
-        if not self._tracks:
-            return []
-        return [self._tracks[(self.search_calls - 1) % len(self._tracks)]]
-
-    async def open_stream(
-        self, track_id: str, *, quality: Quality | None = None
-    ) -> StreamHandle:
-        if track_id in self.fail:
-            raise RuntimeError("upstream down")
-
-        async def gen() -> AsyncIterator[bytes]:
-            yield self.data
-
-        return StreamHandle(gen(), "audio/mpeg", len(self.data))
-
-
-def _apply_config(tmp_path: Path) -> tuple[Path, Path]:
-    downloads = tmp_path / "downloads"
-    downloads.mkdir()
-    cfg = tmp_path / "config.yaml"
-    _write_config(
-        cfg,
-        "library:\n  min_quality: LOSSLESS\n"
-        f"download:\n  downloads_dir: '{downloads.as_posix()}'\n"
-        f"  persisted_dir: '{(tmp_path / 'persisted').as_posix()}'",
-    )
-    return cfg, downloads
-
-
-def _flac_hit(track_id: str) -> Track:
-    return Track(
-        id=f"fake:{track_id}", provider="fake", title="", artist="", codec="flac"
-    )
-
-
-@pytest.mark.asyncio
-async def test_apply_replaces_and_continues_after_failure(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    cfg, downloads = _apply_config(tmp_path)
-    monkeypatch.setenv("SUBSHIM_DATA_DIR", str(tmp_path))
-    lib_db = tmp_path / "library.db"
-    for name in ("a.mp3", "b.mp3"):
-        await _seed_track(lib_db, f"artist/{name}")
-        path = downloads / "artist" / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(b"old")
-    provider = ApplyProvider(
-        [_flac_hit("bad-1"), _flac_hit("good-2")], b"new", fail={"bad-1"}
-    )
+    missing_db = tmp_path / "missing-state.db"
+    provider = FakeProvider(search_map={})
     captured: dict[str, Any] = {}
-    monkeypatch.setattr(
-        main_module.console, "print_json", lambda data: captured.update(data)
-    )
+
+    def fake_print_json(data: object) -> None:
+        assert isinstance(data, dict)
+        captured.update(data)
+
+    monkeypatch.setattr(main_module.console, "print_json", fake_print_json)
     await _library_upgrade(
-        cfg, db_path=lib_db, json=True, apply=True, registry=FakeRegistry(provider)
+        config_path,
+        db_path=missing_db,
+        json=True,
+        registry=_registry(provider),
     )
-
-    assert captured["summary"] == {"applied": 1, "failed": 1, "skipped": 0}
-    applied, failed = sorted(captured["candidates"], key=lambda r: r["status"])
-    assert failed["candidate"] == "provider=fake/ApplyProvider, track=bad-1"
-    assert failed["candidate"] in failed["error"]
-    assert (downloads / applied["local_path"]).read_bytes() == b"new"
-    assert (downloads / failed["local_path"]).read_bytes() == b"old"
-    conn = sqlite3.connect(tmp_path / "library-index.db")
-    assert conn.execute(
-        "SELECT content_hash FROM library_files WHERE local_path = ?",
-        (applied["local_path"],),
-    ).fetchone() == (hashlib.sha256(b"new").hexdigest(),)
-
-
-@pytest.mark.asyncio
-async def test_apply_search_is_bounded_by_max_candidates(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    cfg, _ = _apply_config(tmp_path)
-    monkeypatch.setenv("SUBSHIM_DATA_DIR", str(tmp_path))
-    lib_db = tmp_path / "library.db"
-    for index in range(5):
-        await _seed_track(lib_db, f"artist/t{index}.mp3")
-    provider = ApplyProvider([], b"unused")
-    await _library_upgrade(
-        cfg,
-        db_path=lib_db,
-        apply=True,
-        max_candidates=3,
-        registry=FakeRegistry(provider),
-    )
-    assert provider.search_calls == 3
-
-
-class WrongSizeProvider(ApplyProvider):
-    """Provider whose declared ``content_length`` exceeds the yielded bytes."""
-
-    async def open_stream(
-        self, track_id: str, *, quality: Quality | None = None
-    ) -> StreamHandle:
-        if track_id in self.fail:
-            raise RuntimeError("upstream down")
-
-        async def gen() -> AsyncIterator[bytes]:
-            yield self.data
-
-        return StreamHandle(gen(), "audio/mpeg", len(self.data) + 999)
-
-
-@pytest.mark.asyncio
-async def test_apply_download_failure_keeps_old_file_and_no_part_leftover(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """open_stream failure: old file intact, no .part-* leftover."""
-    cfg, downloads = _apply_config(tmp_path)
-    monkeypatch.setenv("SUBSHIM_DATA_DIR", str(tmp_path))
-    lib_db = tmp_path / "library.db"
-    await _seed_track(lib_db, "artist/bad.mp3")
-    track_file = downloads / "artist" / "bad.mp3"
-    track_file.parent.mkdir(parents=True, exist_ok=True)
-    track_file.write_bytes(b"old")
-
-    provider = ApplyProvider([_flac_hit("bad-1")], b"new", fail={"bad-1"})
-    captured: dict[str, Any] = {}
-    monkeypatch.setattr(
-        main_module.console, "print_json", lambda data: captured.update(data)
-    )
-
-    await _library_upgrade(
-        cfg, db_path=lib_db, json=True, apply=True, registry=FakeRegistry(provider)
-    )
-
-    assert captured["summary"] == {"applied": 0, "failed": 1, "skipped": 0}
-    failed = captured["candidates"][0]
-    assert failed["status"] == "failed"
-    assert "open_stream failed" in failed["error"]
-    assert track_file.read_bytes() == b"old"
-    assert list(downloads.glob("**/*.part-*")) == []
-
-
-@pytest.mark.asyncio
-async def test_apply_size_mismatch_keeps_old_file_and_cleans_temp(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """size mismatch: old file intact, temp cleaned."""
-    cfg, downloads = _apply_config(tmp_path)
-    monkeypatch.setenv("SUBSHIM_DATA_DIR", str(tmp_path))
-    lib_db = tmp_path / "library.db"
-    await _seed_track(lib_db, "artist/bad.mp3")
-    track_file = downloads / "artist" / "bad.mp3"
-    track_file.parent.mkdir(parents=True, exist_ok=True)
-    track_file.write_bytes(b"old")
-
-    provider = WrongSizeProvider([_flac_hit("bad-1")], b"new")
-    captured: dict[str, Any] = {}
-    monkeypatch.setattr(
-        main_module.console, "print_json", lambda data: captured.update(data)
-    )
-
-    await _library_upgrade(
-        cfg, db_path=lib_db, json=True, apply=True, registry=FakeRegistry(provider)
-    )
-
-    assert captured["summary"] == {"applied": 0, "failed": 1, "skipped": 0}
-    failed = captured["candidates"][0]
-    assert failed["status"] == "failed"
-    assert "size mismatch" in failed["error"]
-    assert track_file.read_bytes() == b"old"
-    assert list(downloads.glob("**/*.part-*")) == []
-
-
-@pytest.mark.asyncio
-async def test_apply_move_failure_keeps_old_file_and_surfaces_error(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """move failure: old file intact, error surfaced."""
-    cfg, downloads = _apply_config(tmp_path)
-    monkeypatch.setenv("SUBSHIM_DATA_DIR", str(tmp_path))
-    lib_db = tmp_path / "library.db"
-    await _seed_track(lib_db, "artist/bad.mp3")
-    track_file = downloads / "artist" / "bad.mp3"
-    track_file.parent.mkdir(parents=True, exist_ok=True)
-    track_file.write_bytes(b"old")
-
-    provider = ApplyProvider([_flac_hit("bad-1")], b"new")
-
-    def boom(*args: object, **kwargs: object) -> None:
-        raise OSError("disk full")
-
-    monkeypatch.setattr("subshim.services.replace.shutil.move", boom)
-
-    captured: dict[str, Any] = {}
-    monkeypatch.setattr(
-        main_module.console, "print_json", lambda data: captured.update(data)
-    )
-
-    await _library_upgrade(
-        cfg, db_path=lib_db, json=True, apply=True, registry=FakeRegistry(provider)
-    )
-
-    assert captured["summary"] == {"applied": 0, "failed": 1, "skipped": 0}
-    failed = captured["candidates"][0]
-    assert failed["status"] == "failed"
-    assert "Failed to move old file to trash" in failed["error"]
-    assert track_file.read_bytes() == b"old"
+    assert captured["candidates"] == []
+    assert not missing_db.exists()
+    assert provider.search_queries == []

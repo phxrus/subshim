@@ -14,8 +14,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   matching (guarded normalized title/artist ±2s duration fallback only in
   `exact+fallback`), verify real audio quality before an atomic replacement,
   move the original to the non-clobbering `.trash/` with retention mtime, and
-  never block or fail playback. The `library upgrade` batch CLI (item 370) is
-  not part of this change.
+  never block or fail playback.
+- Shared batch/periodic library quality re-check (ADR-0038, item 370,
+  PR #553): `subshim library upgrade` now uses the shared quality-upgrade
+  service and the main state database (`storage.sqlite_path`, `/data/library.db`
+  by default; `--db` overrides it) instead of the disposable
+  `library-index.db`. Eligible rows have a local file in `downloads/` or
+  `persisted/`, quality below the effective threshold
+  (`quality_upgrade.min_quality` or `library.min_quality`), and a
+  `quality_checked_at` that is `NULL` or older than `ttl_days`, selected
+  oldest-checked first and bounded by `--max-candidates` (default 20). Dry runs
+  (without `--apply`) report availability using provider search/`get_track`
+  without claims, streams or state writes; `--apply` claims sequentially via
+  the shared conditional SQLite claim/TTL, skips claimed/fresh rows and open
+  provider circuits, performs the same verified replacement and trash handling
+  as playback, and reports per-track failure without aborting the batch.
+  `quality_upgrade.enabled: false` performs no checks, provider queries or
+  quality state writes. Path/filename handling is platform-neutral for POSIX
+  and Windows-style stored paths. Docs cover cron and systemd timer scheduling
+  (no in-process scheduler), JSON/table output and operational limits; no
+  contracts or dependencies changed.
 
 ### Changed
 - Conformance and release clean-venv gate pins bumped from

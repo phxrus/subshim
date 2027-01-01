@@ -365,9 +365,14 @@ the two databases and the files they name. A provider that does not declare
 
 ## Quality upgrade (`library upgrade`)
 
-`subshim library upgrade` lists tracks below `library.min_quality` that a
-provider can supply in a better quality. Without `--apply` it is a dry run and
-writes nothing.
+`subshim library upgrade` is the shared batch entry point for the library
+quality upgrade described in ADR-0038. It reads the main state database
+(`storage.sqlite_path`, `/data/library.db` by default) and re-checks tracks
+whose stored quality is below the effective threshold
+(`library.quality_upgrade.min_quality` when set, otherwise
+`library.min_quality`). Without `--apply` it is a dry run: it may search
+providers to report availability, but it never claims rows, opens provider
+streams or writes state.
 
 ```bash
 subshim library upgrade --config /etc/subshim/config.yaml --apply
@@ -375,15 +380,41 @@ subshim library upgrade --config /etc/subshim/config.yaml --apply
 
 | Option | Default | What it does |
 |---|---|---|
-| `--apply` | off | Fetch each candidate's better copy with `apply_candidate` (one `open_stream` into a `.part` temp file, verified, then handed to `replace_track`) and update the library index. Without it, only list candidates. |
-| `--max-candidates N` | `20` | Bound on the search: at most `N` tracks below the threshold are searched, so each provider is asked at most `N` times before any write. Must be at least 1. |
+| `--config` / `-c` | `config.yaml` | Path to the configuration file, which must exist. The quality-upgrade settings, provider registry and library roots are read from it. |
+| `--db` / `-d` | `storage.sqlite_path` | Override the main state database path. It is the state DB holding `tracks`, not the disposable `library-index.db`. |
+| `--apply` | off | Claim each eligible row and apply the same verified replacement as the playback trigger (`apply_candidate`: one `open_stream` into a `.part` temp file, verified, then handed to `replace_track`) and update the state and library index. Without it the run is read-only apart from provider searches. |
+| `--max-candidates N` | `20` | Bound on the number of eligible tracks checked, oldest-checked first. Must be at least 1. |
 | `--json` / `-j` | off | Emit the report/results as JSON. |
+
+### Selection and eligibility
+
+The batch uses the same selection, threshold, matching and replacement logic
+as the playback trigger, in the configured `match_mode`. A row is eligible
+when:
+
+- its local file exists under `downloads/` or `persisted/`;
+- its current quality is below the effective threshold;
+- `quality_checked_at` is `NULL` or strictly older than
+  `library.quality_upgrade.ttl_days` (a row exactly at the TTL boundary is
+  fresh and skipped).
+
+Eligible rows are ordered oldest-checked first, with never-checked (`NULL`)
+rows first, then deterministic provider/external-id tie-breaking, and are
+limited to `--max-candidates`. A row whose quality is unknown or whose local
+file is missing is not a candidate. The command requires
+`library.quality_upgrade.enabled: true` and an effective threshold; when the
+master switch is off or no threshold is configured, it prints the
+corresponding message (or JSON) and exits without provider queries, claims or
+state writes.
+
+### Dry run vs real run
 
 With `--apply`, one row per candidate is printed with the supplying provider
 type and track identity (`provider=<id>/<Type>, track=<id>`) and a status of
 `applied`, `failed` or `skipped`. A failed track is reported with its identity
 and the run continues with the next candidate. `skipped` counts candidates
-whose search found no better copy (`upgrade_available` is `no`); tracks past
+that were already claimed/fresh, could not be claimed, had no better copy
+(`upgrade_available` is `no`), or had an open provider circuit; tracks past
 the `--max-candidates` cap are not searched or counted. The run ends with a
 closing summary line:
 
@@ -392,26 +423,84 @@ Applied: 2, Failed: 1, Skipped: 3
 ```
 
 In JSON the same run adds `candidate`, `status` and `error` to each entry in
-`candidates`, plus `summary` (`applied`, `failed`, `skipped`).
+`candidates`, plus `summary` (`applied`, `failed`, `skipped`). The common
+fields include `provider`, `external_id`, `local_path`, `current_quality`,
+`threshold`, `upgrade_available`, `quality_checked_at`, `best_quality` and
+`best_provider`.
 
-### Dry run vs real run
-
-`library upgrade` without `--apply` is a dry run: it only reads the databases
-and the files they name and prints the candidate list. Nothing is written, no
-provider stream is opened, and no library file is moved or replaced. With
-`--apply`, each candidate is fetched into a `.part-*` temp file, verified
-against its declared size and hash, and swapped into place by `replace_track`,
-updating the library index. The two modes side by side:
+`library upgrade` without `--apply` is a dry run: it reads the state database
+and the files they name, may call provider `search`/`get_track` to report
+availability, and prints one row per eligible track (status `available`,
+`unavailable` or `failed` in JSON). It writes no claims or quality state, opens
+no provider stream, creates no `library-index.db` entry, and moves or replaces
+no library file. With `--apply`, each candidate is claimed atomically in
+SQLite, fetched into a `.part-*` temp file, verified against its declared size
+and hash, and swapped into place by `replace_track`, updating the state row
+and the disposable library index. The two modes side by side:
 
 | | Dry run (`--apply` omitted) | Real run (`--apply`) |
 |---|---|---|
 | Searches providers | yes | yes |
+| Claims stale rows (`quality_checked_at`) | no | yes |
 | Opens provider streams | no | yes |
 | Writes `.part-*` temp files | no | yes (cleaned up on download/verify failure; left in place if replacing the library file fails) |
 | Moves library files | no | yes |
-| Updates library index | no | yes |
+| Updates main state DB quality/base columns | no | yes |
+| Updates disposable library index | no | yes |
 | Writes to `downloads/` or `persisted/` | no | yes |
 | Surface errors as `failed` rows | no | yes |
+
+### Concurrency, retries and scheduling
+
+Runs are sequential across tracks and bounded by `--max-candidates`; they use
+the existing provider timeout and circuit breaker and skip open circuits, so
+one run never fans out a burst of provider requests. The conditional SQLite
+claim and TTL make overlapping cron runs, playback-triggered checks and
+repeated manual runs idempotent: a row already claimed or fresh is skipped,
+and a completed replacement updates `quality_checked_at` so it is not
+rechecked until the TTL expires. A run interrupted after claiming leaves the
+row claimed until the TTL (the same trade-off as other completed attempts).
+The dry-run mode never claims.
+
+There is no in-process scheduler or daemon loop. Schedule the CLI externally
+with cron or a systemd timer, just like `library trash purge`. For example,
+run it daily at 03:45 UTC:
+
+```cron
+# Every night at 03:45 UTC: claim and apply eligible library quality upgrades.
+45 3 * * * docker exec subshim subshim library upgrade --config /config/config.yaml --apply
+```
+
+Or use a systemd service and timer:
+
+```ini
+# /etc/systemd/system/subshim-library-upgrade.service
+[Unit]
+Description=Subshim periodic library quality upgrade
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/subshim library upgrade --config /etc/subshim/config.yaml --apply
+```
+
+```ini
+# /etc/systemd/system/subshim-library-upgrade.timer
+[Unit]
+Description=Run Subshim library quality upgrade daily
+
+[Timer]
+OnCalendar=*-*-* 03:45:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+```
+
+Enable it with `systemctl enable --now subshim-library-upgrade.timer`. In
+container deployments run the CLI through `docker exec` from the host cron,
+as shown above.
 
 ### Failure outcomes
 
@@ -429,6 +518,12 @@ library in a worse state:
   double fault (old moved to trash but the new file cannot land), the old file
   is stranded in `.trash/` and the library path is empty — the library never
   holds a partial or corrupt replacement.
+
+The failed row keeps its claim time (`quality_checked_at`) and any best-match
+state recorded for it, so it is not retried until the TTL expires; fix the
+provider/config issue and wait for the TTL, or clear the claim explicitly if
+an immediate retry is intended. Per-track failures do not abort the batch: the
+remaining candidates are processed and reported.
 
 ## Duplicates (`library duplicates`)
 

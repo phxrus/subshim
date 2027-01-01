@@ -1647,10 +1647,10 @@ library:
 
 |Field|Type|Default|What it does|
 |---|---|---|---|
-|`library.quality_upgrade.enabled`|bool|`false`|master switch; when off there are no checks, provider queries or state writes|
+|`library.quality_upgrade.enabled`|bool|`false`|master switch; when off there are no checks, provider queries or state writes, including from `subshim library upgrade`|
 |`library.quality_upgrade.on_playback`|bool|`true`|when enabled, schedule background checks after `/stream` and `/download`; when false only an explicit/batch check can run|
 |`library.quality_upgrade.match_mode`|`exact` or `exact+fallback`|`exact`|exact ISRC/MBID matching only, or exact first plus the guarded normalized title/artist and duration ±2s fallback|
-|`library.quality_upgrade.ttl_days`|int >= 1|`30`|days a completed check is reused before the track is queried again|
+|`library.quality_upgrade.ttl_days`|int >= 1|`30`|days a completed check is reused by playback-triggered and batch checks before the track is queried again|
 |`library.quality_upgrade.min_quality`|named quality or `null`|`null`|upgrade threshold override; when unset, inherits `library.min_quality`|
 |`library.quality_upgrade.keep_original_days`|int >= 0|`30`|retention for originals moved to `.trash/` by an upgrade; `0` keeps them forever|
 
@@ -1672,6 +1672,20 @@ runs in the background and never blocks or breaks playback. The matched
 provider's stream is requested with `quality=Quality.LOSSLESS` as a hint and
 the downloaded bytes are verified again by the local audio probe before the
 swap.
+
+The same settings drive the batch CLI (`subshim library upgrade`, item 370):
+when `enabled` is true it selects tracks from the main state database
+(`storage.sqlite_path`) whose local file exists and whose current quality is
+below the effective threshold, whose `quality_checked_at` is `NULL` or older
+than `ttl_days`, oldest-checked first, bounded by `--max-candidates` (default
+`20`) and using the configured `match_mode`. Dry runs (without `--apply`) may
+query providers for availability but make no claims, open no streams and write
+no state; `--apply` uses the same conditional SQLite claim and verified
+replacement path as playback, sequentially and under the existing provider
+timeout/circuit breaker. Overlapping cron runs, playback checks and manual runs
+skip claimed or fresh tracks. There is no in-process scheduler or daemon loop:
+schedule `subshim library upgrade --config /etc/subshim/config.yaml --apply`
+externally with cron or a systemd timer (see [docs/library.md](library.md)).
 
 The replaced original is moved through the normal non-clobbering `.trash/`
 mechanism (`<stem>-copy<N><suffix>` on name collision), with its mtime stamped

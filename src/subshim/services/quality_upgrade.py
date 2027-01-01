@@ -1,4 +1,4 @@
-"""Playback-triggered library quality upgrade (ADR-0038).
+"""Playback/batch-triggered library quality upgrade (ADR-0038).
 
 The service checks local library tracks against other providers using only the
 frozen plugin API (free-text ``search`` and ``open_stream``), verifies all
@@ -17,7 +17,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import partial
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 import aiofiles
@@ -38,6 +38,7 @@ logger = structlog.get_logger()
 
 _SEARCH_LIMIT = 10
 _DURATION_TOLERANCE_SECONDS = 2
+_BATCH_PAGE_SIZE = 200
 
 CoverFetcher = Callable[[str], Awaitable[bytes | None]]
 IndexStoreFactory = Callable[[], LibraryIndexStore]
@@ -296,6 +297,58 @@ class _ApplyState:
     facts: _PreparedFacts = field(default_factory=_PreparedFacts)
 
 
+@dataclass(frozen=True)
+class BatchCandidate:
+    """One eligible library row selected for a batch quality check."""
+
+    mapping: TrackMapping
+    library_root: str
+    local_path: str
+    current_quality: TrackQuality
+    threshold: str
+
+
+@dataclass
+class TrackCheckOutcome:
+    """Structured result of one dry-run or apply batch item."""
+
+    provider: str
+    external_id: str
+    local_path: str
+    library_root: str | None
+    current_quality: TrackQuality | None
+    threshold: str | None
+    status: str = "skipped"
+    upgrade_available: bool = False
+    claimed: bool = False
+    candidate_provider: str | None = None
+    candidate_provider_type: str | None = None
+    candidate_external_id: str | None = None
+    best_quality: str | None = None
+    quality_checked_at: str | None = None
+    quality_match: dict[str, Any] | None = None
+    error: str | None = None
+
+
+@dataclass
+class _ApplyOutcome:
+    applied: bool = False
+    error: str | None = None
+    facts: _PreparedFacts | None = None
+    quality_checked_at: str | None = None
+
+
+@dataclass
+class _Evaluation:
+    current_quality: TrackQuality
+    current_rank: tuple[int, int]
+    snapshot: _CurrentSnapshot
+    best: _MatchedCandidate | None
+    best_rank: tuple[int, int] | None
+    best_quality: str | None
+    should_apply: bool
+
+
 def _isrc_conflict(current: str | None, candidate: str | None) -> bool:
     return current is not None and candidate is not None and current != candidate
 
@@ -411,6 +464,57 @@ async def _hash_and_size(path: Path) -> tuple[int, str]:
     return size, digest.hexdigest()
 
 
+def _normalize_relative_parts(local_path: object) -> tuple[str, ...] | None:
+    """Return safe relative path parts, accepting POSIX and Windows separators."""
+    if not isinstance(local_path, str) or not local_path:
+        return None
+    normalized = local_path.replace("\\", "/")
+    windows = PureWindowsPath(local_path)
+    posix = PurePosixPath(normalized)
+    if windows.drive or windows.root or posix.is_absolute():
+        return None
+    parts = posix.parts
+    if not parts or any(part in ("", ".", "..") for part in parts):
+        return None
+    return parts
+
+
+def _pick_best_candidate(
+    matches: list[_MatchedCandidate],
+) -> tuple[_MatchedCandidate | None, tuple[int, int] | None, str | None]:
+    best: _MatchedCandidate | None = None
+    best_rank: tuple[int, int] | None = None
+    best_quality: str | None = None
+    for candidate in matches:
+        rank = candidate.quality.rank()
+        if rank is None:
+            continue
+        if best_rank is not None and rank <= best_rank:
+            continue
+        encoded = encode_best_quality(candidate.quality)
+        if encoded is None:
+            continue
+        best = candidate
+        best_rank = rank
+        best_quality = encoded
+    return best, best_rank, best_quality
+
+
+def _should_apply(
+    best: _MatchedCandidate | None,
+    best_rank: tuple[int, int] | None,
+    current_rank: tuple[int, int] | None,
+    threshold_rank: tuple[int, int],
+) -> bool:
+    return (
+        best is not None
+        and best_rank is not None
+        and current_rank is not None
+        and best_rank > current_rank
+        and best_rank >= threshold_rank
+    )
+
+
 class QualityUpgradeService:
     """Playback/batch-triggered quality upgrade checks for local tracks."""
 
@@ -456,15 +560,16 @@ class QualityUpgradeService:
     def _local_location(
         self, mapping: TrackMapping, settings: Settings
     ) -> tuple[str, str, Path] | None:
-        local_path = mapping.local_path
-        if not isinstance(local_path, str) or not local_path:
+        parts = _normalize_relative_parts(mapping.local_path)
+        if parts is None:
             return None
-        persisted = Path(settings.download.persisted_dir) / local_path
+        canonical = PurePosixPath(*parts).as_posix()
+        persisted = Path(settings.download.persisted_dir).joinpath(*parts)
         if persisted.is_file():
-            return "persisted", local_path, persisted
-        downloads = Path(settings.download.downloads_dir) / local_path
+            return "persisted", canonical, persisted
+        downloads = Path(settings.download.downloads_dir).joinpath(*parts)
         if downloads.is_file():
-            return "downloads", local_path, downloads
+            return "downloads", canonical, downloads
         return None
 
     async def trigger_after_playback(self, track_id: str) -> asyncio.Task[None] | None:
@@ -629,57 +734,43 @@ class QualityUpgradeService:
                 )
                 return True
 
-            snapshot = _snapshot_from_mapping(mapping)
-            matches = await self._collect_matches(
-                provider_id, external_id, snapshot, settings
+            evaluation = await self._evaluate_mapping(
+                mapping,
+                provider_id,
+                external_id,
+                settings,
+                threshold_rank,
             )
-            best: _MatchedCandidate | None = None
-            best_rank: tuple[int, int] | None = None
-            for candidate in matches:
-                rank = candidate.quality.rank()
-                if rank is None:
-                    continue
-                if best_rank is None or rank > best_rank:
-                    best = candidate
-                    best_rank = rank
-
-            best_quality = (
-                encode_best_quality(best.quality) if best is not None else None
-            )
-            if best_quality is None:
-                best = None
-                best_rank = None
-
-            current_rank = current_quality.rank()
-            should_apply = (
-                best is not None
-                and best_rank is not None
-                and current_rank is not None
-                and best_rank > current_rank
-                and best_rank >= threshold_rank
-            )
-            if should_apply and best is not None and current_rank is not None:
-                applied = await self._apply_best(
+            if evaluation is None:
+                await self._storage.update_quality_result(
+                    provider_id,
+                    external_id,
+                    best_quality=None,
+                    best_provider=None,
+                    quality_match=None,
+                )
+                return True
+            if evaluation.should_apply and evaluation.best is not None:
+                apply_outcome = await self._apply_best(
                     mapping=mapping,
                     provider_id=provider_id,
                     external_id=external_id,
                     library_root=library_root,
                     local_path=local_path,
-                    candidate=best,
-                    snapshot=snapshot,
+                    candidate=evaluation.best,
+                    snapshot=evaluation.snapshot,
                     settings=settings,
-                    current_rank=current_rank,
+                    current_rank=evaluation.current_rank,
                     threshold_rank=threshold_rank,
                 )
-                if applied:
+                if apply_outcome.applied:
                     return True
 
-            await self._storage.update_quality_result(
+            await self._record_best_result(
                 provider_id,
                 external_id,
-                best_quality=best_quality,
-                best_provider=best.provider.id if best is not None else None,
-                quality_match=best.match if best is not None else None,
+                evaluation.best,
+                evaluation.best_quality,
             )
             return True
         except asyncio.CancelledError:
@@ -692,6 +783,393 @@ class QualityUpgradeService:
                 error=str(exc) or type(exc).__name__,
             )
             return claimed
+
+    async def _evaluate_mapping(
+        self,
+        mapping: TrackMapping,
+        provider_id: str,
+        external_id: str,
+        settings: Settings,
+        threshold_rank: tuple[int, int],
+    ) -> _Evaluation | None:
+        current_quality = resolve_current_quality(mapping)
+        if current_quality is None:
+            return None
+        current_rank = current_quality.rank()
+        if current_rank is None:
+            return None
+        snapshot = _snapshot_from_mapping(mapping)
+        matches = await self._collect_matches(
+            provider_id, external_id, snapshot, settings
+        )
+        best, best_rank, best_quality = _pick_best_candidate(matches)
+        should_apply = _should_apply(best, best_rank, current_rank, threshold_rank)
+        return _Evaluation(
+            current_quality=current_quality,
+            current_rank=current_rank,
+            snapshot=snapshot,
+            best=best,
+            best_rank=best_rank,
+            best_quality=best_quality,
+            should_apply=should_apply,
+        )
+
+    async def _record_best_result(
+        self,
+        provider_id: str,
+        external_id: str,
+        best: _MatchedCandidate | None,
+        best_quality: str | None,
+    ) -> None:
+        await self._storage.update_quality_result(
+            provider_id,
+            external_id,
+            best_quality=best_quality,
+            best_provider=best.provider.id if best is not None else None,
+            quality_match=best.match if best is not None else None,
+        )
+
+    async def batch_candidates(
+        self, *, max_candidates: int = 20
+    ) -> list[BatchCandidate]:
+        """Select eligible tracks for the batch, oldest-checked first."""
+        if max_candidates < 1:
+            return []
+        return await self._batch_candidates(
+            self._settings(), max_candidates=max_candidates
+        )
+
+    async def _batch_candidates(
+        self, settings: Settings, *, max_candidates: int
+    ) -> list[BatchCandidate]:
+        if max_candidates < 1:
+            return []
+        cfg = settings.library.quality_upgrade
+        if not cfg.enabled:
+            return []
+        threshold_name = effective_threshold(settings)
+        if threshold_name is None:
+            return []
+        threshold_rank = quality_rank(threshold_name)
+        if threshold_rank is None:
+            return []
+
+        now = self._now()
+        cutoff = (now - timedelta(days=cfg.ttl_days)).isoformat()
+        total = await self._storage.count()
+        offset = 0
+        eligible: list[BatchCandidate] = []
+        while offset < total:
+            page = await self._storage.search(limit=_BATCH_PAGE_SIZE, offset=offset)
+            if not page:
+                break
+            offset += len(page)
+            for mapping in page:
+                checked_at = mapping.quality_checked_at
+                if isinstance(checked_at, str) and checked_at >= cutoff:
+                    continue
+                current = resolve_current_quality(mapping)
+                if current is None:
+                    continue
+                current_rank = current.rank()
+                if current_rank is None or current_rank >= threshold_rank:
+                    continue
+                location = self._local_location(mapping, settings)
+                if location is None:
+                    continue
+                library_root, local_path, _full_path = location
+                eligible.append(
+                    BatchCandidate(
+                        mapping=mapping,
+                        library_root=library_root,
+                        local_path=local_path,
+                        current_quality=current,
+                        threshold=threshold_name,
+                    )
+                )
+            if len(page) < _BATCH_PAGE_SIZE:
+                break
+
+        def sort_key(candidate: BatchCandidate) -> tuple[bool, str, str, str]:
+            checked_at = candidate.mapping.quality_checked_at
+            checked_text = checked_at if isinstance(checked_at, str) else ""
+            return (
+                checked_at is not None,
+                checked_text,
+                candidate.mapping.provider,
+                candidate.mapping.external_id,
+            )
+
+        eligible.sort(key=sort_key)
+        return eligible[:max_candidates]
+
+    def _outcome_for_candidate(
+        self, candidate: BatchCandidate, **fields: Any
+    ) -> TrackCheckOutcome:
+        outcome = TrackCheckOutcome(
+            provider=candidate.mapping.provider,
+            external_id=candidate.mapping.external_id,
+            local_path=candidate.mapping.local_path,
+            library_root=candidate.library_root,
+            current_quality=candidate.current_quality,
+            threshold=candidate.threshold,
+            quality_checked_at=candidate.mapping.quality_checked_at,
+        )
+        for key, value in fields.items():
+            setattr(outcome, key, value)
+        return outcome
+
+    async def preview_batch(
+        self, *, max_candidates: int = 20
+    ) -> list[TrackCheckOutcome]:
+        """Search eligible tracks without claims, writes or provider streams."""
+        if max_candidates < 1:
+            return []
+        settings = self._settings()
+        candidates = await self._batch_candidates(
+            settings, max_candidates=max_candidates
+        )
+        threshold_name = effective_threshold(settings)
+        if threshold_name is None:
+            return []
+        threshold_rank = quality_rank(threshold_name)
+        if threshold_rank is None:
+            return []
+        outcomes: list[TrackCheckOutcome] = []
+        for candidate in candidates:
+            outcomes.append(
+                await self._preview_candidate(candidate, settings, threshold_rank)
+            )
+        return outcomes
+
+    async def _preview_candidate(
+        self,
+        candidate: BatchCandidate,
+        settings: Settings,
+        threshold_rank: tuple[int, int],
+    ) -> TrackCheckOutcome:
+        try:
+            evaluation = await self._evaluate_mapping(
+                candidate.mapping,
+                candidate.mapping.provider,
+                candidate.mapping.external_id,
+                settings,
+                threshold_rank,
+            )
+            if evaluation is None:
+                return self._outcome_for_candidate(
+                    candidate,
+                    status="unavailable",
+                    upgrade_available=False,
+                )
+            best = evaluation.best
+            return self._outcome_for_candidate(
+                candidate,
+                status=("available" if evaluation.should_apply else "unavailable"),
+                upgrade_available=evaluation.should_apply,
+                candidate_provider=(best.provider.id if best is not None else None),
+                candidate_provider_type=(
+                    type(best.provider).__name__ if best is not None else None
+                ),
+                candidate_external_id=(best.external_id if best is not None else None),
+                best_quality=evaluation.best_quality,
+                quality_match=best.match if best is not None else None,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - continue the batch per track
+            error = str(exc) or type(exc).__name__
+            logger.warning(
+                "quality_upgrade_batch_preview_failed",
+                provider=candidate.mapping.provider,
+                external_id=candidate.mapping.external_id,
+                error=error,
+            )
+            return self._outcome_for_candidate(
+                candidate,
+                status="failed",
+                upgrade_available=False,
+                error=error,
+            )
+
+    async def apply_batch(self, *, max_candidates: int = 20) -> list[TrackCheckOutcome]:
+        """Claim and apply eligible tracks sequentially."""
+        if max_candidates < 1:
+            return []
+        settings = self._settings()
+        candidates = await self._batch_candidates(
+            settings, max_candidates=max_candidates
+        )
+        threshold_name = effective_threshold(settings)
+        if threshold_name is None:
+            return []
+        threshold_rank = quality_rank(threshold_name)
+        if threshold_rank is None:
+            return []
+        outcomes: list[TrackCheckOutcome] = []
+        for candidate in candidates:
+            outcomes.append(
+                await self._apply_batch_candidate(candidate, settings, threshold_rank)
+            )
+        return outcomes
+
+    async def run_batch(
+        self, *, apply: bool, max_candidates: int = 20
+    ) -> list[TrackCheckOutcome]:
+        """Run batch selection in dry-run or apply mode."""
+        if apply:
+            return await self.apply_batch(max_candidates=max_candidates)
+        return await self.preview_batch(max_candidates=max_candidates)
+
+    async def _apply_batch_candidate(
+        self,
+        candidate: BatchCandidate,
+        settings: Settings,
+        threshold_rank: tuple[int, int],
+    ) -> TrackCheckOutcome:
+        provider_id = candidate.mapping.provider
+        external_id = candidate.mapping.external_id
+        claimed = False
+        try:
+            now = self._now()
+            cutoff = (
+                now - timedelta(days=settings.library.quality_upgrade.ttl_days)
+            ).isoformat()
+            claimed = await self._storage.claim_quality_check(
+                provider_id,
+                external_id,
+                now=now.isoformat(),
+                cutoff=cutoff,
+            )
+            if not claimed:
+                return self._outcome_for_candidate(
+                    candidate,
+                    status="skipped",
+                    claimed=False,
+                    upgrade_available=False,
+                )
+
+            fresh = await self._storage.get(provider_id, external_id)
+            mapping = fresh if fresh is not None else candidate.mapping
+            location = self._local_location(mapping, settings)
+            if location is None:
+                return self._outcome_for_candidate(
+                    candidate,
+                    status="skipped",
+                    claimed=True,
+                    quality_checked_at=now.isoformat(),
+                )
+            library_root, local_path, _full_path = location
+            current = resolve_current_quality(mapping)
+            current_rank = current.rank() if current is not None else None
+            if current is None or current_rank is None:
+                await self._record_best_result(provider_id, external_id, None, None)
+                return self._outcome_for_candidate(
+                    candidate,
+                    status="skipped",
+                    claimed=True,
+                    quality_checked_at=now.isoformat(),
+                )
+            if current_rank >= threshold_rank:
+                return self._outcome_for_candidate(
+                    candidate,
+                    status="skipped",
+                    claimed=True,
+                    quality_checked_at=now.isoformat(),
+                )
+
+            evaluation = await self._evaluate_mapping(
+                mapping,
+                provider_id,
+                external_id,
+                settings,
+                threshold_rank,
+            )
+            if evaluation is None:
+                await self._record_best_result(provider_id, external_id, None, None)
+                return self._outcome_for_candidate(
+                    candidate,
+                    status="skipped",
+                    claimed=True,
+                    quality_checked_at=now.isoformat(),
+                )
+            best = evaluation.best
+            base_fields: dict[str, Any] = {
+                "current_quality": evaluation.current_quality,
+                "library_root": library_root,
+                "claimed": True,
+                "quality_checked_at": now.isoformat(),
+                "upgrade_available": evaluation.should_apply,
+                "candidate_provider": (best.provider.id if best is not None else None),
+                "candidate_provider_type": (
+                    type(best.provider).__name__ if best is not None else None
+                ),
+                "candidate_external_id": (
+                    best.external_id if best is not None else None
+                ),
+                "best_quality": evaluation.best_quality,
+                "quality_match": best.match if best is not None else None,
+            }
+            if evaluation.should_apply and best is not None:
+                apply_outcome = await self._apply_best(
+                    mapping=mapping,
+                    provider_id=provider_id,
+                    external_id=external_id,
+                    library_root=library_root,
+                    local_path=local_path,
+                    candidate=best,
+                    snapshot=evaluation.snapshot,
+                    settings=settings,
+                    current_rank=evaluation.current_rank,
+                    threshold_rank=threshold_rank,
+                )
+                if apply_outcome.applied:
+                    facts = apply_outcome.facts
+                    if facts is not None and facts.ready:
+                        base_fields.update(
+                            best_quality=facts.best_quality,
+                            candidate_provider=facts.best_provider,
+                            quality_match=facts.quality_match,
+                            quality_checked_at=(
+                                apply_outcome.quality_checked_at or now.isoformat()
+                            ),
+                        )
+                    return self._outcome_for_candidate(
+                        candidate, status="applied", **base_fields
+                    )
+                await self._record_best_result(
+                    provider_id, external_id, best, evaluation.best_quality
+                )
+                return self._outcome_for_candidate(
+                    candidate,
+                    status="failed",
+                    error=apply_outcome.error or "quality upgrade apply failed",
+                    **base_fields,
+                )
+
+            await self._record_best_result(
+                provider_id, external_id, best, evaluation.best_quality
+            )
+            return self._outcome_for_candidate(
+                candidate, status="skipped", **base_fields
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - continue the batch per track
+            error = str(exc) or type(exc).__name__
+            logger.warning(
+                "quality_upgrade_batch_track_failed",
+                provider=provider_id,
+                external_id=external_id,
+                error=error,
+            )
+            return self._outcome_for_candidate(
+                candidate,
+                status="failed",
+                claimed=claimed,
+                upgrade_available=False,
+                error=error,
+            )
 
     def _participants(self, own_provider_id: str) -> list[MusicProvider]:
         providers = list(self._registry.all())
@@ -960,7 +1438,7 @@ class QualityUpgradeService:
         settings: Settings,
         current_rank: tuple[int, int],
         threshold_rank: tuple[int, int],
-    ) -> bool:
+    ) -> _ApplyOutcome:
         try:
             if self._index_store_factory is not None:
                 index_store = self._index_store_factory()
@@ -970,15 +1448,16 @@ class QualityUpgradeService:
                 )
                 index_store = LibraryIndexStore(index_db)
         except Exception as exc:  # noqa: BLE001 - apply setup failure is isolated
+            error = str(exc) or type(exc).__name__
             logger.warning(
                 "quality_upgrade_index_setup_failed",
                 provider=provider_id,
                 external_id=external_id,
                 candidate_provider=candidate.provider.id,
                 candidate_external_id=candidate.external_id,
-                error=str(exc) or type(exc).__name__,
+                error=error,
             )
-            return False
+            return _ApplyOutcome(applied=False, error=error)
 
         state = _ApplyState()
 
@@ -1052,15 +1531,16 @@ class QualityUpgradeService:
             try:
                 await index_store.initialize()
             except Exception as exc:  # noqa: BLE001 - isolated apply setup failure
+                error = str(exc) or type(exc).__name__
                 logger.warning(
                     "quality_upgrade_index_init_failed",
                     provider=provider_id,
                     external_id=external_id,
                     candidate_provider=candidate.provider.id,
                     candidate_external_id=candidate.external_id,
-                    error=str(exc) or type(exc).__name__,
+                    error=error,
                 )
-                return False
+                return _ApplyOutcome(applied=False, error=error)
 
             try:
                 await apply_candidate(
@@ -1086,6 +1566,7 @@ class QualityUpgradeService:
                 stranded_at: object = None
                 if rollback is not None and not getattr(rollback, "old_restored", True):
                     stranded_at = getattr(rollback, "stranded_at", None)
+                error = str(exc) or type(exc).__name__
                 logger.warning(
                     "quality_upgrade_apply_failed",
                     provider=provider_id,
@@ -1093,10 +1574,10 @@ class QualityUpgradeService:
                     candidate_provider=candidate.provider.id,
                     candidate_external_id=candidate.external_id,
                     local_path=local_path,
-                    error=str(exc) or type(exc).__name__,
+                    error=error,
                     stranded_at=str(stranded_at) if stranded_at is not None else None,
                 )
-                return False
+                return _ApplyOutcome(applied=False, error=error)
 
             if not state.facts.ready:
                 logger.warning(
@@ -1106,8 +1587,9 @@ class QualityUpgradeService:
                     candidate_provider=candidate.provider.id,
                     candidate_external_id=candidate.external_id,
                 )
-                return True
+                return _ApplyOutcome(applied=True, facts=state.facts)
 
+            checked_at = self._now().isoformat()
             try:
                 await self._storage.update_quality_after_replace(
                     provider_id,
@@ -1116,7 +1598,7 @@ class QualityUpgradeService:
                     file_size=state.facts.file_size,
                     bitrate=state.facts.bitrate,
                     codec=state.facts.codec,
-                    quality_checked_at=self._now().isoformat(),
+                    quality_checked_at=checked_at,
                     best_quality=state.facts.best_quality,
                     best_provider=state.facts.best_provider,
                     quality_match=state.facts.quality_match,
@@ -1130,7 +1612,11 @@ class QualityUpgradeService:
                     candidate_external_id=candidate.external_id,
                     error=str(exc) or type(exc).__name__,
                 )
-            return True
+            return _ApplyOutcome(
+                applied=True,
+                facts=state.facts,
+                quality_checked_at=checked_at,
+            )
         finally:
             try:
                 await index_store.close()
