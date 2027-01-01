@@ -92,6 +92,13 @@ def _audio(data: bytes = RAW_AUDIO) -> StreamHandle:
     return StreamHandle(_chunks(), "audio/mpeg", len(data))
 
 
+def _audio_with_type(content_type: str) -> StreamHandle:
+    async def _chunks() -> AsyncIterator[bytes]:
+        yield RAW_AUDIO
+
+    return StreamHandle(_chunks(), content_type, len(RAW_AUDIO))
+
+
 async def _wait_background(service: StreamService) -> None:
     for _ in range(500):
         if not service._background_tasks and not service._download_tasks:
@@ -254,6 +261,56 @@ async def test_downloads_disabled_is_pure_passthrough_for_both_routes(
     assert service._download_tasks == {}
     assert not Path(settings.download.downloads_dir).exists()
     assert not Path(settings.download.persisted_dir).exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("content_type", "expected_header"),
+    [
+        ("audio/mpeg", 'attachment; filename="track.mp3"'),
+        ("audio/mp3", 'attachment; filename="track.mp3"'),
+        ("audio/flac", 'attachment; filename="track.flac"'),
+        ("audio/ogg", 'attachment; filename="track.ogg"'),
+        ("audio/m4a", 'attachment; filename="track.m4a"'),
+        ("audio/mp4", 'attachment; filename="track.mp4"'),
+        ("audio/opus", 'attachment; filename="track.opus"'),
+        ("audio/wav", 'attachment; filename="track.wav"'),
+    ],
+)
+async def test_download_content_disposition_uses_expected_extension(
+    route_env: tuple[Any, ...],
+    content_type: str,
+    expected_header: str,
+) -> None:
+    settings, _storage, provider, _service, client = route_env
+    settings.download.enabled = False
+    provider.open_stream = AsyncMock(
+        side_effect=lambda *a, **k: _audio_with_type(content_type)
+    )
+
+    response = await client.get("/rest/download", params={"id": "mock:1"})
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == content_type
+    assert response.headers["content-disposition"] == expected_header
+
+
+@pytest.mark.asyncio
+async def test_download_content_disposition_keeps_quoted_fixed_filename(
+    route_env: tuple[Any, ...],
+) -> None:
+    settings, _storage, provider, _service, client = route_env
+    settings.download.enabled = False
+    provider.open_stream = AsyncMock(
+        side_effect=lambda *a, **k: _audio_with_type("audio/mpeg; charset=binary")
+    )
+
+    response = await client.get("/rest/download", params={"id": "mock:1"})
+
+    assert response.status_code == 200
+    assert response.headers["content-disposition"] == 'attachment; filename="track.mp3"'
+    assert "\r" not in response.headers["content-disposition"]
+    assert "\n" not in response.headers["content-disposition"]
 
 
 @pytest.mark.asyncio
