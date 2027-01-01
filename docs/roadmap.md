@@ -1608,11 +1608,12 @@ Releases:
 
 ## Milestone 1.15.0 - Smart quality upgrade of the cached library - DONE
 
-Status: DONE. Scope complete and release prepared 2027-01-01; not yet
-tagged or released. Release: prepared; tag/PyPI record to follow in post-tag
-record PR after owner go-ahead. Opened 2027-01-01 after the 1.14.0 release;
-owner decision 2027-01-01 (chat) approved moving on to milestone 1.15.0 and
-not waiting for pending tests ("тесты не ждем. догонят позднее").
+Status: released and closed. Tag `v1.15.0` was cut on
+`2acd5af416ce7b080ccf4a1bf0c36889cb17c84e` on 2027-01-01; 1.15.0 is
+tagged, published on PyPI, and released on GitHub. Opened 2027-01-01 after
+the 1.14.0 release; owner decision 2027-01-01 (chat) approved moving on to
+milestone 1.15.0 and not waiting for pending tests ("тесты не ждем.
+догонят позднее").
 
 Goal: smart quality upgrade of the cached library: upgrade cached files on
 playback and periodically, sharing the DB logic, gated by exact-match
@@ -1685,8 +1686,93 @@ Completion record (2027-01-01):
   non-empty MusicBrainz ID (0.0%) per provider; exact-only matching matches
   nothing on live data today, so the subshim-doctor dry-run PR (item 404)
   remains gated until identifiers appear in search3.
-- Release: v1.15.0 is prepared (`## [1.15.0] - 2027-01-01` in CHANGELOG)
-  and tag/PyPI are pending at the time of this PR.
+- Main CI on `2acd5af416ce7b080ccf4a1bf0c36889cb17c84e`: run `53105203134`
+  success and Benchmarks run `53105203095` success.
+- Release: annotated tag `v1.15.0` tag object
+  `86cd9c56bc86d3004a4a7a2f69d46d144adb3bc6` on
+  `2acd5af416ce7b080ccf4a1bf0c36889cb17c84e` (main head after release-prep
+  PR #554 merged); GitHub Release
+  https://github.com/phxrus/subshim/releases/tag/v1.15.0 (published
+  2027-01-01T07:25:23Z; body = CHANGELOG `[1.15.0]` section, 2945 chars);
+  Release workflow run `53106594979` success and Release image workflow run
+  `53106595023` success.
+- GitHub Release assets: `SHA256SUMS` (186 bytes), wheel
+  `subshim-1.15.0-py3-none-any.whl` (338434 bytes), sdist
+  `subshim-1.15.0.tar.gz` (1310701 bytes); `SHA256SUMS` matches PyPI hashes.
+  PyPI `subshim` 1.15.0 published: wheel sha256
+  `0a27d34d4ba840ba4064fb29165efa58440fdcabbbc16a8ddb31bc97f2de75dc`,
+  sdist sha256
+  `d636084a60a0cc60c22c86f5bccf219bf231e404d556c4bc3ef1211a2e023167`;
+  Requires-Python >=3.12.
+- Image: ghcr.io/phxrus/subshim tags `1.15.0`, `v1.15.0` (compatibility
+  alias) and `latest` all resolve to the same digest
+  `sha256:4adaa60b895c35b7725d57e755ea1129f815cb8d23a9f0906deb65806a0f5f97`
+  (linux/amd64 + linux/arm64); OCI labels version=1.15.0,
+  revision=2acd5af..., title=Subshim, licenses=MIT,
+  source=https://github.com/phxrus/subshim.
+- Provenance: `subshim --version` = `Subshim 1.15.0 (commit
+  2acd5af416ce7b080ccf4a1bf0c36889cb17c84e)`.
+- Clean-venv conformance gate: fresh venv, CPython 3.12.14,
+  `subshim[testkit]==1.15.0` + `subshim-provider-yandex==0.6.7` +
+  `subshim-provider-kion==0.2.3` + `subshim-provider-zvuk==0.3.1` ->
+  `pytest --conformance -q -o addopts=''` = 21 passed, 33 skipped, exit 0.
+- Release-prep PR #554 (docs-only, docs-only exception) merged as
+  `2acd5af416ce7b080ccf4a1bf0c36889cb17c84e`.
+
+Releases:
+
+- subshim v1.15.0 @ `2acd5af` (PyPI + GitHub Releases published 2027-01-01).
+
+## Milestone 1.16.0 - subshim-doctor - IN PROGRESS
+
+Status: IN PROGRESS. Opened 2027-01-01 after the 1.15.0 release; owner
+approved subshim-doctor as a separate repo `phxrus/subshim-doctor` and its
+roadmap slot 1.16.0 after 1.15.0.
+
+Goal: subshim-doctor — a separate tool/repo that replaces stale library
+files in place with better-quality matches from Subshim providers, safely.
+
+Scope (v1 as approved by owner, 2026-12-31, item 364/372): separate repo
+`phxrus/subshim-doctor`; in-place replacement of the same path/filename;
+exact match only — ISRC first, then MBID (no fuzzy matching, no rename, no
+cover replacement, no delete, no rescan trigger); dry-run by default;
+`.trash` 30-day retention; state file with TTL; target Navidrome v0.66.0+
+(Navidrome song Id is a stored ID preserved on same-path replace; API `path`
+is simulated unless Report Real Path is enabled — fail closed); search3
+exposes isrc/musicBrainzId only via provider identifiers (ADR-0036).
+
+Owner decisions recorded:
+
+- Exact-match signal via `search3` provider `isrc`/`musicBrainzId`
+  (ADR-0036).
+- Coverage run item 379 result: 200 yandex / 300 zvuk / 200 kion unique
+  tracks -> 0 non-empty ISRC and 0 MBID in search3 (yandex raw upstream has
+  no isrc key; KION via yandex fallback); dry-run scan PR (item 404) stays
+  gated until identifiers appear in subshim search3.
+- MusicBrainz enrichment optional.
+- No cross-provider merge.
+- Doctor v1 exact only.
+- Target Navidrome v0.66.0+.
+
+Current task state at opening:
+
+- item 402 repo skeleton DONE: repo `phxrus/subshim-doctor` created and
+  skeleton merged as `e44f0a9` (README scope/non-goals, pyproject, CI).
+- item 403 docs-only ADR package (config+state, matching+replacement safety,
+  architecture/contract) open as PR #2 in phxrus/subshim-doctor at head
+  `62594a947ab53b2dc4726611e5be24021273b0de`; Reviewer APPROVE @ `62594a9`,
+  `check` + `windows` green; ADRs Status: Proposed — awaiting explicit owner
+  acceptance before merge.
+- item 379 coverage run DONE (result above).
+- item 404 first dry-run scan PR: gated until provider identifiers appear in
+  subshim search3.
+
+Gates: every doctor code PR Reviewer APPROVE on the exact head + green CI
+including `windows`; contracts/new config keys need an ADR with owner
+approval; docs-only PRs via the docs-only exception; tests + docs;
+platform-neutral path handling (doctor touches paths/real paths —
+POSIX/Windows path strings, `PurePosixPath`/`PureWindowsPath`, tests for
+both).
 
 ## Milestone 1.12.0 - Release provenance and distribution consistency - DONE
 
