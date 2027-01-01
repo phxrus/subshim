@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 from xml.etree import ElementTree as ET
 
 import pytest
@@ -119,7 +119,14 @@ _METADATA_ENTRY = {
 def _library(provider: MusicProvider) -> LibraryService:
     registry = ProviderRegistry()
     registry.register(provider)
-    return LibraryService(registry, MagicMock())
+    return LibraryService(registry, _storage())
+
+
+def _storage() -> MagicMock:
+    storage = MagicMock()
+    storage.cache_get = AsyncMock(return_value=None)
+    storage.cache_set = AsyncMock()
+    return storage
 
 
 async def test_grouping_by_first_letter() -> None:
@@ -309,7 +316,7 @@ async def test_album_artists_aggregates_all_participants() -> None:
     registry = ProviderRegistry()
     registry.register(fallback)
     registry.register(default, default=True)
-    library = LibraryService(registry, MagicMock())
+    library = LibraryService(registry, _storage())
 
     indexes = await library.get_album_artists()
 
