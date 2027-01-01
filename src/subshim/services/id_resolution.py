@@ -15,6 +15,7 @@ from subshim.core.provider import MusicProvider, ProviderRegistry
 
 ENTITY_KINDS = frozenset({"artist", "album", "playlist", "song", "track"})
 TRACK_KINDS = ("song:", "track:")
+TRACK_KIND_NAMES = frozenset({"song", "track"})
 
 
 class UnknownProviderError(ValueError):
@@ -33,6 +34,27 @@ def strip_track_kind_segment(external_id: str) -> str:
     return external_id
 
 
+def _resolve_kind_first_provider(
+    kind: str,
+    remainder: str,
+    registry: ProviderRegistry,
+    *,
+    strip_track_kind: bool,
+) -> tuple[MusicProvider | None, str]:
+    """Resolve ``<kind>:<provider>:<external>`` when the provider is known."""
+    if ":" not in remainder:
+        return None, ""
+    provider_prefix, provider_remainder = remainder.split(":", 1)
+    provider = registry.get(provider_prefix)
+    if provider is None:
+        if provider_prefix not in ENTITY_KINDS:
+            raise UnknownProviderError(provider_prefix)
+        return None, ""
+    if strip_track_kind:
+        return provider, strip_track_kind_segment(provider_remainder)
+    return provider, f"{kind}:{provider_remainder}"
+
+
 def resolve_provider_id(
     item_id: str,
     registry: ProviderRegistry,
@@ -46,7 +68,9 @@ def resolve_provider_id(
     probe the remaining providers in deterministic order. A colon prefix that
     is neither a registered provider nor a canonical kind is treated as an
     explicit unknown provider and raises :class:`UnknownProviderError`; there
-    is no fallback in that case.
+    is no fallback in that case. Both ``<provider>:<kind>:<external>`` and
+    ``<kind>:<provider>:<external>`` route to the named provider with the raw
+    external id.
     """
     if ":" in item_id:
         prefix, remainder = item_id.split(":", 1)
@@ -58,6 +82,15 @@ def resolve_provider_id(
             return provider, external_id, False
         if prefix not in ENTITY_KINDS:
             raise UnknownProviderError(prefix)
+        if prefix in TRACK_KIND_NAMES:
+            provider, external_id = _resolve_kind_first_provider(
+                prefix,
+                remainder,
+                registry,
+                strip_track_kind=strip_track_kind,
+            )
+            if provider is not None:
+                return provider, external_id, False
 
     default = registry.get_default()
     if default is None:

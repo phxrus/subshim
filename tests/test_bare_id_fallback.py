@@ -18,7 +18,7 @@ from subshim.core.provider import (
     ProviderFeature,
     ProviderRegistry,
 )
-from subshim.services.id_resolution import resolve_provider_id
+from subshim.services.id_resolution import UnknownProviderError, resolve_provider_id
 from subshim.services.library import LibraryService
 from subshim.services.stream import StreamService
 from subshim.storage.sqlite import SQLiteTrackIndex
@@ -262,6 +262,92 @@ def test_get_song_prefixed_id_does_not_fall_back(
     assert beta.get_track_calls == []
 
 
+@pytest.mark.parametrize(
+    ("requested_id", "expected_provider", "expected_external"),
+    [
+        ("song:yandex:2192795", "yandex", "2192795"),
+        ("song:zvuk:72672806", "zvuk", "72672806"),
+        ("song:kion:track-7", "kion", "track-7"),
+        ("track:yandex:2192795", "yandex", "2192795"),
+        ("yandex:2192795", "yandex", "2192795"),
+        ("yandex:song:2192795", "yandex", "2192795"),
+        ("2192795", "yandex", "2192795"),
+    ],
+)
+def test_get_song_provider_and_kind_id_forms(
+    client: TestClient,
+    api_storage: SQLiteTrackIndex,
+    monkeypatch: pytest.MonkeyPatch,
+    requested_id: str,
+    expected_provider: str,
+    expected_external: str,
+) -> None:
+    providers = {name: _make_provider(name) for name in ("yandex", "zvuk", "kion")}
+    for name, provider in providers.items():
+        provider.tracks[expected_external] = _track(name, expected_external)
+    _wire_api(
+        monkeypatch,
+        api_storage,
+        (providers["yandex"], True),
+        (providers["zvuk"], False),
+        (providers["kion"], False),
+    )
+
+    response = client.get("/rest/getSong", params={"id": requested_id})
+
+    assert response.status_code == 200
+    assert _song_id(response, "json") == f"{expected_provider}:{expected_external}"
+    for name, provider in providers.items():
+        expected_calls = [expected_external] if name == expected_provider else []
+        assert provider.get_track_calls == expected_calls
+
+
+@pytest.mark.parametrize(
+    "requested_id",
+    [
+        "zvuk:missing",
+        "song:zvuk:missing",
+        "zvuk:song:missing",
+        "track:zvuk:missing",
+    ],
+)
+def test_get_song_provider_qualified_id_does_not_fall_back(
+    client: TestClient,
+    api_storage: SQLiteTrackIndex,
+    monkeypatch: pytest.MonkeyPatch,
+    requested_id: str,
+) -> None:
+    yandex = _make_provider("yandex")
+    zvuk = _make_provider("zvuk")
+    yandex.tracks["missing"] = _track("yandex", "missing")
+    _wire_api(monkeypatch, api_storage, (yandex, True), (zvuk, False))
+
+    response = client.get("/rest/getSong", params={"id": requested_id})
+
+    assert _error(response, "json") == (70, "Song not found")
+    assert zvuk.get_track_calls == ["missing"]
+    assert yandex.get_track_calls == []
+
+
+@pytest.mark.parametrize("requested_id", ["zvuk:", "song:zvuk:", "track:zvuk:"])
+def test_get_song_provider_qualified_empty_id_does_not_fall_back(
+    client: TestClient,
+    api_storage: SQLiteTrackIndex,
+    monkeypatch: pytest.MonkeyPatch,
+    requested_id: str,
+) -> None:
+    yandex = _make_provider("yandex")
+    zvuk = _make_provider("zvuk")
+    yandex.tracks[""] = _track("yandex", "")
+    _wire_api(monkeypatch, api_storage, (yandex, True), (zvuk, False))
+
+    response = client.get("/rest/getSong", params={"id": requested_id})
+
+    assert _error(response, "json") == (70, "Song not found")
+    assert zvuk.get_track_calls == [""]
+    assert yandex.get_track_calls == []
+
+
 @pytest.mark.asyncio
 async def test_prefixed_track_error_propagates_without_fallback() -> None:
     alpha = _make_provider("alpha")
@@ -488,6 +574,36 @@ def test_cover_error_envelope_classification(data: bytes, expected: bool) -> Non
 def test_resolve_provider_id_without_providers_raises() -> None:
     with pytest.raises(ValueError, match="No providers available"):
         resolve_provider_id("song:tr-1", ProviderRegistry())
+
+
+@pytest.mark.parametrize(
+    ("item_id", "provider_id"),
+    [("unknown:123", "unknown"), ("song:unknown:123", "unknown")],
+)
+def test_resolve_provider_id_unknown_provider_prefix_raises(
+    item_id: str, provider_id: str
+) -> None:
+    registry = ProviderRegistry()
+    registry.register(_make_provider("yandex"), default=True)
+
+    with pytest.raises(UnknownProviderError) as exc_info:
+        resolve_provider_id(item_id, registry)
+
+    assert exc_info.value.provider_id == provider_id
+
+
+def test_resolve_provider_id_kind_first_preserves_kind_for_cover() -> None:
+    provider = _make_provider("yandex")
+    registry = ProviderRegistry()
+    registry.register(provider)
+
+    resolved, external_id, is_bare = resolve_provider_id(
+        "song:yandex:123", registry, strip_track_kind=False
+    )
+
+    assert resolved is provider
+    assert external_id == "song:123"
+    assert is_bare is False
 
 
 @pytest.mark.asyncio
