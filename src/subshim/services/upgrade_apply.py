@@ -1,15 +1,18 @@
 """Fetch an upgrade candidate's new bytes and hand them to ``replace_track``.
 
 The fetch step gates on the provider's ``STREAM`` capability, makes exactly one
-``open_stream`` call into a sibling ``.part-<suffix>`` file while hashing the
-bytes, checks the provider-reported size when present, and returns the result
-of the existing replace unit. Retrying stays the caller's decision.
+``open_stream`` call into a sibling temp file that keeps the destination's
+audio suffix while hashing the bytes, checks the provider-reported size when
+present, and returns the result of the existing replace unit. Retrying stays
+the caller's decision.
 """
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -19,12 +22,14 @@ import structlog
 
 from subshim.core.circuit_breaker import call_provider
 from subshim.core.config import get_settings
-from subshim.core.models import StreamHandle
+from subshim.core.models import Quality, StreamHandle
 from subshim.core.provider import MusicProvider, ProviderFeature
 from subshim.services.replace import replace_track
 from subshim.storage.sqlite_index import LibraryIndexStore
 
 logger = structlog.get_logger()
+
+PrepareFunction = Callable[[Path, str | None], Awaitable[tuple[int, str] | None]]
 
 
 @dataclass(frozen=True)
@@ -45,6 +50,10 @@ class UpgradeApplyError(RuntimeError):
         self.provider_type = type(candidate.provider).__name__
         self.track_id = candidate.provider_track_id
         super().__init__(f"{message} ({_identity(candidate)})")
+
+
+class UpgradePrepareError(UpgradeApplyError):
+    """The optional pre-replace preparation step failed."""
 
 
 class StreamCapabilityError(UpgradeApplyError):
@@ -107,7 +116,14 @@ async def _close(handle: StreamHandle, candidate: UpgradeCandidate) -> None:
 
 
 async def apply_candidate(
-    candidate: UpgradeCandidate, *, index_store: LibraryIndexStore
+    candidate: UpgradeCandidate,
+    *,
+    index_store: LibraryIndexStore,
+    registry: object | None = None,
+    prepare: PrepareFunction | None = None,
+    non_clobbering_trash: bool = False,
+    trash_mtime: float | None = None,
+    atomic_replace: bool = False,
 ) -> None:
     """Fetch the candidate's bytes and replace the library file with them.
 
@@ -127,11 +143,18 @@ async def apply_candidate(
         )
 
     destination = _library_dir(candidate) / candidate.library_local_path
-    part_path = destination.with_name(f"{destination.name}.part-{uuid.uuid4().hex[:8]}")
+    part_path = destination.with_name(
+        f"{destination.stem}.part-{uuid.uuid4().hex[:8]}{destination.suffix}"
+    )
 
     try:
         handle = await call_provider(
-            None, provider, "open_stream", candidate.provider_track_id
+            registry,
+            provider,
+            "open_stream",
+            candidate.provider_track_id,
+            quality=Quality.LOSSLESS,
+            timeout=_provider_timeout(registry, provider.id),
         )
     except Exception as exc:  # noqa: BLE001 - transport failure with candidate identity
         raise StreamFetchError(
@@ -148,6 +171,9 @@ async def apply_candidate(
                     await fh.write(chunk)
                     digest.update(chunk)
                     size += len(chunk)
+        except asyncio.CancelledError:
+            await _discard(part_path, candidate)
+            raise
         except Exception as exc:  # noqa: BLE001 - stream failure with candidate identity
             await _discard(part_path, candidate)
             raise StreamFetchError(
@@ -165,11 +191,74 @@ async def apply_candidate(
             candidate=candidate,
         )
 
-    return await replace_track(
-        new_temp_path=part_path,
-        expected_size=expected_size if expected_size is not None else size,
-        expected_hash=digest.hexdigest(),
-        library_root=candidate.library_root,
-        library_local_path=candidate.library_local_path,
-        index_store=index_store,
-    )
+    expected_size_for_replace = expected_size if expected_size is not None else size
+    expected_hash_for_replace = digest.hexdigest()
+    if prepare is not None:
+        content_type = getattr(handle, "content_type", None)
+        try:
+            prepared = await prepare(part_path, content_type)
+        except asyncio.CancelledError:
+            await _discard(part_path, candidate)
+            raise
+        except Exception as exc:  # noqa: BLE001 - preparation failure with identity
+            await _discard(part_path, candidate)
+            raise UpgradePrepareError(
+                f"prepare failed: {exc}", candidate=candidate
+            ) from exc
+        if prepared is not None:
+            if not isinstance(prepared, tuple) or len(prepared) != 2:
+                await _discard(part_path, candidate)
+                raise UpgradePrepareError(
+                    "prepare returned invalid result", candidate=candidate
+                )
+            prepared_size, prepared_hash = prepared
+            if (
+                isinstance(prepared_size, bool)
+                or not isinstance(prepared_size, int)
+                or prepared_size <= 0
+            ):
+                await _discard(part_path, candidate)
+                raise UpgradePrepareError(
+                    "prepare returned invalid size", candidate=candidate
+                )
+            if not isinstance(prepared_hash, str) or not prepared_hash.strip():
+                await _discard(part_path, candidate)
+                raise UpgradePrepareError(
+                    "prepare returned invalid hash", candidate=candidate
+                )
+            expected_size_for_replace = prepared_size
+            expected_hash_for_replace = prepared_hash
+
+    try:
+        return await replace_track(
+            new_temp_path=part_path,
+            expected_size=expected_size_for_replace,
+            expected_hash=expected_hash_for_replace,
+            library_root=candidate.library_root,
+            library_local_path=candidate.library_local_path,
+            index_store=index_store,
+            non_clobbering_trash=non_clobbering_trash,
+            trash_mtime=trash_mtime,
+            atomic_replace=atomic_replace,
+        )
+    except asyncio.CancelledError:
+        await _discard(part_path, candidate)
+        raise
+    except Exception:
+        await _discard(part_path, candidate)
+        raise
+
+
+def _provider_timeout(registry: object | None, provider_id: str) -> float | None:
+    if registry is None:
+        return None
+    getter = getattr(registry, "timeout_for", None)
+    if not callable(getter):
+        return None
+    try:
+        value = getter(provider_id)
+    except Exception:  # noqa: BLE001 - defensive against minimal registries
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)

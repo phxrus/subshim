@@ -161,6 +161,7 @@ async def stream(
 
     # Enrichment runs off the request path: fire and forget, never await.
     asyncio.create_task(_enrich_after_stream(id))
+    asyncio.create_task(_quality_after_stream(id))
 
     return StreamingResponse(
         _logged_stream(
@@ -207,6 +208,7 @@ async def download(
 
     # Enrichment runs off the request path: fire and forget, never await.
     asyncio.create_task(_enrich_after_stream(id))
+    asyncio.create_task(_quality_after_stream(id))
 
     return StreamingResponse(
         handle,
@@ -271,4 +273,18 @@ async def _enrich_after_stream(track_id: str) -> None:
             "enrichment_after_stream_failed",
             track_id=track_id,
             error=str(exc),
+        )
+
+
+async def _quality_after_stream(track_id: str) -> None:
+    """Fire-and-forget quality-upgrade trigger after a track is served."""
+    try:
+        from subshim.api.main import get_quality_upgrade_service
+
+        await get_quality_upgrade_service().trigger_after_playback(track_id)
+    except Exception as exc:  # noqa: BLE001 - must not affect the request
+        logger.warning(
+            "quality_upgrade_after_stream_failed",
+            track_id=track_id,
+            error=str(exc) or type(exc).__name__,
         )

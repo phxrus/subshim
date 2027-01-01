@@ -1,5 +1,5 @@
 -- Subshim Storage Schema
--- Version: 7
+-- Version: 8
 -- Applied at startup via the schema_version table
 
 -- Schema version table (for migrations)
@@ -52,6 +52,10 @@ CREATE TABLE IF NOT EXISTS tracks (
     -- Cached track state
     state               TEXT NOT NULL DEFAULT 'tmp',-- 'tmp' | 'ready' | 'error' | ...
     extra               TEXT,                       -- JSON-compatible provider fields (nullable)
+    quality_checked_at  TEXT,                       -- ISO8601 UTC of last quality check claim
+    best_quality        TEXT,                       -- '<codec>[:<bitrate-bps>]' or NULL
+    best_provider       TEXT,                       -- Provider ID of best candidate or NULL
+    quality_match       TEXT,                       -- JSON object of match identity/values
 
     -- Uniqueness: one external ID per provider
     UNIQUE (provider, external_id)

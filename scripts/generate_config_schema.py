@@ -67,6 +67,8 @@ NUMERIC_CONSTRAINTS: dict[tuple[str, ...], dict[str, Any]] = {
     ("promote_min_rating",): {"minimum": 0, "maximum": 5},
     ("cache_ttl",): {"minimum": 0},
     ("logging", "access_log", "retention_days"): {"minimum": 1},
+    ("library", "quality_upgrade", "ttl_days"): {"minimum": 1},
+    ("library", "quality_upgrade", "keep_original_days"): {"minimum": 0},
 }
 
 ENUM_CONSTRAINTS: dict[tuple[str, ...], list[str]] = {
@@ -80,6 +82,7 @@ ENUM_CONSTRAINTS: dict[tuple[str, ...], list[str]] = {
         "critical",
     ],
     ("logging", "format"): ["json", "console"],
+    ("library", "quality_upgrade", "match_mode"): ["exact", "exact+fallback"],
 }
 
 # Secret input fields: accepted at config load, masked everywhere they surface.

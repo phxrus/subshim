@@ -4,6 +4,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- Playback-triggered library quality upgrade (ADR-0038, item 369): opt-in
+  `library.quality_upgrade` settings (`enabled` default `false`, `on_playback`,
+  `match_mode` `exact` or `exact+fallback`, `ttl_days`, `min_quality` override,
+  `keep_original_days`) backed by the state schema v8 columns
+  `quality_checked_at`, `best_quality`, `best_provider` and `quality_match`.
+  Background checks after `/stream` and `/download` use exact ISRC/MBID
+  matching (guarded normalized title/artist ±2s duration fallback only in
+  `exact+fallback`), verify real audio quality before an atomic replacement,
+  move the original to the non-clobbering `.trash/` with retention mtime, and
+  never block or fail playback. The `library upgrade` batch CLI (item 370) is
+  not part of this change.
+
 ### Changed
 - Conformance and release clean-venv gate pins bumped from
   `subshim-provider-yandex==0.6.6` to `subshim-provider-yandex==0.6.7`

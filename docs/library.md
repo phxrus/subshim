@@ -622,11 +622,13 @@ deleting it. Each library root has its own trash directory:
 the root (`downloads/.trash/Artist/Album/01 - Track.flac`).
 
 `library.trash_retention_days` in `config.yaml` sets the retention in days. The
-default is `30`; `0` keeps the trash forever and disables deletion. Age is
-measured from the file's mtime inside the trash, and the cut is strict: an
-entry strictly older than the retention is purged, while one exactly
-`trash_retention_days` old is kept. Only files inside a root's `.trash/`
-directory are ever considered; the library itself is never touched.
+default is `30`; `0` keeps the trash forever and disables deletion. Setting
+`library.quality_upgrade.keep_original_days` explicitly overrides
+`trash_retention_days` for the trash purge as well. Age is measured from the
+file's mtime inside the trash, and the cut is strict: an entry strictly older
+than the retention is purged, while one exactly at the retention boundary is
+kept. Only files inside a root's `.trash/` directory are ever considered; the
+library itself is never touched.
 
 Automatic purging is **not** built in: schedule the manual command with cron
 (or any scheduler) if you want retention enforced. The command is a dry run
@@ -646,7 +648,7 @@ subshim library trash purge --yes
 
 | Option | Default | What it does |
 |---|---|---|
-| `--config` / `-c` | `config.yaml` | Path to the configuration file, which must exist. The library roots and `library.trash_retention_days` are read from it. |
+| `--config` / `-c` | `config.yaml` | Path to the configuration file, which must exist. The library roots, `library.trash_retention_days`, and an explicit `library.quality_upgrade.keep_original_days` override are read from it. |
 | `--dry-run` | on | Report entries older than the retention and delete nothing. This is also what a plain `purge` does. Cannot be combined with `--yes`. |
 | `--yes` | off | Delete the expired trash entries. Without it the command never writes. |
 | `--json` / `-j` | off | Emit the result as JSON instead of a table. |

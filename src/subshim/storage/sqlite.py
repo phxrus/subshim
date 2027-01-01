@@ -36,6 +36,24 @@ def _decode_extra(value: str | None) -> dict[str, Any] | None:
         return None
 
 
+def _encode_quality_match(match: dict[str, Any] | None) -> str | None:
+    """JSON-serialise ``quality_match`` for storage, or ``None`` when absent."""
+    if match is None:
+        return None
+    return json.dumps(match)
+
+
+def _decode_quality_match(value: str | None) -> dict[str, Any] | None:
+    """JSON-deserialise ``quality_match``, returning ``None`` when invalid."""
+    if value is None:
+        return None
+    try:
+        decoded = json.loads(value)
+    except json.JSONDecodeError:
+        return None
+    return decoded if isinstance(decoded, dict) else None
+
+
 _TRACK_FLAG_COLUMNS = (
     "COALESCE(f.starred, 0) AS starred,"
     " COALESCE(f.rating, 0) AS rating,"
@@ -50,6 +68,7 @@ _TRACK_SELECT = (
     " t.genre, t.artist_genres, t.isrc, t.explicit, t.cover_url,"
     " t.downloaded_quality, t.bitrate, t.codec, t.downloaded_at,"
     " t.created_at, t.updated_at, t.state, t.extra,"
+    " t.quality_checked_at, t.best_quality, t.best_provider, t.quality_match,"
     f" {_TRACK_FLAG_COLUMNS}"
     " FROM tracks t"
     " LEFT JOIN track_flags f"
@@ -69,6 +88,7 @@ _FLAGGED_TRACK_SELECT = (
     " t.bitrate, t.codec, t.downloaded_at, t.created_at,"
     " COALESCE(t.state, 'known') AS state,"
     " t.extra,"
+    " t.quality_checked_at, t.best_quality, t.best_provider, t.quality_match,"
     " COALESCE(f.updated_at, t.updated_at) AS updated_at,"
     " f.starred AS starred, f.rating AS rating,"
     " f.play_count AS play_count, f.last_played AS last_played"
@@ -142,6 +162,10 @@ class SQLiteTrackIndex(TrackIndex):
             play_count INTEGER NOT NULL DEFAULT 0,
             last_played TEXT,
             extra TEXT,
+            quality_checked_at TEXT,
+            best_quality TEXT,
+            best_provider TEXT,
+            quality_match TEXT,
             UNIQUE (provider, external_id)
         );
 
@@ -281,6 +305,7 @@ class SQLiteTrackIndex(TrackIndex):
             5: self._migration_005_drop_playlist_tables,
             6: self._migration_006_track_flags,
             7: self._migration_007_extra_column,
+            8: self._migration_008_quality_columns,
         }
 
         for version in range(current_version + 1, max(migrations.keys()) + 1):
@@ -411,7 +436,7 @@ class SQLiteTrackIndex(TrackIndex):
         """Add nullable JSON ``extra`` column to the tracks table if missing.
 
         Existing rows get ``extra = NULL``; no data is lost. Fresh installs get
-        the column via ``_create_tables`` (version 7 schema).
+        the column via ``_create_tables`` (version 8 schema).
         """
         assert self._conn is not None, "Connection not initialized"
         existing = {
@@ -420,6 +445,22 @@ class SQLiteTrackIndex(TrackIndex):
         }
         if "extra" not in existing:
             self._conn.execute("ALTER TABLE tracks ADD COLUMN extra TEXT")
+
+    async def _migration_008_quality_columns(self) -> None:
+        """Add nullable quality-upgrade state columns (ADR-0038)."""
+        assert self._conn is not None, "Connection not initialized"
+        existing = {
+            row["name"]
+            for row in self._conn.execute("PRAGMA table_info(tracks)").fetchall()
+        }
+        for column, ddl in (
+            ("quality_checked_at", "quality_checked_at TEXT"),
+            ("best_quality", "best_quality TEXT"),
+            ("best_provider", "best_provider TEXT"),
+            ("quality_match", "quality_match TEXT"),
+        ):
+            if column not in existing:
+                self._conn.execute(f"ALTER TABLE tracks ADD COLUMN {ddl}")
 
     async def close(self) -> None:
         if self._conn:
@@ -471,6 +512,10 @@ class SQLiteTrackIndex(TrackIndex):
             play_count=row["play_count"],
             last_played=row["last_played"],
             extra=_decode_extra(row["extra"]),
+            quality_checked_at=row["quality_checked_at"],
+            best_quality=row["best_quality"],
+            best_provider=row["best_provider"],
+            quality_match=_decode_quality_match(row["quality_match"]),
         )
 
     async def get(self, provider: str, external_id: str) -> TrackMapping | None:
@@ -492,10 +537,12 @@ class SQLiteTrackIndex(TrackIndex):
                 duration_seconds,
                 track_number, disc_number, year, genre, artist_genres,
                 isrc, explicit, cover_url, downloaded_quality,
-                bitrate, codec, downloaded_at, state, extra
+                bitrate, codec, downloaded_at, state, extra,
+                quality_checked_at, best_quality, best_provider, quality_match
             ) VALUES (
                 ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                ?, ?, ?, ?
             )
             ON CONFLICT(provider, external_id) DO UPDATE SET
                 local_path = excluded.local_path,
@@ -522,6 +569,10 @@ class SQLiteTrackIndex(TrackIndex):
                 downloaded_at = excluded.downloaded_at,
                 state = excluded.state,
                 extra = excluded.extra,
+                quality_checked_at = excluded.quality_checked_at,
+                best_quality = excluded.best_quality,
+                best_provider = excluded.best_provider,
+                quality_match = excluded.quality_match,
                 updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
         """,
             (
@@ -551,6 +602,10 @@ class SQLiteTrackIndex(TrackIndex):
                 record.downloaded_at,
                 record.state,
                 _encode_extra(record.extra),
+                record.quality_checked_at,
+                record.best_quality,
+                record.best_provider,
+                _encode_quality_match(record.quality_match),
             ),
         )
         self._conn.commit()
@@ -594,6 +649,108 @@ class SQLiteTrackIndex(TrackIndex):
             updated += 1
         self._conn.commit()
         return updated, missing
+
+    async def claim_quality_check(
+        self,
+        provider: str,
+        external_id: str,
+        *,
+        now: str,
+        cutoff: str,
+    ) -> bool:
+        """Atomically claim a stale check under the TTL rule."""
+        assert self._conn is not None
+        cursor = self._conn.execute(
+            """
+            UPDATE tracks
+            SET quality_checked_at = ?
+            WHERE provider = ? AND external_id = ?
+              AND (quality_checked_at IS NULL OR quality_checked_at < ?)
+            """,
+            (now, provider, external_id, cutoff),
+        )
+        self._conn.commit()
+        return cursor.rowcount == 1
+
+    async def update_quality_result(
+        self,
+        provider: str,
+        external_id: str,
+        *,
+        best_quality: str | None,
+        best_provider: str | None,
+        quality_match: dict[str, Any] | None,
+    ) -> None:
+        """Store the best matched candidate without changing the claim time."""
+        assert self._conn is not None
+        self._conn.execute(
+            """
+            UPDATE tracks
+            SET best_quality = ?, best_provider = ?, quality_match = ?
+            WHERE provider = ? AND external_id = ?
+            """,
+            (
+                best_quality,
+                best_provider,
+                _encode_quality_match(quality_match),
+                provider,
+                external_id,
+            ),
+        )
+        self._conn.commit()
+
+    async def update_quality_after_replace(
+        self,
+        provider: str,
+        external_id: str,
+        *,
+        content_hash: str | None,
+        file_size: int | None,
+        bitrate: int | None,
+        codec: str | None,
+        quality_checked_at: str,
+        best_quality: str | None,
+        best_provider: str | None,
+        quality_match: dict[str, Any] | None,
+    ) -> None:
+        """Refresh file facts and quality state after a successful swap."""
+        assert self._conn is not None
+        self._conn.execute(
+            """
+            UPDATE tracks
+            SET content_hash = ?, file_size = ?, bitrate = ?, codec = ?,
+                quality_checked_at = ?, best_quality = ?, best_provider = ?,
+                quality_match = ?
+            WHERE provider = ? AND external_id = ?
+            """,
+            (
+                content_hash,
+                file_size,
+                bitrate,
+                codec,
+                quality_checked_at,
+                best_quality,
+                best_provider,
+                _encode_quality_match(quality_match),
+                provider,
+                external_id,
+            ),
+        )
+        self._conn.commit()
+
+    async def reset_quality_state(self, provider: str, external_id: str) -> None:
+        """Clear quality-upgrade state on a fresh download."""
+        assert self._conn is not None
+        self._conn.execute(
+            """
+            UPDATE tracks
+            SET quality_checked_at = NULL, best_quality = NULL,
+                best_provider = NULL, quality_match = NULL
+            WHERE provider = ? AND external_id = ?
+            """,
+            (provider, external_id),
+        )
+        self._conn.commit()
 
     async def delete(self, provider: str, external_id: str) -> bool:
         assert self._conn is not None

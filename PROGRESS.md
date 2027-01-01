@@ -13,6 +13,27 @@ Facts:
 - Regression tests cover JSON, query, nested structlog and access-log records;
   `CHANGELOG.md` records the fix under `[Unreleased]`.
 
+### 2027-01-01 — ADR-0038 item 369 implementation (playback-triggered quality upgrade)
+
+Facts:
+- Implemented item 369 in this PR (implementation, docs, config schema,
+  storage schema v7 -> v8, tests): default-off `library.quality_upgrade.*`
+  config with env overrides and validation; additive nullable quality state
+  columns (`quality_checked_at`, `best_quality`, `best_provider`,
+  `quality_match`) and conditional TTL claim; playback/download fire-and-forget
+  triggers; ISRC/MBID exact matching with guarded title+artist+duration ±2s
+  fallback (`exact+fallback` only); strictly-better threshold-gated apply
+  through the shared fetch/replace path with non-clobbering trash, mtime
+  retention stamp, sidecar preservation and failure isolation.
+- `library.quality_upgrade.keep_original_days`, when explicitly set, overrides
+  `library.trash_retention_days` for `library trash purge` and the upgrade
+  trash; old `library upgrade` CLI behavior and item 370 (batch/periodic
+  re-check and CLI reimplementation) are intentionally omitted from this PR.
+- Contracts unchanged: no `MusicProvider` ABC, `ProviderFeature`,
+  `StreamHandle`, `Quality`, Subsonic response or plugin API change; no new
+  dependency.
+- Validation gates and PR review pending; no merge or tag performed here.
+
 ### 2027-01-01 — Milestone 1.15.0 opened (Smart quality upgrade of the cached library)
 
 Facts:

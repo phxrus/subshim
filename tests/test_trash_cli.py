@@ -186,6 +186,45 @@ def test_cli_purge_uses_configured_retention(
     assert young.exists()
 
 
+def test_cli_purge_quality_keep_original_days_overrides_trash_retention(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """quality_upgrade.keep_original_days wins over trash_retention_days."""
+    config, downloads = _write_config(
+        tmp_path,
+        library_yaml=(
+            "library:\n"
+            "  trash_retention_days: 30\n"
+            "  quality_upgrade:\n"
+            "    keep_original_days: 7\n"
+        ),
+    )
+    old = downloads / ".trash" / "old.mp3"
+    young = downloads / ".trash" / "young.mp3"
+    for path, days in ((old, 10), (young, 5)):
+        _write_aged(path, days)
+    captured = _capture_json(monkeypatch)
+
+    result = runner.invoke(
+        app,
+        [
+            "library",
+            "trash",
+            "purge",
+            "--config",
+            str(config),
+            "--yes",
+            "--json",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert captured["retention_days"] == 7
+    assert [e["path"] for e in captured["purged"]] == ["old.mp3"]
+    assert not old.exists()
+    assert young.exists()
+
+
 def test_cli_purge_table_run_is_dry_run(tmp_path: Path) -> None:
     """Without --json or --yes, the table run reports the dry run."""
     config, downloads = _write_config(tmp_path)

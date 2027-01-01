@@ -435,7 +435,7 @@ async def test_fresh_db_has_no_playlist_tables(storage: SQLiteTrackIndex) -> Non
         "SELECT MAX(version) FROM schema_version"
     ).fetchone()
     assert version is not None
-    assert version[0] == 7
+    assert version[0] == 8
 
 
 @pytest.mark.asyncio
@@ -522,7 +522,7 @@ async def test_migration_005_drops_playlist_tables_keeps_other_data(
             "SELECT MAX(version) FROM schema_version"
         ).fetchone()
         assert version is not None
-        assert version[0] == 7
+        assert version[0] == 8
 
         legacy = await migrated.get("yandex", "legacy-1")
         assert legacy is not None
@@ -579,7 +579,7 @@ async def test_migration_005_idempotent_without_playlist_tables(
                 "SELECT MAX(version) FROM schema_version"
             ).fetchone()
             assert version is not None
-            assert version[0] == 7
+            assert version[0] == 8
             kept = await reopened.get("yandex", "keep-1")
             assert kept is not None
             assert kept.title == "Keep"
@@ -680,7 +680,7 @@ async def test_migration_006_moves_flags_out_of_tracks(tmp_path: Path) -> None:
             "SELECT MAX(version) FROM schema_version"
         ).fetchone()
         assert version is not None
-        assert version[0] == 7
+        assert version[0] == 8
 
         flagged = await index.get("yandex", "flagged")
         assert flagged is not None
@@ -856,14 +856,14 @@ async def test_migration_007_adds_extra_column_keeps_rows(tmp_path: Path) -> Non
             "SELECT MAX(version) FROM schema_version"
         ).fetchone()
         assert version is not None
-        assert version[0] == 7
+        assert version[0] == 8
     finally:
         await index.close()
 
 
 @pytest.mark.asyncio
 async def test_fresh_db_has_extra_column(tmp_path: Path) -> None:
-    """A fresh database creates the extra column and lands at version 7."""
+    """A fresh database creates the extra column and lands at version 8."""
     db_path = tmp_path / "fresh.db"
     index = SQLiteTrackIndex(str(db_path))
     await index.initialize()
@@ -879,7 +879,7 @@ async def test_fresh_db_has_extra_column(tmp_path: Path) -> None:
             "SELECT MAX(version) FROM schema_version"
         ).fetchone()
         assert version is not None
-        assert version[0] == 7
+        assert version[0] == 8
 
         # Round-trip still works on a fresh DB.
         mapping = TrackMapping(
