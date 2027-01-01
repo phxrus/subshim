@@ -17,7 +17,7 @@ from typing import Any, cast
 import pytest
 from mutagen import MutagenError
 from mutagen.flac import FLAC
-from mutagen.id3 import ID3, TCON
+from mutagen.id3 import ID3, TCON, TSRC, TXXX
 from mutagen.mp4 import MP4
 from mutagen.ogg import OggPage
 from mutagen.oggopus import OggOpus
@@ -27,6 +27,7 @@ from subshim.adapters import tagging
 from subshim.adapters.tagging import read_tags
 from subshim.core.models import TrackMetadata
 from subshim.core.tagging import apply_tags
+from subshim.providers.local.provider import LocalProvider
 
 COVER = b"\xff\xd8\xff\xe0" + b"\x00" * 32  # jpeg stub
 COVER_BIG = b"\xff\xd8" + b"\x00" * 4096
@@ -39,6 +40,11 @@ def _syncsafe(n: int) -> bytes:
 # --- MP3: ID3v2.3 header, size 0, padding ---
 def _mp3_data() -> bytes:
     return b"ID3\x03\x00\x00" + _syncsafe(0) + b"\x00" * 64
+
+
+def _mp3_readable_data() -> bytes:
+    """MPEG-1 Layer III frames so mutagen.File() can read MP3 tags."""
+    return (b"\xff\xfb\x90\x00" + b"\x00" * 413) * 4
 
 
 # --- M4A: ftyp + moov(mvhd) ---
@@ -830,6 +836,105 @@ def test_read_tags_reports_unparseable_year_as_none(tmp_path: Path) -> None:
 
     assert tags is not None
     assert tags.year is None
+
+
+def _identifier_metadata() -> TrackMetadata:
+    identifiers = {
+        "isrc": "USRC12345678",
+        "musicbrainz_trackid": "mb-track-1",
+    }
+    return TrackMetadata(
+        title="Identifiers",
+        artist="Test Artist",
+        isrc=identifiers["isrc"],
+        musicbrainz_trackid=identifiers["musicbrainz_trackid"],
+        extra=_enrichment(identifiers),
+    )
+
+
+def _write_identifier_tags(path: Path, fmt: str, values: list[str] | None) -> None:
+    """Write ISRC/MUSICBRAINZ_TRACKID directly with mutagen for edge cases."""
+    if fmt == "mp3":
+        path.write_bytes(_mp3_readable_data())
+    if values is None:
+        return
+    if fmt == "mp3":
+        id3 = ID3()
+        id3.add(TSRC(encoding=3, text=values))
+        id3.add(TXXX(encoding=3, desc="MUSICBRAINZ_TRACKID", text=values))
+        id3.save(path, v2_version=4)
+    elif fmt == "flac":
+        audio = FLAC(path)
+        audio["ISRC"] = values
+        audio["MUSICBRAINZ_TRACKID"] = values
+        audio.save()
+    else:
+        mp4 = MP4(path)
+        encoded = [value.encode("utf-8") for value in values]
+        mp4["----:com.apple.iTunes:ISRC"] = encoded
+        mp4["----:com.apple.iTunes:MUSICBRAINZ_TRACKID"] = encoded
+        mp4.save()
+
+
+@pytest.mark.parametrize("fmt", ["mp3", "flac", "m4a"])
+def test_read_tags_round_trips_identifiers(
+    audio_files: dict[str, Path], fmt: str
+) -> None:
+    """Writer -> reader round-trip for ISRC/MUSICBRAINZ_TRACKID and LocalProvider."""
+    path = audio_files[fmt]
+    if fmt == "mp3":
+        path.write_bytes(_mp3_readable_data())
+    apply_tags(path, _identifier_metadata(), embed_cover=False)
+
+    tags = read_tags(path)
+
+    assert tags is not None
+    assert tags.has_tags
+    assert tags.isrc == "USRC12345678"
+    assert tags.musicbrainz_trackid == "mb-track-1"
+
+    provider = LocalProvider({"url": str(path.parent)})
+    track = provider._parse_track(path, path.parent)
+    assert track is not None
+    assert track.isrc == "USRC12345678"
+    assert track.musicbrainz_trackid == "mb-track-1"
+
+
+@pytest.mark.parametrize("fmt", ["mp3", "flac", "m4a"])
+@pytest.mark.parametrize("values", [None, [""], ["  \t\n"]])
+def test_read_tags_identifiers_missing_empty_or_whitespace(
+    audio_files: dict[str, Path], fmt: str, values: list[str] | None
+) -> None:
+    """Missing, empty, and whitespace-only identifier tags read as None."""
+    path = audio_files[fmt]
+    _write_identifier_tags(path, fmt, values)
+
+    tags = read_tags(path)
+
+    assert tags is not None
+    assert tags.isrc is None
+    assert tags.musicbrainz_trackid is None
+
+
+@pytest.mark.parametrize("fmt", ["mp3", "flac", "m4a"])
+def test_read_tags_identifiers_take_first_multi_value(
+    audio_files: dict[str, Path], fmt: str
+) -> None:
+    """Multi-value identifier tags resolve to the first value, trimmed."""
+    path = audio_files[fmt]
+    _write_identifier_tags(path, fmt, [" USRC12345678 ", "USRC00000000 "])
+
+    tags = read_tags(path)
+
+    assert tags is not None
+    assert tags.isrc == "USRC12345678"
+    assert tags.musicbrainz_trackid == "USRC12345678"
+
+
+def test_identifier_text_rejects_non_text_and_invalid_utf8() -> None:
+    """Undecodable bytes and non-string tag values normalize to None."""
+    assert tagging._identifier_text(b"\xff") is None
+    assert tagging._identifier_text(123) is None
 
 
 def test_cover_reads_an_apic_frame() -> None:

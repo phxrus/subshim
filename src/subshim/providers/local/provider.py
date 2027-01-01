@@ -199,6 +199,8 @@ class LocalProvider(MusicProvider):
         track_number = None
         disc_number = None
         album_artist = None
+        isrc = None
+        musicbrainz_trackid = None
 
         rel_dir = pathlib.PurePosixPath(path.parent.relative_to(root)).as_posix()
 
@@ -211,6 +213,8 @@ class LocalProvider(MusicProvider):
             track_number = tags.track_number
             disc_number = tags.disc_number
             album_artist = tags.album_artist
+            isrc = tags.isrc
+            musicbrainz_trackid = tags.musicbrainz_trackid
         else:
             parent_name = pathlib.PurePosixPath(rel_dir).parent.name
             if parent_name and rel_dir not in (".", ""):
@@ -248,6 +252,8 @@ class LocalProvider(MusicProvider):
             disc_number=disc_number,
             year=year,
             genre=genre,
+            isrc=isrc,
+            musicbrainz_trackid=musicbrainz_trackid,
             cover_url=cover_url,
             file_size=file_size,
             bitrate=bitrate,

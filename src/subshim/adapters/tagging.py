@@ -521,6 +521,12 @@ _ALIASES: dict[str, tuple[str, ...]] = {
     "date": ("DATE", "TDRC", "\xa9day"),
     "track_number": ("TRACK", "TRCK", "trkn", "TRACKNUMBER"),
     "disc_number": ("DISC", "TPOS", "DISCNUMBER", "disk"),
+    "isrc": ("ISRC", "TSRC", "----:com.apple.iTunes:ISRC"),
+    "musicbrainz_trackid": (
+        "MUSICBRAINZ_TRACKID",
+        "TXXX:MUSICBRAINZ_TRACKID",
+        "----:com.apple.iTunes:MUSICBRAINZ_TRACKID",
+    ),
 }
 
 
@@ -541,6 +547,8 @@ class TagSet:
     year: int | None = None
     track_number: int | None = None
     disc_number: int | None = None
+    isrc: str | None = None
+    musicbrainz_trackid: str | None = None
     bitrate: int | None = None
     duration_seconds: int | None = None
     cover: bytes | None = None
@@ -566,6 +574,8 @@ def read_tags(path: Path) -> TagSet | None:
         year=_first(audio.tags, "date", _year_of),
         track_number=_first(audio.tags, "track_number", int),
         disc_number=_first(audio.tags, "disc_number", int),
+        isrc=_first(audio.tags, "isrc", _identifier_text),
+        musicbrainz_trackid=_first(audio.tags, "musicbrainz_trackid", _identifier_text),
         bitrate=getattr(info, "bitrate", None),
         duration_seconds=int(length) if length is not None else None,
         cover=_cover(audio),
@@ -658,6 +668,9 @@ def _value(tags: Any, name: str) -> Any:
         # mutagen's Vorbis comment raises ValueError for keys that are not
         # valid UTF-8 (e.g. the "©gen" MP4 alias) - treat as absent.
         return None
+    if hasattr(value, "text"):
+        # ID3 frames wrap their values in a .text list.
+        value = value.text
     if isinstance(value, list):
         if not value:
             return None
@@ -683,6 +696,19 @@ def _first(tags: Any, field: str, cast: Callable[[Any], Any] | None = None) -> A
         except (ValueError, TypeError):
             continue
     return None
+
+
+def _identifier_text(value: Any) -> str | None:
+    """Normalize one identifier tag value: first ID3/MP4 value, trimmed text."""
+    if isinstance(value, bytes):
+        try:
+            value = value.decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+    if not isinstance(value, str):
+        return None
+    stripped = value.strip()
+    return stripped or None
 
 
 def _year_of(value: Any) -> int:
