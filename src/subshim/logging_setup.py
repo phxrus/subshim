@@ -3,7 +3,10 @@
 Structlog events and stdlib ``subshim.*`` loggers share one processor chain and
 one stdout handler, so ``logging.level``, ``format``, ``extra_fields`` and
 ``suppress`` apply to both. Credentials are scrubbed from every record before
-rendering.
+rendering, and every rendered field value is capped at
+``MAX_LOGGED_VALUE_CHARS`` characters with a truncation marker carrying the
+original length. The existing DEBUG-only ``startup_config`` dump is exempt so
+its masked effective-config JSON stays parseable.
 
 Two renderers (R1):
 
@@ -57,6 +60,11 @@ _SHORT_LEVELS = {
     "error": "ERR ",
     "critical": "CRIT",
 }
+
+#: Maximum characters rendered for one field value. Oversized strings and
+#: structured values are replaced by a bounded prefix plus a truncation marker
+#: that records the original length.
+MAX_LOGGED_VALUE_CHARS = 2048
 
 
 def short_level(level_name: str) -> str:
@@ -452,6 +460,45 @@ def _redact_processor(
     return event_dict
 
 
+def _truncate_log_text(text: str) -> str:
+    if len(text) <= MAX_LOGGED_VALUE_CHARS:
+        return text
+    marker = f"...[truncated, original length {len(text)} chars]"
+    keep = max(0, MAX_LOGGED_VALUE_CHARS - len(marker))
+    return f"{text[:keep]}{marker}"
+
+
+#: Events exempt from value truncation. The R6 ``startup_config`` DEBUG dump is
+#: a masked effective-config JSON document whose parseability is part of its
+#: existing contract, and it is not a provider payload.
+_UNBOUNDED_EVENTS = frozenset({"startup_config"})
+
+
+def _bound_log_value(value: Any) -> Any:
+    if isinstance(value, str):
+        return _truncate_log_text(value)
+    if isinstance(value, (Mapping, list, tuple)):
+        try:
+            rendered = json.dumps(value, ensure_ascii=False, default=str)
+        except (TypeError, ValueError):
+            rendered = str(value)
+        if len(rendered) <= MAX_LOGGED_VALUE_CHARS:
+            return value
+        return _truncate_log_text(rendered)
+    return value
+
+
+def _truncate_processor(
+    logger: WrappedLogger, method_name: str, event_dict: EventDict
+) -> EventDict:
+    """Bound every logged field value so raw payloads cannot flood logs."""
+    if event_dict.get("event") in _UNBOUNDED_EVENTS:
+        return event_dict
+    for key in list(event_dict):
+        event_dict[key] = _bound_log_value(event_dict[key])
+    return event_dict
+
+
 def _add_extra_fields(extra_fields: Mapping[str, str]) -> Processor:
     def processor(
         logger: WrappedLogger, method_name: str, event_dict: EventDict
@@ -510,6 +557,7 @@ def _shared_processors(extra_fields: Mapping[str, str]) -> list[Processor]:
         _add_extra_fields(extra_fields),
         _ansi_scrub_processor,
         _redact_processor,
+        _truncate_processor,
     ]
 
 
