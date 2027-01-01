@@ -3,6 +3,36 @@
 Baseline: 2026-12-12, `main` at `4ddc0ed` — `ruff check`, `ruff format --check`,
 `mypy` and `pytest -q` are green (459 passed).
 
+### 2027-01-01 — ADR-0038 item 370 implementation (batch/periodic quality re-check)
+
+Facts:
+- Implemented item 370 in PR #553: `subshim library upgrade` was reimplemented
+  as a thin CLI over the shared `QualityUpgradeService` batch path using the
+  main state DB (`storage.sqlite_path`, `/data/library.db` default; `--db`
+  state-DB override), keeping `--config`, `--apply`, `--max-candidates`
+  (default 20), `--json` and exit-code conventions.
+- Batch selection shares threshold/matching/quality logic: local file in
+  `downloads`/`persisted`, current quality below the effective threshold
+  (`library.quality_upgrade.min_quality` else `library.min_quality`),
+  `quality_checked_at` NULL or strictly older than `ttl_days`, oldest-checked
+  first (NULL first), deterministic tie-break, bounded by max candidates.
+- Dry runs (no `--apply`) search/get_track for availability but never claim,
+  open provider streams or write quality/local-index state. `--apply` uses the
+  shared conditional SQLite claim/TTL, shared `apply_candidate` verified
+  replacement and non-clobbering trash path sequentially, skips claimed/fresh
+  rows and open circuits, persists claims on interruption until TTL, and
+  reports per-track failure while continuing. `quality_upgrade.enabled: false`
+  does no checks, provider queries or quality state writes.
+- Path normalization is platform-neutral for POSIX and Windows-style stored
+  paths (separator/absolute/`..` validation) with tests covering both. No
+  contracts changes, new dependencies, config schema changes or
+  `library-index.db` schema changes; the disposable index remains v1.
+- Docs updated `docs/library.md` and `docs/configuration.md` with batch
+  selection/dry-run/apply semantics, JSON/table fields, concurrency/TTL and
+  cron/systemd timer recipes (no in-process scheduler). `CHANGELOG.md`
+  `[Unreleased]` records the item. Validation gates, PR review and CI pending;
+  no merge or tag performed here.
+
 ### 2027-01-01 — Log masking preserves field names (item 396)
 
 Facts:

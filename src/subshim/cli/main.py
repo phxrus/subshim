@@ -21,7 +21,6 @@ from rich.console import Console
 from rich.table import Table
 
 from subshim.cli.config import config_app
-from subshim.core.circuit_breaker import CircuitOpenError, call_provider
 from subshim.core.models import Quality
 from subshim.core.provider import ProviderRegistry
 
@@ -1068,7 +1067,7 @@ def library_upgrade(
         typer.Option(
             "--db",
             "-d",
-            help="Path to the library index database",
+            help="Path to the main state database (default: storage.sqlite_path)",
         ),
     ] = None,
     json: Annotated[
@@ -1079,15 +1078,27 @@ def library_upgrade(
             help="Emit machine-readable JSON instead of the table",
         ),
     ] = False,
-    apply: bool = typer.Option(False, "--apply", help="Fetch and replace upgrades"),
-    max_candidates: int = typer.Option(20, "--max-candidates", help="Search cap"),
+    apply: bool = typer.Option(
+        False,
+        "--apply",
+        help="Claim and apply verified upgrades; without it the run is a dry run",
+    ),
+    max_candidates: int = typer.Option(
+        20,
+        "--max-candidates",
+        help="Maximum number of eligible tracks to check",
+    ),
 ) -> None:
-    """Find library tracks below ``library.min_quality`` that can be upgraded.
+    """Re-check library tracks below the quality-upgrade threshold.
 
-    Dry run by default. With ``--apply`` each candidate's better copy is
-    fetched, replaced and indexed; one failed track does not stop the rest.
-    Search is bounded by ``--max-candidates``. When ``library.min_quality`` is
-    not set it prints ``min_quality is not set`` and lists no candidates.
+    Uses the main state database and the shared quality-upgrade service
+    (ADR-0038). Selection is oldest-checked first (never checked first) and
+    bounded by ``--max-candidates``. Dry run by default: no claims, provider
+    streams or state writes; it may search to report availability. With
+    ``--apply`` eligible rows are claimed and verified replacements applied
+    sequentially; one failed track is reported and does not stop the rest.
+    Requires ``library.quality_upgrade.enabled`` and an effective threshold
+    (``library.quality_upgrade.min_quality`` or ``library.min_quality``).
     """
     if max_candidates < 1:
         console.print("[red]Error: --max-candidates must be at least 1[/red]")
@@ -1112,19 +1123,19 @@ async def _library_upgrade(
     max_candidates: int = 20,
     registry: ProviderRegistry | None = None,
 ) -> None:
-    from subshim.core.config import default_data_dir, get_settings, load_config
-    from subshim.core.quality import (
-        TrackQuality,
-        is_upgrade_candidate,
-        quality_rank,
+    from subshim.core.config import get_settings, load_config
+    from subshim.core.provider_registry import ProviderCandidateRegistry
+    from subshim.services.quality_upgrade import (
+        QualityUpgradeService,
+        TrackCheckOutcome,
+        effective_threshold,
+        encode_best_quality,
     )
-    from subshim.services.upgrade_apply import UpgradeCandidate, apply_candidate
     from subshim.storage.sqlite import SQLiteTrackIndex
-    from subshim.storage.sqlite_index import LibraryIndexStore
 
     load_config(config)
     settings = get_settings()
-    min_quality = settings.library.min_quality
+    min_quality = effective_threshold(settings)
 
     result: dict[str, Any] = {
         "schema_version": 1,
@@ -1142,107 +1153,92 @@ async def _library_upgrade(
             console.print(table)
         return
 
-    if registry is None:
-        registry = ProviderRegistry()
-
-    if db_path is None:
-        db_path = Path(default_data_dir()) / "library-index.db"
-
-    index = SQLiteTrackIndex(str(db_path))
-    await index.initialize()
-    try:
-        tracks = await index.search()
-    finally:
-        await index.close()
-
-    limit = quality_rank(min_quality)
-    # min_quality is validated by LibraryConfig.validate_min_quality to be either
-    # None (handled above) or a known quality name, so quality_rank never
-    # returns None here; this is a defensive guard only.
-    if limit is None:
+    if not settings.library.quality_upgrade.enabled:
+        if json:
+            console.print_json(data=result)
+        else:
+            table = Table(title="Library upgrade")
+            table.add_column("Message", style="cyan", overflow="fold")
+            table.add_row("quality upgrade is disabled")
+            console.print(table)
         return
-    targets = registry.search_targets()
 
-    candidates: list[dict[str, Any]] = []
-    matches: list[tuple[Any, Any] | None] = []
-    for track in tracks:
-        if len(candidates) >= max_candidates:
-            break
-        current = TrackQuality.from_quality_name(track.downloaded_quality)
-        if not is_upgrade_candidate(current, min_quality):
-            continue
-        # Search providers for a copy that meets the threshold.
-        query = f"{track.artist} {track.title}".strip()
-        match: tuple[Any, Any] | None = None
-        for provider in targets:
-            try:
-                found = await call_provider(
-                    registry, provider, "search", query, limit=5
-                )
-            except CircuitOpenError:
-                continue
-            for hit in found:
-                hit_quality = TrackQuality(
-                    bitrate=hit.bitrate,
-                    codec=hit.codec,
-                )
-                hit_rank = hit_quality.rank()
-                if hit_rank is not None and hit_rank >= limit:
-                    match = (provider, hit)
-                    break
-            if match is not None:
-                break
-        candidates.append(
-            {
-                "provider": track.provider,
-                "external_id": track.external_id,
-                "local_path": track.local_path,
-                "current_quality": track.downloaded_quality,
-                "threshold": min_quality,
-                "upgrade_available": match is not None,
-            }
-        )
-        matches.append(match)
+    resolved_registry = registry
+    owns_registry = resolved_registry is None
+    if db_path is None:
+        db_path = Path(settings.storage.sqlite_path)
 
-    result["candidates"] = candidates
-
-    if apply:
-        index_store = LibraryIndexStore(Path(default_data_dir()) / "library-index.db")
-        await index_store.initialize()
-        summary = {"applied": 0, "failed": 0, "skipped": 0}
+    if not apply and not db_path.exists():
+        # Dry run on a missing state DB means an empty library; do not create
+        # the database or touch provider configuration just to report nothing.
+        outcomes: list[TrackCheckOutcome] = []
+    else:
+        if resolved_registry is None:
+            resolved_registry = ProviderRegistry()
+        index = SQLiteTrackIndex(str(db_path))
         try:
-            for entry, match in zip(candidates, matches, strict=True):
-                entry.update(candidate=None, status="skipped", error=None)
-                if match is not None:
-                    provider, hit = match
-                    track_id = hit.id.removeprefix(f"{provider.id}:")
-                    kind = type(provider).__name__
-                    identity = f"provider={provider.id}/{kind}, track={track_id}"
-                    entry["candidate"] = identity
-                    root = "downloads"
-                    if await aiofiles.os.path.exists(
-                        Path(settings.download.persisted_dir) / entry["local_path"]
-                    ):
-                        root = "persisted"
-                    candidate = UpgradeCandidate(
-                        library_root=root,
-                        library_local_path=entry["local_path"],
-                        provider=provider,
-                        provider_track_id=track_id,
-                    )
-                    try:
-                        await apply_candidate(candidate, index_store=index_store)
-                    except Exception as exc:  # noqa: BLE001 - continue per track
-                        entry["status"] = "failed"
-                        error = str(exc)
-                        entry["error"] = (
-                            error if identity in error else f"{error} ({identity})"
-                        )
-                    else:
-                        entry["status"] = "applied"
-                summary[entry["status"]] += 1
+            if owns_registry:
+                candidate_registry = ProviderCandidateRegistry()
+                await candidate_registry.load_discovered(resolved_registry, settings)
+            await index.initialize()
+            service = QualityUpgradeService(resolved_registry, index)
+            outcomes = await service.run_batch(
+                apply=apply, max_candidates=max_candidates
+            )
         finally:
-            await index_store.close()
+            await index.close()
+            if owns_registry:
+                await resolved_registry.close_all()
+
+    def serialize(outcome: TrackCheckOutcome) -> dict[str, Any]:
+        identity: str | None = None
+        if (
+            outcome.candidate_provider is not None
+            and outcome.candidate_provider_type is not None
+            and outcome.candidate_external_id is not None
+        ):
+            identity = (
+                f"provider={outcome.candidate_provider}/"
+                f"{outcome.candidate_provider_type}, "
+                f"track={outcome.candidate_external_id}"
+            )
+        entry: dict[str, Any] = {
+            "provider": outcome.provider,
+            "external_id": outcome.external_id,
+            "local_path": outcome.local_path,
+            "current_quality": (
+                encode_best_quality(outcome.current_quality)
+                if outcome.current_quality is not None
+                else None
+            ),
+            "threshold": outcome.threshold,
+            "upgrade_available": outcome.upgrade_available,
+            "quality_checked_at": outcome.quality_checked_at,
+            "best_quality": outcome.best_quality,
+            "best_provider": outcome.candidate_provider,
+        }
+        if apply:
+            error = outcome.error
+            if error is not None and identity is not None and identity not in error:
+                error = f"{error} ({identity})"
+            entry.update(
+                candidate=identity,
+                status=outcome.status,
+                error=error,
+            )
+        else:
+            entry["status"] = outcome.status
+            entry["error"] = outcome.error
+        return entry
+
+    candidates = [serialize(outcome) for outcome in outcomes]
+    result["candidates"] = candidates
+    if apply:
+        summary = {"applied": 0, "failed": 0, "skipped": 0}
+        for entry in candidates:
+            status = entry["status"]
+            if status in summary:
+                summary[status] += 1
         result["summary"] = summary
 
     if json:
@@ -1273,7 +1269,7 @@ async def _library_upgrade(
             entry["provider"],
             entry["external_id"],
             entry["local_path"] or "—",
-            entry["current_quality"],
+            entry["current_quality"] or "—",
             entry["threshold"],
             "yes" if entry["upgrade_available"] else "no",
         )
