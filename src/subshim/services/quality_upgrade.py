@@ -1076,6 +1076,8 @@ class QualityUpgradeService:
                     non_clobbering_trash=True,
                     trash_mtime=time.time(),
                     atomic_replace=True,
+                    quality_hint=Quality.LOSSLESS,
+                    preserve_part_suffix=True,
                 )
             except asyncio.CancelledError:
                 raise

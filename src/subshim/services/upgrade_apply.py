@@ -1,10 +1,11 @@
 """Fetch an upgrade candidate's new bytes and hand them to ``replace_track``.
 
 The fetch step gates on the provider's ``STREAM`` capability, makes exactly one
-``open_stream`` call into a sibling temp file that keeps the destination's
-audio suffix while hashing the bytes, checks the provider-reported size when
-present, and returns the result of the existing replace unit. Retrying stays
-the caller's decision.
+``open_stream`` call into a sibling temp file while hashing the bytes, checks
+the provider-reported size when present, and returns the result of the existing
+replace unit. Retrying stays the caller's decision. By default it preserves the
+legacy CLI behavior: no quality hint and the ``<name>.part-<8hex>`` temp name;
+callers can opt into a quality hint and suffix-preserving temp naming.
 """
 
 from __future__ import annotations
@@ -124,6 +125,8 @@ async def apply_candidate(
     non_clobbering_trash: bool = False,
     trash_mtime: float | None = None,
     atomic_replace: bool = False,
+    quality_hint: Quality | None = None,
+    preserve_part_suffix: bool = False,
 ) -> None:
     """Fetch the candidate's bytes and replace the library file with them.
 
@@ -143,19 +146,32 @@ async def apply_candidate(
         )
 
     destination = _library_dir(candidate) / candidate.library_local_path
-    part_path = destination.with_name(
-        f"{destination.stem}.part-{uuid.uuid4().hex[:8]}{destination.suffix}"
-    )
+    token = uuid.uuid4().hex[:8]
+    if preserve_part_suffix:
+        part_name = f"{destination.stem}.part-{token}{destination.suffix}"
+    else:
+        part_name = f"{destination.name}.part-{token}"
+    part_path = destination.with_name(part_name)
 
     try:
-        handle = await call_provider(
-            registry,
-            provider,
-            "open_stream",
-            candidate.provider_track_id,
-            quality=Quality.LOSSLESS,
-            timeout=_provider_timeout(registry, provider.id),
-        )
+        timeout = _provider_timeout(registry, provider.id)
+        if quality_hint is None:
+            handle = await call_provider(
+                registry,
+                provider,
+                "open_stream",
+                candidate.provider_track_id,
+                timeout=timeout,
+            )
+        else:
+            handle = await call_provider(
+                registry,
+                provider,
+                "open_stream",
+                candidate.provider_track_id,
+                quality=quality_hint,
+                timeout=timeout,
+            )
     except Exception as exc:  # noqa: BLE001 - transport failure with candidate identity
         raise StreamFetchError(
             f"open_stream failed: {exc}", candidate=candidate

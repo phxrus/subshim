@@ -6,11 +6,13 @@ import hashlib
 import shutil
 from collections.abc import AsyncGenerator, AsyncIterator
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import aiofiles.os
 import pytest
 
+import subshim.services.upgrade_apply as upgrade_apply_module
+from subshim.core.circuit_breaker import call_provider as real_call_provider
 from subshim.core.config import get_settings, load_config
 from subshim.core.models import Album, Artist, Quality, StreamHandle, Track
 from subshim.core.provider import MusicProvider, ProviderFeature
@@ -353,3 +355,54 @@ async def test_makedirs_failure_wraps_and_cleans_missing_part(
 
     assert excinfo.value.track_id == "track-1"
     assert _parts(Path(get_settings().download.downloads_dir)) == []
+
+
+@pytest.mark.asyncio
+async def test_default_apply_preserves_legacy_quality_hint_and_part_name(
+    lib: Path,
+    store: LibraryIndexStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    downloads = Path(get_settings().download.downloads_dir)
+    dest = downloads / "artist" / "track.mp3"
+    dest.parent.mkdir(parents=True)
+    dest.write_bytes(b"old-bytes")
+    provider = FakeProvider([b"first", b"second"], fail_after=1)
+    open_kwargs: list[dict[str, object]] = []
+    removed_paths: list[Path] = []
+    real_remove = aiofiles.os.remove
+
+    async def recording_call_provider(
+        registry: object | None,
+        target: object,
+        operation: str,
+        *args: object,
+        timeout: float | None = None,
+        **kwargs: object,
+    ) -> Any:
+        open_kwargs.append(kwargs)
+        return await real_call_provider(
+            registry, target, operation, *args, timeout=timeout, **kwargs
+        )
+
+    async def recording_remove(path: Path) -> None:
+        removed_paths.append(path)
+        await real_remove(path)
+
+    monkeypatch.setattr(upgrade_apply_module, "call_provider", recording_call_provider)
+    monkeypatch.setattr(aiofiles.os, "remove", recording_remove)
+
+    with pytest.raises(StreamFetchError, match="connection reset"):
+        await apply_candidate(_candidate(provider), index_store=store)
+
+    assert len(open_kwargs) == 1
+    assert "quality" not in open_kwargs[0]
+    assert len(removed_paths) == 1
+    removed = removed_paths[0]
+    assert removed.parent == dest.parent
+    assert removed.name.startswith("track.mp3.part-")
+    token = removed.name.removeprefix("track.mp3.part-")
+    assert len(token) == 8
+    assert all(char in "0123456789abcdef" for char in token)
+    assert dest.read_bytes() == b"old-bytes"
+    assert _parts(downloads) == []
