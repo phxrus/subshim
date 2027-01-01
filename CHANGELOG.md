@@ -11,6 +11,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   (item 415, PR #557).
 
 ### Fixed
+- `getSong` now accepts the kind-first provider-qualified ID form
+  `song:<provider>:<id>` (and `track:<provider>:<id>`) consistently across
+  providers, routing to the named provider with the raw external ID like
+  `<provider>:song:<id>`, `<provider>:<id>` and bare IDs (item 420, PR #562).
 - Debug-level log field values are now capped at 2048 characters: oversized
   strings and structured provider payloads are truncated with a marker that
   includes the original length, while small values and secret masking are
