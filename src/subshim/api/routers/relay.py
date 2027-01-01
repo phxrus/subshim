@@ -24,6 +24,7 @@ from subshim.api.models import (
     SubsonicResponseBase,
 )
 from subshim.api.relay_info import (
+    RELAYED_PROVIDER_ID,
     endpoint_name,
     normalize_envelope,
     response_kind,
@@ -362,6 +363,25 @@ def _should_degrade_for_status(path: str, status_code: int) -> bool:
     return status_code == 410 and endpoint in _DEGRADED_GONE_ENDPOINTS
 
 
+def _is_provider_scoped_artist_id(value: str) -> bool:
+    """Return whether ``value`` is a canonical non-relayed provider artist ID."""
+    provider, sep, remainder = value.partition(":")
+    if not sep or not provider or provider == RELAYED_PROVIDER_ID:
+        return False
+    kind, kind_sep, external = remainder.partition(":")
+    return kind_sep == ":" and kind == "artist" and bool(external)
+
+
+def _is_provider_scoped_artist_info_request(path: str, query: str) -> bool:
+    """Return whether the request targets a provider-scoped getArtistInfo2 ID."""
+    if endpoint_name(path) != "getArtistInfo2":
+        return False
+    return any(
+        key == "id" and _is_provider_scoped_artist_id(value)
+        for key, value in parse_qsl(query, keep_blank_values=True)
+    )
+
+
 def _degraded_empty_response(path: str, request: Request) -> Response | None:
     """Return a valid empty success envelope for optional relayed endpoints.
 
@@ -405,6 +425,10 @@ def _breaker_open_response(path: str, request: Request) -> Response:
 @router.api_route("/rest/{path:path}", methods=_METHODS)
 async def relay(request: Request, path: str) -> Response:
     """Relay an unknown `/rest/*` request to the configured Subsonic upstream."""
+    if _is_provider_scoped_artist_info_request(path, request.url.query):
+        degraded = _degraded_empty_response(path, request)
+        if degraded is not None:
+            return degraded
     upstream = _select_upstream()
     if upstream is None or not upstream.url:
         degraded = _degraded_empty_response(path, request)

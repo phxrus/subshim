@@ -6,7 +6,7 @@ import json
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any, cast
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, urlencode
 from xml.etree import ElementTree as ET
 
 import httpx
@@ -689,7 +689,6 @@ async def test_relay_maps_canonical_artist_id_to_upstream(
         ("getArtistInfo2", "id=subsonic_upstream%3Aartist%3Aar-1", "ar-1"),
         ("getArtistInfo2.view", "id=subsonic_upstream%3Aartist%3Aar-1", "ar-1"),
         ("getArtistInfo2", "id=ar-1", "ar-1"),
-        ("getArtistInfo2", "id=yandex%3Aartist%3A1", "yandex:artist:1"),
         ("getAlbumInfo2", "id=subsonic_upstream%3Aalbum%3Aal-1", "al-1"),
         ("getAlbumInfo2.view", "id=subsonic_upstream%3Aalbum%3Aal-1", "al-1"),
         ("getAlbumInfo2", "id=subsonic_upstream%3Asong%3Atr-1", "tr-1"),
@@ -720,6 +719,87 @@ async def test_relay_info_endpoint_request_id_mapping(
     assert response.status_code == 200
     assert state.requests[0].url.params["id"] == expected_id
     assert await _body(response) == payload
+
+
+@pytest.mark.parametrize(
+    "artist_id",
+    [
+        "zvuk:artist:201599",
+        "zvuk:artist:42",
+        "yandex:artist:123",
+        "kion:artist:456",
+    ],
+)
+@pytest.mark.parametrize(
+    ("path", "response_format"),
+    [
+        ("getArtistInfo2", "json"),
+        ("getArtistInfo2.view", "xml"),
+    ],
+)
+async def test_relay_artist_info2_degrades_for_provider_scoped_artist(
+    monkeypatch: pytest.MonkeyPatch,
+    artist_id: str,
+    path: str,
+    response_format: str,
+) -> None:
+    state = _Stub(
+        b'{"subsonic-response":{"status":"failed","version":"1.16.1",'
+        b'"error":{"code":70,"message":"data not found"}}}'
+    )
+    _patch(monkeypatch, state)
+
+    response = await relay_module.relay(
+        _request(path, urlencode({"id": artist_id, "f": response_format})),
+        path,
+    )
+
+    assert state.requests == []
+    assert response.status_code == 200
+    if response_format == "xml":
+        assert response.headers["content-type"].startswith("application/xml")
+        root = ET.fromstring(bytes(response.body))  # noqa: S314 - server XML
+        assert root.findtext("status") == "ok"
+        assert root.find("artistInfo2") is not None
+        assert root.find("error") is None
+    else:
+        envelope = json.loads(bytes(response.body))["subsonic-response"]
+        assert envelope["status"] == "ok"
+        assert envelope["artistInfo2"] == {}
+        assert "error" not in envelope
+
+
+@pytest.mark.parametrize(
+    ("artist_id", "upstream_id"),
+    [
+        ("missing", "missing"),
+        ("zvuk:artist:", "zvuk:artist:"),
+        ("zvuk:album:42", "zvuk:album:42"),
+        ("zvuk:song:42", "zvuk:song:42"),
+    ],
+)
+async def test_relay_artist_info2_unknown_artist_ids_keep_code_70(
+    monkeypatch: pytest.MonkeyPatch,
+    artist_id: str,
+    upstream_id: str,
+) -> None:
+    body = (
+        b'{"subsonic-response":{"status":"failed","version":"1.16.1",'
+        b'"error":{"code":70,"message":"data not found"}}}'
+    )
+    state = _Stub(body)
+    _patch(monkeypatch, state)
+
+    response = await relay_module.relay(
+        _request("getArtistInfo2", urlencode({"id": artist_id, "f": "json"})),
+        "getArtistInfo2",
+    )
+
+    assert state.requests[0].url.params["id"] == upstream_id
+    envelope = json.loads(await _body(response))["subsonic-response"]
+    assert envelope["status"] == "failed"
+    assert envelope["error"]["code"] == 70
+    assert envelope["error"]["message"] == "data not found"
 
 
 async def test_relay_album_info_keeps_response_bytes_unchanged(
