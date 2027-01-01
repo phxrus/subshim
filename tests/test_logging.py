@@ -368,8 +368,62 @@ def test_configured_secrets_preserve_json_and_query_field_names(
     assert (
         redact_text('trace back "user_secret": invalid') == 'trace back "***": invalid'
     )
-    assert redact_text("note prefix_user_secret_suffix") == "note prefix_***_suffix"
-    assert redact_text("token scope x_user_secret") == "token scope x_***"
+    assert redact_text("note prefix_user_secret_suffix") == (
+        "note prefix_user_secret_suffix"
+    )
+    assert redact_text("token scope x_user_secret") == "token scope x_user_secret"
+    assert redact_text("note prefix:user_secret:suffix") == "note prefix:***:suffix"
+    assert redact_text("token scope (user_secret)") == "token scope (***)"
+
+
+def test_configured_secrets_preserve_client_user_field_names(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SUBSHIM_CLIENT_USER", "user")
+    monkeypatch.setenv("SUBSHIM_CLIENT_PASS", "real-client-pass")
+    settings = Settings(
+        upstreams=[
+            UpstreamConfig(
+                name="up",
+                type="subsonic",
+                url="https://up.example",
+                username="user",
+                password="real_password",
+                token="real-token",
+                extra={"api_key": "real-api-key"},
+            )
+        ],
+        _env_file=None,  # type: ignore[call-arg]
+    )
+    monkeypatch.setattr(config_module, "settings", settings)
+
+    message = (
+        "hosted_user=False made_for_user=None user_info=ok x_user=1 "
+        "user_account=acct available_for_premium_users=true x-user=1 "
+        "user.name=name prefix_user_suffix "
+        "login user: real_password, token real-token, key real-api-key "
+        "client real-client-pass."
+    )
+    redacted = redact_text(message)
+    for preserved in (
+        "hosted_user=False",
+        "made_for_user=None",
+        "user_info=ok",
+        "x_user=1",
+        "user_account=acct",
+        "available_for_premium_users=true",
+        "x-user=1",
+        "user.name=name",
+        "prefix_user_suffix",
+    ):
+        assert preserved in redacted
+    assert "hosted_***" not in redacted
+    for secret in ("real_password", "real-token", "real-api-key", "real-client-pass"):
+        assert secret not in redacted
+    assert "login ***: ***, token ***, key *** client ***." in redacted
+    assert redact_text("connected as user, user. and 'user'") == (
+        "connected as ***, ***. and '***'"
+    )
 
 
 def test_configured_secrets_preserve_structlog_field_names(
