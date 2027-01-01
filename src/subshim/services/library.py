@@ -1870,38 +1870,52 @@ class LibraryService:
             update={"id": canonical_entity_id(artist.id, "artist")}
         )
 
+    async def _fetch_starred(self, provider: MusicProvider) -> SearchResult:
+        return cast(
+            SearchResult,
+            await call_metadata(self._registry, provider, "get_starred_all"),
+        )
+
     async def get_starred(self) -> SearchResult:
-        """Starred tracks/albums/artists from upstream providers plus local flags."""
+        """Starred tracks/albums/artists from upstream providers plus local flags.
+
+        STARRED providers are queried in parallel; results are merged in
+        registry order with first-occurrence-wins deduplication. A failed
+        provider is skipped with a warning, and local flags are always included
+        even when every provider fails.
+        """
         result = SearchResult()
         seen_tracks: set[str] = set()
         seen_albums: set[str] = set()
         seen_artists: set[str] = set()
 
-        for provider in self._registry.all():
-            if not self._has_capability(provider, ProviderFeature.STARRED):
-                continue
-            try:
-                upstream = cast(
-                    SearchResult,
-                    await call_metadata(self._registry, provider, "get_starred_all"),
-                )
-            except Exception as exc:  # noqa: BLE001 - fall back to local flags
+        providers = [
+            provider
+            for provider in self._registry.all()
+            if self._has_capability(provider, ProviderFeature.STARRED)
+        ]
+        outcomes = await asyncio.gather(
+            *(self._fetch_starred(provider) for provider in providers),
+            return_exceptions=True,
+        )
+        for provider, outcome in zip(providers, outcomes, strict=True):
+            if isinstance(outcome, BaseException):
                 logger.warning(
                     "get_starred_provider_failed",
                     provider=provider.id,
-                    error=str(exc) or type(exc).__name__,
+                    error=str(outcome) or type(outcome).__name__,
                 )
                 continue
-            for track in upstream.tracks:
+            for track in outcome.tracks:
                 if track.id not in seen_tracks:
                     seen_tracks.add(track.id)
                     result.tracks.append(track)
-            for album in upstream.albums:
+            for album in outcome.albums:
                 normalized = self._upstream_album(provider.id, album)
                 if normalized.id not in seen_albums:
                     seen_albums.add(normalized.id)
                     result.albums.append(normalized)
-            for artist in upstream.artists:
+            for artist in outcome.artists:
                 normalized_artist = self._upstream_artist(provider.id, artist)
                 if normalized_artist.id not in seen_artists:
                     seen_artists.add(normalized_artist.id)
