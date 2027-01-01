@@ -11,6 +11,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   (item 415, PR #557).
 
 ### Fixed
+- Configured-secret log redaction no longer treats underscores or
+  identifier-joining hyphens and dots as token boundaries, so unrelated field
+  names containing the configured client username (`hosted_user`,
+  `made_for_user`, `user_info`, `x_user`, `user_account`,
+  `available_for_premium_users`) stay intact while standalone secret values
+  are still masked (item 416, PR #558).
 - `search3` song entries now receive persisted enrichment from stored library
   mappings, so enrichment-sourced `isrc` and `musicBrainzId` reach live search
   results; provider-sourced values still take precedence and invalid or empty

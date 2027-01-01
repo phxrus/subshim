@@ -348,15 +348,38 @@ def _protected_key_spans(text: str) -> list[tuple[int, int]]:
     return spans
 
 
+def _is_word_char(char: str) -> bool:
+    return char == "_" or char.isalnum()
+
+
+def _continues_identifier(text: str, index: int, step: int) -> bool:
+    """Return True when ``text`` at ``index`` continues an identifier word.
+
+    Identifier words use Unicode letters/digits and ``_``. Hyphen and dot also
+    continue a word when they join it to another word character, so ``x-user``
+    and ``user.name`` stay intact while trailing sentence punctuation such as
+    ``user.`` or ``user,`` still delimits a standalone secret.
+    """
+    while 0 <= index < len(text) and text[index] in "-.":
+        index += step
+    if not 0 <= index < len(text):
+        return False
+    return _is_word_char(text[index])
+
+
 def _replace_configured_secret(text: str, secret: str) -> str:
-    prefix = r"(?<![^\W_])" if re.match(r"[^\W_]", secret[0]) else ""
-    suffix = r"(?![^\W_])" if re.match(r"[^\W_]", secret[-1]) else ""
-    pattern = re.compile(rf"{prefix}{re.escape(secret)}{suffix}")
+    pattern = re.compile(re.escape(secret))
     spans = _protected_key_spans(text)
+    check_prefix = _is_word_char(secret[0])
+    check_suffix = _is_word_char(secret[-1])
 
     def replace(match: re.Match[str]) -> str:
         start, end = match.span()
         if any(left <= start and end <= right for left, right in spans):
+            return match.group(0)
+        if check_prefix and start > 0 and _continues_identifier(text, start - 1, -1):
+            return match.group(0)
+        if check_suffix and end < len(text) and _continues_identifier(text, end, 1):
             return match.group(0)
         return "***"
 
