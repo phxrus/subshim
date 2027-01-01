@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import shutil
 import time
 from collections.abc import Awaitable, Callable, Iterable
@@ -51,6 +52,9 @@ from subshim.services.id_resolution import (
 logger = structlog.get_logger()
 
 GENRE_ALBUM_LIST_SIZE = 10000
+_GENRE_CACHE_PROVIDER = "__aggregate__"
+_GENRE_CACHE_ENTITY_TYPE = "genres"
+_GENRE_CACHE_EXTERNAL_ID = "all"
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,6 +96,55 @@ def aggregate_genres(albums: Iterable[Album]) -> list[GenreSummary]:
         grouped.values(),
         key=lambda summary: (-summary.album_count, summary.value.casefold()),
     )
+
+
+def _encode_genre_cache(genres: list[GenreSummary]) -> str:
+    """Serialize aggregated genres for the metadata cache."""
+    return json.dumps(
+        [
+            {
+                "value": genre.value,
+                "song_count": genre.song_count,
+                "album_count": genre.album_count,
+            }
+            for genre in genres
+        ],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+
+
+def _decode_genre_cache(payload: str) -> list[GenreSummary] | None:
+    """Decode a cached genre payload; malformed payloads return None."""
+    try:
+        raw = json.loads(payload)
+    except ValueError:
+        return None
+    if not isinstance(raw, list):
+        return None
+    genres: list[GenreSummary] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            return None
+        value = item.get("value")
+        song_count = item.get("song_count")
+        album_count = item.get("album_count")
+        if (
+            not isinstance(value, str)
+            or not isinstance(song_count, int)
+            or isinstance(song_count, bool)
+            or not isinstance(album_count, int)
+            or isinstance(album_count, bool)
+        ):
+            return None
+        genres.append(
+            GenreSummary(
+                value=value,
+                song_count=song_count,
+                album_count=album_count,
+            )
+        )
+    return genres
 
 
 def _qualify_cover(provider_id: str, cover_url: str | None) -> str | None:
@@ -1232,9 +1285,30 @@ class LibraryService:
         When ``music_folder_ids`` is provided, only matching registered
         providers participate (music folder ids are provider ids).
         """
+        albums, _ = await self._get_album_list_with_failures(
+            list_type,
+            size=size,
+            offset=offset,
+            from_year=from_year,
+            to_year=to_year,
+            music_folder_ids=music_folder_ids,
+        )
+        return albums
+
+    async def _get_album_list_with_failures(
+        self,
+        list_type: str,
+        *,
+        size: int = 10,
+        offset: int = 0,
+        from_year: int | None = None,
+        to_year: int | None = None,
+        music_folder_ids: Iterable[str] | None = None,
+    ) -> tuple[list[Album], list[str]]:
+        """Aggregate album lists and report failed participant ids."""
         participants = self._aggregation_participants(music_folder_ids)
         if not participants:
-            return []
+            return [], []
 
         outcomes = await asyncio.gather(
             *(
@@ -1269,18 +1343,45 @@ class LibraryService:
 
         self._raise_if_all_failed(failures, len(participants))
         albums = _round_robin_interleave(album_lists)
-        return albums[: max(size, 0)]
+        return albums[: max(size, 0)], failures
 
     async def get_genres(self) -> list[GenreSummary]:
         """Aggregated genres (getGenres) derived from the album list.
 
         Collects albums through the existing aggregated album-list path
         (alphabeticalByName, large size) and groups them by casefolded genre.
+        Results from a fully successful aggregation (no provider failures) are
+        cached in the storage metadata cache for ``storage.metadata_cache_ttl``
+        seconds (a non-positive TTL disables the cache). Partial failures are
+        not cached so the next call retries. Repeated calls and warm restarts
+        within the TTL avoid the provider fan-out; a cold miss remains bound by
+        provider latency.
         """
-        albums = await self.get_album_list(
+        ttl_seconds = get_settings().storage.metadata_cache_ttl
+        if ttl_seconds > 0:
+            cached = await self._storage.cache_get(
+                _GENRE_CACHE_PROVIDER,
+                _GENRE_CACHE_ENTITY_TYPE,
+                _GENRE_CACHE_EXTERNAL_ID,
+            )
+            if cached is not None:
+                genres = _decode_genre_cache(cached)
+                if genres is not None:
+                    return genres
+                logger.debug("get_genres_cache_invalid")
+        albums, failures = await self._get_album_list_with_failures(
             "alphabeticalByName", size=GENRE_ALBUM_LIST_SIZE, offset=0
         )
-        return aggregate_genres(albums)
+        genres = aggregate_genres(albums)
+        if ttl_seconds > 0 and not failures:
+            await self._storage.cache_set(
+                _GENRE_CACHE_PROVIDER,
+                _GENRE_CACHE_ENTITY_TYPE,
+                _GENRE_CACHE_EXTERNAL_ID,
+                _encode_genre_cache(genres),
+                ttl_seconds,
+            )
+        return genres
 
     async def get_albums_by_genre(
         self,
