@@ -15,6 +15,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `song:<provider>:<id>` (and `track:<provider>:<id>`) consistently across
   providers, routing to the named provider with the raw external ID like
   `<provider>:song:<id>`, `<provider>:<id>` and bare IDs (item 420, PR #562).
+- `getGenres` results are now cached in the SQLite metadata cache for
+  `storage.metadata_cache_ttl` seconds (default 3600) only when the aggregated
+  album-list call completed with no provider failures; partial failures are
+  not cached so the next call retries, while a non-positive TTL disables the
+  cache and malformed cache payloads are treated as misses. Repeated calls and
+  warm restarts within the TTL avoid the provider album-list fan-out; the
+  first cold call remains bound by provider album-list latency
+  (item 398, PR #561).
 - Debug-level log field values are now capped at 2048 characters: oversized
   strings and structured provider payloads are truncated with a marker that
   includes the original length, while small values and secret masking are
