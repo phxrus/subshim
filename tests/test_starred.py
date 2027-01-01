@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Generator
 from pathlib import Path
+from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -13,8 +15,14 @@ from fastapi.testclient import TestClient
 
 from subshim.api.main import get_app
 from subshim.core.models import Album, Artist, Track
-from subshim.core.provider import MusicProvider
+from subshim.core.provider import (
+    MusicProvider,
+    ProviderFeature,
+    ProviderRegistry,
+    SearchResult,
+)
 from subshim.core.storage import TrackMapping
+from subshim.services.library import LibraryService
 from subshim.storage.sqlite import SQLiteTrackIndex
 
 
@@ -354,3 +362,133 @@ def test_legacy_starred_has_artist_and_album_lists(
     assert "album" in data["starred"]
     assert "song" in data["starred"]
     assert [s["id"] for s in data["starred"]["song"]] == ["mock:1"]
+
+
+def _starred_track(track_id: str, provider: str = "p1") -> Track:
+    return Track(id=track_id, provider=provider, title=track_id, artist="Artist")
+
+
+def _starred_provider(
+    provider_id: str,
+    tracks: list[Track] | None = None,
+    *,
+    error: Exception | None = None,
+    delay: float = 0.0,
+    barrier: asyncio.Event | None = None,
+    expected: int = 1,
+    started: list[str] | None = None,
+    starred: bool = True,
+) -> MusicProvider:
+    provider = MagicMock(spec=MusicProvider)
+    provider.id = provider_id
+    provider.capabilities = (
+        frozenset({ProviderFeature.STARRED}) if starred else frozenset()
+    )
+
+    async def _get_starred_all() -> SearchResult:
+        if started is not None:
+            started.append(provider_id)
+            if barrier is not None and len(started) == expected:
+                barrier.set()
+        if barrier is not None:
+            await asyncio.wait_for(barrier.wait(), timeout=0.5)
+        if delay:
+            await asyncio.sleep(delay)
+        if error is not None:
+            raise error
+        return SearchResult(tracks=list(tracks or []))
+
+    provider.get_starred_all = AsyncMock(side_effect=_get_starred_all)
+    return cast(MusicProvider, provider)
+
+
+def _starred_library(
+    providers: list[MusicProvider],
+    local: list[TrackMapping] | None = None,
+) -> LibraryService:
+    registry = ProviderRegistry()
+    for index, provider in enumerate(providers):
+        registry.register(provider, default=index == 0)
+    storage = MagicMock()
+    storage.list_starred = AsyncMock(return_value=local or [])
+    storage.list_starred_albums = AsyncMock(return_value=[])
+    storage.list_starred_artists = AsyncMock(return_value=[])
+    return LibraryService(registry, cast(Any, storage))
+
+
+async def test_get_starred_fans_out_concurrently_in_provider_order() -> None:
+    started: list[str] = []
+    barrier = asyncio.Event()
+    p1 = _starred_provider(
+        "p1",
+        [_starred_track("p1:a"), _starred_track("p1:b")],
+        delay=0.12,
+        barrier=barrier,
+        expected=3,
+        started=started,
+    )
+    p2 = _starred_provider(
+        "p2",
+        [_starred_track("p1:b", "p2"), _starred_track("p2:c", "p2")],
+        delay=0.06,
+        barrier=barrier,
+        expected=3,
+        started=started,
+    )
+    p3 = _starred_provider(
+        "p3",
+        [_starred_track("p3:d", "p3")],
+        delay=0.02,
+        barrier=barrier,
+        expected=3,
+        started=started,
+    )
+    library = _starred_library([p1, p2, p3])
+
+    started_at = time.perf_counter()
+    result = await library.get_starred()
+    elapsed = time.perf_counter() - started_at
+
+    assert sorted(started) == ["p1", "p2", "p3"]
+    assert elapsed < 0.35
+    assert [t.id for t in result.tracks] == ["p1:a", "p1:b", "p2:c", "p3:d"]
+
+
+async def test_get_starred_partial_failure_keeps_successful_and_local() -> None:
+    failed = _starred_provider("failed", error=RuntimeError("boom"), delay=0.01)
+    p1 = _starred_provider("p1", [_starred_track("p1:1")])
+    p2 = _starred_provider("p2", [_starred_track("p2:1", "p2")], delay=0.05)
+    library = _starred_library([p1, failed, p2], local=[_mapping("9")])
+
+    result = await library.get_starred()
+
+    assert [t.id for t in result.tracks] == ["p1:1", "p2:1", "mock:9"]
+
+
+async def test_get_starred_all_providers_fail_returns_local_flags() -> None:
+    p1 = _starred_provider("p1", error=RuntimeError("p1 down"))
+    p2 = _starred_provider("p2", error=RuntimeError("p2 down"))
+    library = _starred_library([p1, p2], local=[_mapping("9")])
+
+    result = await library.get_starred()
+
+    assert [t.id for t in result.tracks] == ["mock:9"]
+    assert result.albums == []
+    assert result.artists == []
+
+
+async def test_get_starred_empty_participants_and_local_flags() -> None:
+    started: list[str] = []
+    plain = _starred_provider(
+        "plain",
+        error=AssertionError("non-STARRED provider must not be called"),
+        started=started,
+        starred=False,
+    )
+    with_local = _starred_library([plain], local=[_mapping("9")])
+
+    result = await with_local.get_starred()
+
+    assert [t.id for t in result.tracks] == ["mock:9"]
+    assert started == []
+    assert await _starred_library([]).get_starred() == SearchResult()

@@ -11,6 +11,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   (item 415, PR #557).
 
 ### Fixed
+- `getStarred2`/`getStarred` now query `STARRED` providers in parallel while
+  merging tracks/albums/artists in provider configuration order with
+  first-occurrence-wins deduplication; partial provider failures are skipped
+  with a warning and all-provider failure still falls back to local flags
+  (item 422).
 - Relayed `getArtistInfo2` now returns a degraded empty `artistInfo2`
   envelope instead of upstream code 70 for canonical artist IDs belonging to
   non-relayed providers such as `zvuk:artist:201599`, `yandex:artist:*` and
