@@ -4,6 +4,7 @@ Status: Accepted
 Date: 2026-12-28
 Deciders: owner (items 177, 178)
 Amended: 2026-12-30 (owner-approved fair round-robin aggregation interleaving, item 224)
+Amended: 2027-01-02 (owner-approved TTL metadata cache for getArtists/getAlbumArtists, item 344)
 Related: docs/adr/0007-provider-selection.md;
 docs/adr/0016-provider-contract-semantics.md;
 docs/adr/0017-provider-capability-method-map.md;
@@ -107,9 +108,12 @@ artists are preserved.
   as on the other native browse endpoints.
 - Ordering is deterministic: letter first (A-Z, then `#` as today), then
   casefolded artist name, then canonical artist id.
-- Aggregation is per request. There is no new response schema, no new
-  cross-request artist cache, and the existing provider cache and circuit
-  breaker stay unchanged.
+- There is no new response schema, and the existing provider cache, singleflight,
+  and circuit breaker behavior stay unchanged. Aggregated results for `getArtists`
+  and `getAlbumArtists` are cached in the existing SQLite `metadata_cache` under
+  the 2027-01-02 amendment below (fully successful unfiltered requests only;
+  TTL-based invalidation; no new config key, plugin, provider, or response
+  contract).
 
 ### 7. Constraints
 
@@ -144,7 +148,9 @@ ordering; JSON, XML, and `.view` envelopes with empty `ignoredArticles`.
   `getArtist` / cover requests through the existing ADR-0007 / ADR-0033
   provider-prefix rules. Same-name artists across providers appear separately
   until a future cross-provider merge design (out of scope for 1.8.0).
-- No new plugin, provider, config, cache, or response contract is required.
+- No new plugin, provider, config key, cache subsystem, or response contract is
+  required. Under the 2027-01-02 amendment, the existing SQLite metadata cache
+  and `storage.metadata_cache_ttl` are reused for aggregated artist lists.
 
 ## Deferred / out of 1.8.0
 
@@ -208,3 +214,65 @@ unchanged.
   participants instead of filling from the highest-priority provider first.
 - Pagination across multiple participants remains approximate (ADR-0026),
   and exact for a single participant.
+
+## Amendment 2027-01-02: TTL metadata cache for artist aggregation
+
+Status: Accepted (owner-approved 2027-01-02; item 344)
+
+Owner decision (2027-01-02): revise ADR-0034 to record the accepted TTL
+metadata cache for `getArtists` and `getAlbumArtists` aggregation results. This
+amendment supersedes the original per-request-only statement in section 6
+("Aggregation is per request. There is no new response schema, no new
+cross-request artist cache, and the existing provider cache and circuit breaker
+stay unchanged.") and the "No new plugin, provider, config, cache, or response
+contract is required" sentence in Consequences. The original 1.8.0 aggregation
+decision and the 2026-12-30 interleaving amendment remain otherwise unchanged.
+
+### Amended rules
+
+- **Cache location and keys.** Fully successful, unfiltered aggregation results
+  for `getArtists` and `getAlbumArtists` are cached in the existing SQLite
+  `metadata_cache` table for `storage.metadata_cache_ttl` seconds (default
+  3600). The cache keys are `("__aggregate__", "artists", "all")` for
+  `getArtists` and `("__aggregate__", "album_artists", "all")` for
+  `getAlbumArtists`, so the two envelopes do not collide.
+- **Eligibility and failure behavior.** Only responses where every participant
+  completed with no provider failures are cached. Partial provider failures
+  still return the successful subset in a normal `status: ok` envelope as
+  before, but are not cached so the next request retries the providers. When
+  all providers fail, the existing failed-envelope behavior (raising
+  `ProviderUnavailableError` and returning the existing Subsonic error) is
+  unchanged and nothing is written to the cache.
+- **Filtered requests.** Requests with `music_folder_ids` are not cached and
+  bypass the cache read/write path, so filtered results cannot collide with the
+  unfiltered aggregate keys.
+- **Payload validation.** Cached payloads are decoded strictly and validated as
+  expected artist-index JSON (`list` of objects with `name` and `artists`
+  matching the `Artist` model). Malformed, invalid, or wrong-type cached
+  payloads are treated as cache misses and refreshed from the providers.
+- **TTL and invalidation.** `storage.metadata_cache_ttl` controls both the cache
+  lifetime and expiration; a non-positive TTL disables cache reads and writes.
+  Invalidation is TTL-based only: artist data comes from provider APIs and
+  upstream library changes, and no local mutation endpoint changes artist
+  lists, so no additional invalidation hook or config key is added. Upstream
+  changes become visible within the TTL window (or after expiry/restart).
+- **Preserved behavior.** The existing concurrent `asyncio.gather` fan-out,
+  per-provider `call_metadata_timed` singleflight, provider cache, circuit
+  breaker, participant selection, per-provider role filtering, canonical-id
+  deduplication, deterministic ordering, and JSON/XML response contracts stay
+  unchanged. Cold cache misses still fan out concurrently; only repeat requests
+  within the TTL skip provider calls.
+
+### Constraints
+
+- No new configuration key, plugin, provider, ABC/capability, dependency, or
+  Subsonic response contract is introduced. The existing
+  `storage.metadata_cache_ttl` setting and `metadata_cache` table are reused.
+
+### Consequences
+
+- Repeat `getArtists`/`getAlbumArtists` calls and warm restarts within the TTL
+  avoid the provider fan-out; the first cold call remains provider-latency
+  bound.
+- Staleness is bounded by `storage.metadata_cache_ttl` (default one hour); the
+  cache does not detect upstream changes before TTL expiry.
