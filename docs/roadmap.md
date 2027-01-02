@@ -1723,9 +1723,13 @@ Releases:
 
 - subshim v1.15.0 @ `2acd5af` (PyPI + GitHub Releases published 2027-01-01).
 
-## Milestone 1.16.0 - subshim-doctor - IN PROGRESS
+## Milestone 1.16.0 - subshim-doctor - DONE
 
-Status: IN PROGRESS. Opened 2027-01-01 after the 1.15.0 release; owner
+Status: DONE. Scope complete and releases prepared 2027-01-02; core not yet
+tagged or released. Release: subshim-doctor v0.1.0 (dry-run only) released
+2027-01-02; core 1.16.0 release prepared (`## [1.16.0] - 2027-01-02` in
+CHANGELOG); tag/PyPI record to follow in post-tag record PR (item 431)
+after owner go-ahead. Opened 2027-01-01 after the 1.15.0 release; owner
 approved subshim-doctor as a separate repo `phxrus/subshim-doctor` and its
 roadmap slot 1.16.0 after 1.15.0.
 
@@ -1773,6 +1777,72 @@ approval; docs-only PRs via the docs-only exception; tests + docs;
 platform-neutral path handling (doctor touches paths/real paths —
 POSIX/Windows path strings, `PurePosixPath`/`PureWindowsPath`, tests for
 both).
+
+Completion record (2027-01-02):
+
+- Scope/decision: owner decisions 2027-01-02 (items 423/424): close 1.16.0
+  now; subshim-doctor 0.1.0 is dry-run only and `--apply` stays gated on
+  live identifier coverage > 0; release yandex 0.6.8 and kion 0.2.4 and pin
+  them in core; core 1.16.0 is a standard release; 1.17.0 covers identifier
+  coverage + doctor `--apply`; release-build coverage gate is N/700 > 0
+  with per-track fail-closed replace/skip; doctor 0.1.0 channel is tag +
+  GitHub Release (PyPI deferred).
+- Doctor: `subshim-doctor` v0.1.0 released 2027-01-02 at
+  `97684d9fe7b0e79af44c4a4dbe290747a3d54577` (annotated tag `v0.1.0` tag
+  object `2680607ffcc3fa6b6df7da6a1fa525f0170cd3e9`); GitHub Release
+  https://github.com/phxrus/subshim-doctor/releases/tag/v0.1.0 published
+  2027-01-02T12:13:45Z. Dry-run only: `--apply`/replacement is not
+  implemented and remains gated on live identifier coverage > 0.
+- Core scope items complete: item 414 (PR #556), item 415 (PR #557),
+  item 416 (PR #558), item 408 (PR #559), item 397 (PR #560), item 398
+  (PR #561), item 420 (PR #562), item 419 (PR #563), item 418 (PR #564),
+  item 422 (PR #565), item 344 (PR #566), item 390 (PR #567), item 427
+  (PR #568). Provider releases yandex 0.6.8 and kion 0.2.4 carry the item
+  417 quality-selection fix and are pinned in core by #568.
+- Accepted ADR revisions: ADR-0011 §3 amendment (provider configuration
+  errors fail startup with `ProviderConfigError`, item 418, owner-approved
+  2027-01-02); ADR-0034 amendment (getArtists/getAlbumArtists aggregation
+  metadata cache, item 344, owner-approved 2027-01-02).
+- Merge SHAs on main:
+  - #556 feat: merge persisted enrichment into search3 results (item 414)
+    — `1ef44a7712f7385b19851c98f62827238c59d245`
+  - #557 feat: read ISRC and MusicBrainz track ID from local tags (item 415)
+    — `f520fac5c17905903307b5a1414c6e0c9872ee57`
+  - #558 fix: keep configured-secret masking out of identifier words
+    (item 416) — `4eef16acc00ee40d00af771c492d2467ee8334ef`
+  - #559 fix: add deterministic tiebreakers to paged track queries
+    (item 408) — `d896eeaaee2ec4e4ed9783214aad259740b651e0`
+  - #560 fix: bound debug-level provider payload logging (item 397) —
+    `c89f9e948e5391dc5dc66993b47f6dc77650b91a`
+  - #561 fix: cache getGenres results in metadata cache (item 398) —
+    `6225a46e34bb6cce7fcf29f58b5181496264a7e6`
+  - #562 fix: accept kind-first provider-qualified song ids (item 420) —
+    `fea1241d48b3ddebb000508fb8f8fdfc4b997eed`
+  - #563 fix: degrade getArtistInfo2 for provider-scoped artists (item 419)
+    — `97ebaaa031519306f42e781eb55aa23f28242e6d`
+  - #564 fix: fail fast on invalid provider configuration (item 418) —
+    `ddb8dfa3f573c1158cc83f7bdc443ed1569dcc7e`
+  - #565 fix: parallelize getStarred2 provider fan-out (item 422) —
+    `bcb7b293a7e35b2e290b6d839cdd24dc6c1c3b53`
+  - #566 fix: cache getArtists aggregation results in metadata cache
+    (item 344) — `8b65066dc9239ecb62a7418f5c3df32307d2fa8f`
+  - #567 fix: map audio/mpeg download filename extension to .mp3
+    (item 390) — `b5df9e52632cb6e088f7e7ec4757256bff0fc3eb`
+  - #568 chore: bump provider pins to yandex 0.6.8 and kion 0.2.4
+    (item 427) — `ddd526fd48768665fbef7a6b914723c22a2e17a1`
+- Verification: every merged code PR head had 7/7 CI green including
+  `windows`; main CI run `53294796176` success and Benchmarks run
+  `53294796182` success on
+  `ddd526fd48768665fbef7a6b914723c22a2e17a1`.
+- Core release: v1.16.0 is prepared (`## [1.16.0] - 2027-01-02` in
+  CHANGELOG); tag, PyPI, GitHub Release and verification record placeholders
+  are to be filled by the post-tag record PR (item 431). Not tagged or
+  released by this PR.
+
+Releases:
+
+- subshim-doctor v0.1.0 @ `97684d9` (GitHub Release published 2027-01-02;
+  dry-run only, `--apply` gated on live coverage > 0).
 
 ## Milestone 1.12.0 - Release provenance and distribution consistency - DONE
 

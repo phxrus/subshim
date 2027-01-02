@@ -4,6 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.16.0] - 2027-01-02
+
 ### Added
 - Local file tag reading now exposes ISRC and MUSICBRAINZ_TRACKID in
   `TagSet` and `LocalProvider` tracks for MP3, FLAC and MP4, so local search3
