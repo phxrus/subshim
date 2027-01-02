@@ -6,11 +6,14 @@ import importlib.metadata
 from typing import Any
 from unittest.mock import MagicMock
 
+import pytest
+
 from subshim.core.provider import ProviderFeature
 from subshim.core.provider_registry import (
     ProviderCandidate,
     ProviderCandidateRegistry,
     ProviderCandidateStatus,
+    ProviderConfigError,
 )
 
 
@@ -57,6 +60,17 @@ def _make_settings(upstreams: list[Any] | None = None) -> MagicMock:
     settings = MagicMock()
     settings.upstreams = upstreams or []
     return settings
+
+
+def _make_upstream(provider: str, quality: str = "LOW") -> MagicMock:
+    upstream = MagicMock()
+    upstream.name = provider
+    upstream.type = provider
+    upstream.default = False
+    upstream.search_target = True
+    upstream.timeout = None
+    upstream.model_dump.return_value = {"extra": {"quality": quality}}
+    return upstream
 
 
 class TestProviderCandidate:
@@ -155,7 +169,9 @@ class TestProviderCandidateRegistry:
                     default=False,
                     search_target=True,
                     timeout=None,
-                    model_dump=MagicMock(return_value={}),
+                    model_dump=MagicMock(
+                        return_value={"extra": {"quality": "MP3_320"}}
+                    ),
                 )
             ]
         )
@@ -169,6 +185,7 @@ class TestProviderCandidateRegistry:
         assert c.status == ProviderCandidateStatus.LOADED
         assert c.declared_plugin_api == "1"
         assert c.source == "subshim-provider-yandex#yandex"
+        provider_class.assert_called_once_with({"extra": {"quality": "MP3_320"}})
 
     async def test_load_discovered_version_mismatch_skipped(self, mocker: Any) -> None:
         """Version mismatch → SKIPPED, code is not loaded."""
@@ -306,6 +323,84 @@ class TestProviderCandidateRegistry:
         assert c.reason == "load_failed"
         assert c.error is not None
         assert "bad token" in c.error
+        core_registry.register.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("provider", "error"),
+        [
+            ("yandex", "Unknown Yandex quality: 'LOW'"),
+            ("kion", "Unknown KION quality: 'LOW'"),
+            ("zvuk", "Zvuk quality must be one of: high, mid, lossless (flac)"),
+        ],
+    )
+    async def test_load_discovered_invalid_quality_fails_fast(
+        self,
+        mocker: Any,
+        provider: str,
+        error: str,
+    ) -> None:
+        """Invalid provider quality raises instead of disabling the provider."""
+        provider_class = MagicMock(side_effect=ValueError(error))
+        ep = _make_entry_point(
+            provider,
+            dist_name=f"subshim-provider-{provider}",
+            provides_extra=["subshim-plugin-api-1"],
+            load_return=provider_class,
+        )
+        mocker.patch(
+            "subshim.core.provider_registry.importlib.metadata.entry_points",
+            return_value=[ep],
+        )
+        settings = _make_settings(upstreams=[_make_upstream(provider)])
+        core_registry = MagicMock()
+        registry = ProviderCandidateRegistry()
+
+        with pytest.raises(ProviderConfigError) as exc_info:
+            await registry.load_discovered(core_registry, settings)
+
+        message = str(exc_info.value)
+        assert f"Provider '{provider}'" in message
+        assert f"upstream '{provider}'" in message
+        assert error in message
+        assert f"SUBSHIM_{provider.upper()}_QUALITY" in message
+        assert "extra.quality" in message
+        assert "MP3_320" in message
+        candidate = registry.get(provider)
+        assert candidate is not None
+        assert candidate.status == ProviderCandidateStatus.FAILED
+        assert candidate.reason == "config_error"
+        assert candidate.error == message
+        core_registry.register.assert_not_called()
+
+    async def test_load_providers_propagates_config_error(self, mocker: Any) -> None:
+        """The startup loader does not swallow a provider config error."""
+        from subshim.api import main as api_main
+
+        provider_class = MagicMock(
+            side_effect=ValueError("Unknown Yandex quality: 'LOW'")
+        )
+        ep = _make_entry_point(
+            "yandex",
+            dist_name="subshim-provider-yandex",
+            provides_extra=["subshim-plugin-api-1"],
+            load_return=provider_class,
+        )
+        mocker.patch(
+            "subshim.core.provider_registry.importlib.metadata.entry_points",
+            return_value=[ep],
+        )
+        settings = _make_settings(upstreams=[_make_upstream("yandex")])
+        core_registry = MagicMock()
+        mocker.patch.object(
+            api_main, "get_provider_registry", return_value=core_registry
+        )
+        mocker.patch.object(api_main, "get_settings", return_value=settings)
+        mocker.patch.object(api_main, "_provider_candidate_registry", None)
+
+        with pytest.raises(ProviderConfigError, match="SUBSHIM_YANDEX_QUALITY"):
+            await api_main._load_providers()
+
+        assert api_main._provider_candidate_registry is None
         core_registry.register.assert_not_called()
 
     async def test_load_discovered_no_config_skipped(self, mocker: Any) -> None:

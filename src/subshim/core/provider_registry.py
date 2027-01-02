@@ -2,8 +2,11 @@
 
 Tracks every candidate with its fields: name, id, source, declared
 plugin-api version, status, reason, error text.
-A failure during import or initialization does not break startup - the
-candidate is given the status ``failed`` together with the error text.
+A failure during import or non-configuration initialization does not break
+startup - the candidate is given the status ``failed`` together with the
+error text. A provider rejecting its configuration with ``ValueError`` during
+initialization raises :class:`ProviderConfigError` instead, so invalid
+operator settings fail fast with an actionable message.
 """
 
 from __future__ import annotations
@@ -27,8 +30,13 @@ from subshim.core.provider import (
 from subshim.core.provider import (
     ProviderRegistry as CoreProviderRegistry,
 )
+from subshim.core.quality import QUALITY_NAMES
 
 logger = logging.getLogger(__name__)
+
+
+class ProviderConfigError(ValueError):
+    """A provider rejected its configuration during initialization."""
 
 
 class ProviderCandidateStatus(str, Enum):  # noqa: UP042 - keeps Enum.__str__
@@ -61,6 +69,29 @@ class ProviderCandidate:
     error: str | None = None
 
 
+def _provider_config_error_message(
+    provider_name: str,
+    upstream_config: Any,
+    exc: ValueError,
+) -> str:
+    upstream_name = getattr(upstream_config, "name", None) or provider_name
+    env_prefix = f"SUBSHIM_{provider_name.upper().replace('-', '_')}_"
+    detail = str(exc).strip().rstrip(".") or type(exc).__name__
+    message = (
+        f"Provider '{provider_name}' has invalid configuration for upstream "
+        f"'{upstream_name}': {detail}. Check the upstream config and the "
+        f"{env_prefix}* environment variables"
+    )
+    if "quality" in detail.lower():
+        known = ", ".join(sorted(QUALITY_NAMES))
+        message += (
+            f"; quality is set via upstream extra.quality or "
+            f"{env_prefix}QUALITY (core quality names: {known}; "
+            "provider-specific aliases may also be accepted)"
+        )
+    return message + "."
+
+
 class ProviderCandidateRegistry:
     """Registry of provider candidates with load isolation."""
 
@@ -90,8 +121,10 @@ class ProviderCandidateRegistry:
         ProviderCandidate is created with the fields name, id, source,
         declared plugin-api version, status, reason. Built-in candidates
         and those whose version passed the check are instantiated; an
-        exception during import or initialization does not break startup -
-        the candidate is given the status ``failed`` with the error text.
+        exception during import or non-configuration initialization does not
+        break startup - the candidate is given the status ``failed`` with the
+        error text. A ``ValueError`` during provider initialization is an
+        invalid configuration and raises :class:`ProviderConfigError`.
         """
         from subshim.api.main import canonical_provider_type
 
@@ -152,7 +185,14 @@ class ProviderCandidateRegistry:
                     )
                     continue
 
-                provider = provider_class(upstream_config.model_dump())
+                try:
+                    provider = provider_class(upstream_config.model_dump())
+                except ValueError as exc:
+                    raise ProviderConfigError(
+                        _provider_config_error_message(
+                            entry_point.name, upstream_config, exc
+                        )
+                    ) from exc
 
                 # Validate the capabilities the provider declares.
                 declared_caps = getattr(provider_class, "capabilities", None) or set()
@@ -230,6 +270,22 @@ class ProviderCandidateRegistry:
                 # If we left through break, a capability is invalid: do not register.
                 continue
 
+            except ProviderConfigError as exc:
+                candidate.status = ProviderCandidateStatus.FAILED
+                candidate.reason = "config_error"
+                candidate.error = str(exc)
+                logger.error(
+                    "provider_config_error provider=%s error=%s",
+                    entry_point.name,
+                    exc,
+                )
+                try:
+                    metrics = get_metrics()
+                    if metrics.enabled:
+                        metrics.record_plugin_load(group="provider", state="failed")
+                except Exception:  # pragma: no cover - metrics never affect behavior
+                    logger.debug("plugin_metrics_failed", exc_info=True)
+                raise
             except Exception as exc:  # noqa: BLE001 - load isolation, no crash
                 candidate.status = ProviderCandidateStatus.FAILED
                 candidate.reason = "load_failed"
