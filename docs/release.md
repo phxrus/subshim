@@ -186,8 +186,8 @@ leading `v` (for example `1.12.0`).
   venv=$(mktemp -d)/venv
   python -m venv "$venv"
   "$venv/bin/pip" install "subshim[testkit]==<version>" \
-    subshim-provider-yandex==0.6.7 \
-    subshim-provider-kion==0.2.3 \
+    subshim-provider-yandex==0.6.8 \
+    subshim-provider-kion==0.2.4 \
     subshim-provider-zvuk==0.3.1
   cd "$work"
   "$venv/bin/pytest" --conformance -v -o addopts=''

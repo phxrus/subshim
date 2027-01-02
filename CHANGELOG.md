@@ -10,6 +10,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   entries emit `isrc`/`musicBrainzId` when provider identifiers are enabled
   (item 415, PR #557).
 
+### Changed
+- Conformance and release clean-venv gate pins bumped from
+  `subshim-provider-yandex==0.6.7` and `subshim-provider-kion==0.2.3` to
+  `subshim-provider-yandex==0.6.8` and `subshim-provider-kion==0.2.4`
+  for the Yandex 0.6.8 and KION 0.2.4 provider releases (items 425, 426 and
+  427, PR #568); both releases carry the item 417 quality-selection fix.
+
 ### Fixed
 - `getArtists` and `getAlbumArtists` now cache fully successful unfiltered
   aggregation results in the SQLite metadata cache for
