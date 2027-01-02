@@ -26,6 +26,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   first-occurrence-wins deduplication; partial provider failures are skipped
   with a warning and all-provider failure still falls back to local flags
   (item 422, PR #565).
+- Invalid provider configuration rejected with `ValueError` during provider
+  initialization (for example an unknown `SUBSHIM_YANDEX_QUALITY`,
+  `SUBSHIM_KION_QUALITY` or `SUBSHIM_ZVUK_QUALITY` value) now fails startup
+  with a `ProviderConfigError` naming the provider, upstream, environment
+  variable and accepted core quality names instead of logging
+  `provider_load_failed` and silently disabling the provider; other provider
+  import or initialization failures remain isolated (item 418, PR #564).
 - Relayed `getArtistInfo2` now returns a degraded empty `artistInfo2`
   envelope instead of upstream code 70 for canonical artist IDs belonging to
   non-relayed providers such as `zvuk:artist:201599`, `yandex:artist:*` and

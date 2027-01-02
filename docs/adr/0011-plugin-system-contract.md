@@ -4,6 +4,9 @@ Status: Accepted
 
 Date: 2026-12-10
 
+Amended: 2027-01-02 (owner-approved item 418 configuration-error fail-fast;
+see "Amendment 2027-01-02" below)
+
 ## Context
 
 ADR-0008 establishes the mechanism (providers register a `MusicProvider`
@@ -82,19 +85,40 @@ The `subshim plugins list` command outputs a `Providers` table:
 For built-in providers the `Plugin API (declared / expected)` column shows
 `— / 1`, because they have no separate package metadata to read a declared
 version from. Status values: `loaded` / `failed` / `skipped`. `Skip reason`
-holds the reason code for skipped/failed providers and `Error` holds the
-exception text for failed providers (e.g. version mismatch, import error,
-instantiation failure). The command also prints an `Enrichers` table with the
-same first nine columns plus `Priority` and `Enabled`.
+holds the reason code for skipped/failed providers, including `no_config`,
+`no_plugin_api_extra`, `multiple_plugin_api_extra`, `version_mismatch`,
+`load_failed` and the new `config_error` reason for a provider that rejected
+its configuration. `Error` holds the exception text for failed providers
+(e.g. version mismatch, import error, instantiation failure or configuration
+error). Because a configuration error raises `ProviderConfigError` out of
+provider loading, `subshim plugins list` currently exits with that error
+rather than rendering the table entry. The command also prints an `Enrichers`
+table with the same first nine columns plus `Priority` and `Enabled`.
 
 ### 3) Isolation of a broken provider
 
-Provider import and instantiation happen inside `try/except` at registration.
-Any exception is logged (`Plugin <name> failed to load: <error>`) and
-registration continues. The process keeps running. Failed providers appear in
-`subshim plugins list` with `Status` = `failed`, `Skip reason` = `load_failed`,
-and the error text in the `Error` column. The full stack trace is available in
-the logs.
+Provider import and non-configuration instantiation happen inside `try/except`
+at registration. An import failure or an initialization exception that is not
+a `ValueError` is logged (`Plugin <name> failed to load: <error>`) and
+registration continues. The process keeps running. Such failed providers
+appear in `subshim plugins list` with `Status` = `failed`, `Skip reason` =
+`load_failed`, and the error text in the `Error` column. The full stack trace
+is available in the logs.
+
+**Operator configuration errors fail fast.** A `ValueError` raised during
+provider instantiation/construction is an operator configuration error, not a
+broken provider. This includes subclasses such as `ZvukConfigError`, which
+subclasses `ValueError`. The candidate is marked `failed` with reason
+`config_error`, logged as a structured event
+`provider_config_error provider=<name> error=<message>`, and
+`ProviderConfigError` is raised so startup aborts before the server becomes
+ready. The message names the provider, the upstream name, the
+`SUBSHIM_<PROVIDER>_*` environment-variable prefix, and the failing
+setting/environment variable and accepted values when known. For quality
+configuration errors it names upstream `extra.quality` or
+`SUBSHIM_<PROVIDER>_QUALITY` and the accepted core quality names, noting that
+provider-specific aliases may also be accepted. Error output never includes
+configured secret values.
 
 ### 4) Compatibility with MusicProvider ABC
 
@@ -113,7 +137,12 @@ so they never face a version mismatch.
 - **Epic 2.2 Community Provider Template**: the template must include
   `subshim-plugin-api` in package metadata and implement the current ABC.
 - Adding or removing providers touches no core code; discovery is dynamic.
-- A broken third-party provider cannot take down the whole process.
+- A broken third-party provider (import failure or non-`ValueError`
+  initialization failure) cannot take down the whole process. An invalid
+  operator configuration rejected with `ValueError` during provider
+  initialization does abort startup with `ProviderConfigError` (reason
+  `config_error`), so misconfiguration fails fast instead of silently
+  disabling a provider.
 - Operators have a single command (`subshim plugins list`) to audit installed
   plugins and their status.
 - **After yandex is moved to `subshim-provider-yandex`**: the core `pyproject.toml`
@@ -167,3 +196,39 @@ Rejected alternatives:
 Verified by building a real wheel and reading its METADATA
 (`Provides-Extra: subshim-plugin-api-1`), plus reading METADATA back via
 `importlib.metadata`.
+
+## Amendment 2027-01-02: Provider configuration errors fail fast
+
+Status: Accepted (owner-approved 2027-01-02; item 418)
+
+Owner decision (2027-01-02, item 418): "Пересмотреть ADR-0011 §3". This
+amendment supersedes the earlier blanket isolation rule in §3 and the
+Consequences statement that "A broken third-party provider cannot take down
+the whole process". A `ValueError` raised during provider
+instantiation/construction is carved out as an operator configuration error;
+the remaining provider-load isolation is unchanged.
+
+### Amended rules
+
+- **Configuration errors fail fast.** A `ValueError` raised during provider
+  instantiation/construction is an operator configuration error. The
+  candidate is marked `failed` with reason `config_error`, logged as
+  `provider_config_error`, and `ProviderConfigError` propagates out of
+  provider loading to abort startup before the server becomes ready.
+  `ZvukConfigError` subclasses `ValueError`, so invalid Zvuk configuration
+  follows this path too.
+- **Actionable, secret-free error text.** The `ProviderConfigError` message
+  names the provider, the upstream name, the `SUBSHIM_<PROVIDER>_*`
+  environment-variable prefix, and the failing setting/environment variable
+  and accepted values when known. For quality configuration errors it names
+  upstream `extra.quality` or `SUBSHIM_<PROVIDER>_QUALITY` and the accepted
+  core quality names; provider-specific aliases may also be accepted. Error
+  output never includes configured secret values.
+- **Remaining isolation unchanged.** Import failures and initialization
+  exceptions that are not `ValueError` remain isolated: the candidate is
+  `failed` with reason `load_failed`, logged as
+  `Plugin <name> failed to load: <error>`, registration continues, the
+  process keeps running, and the full stack trace stays in the logs.
+- **No plugin API or provider contract change.** `PLUGIN_API_VERSION`,
+  `MusicProvider`, provider entry points and the existing `config.yaml`
+  format are unchanged.
