@@ -74,7 +74,7 @@ def _library() -> LibraryService:
             ],
         )
     )
-    return LibraryService(registry, MagicMock())
+    return LibraryService(registry, _storage())
 
 
 def _names(indexes: list[Any]) -> list[str]:
@@ -283,6 +283,8 @@ def _album(title: str, provider: str) -> Album:
 def _storage() -> MagicMock:
     storage = MagicMock()
     storage.get = AsyncMock(return_value=None)
+    storage.cache_get = AsyncMock(return_value=None)
+    storage.cache_set = AsyncMock()
     return storage
 
 

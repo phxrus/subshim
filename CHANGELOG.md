@@ -11,6 +11,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   (item 415, PR #557).
 
 ### Fixed
+- `getArtists` and `getAlbumArtists` now cache fully successful unfiltered
+  aggregation results in the SQLite metadata cache for
+  `storage.metadata_cache_ttl` seconds (default 3600), keyed separately for
+  `artists` and `album_artists`; partial failures remain uncached and
+  retried, malformed payloads are refreshed, and a non-positive TTL disables
+  caching (item 344, PR #566).
 - `download.view` now names MP3 downloads `track.mp3` instead of
   `track.mpeg` by mapping the `audio/mpeg` content type to the `.mp3`
   filename extension; other content-type filename extensions and header

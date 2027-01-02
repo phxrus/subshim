@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
+from types import SimpleNamespace
+from typing import Any, cast
 from unittest.mock import MagicMock
 from xml.etree import ElementTree as ET
 
@@ -15,6 +18,7 @@ from subshim.core.circuit_breaker import (
     Outcome,
     normalize_upstream_host,
 )
+from subshim.core.config import get_settings
 from subshim.core.models import Album, Artist, Quality, StreamHandle, Track
 from subshim.core.provider import MusicProvider, ProviderRegistry
 from subshim.services.library import LibraryService, ProviderUnavailableError
@@ -67,6 +71,42 @@ class AggFakeProvider(MusicProvider):
         return list(self._artists)
 
 
+class _MetadataCacheStorage:
+    """In-memory metadata cache with a controllable clock for TTL tests."""
+
+    def __init__(self) -> None:
+        self.entries: dict[tuple[str, str, str], tuple[str, int]] = {}
+        self.set_calls: list[tuple[str, str, str, str, int]] = []
+        self.now = 0
+
+    async def cache_get(
+        self, provider: str, entity_type: str, external_id: str
+    ) -> str | None:
+        entry = self.entries.get((provider, entity_type, external_id))
+        if entry is None:
+            return None
+        payload, expires_at = entry
+        if expires_at <= self.now:
+            return None
+        return payload
+
+    async def cache_set(
+        self,
+        provider: str,
+        entity_type: str,
+        external_id: str,
+        payload: str,
+        ttl_seconds: int,
+    ) -> None:
+        self.set_calls.append(
+            (provider, entity_type, external_id, payload, ttl_seconds)
+        )
+        self.entries[(provider, entity_type, external_id)] = (
+            payload,
+            self.now + ttl_seconds,
+        )
+
+
 def _artist(
     name: str,
     provider: str = "p1",
@@ -89,6 +129,7 @@ def _library(
     search_targets: dict[str, bool] | None = None,
     timeouts: dict[str, float | None] | None = None,
     registry: ProviderRegistry | None = None,
+    cache: _MetadataCacheStorage | None = None,
 ) -> LibraryService:
     registry = registry if registry is not None else ProviderRegistry()
     defaults = defaults or set()
@@ -101,7 +142,8 @@ def _library(
             search_target=search_targets.get(provider.id, True),
             timeout=timeouts.get(provider.id),
         )
-    return LibraryService(registry, MagicMock())
+    storage_cache = cache if cache is not None else _MetadataCacheStorage()
+    return LibraryService(registry, cast(Any, storage_cache))
 
 
 def _names(indexes: list) -> list[str]:  # type: ignore[type-arg]
@@ -605,3 +647,242 @@ def test_router_xml_aggregation_preserved(
     assert root.findtext("status") == "ok"
     names = [node.findtext("name") for node in root.findall("artists/index/artist")]
     assert names == ["Alpha", "Beta"]
+
+
+async def test_get_artists_caches_result_with_configured_ttl() -> None:
+    p1 = AggFakeProvider("p1", [_artist("Alpha", "p1", roles=["albumartist"])])
+    p2 = AggFakeProvider("p2", [_artist("Beta", "p2")])
+    cache = _MetadataCacheStorage()
+    library = _library(p1, p2, cache=cache)
+
+    first = await library.get_artists()
+    second = await library.get_artists()
+
+    assert first == second
+    assert _names(second) == ["Alpha", "Beta"]
+    assert p1.calls == 1
+    assert p2.calls == 1
+    ttl = get_settings().storage.metadata_cache_ttl
+    assert ttl > 0
+    assert cache.set_calls == [
+        (
+            "__aggregate__",
+            "artists",
+            "all",
+            json.dumps(
+                [
+                    {
+                        "name": "A",
+                        "artists": [
+                            {
+                                "id": "p1:Alpha",
+                                "provider": "p1",
+                                "name": "Alpha",
+                                "roles": ["albumartist"],
+                            }
+                        ],
+                    },
+                    {
+                        "name": "B",
+                        "artists": [
+                            {
+                                "id": "p2:Beta",
+                                "provider": "p2",
+                                "name": "Beta",
+                            }
+                        ],
+                    },
+                ],
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ),
+            ttl,
+        )
+    ]
+
+
+async def test_get_artists_and_album_artists_use_distinct_cache_keys() -> None:
+    p1 = AggFakeProvider(
+        "p1",
+        [
+            _artist("Alpha", "p1", roles=["albumartist"]),
+            _artist("Track Only", "p1", roles=["artist"]),
+        ],
+    )
+    p2 = AggFakeProvider(
+        "p2",
+        [
+            _artist("Beta", "p2", roles=["AlbumArtist", "artist"]),
+            _artist("No Roles", "p2"),
+        ],
+    )
+    cache = _MetadataCacheStorage()
+    library = _library(p1, p2, cache=cache)
+
+    artists = await library.get_artists()
+    album_artists = await library.get_album_artists()
+
+    assert _names(artists) == ["Alpha", "Beta", "No Roles", "Track Only"]
+    assert _names(album_artists) == ["Alpha", "Beta", "No Roles"]
+    assert [call[:3] for call in cache.set_calls] == [
+        ("__aggregate__", "artists", "all"),
+        ("__aggregate__", "album_artists", "all"),
+    ]
+    assert _names(await library.get_artists()) == [
+        "Alpha",
+        "Beta",
+        "No Roles",
+        "Track Only",
+    ]
+    assert _names(await library.get_album_artists()) == ["Alpha", "Beta", "No Roles"]
+    assert p1.calls == 2
+    assert p2.calls == 2
+
+
+async def test_get_artists_cache_hit_survives_service_restart() -> None:
+    cache = _MetadataCacheStorage()
+    first_provider = AggFakeProvider(
+        "p1", [_artist("Alpha", "p1", roles=["albumartist"])]
+    )
+    first_library = _library(first_provider, cache=cache)
+    first = await first_library.get_artists()
+
+    second_provider = AggFakeProvider(
+        "p1", [_artist("Changed", "p1", roles=["albumartist"])]
+    )
+    second_library = _library(second_provider, cache=cache)
+    second = await second_library.get_artists()
+
+    assert second == first
+    assert _names(second) == ["Alpha"]
+    assert second_provider.calls == 0
+
+
+async def test_get_artists_cache_expires_and_refreshes() -> None:
+    p1 = AggFakeProvider("p1", [_artist("Alpha", "p1")])
+    cache = _MetadataCacheStorage()
+    library = _library(p1, cache=cache)
+    ttl = get_settings().storage.metadata_cache_ttl
+    assert ttl > 0
+
+    assert _names(await library.get_artists()) == ["Alpha"]
+    p1._artists = [_artist("Beta", "p1")]
+    cache.now += ttl - 1
+    assert _names(await library.get_artists()) == ["Alpha"]
+    assert p1.calls == 1
+
+    cache.now += 1
+    assert _names(await library.get_artists()) == ["Beta"]
+    assert p1.calls == 2
+    assert len(cache.set_calls) == 2
+
+
+async def test_get_artists_partial_failure_not_cached_and_retries() -> None:
+    broken = AggFakeProvider("broken", error=RuntimeError("boom"))
+    ok = AggFakeProvider("ok", [_artist("Ok", "ok")])
+    cache = _MetadataCacheStorage()
+    library = _library(broken, ok, cache=cache)
+
+    assert _names(await library.get_artists()) == ["Ok"]
+    assert cache.set_calls == []
+
+    broken._error = None
+    broken._artists = [_artist("Recovered", "broken")]
+    assert _names(await library.get_artists()) == ["Ok", "Recovered"]
+    assert len(cache.set_calls) == 1
+    assert broken.calls == 2
+    assert ok.calls == 2
+
+    assert _names(await library.get_artists()) == ["Ok", "Recovered"]
+    assert broken.calls == 2
+    assert ok.calls == 2
+
+
+async def test_get_artists_all_providers_failed_raises_and_does_not_cache() -> None:
+    p1 = AggFakeProvider("p1", error=RuntimeError("p1 down"))
+    p2 = AggFakeProvider("p2", error=RuntimeError("p2 down"))
+    cache = _MetadataCacheStorage()
+    library = _library(p1, p2, cache=cache)
+
+    for method in (library.get_artists, library.get_album_artists):
+        with pytest.raises(ProviderUnavailableError) as exc_info:
+            await method()
+        assert exc_info.value.provider_ids == ["p1", "p2"]
+    assert cache.set_calls == []
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        "not-json",
+        "{}",
+        "[1]",
+        '[{"name": 1, "artists": []}]',
+        '[{"name": "A", "artists": {}}]',
+        '[{"name": "A", "artists": [1]}]',
+        '[{"name": "A", "artists": [{"id": 1, "provider": "p1", "name": "Alpha"}]}]',
+        (
+            '[{"name": "A", "artists": [{"id": "p1:Alpha", "provider": "p1",'
+            ' "name": "Alpha", "album_count": true}]}]'
+        ),
+        (
+            '[{"name": "A", "artists": [{"id": "p1:Alpha", "provider": "p1",'
+            ' "name": "Alpha", "roles": "albumartist"}]}]'
+        ),
+    ],
+)
+async def test_get_artists_invalid_cache_payload_is_refreshed(payload: str) -> None:
+    p1 = AggFakeProvider("p1", [_artist("Alpha", "p1")])
+    cache = _MetadataCacheStorage()
+    cache.entries[("__aggregate__", "artists", "all")] = (payload, 100)
+    library = _library(p1, cache=cache)
+
+    assert _names(await library.get_artists()) == ["Alpha"]
+    assert p1.calls == 1
+    assert len(cache.set_calls) == 1
+
+
+@pytest.mark.parametrize("ttl", [0, -1])
+async def test_get_artists_cache_disabled_when_ttl_nonpositive(
+    monkeypatch: pytest.MonkeyPatch, ttl: int
+) -> None:
+    import subshim.services.library as library_module
+
+    settings = SimpleNamespace(storage=SimpleNamespace(metadata_cache_ttl=ttl))
+    monkeypatch.setattr(library_module, "get_settings", lambda: settings)
+    p1 = AggFakeProvider("p1", [_artist("Alpha", "p1")])
+    cache = _MetadataCacheStorage()
+    cache.entries[("__aggregate__", "artists", "all")] = (
+        '[{"name": "C", "artists": [{"id": "p1:Cached", "provider": "p1",'
+        ' "name": "Cached"}]}]',
+        100,
+    )
+    library = _library(p1, cache=cache)
+
+    assert _names(await library.get_artists()) == ["Alpha"]
+    assert p1.calls == 1
+    assert cache.set_calls == []
+
+
+async def test_get_artists_cold_cache_miss_preserves_singleflight() -> None:
+    p1 = AggFakeProvider("p1", [_artist("Alpha", "p1")], delay=0.05)
+    library = _library(p1)
+
+    first, second = await asyncio.gather(library.get_artists(), library.get_artists())
+
+    assert _names(first) == ["Alpha"]
+    assert _names(second) == ["Alpha"]
+    assert p1.calls == 1
+
+
+async def test_get_artists_music_folder_filter_bypasses_cache() -> None:
+    p1 = AggFakeProvider("p1", [_artist("Alpha", "p1")])
+    p2 = AggFakeProvider("p2", [_artist("Beta", "p2")])
+    cache = _MetadataCacheStorage()
+    library = _library(p1, p2, cache=cache)
+
+    assert _names(await library.get_artists(music_folder_ids=["p1"])) == ["Alpha"]
+    assert cache.set_calls == []
+
+    assert _names(await library.get_artists()) == ["Alpha", "Beta"]
+    assert len(cache.set_calls) == 1

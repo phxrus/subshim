@@ -52,9 +52,12 @@ from subshim.services.id_resolution import (
 logger = structlog.get_logger()
 
 GENRE_ALBUM_LIST_SIZE = 10000
-_GENRE_CACHE_PROVIDER = "__aggregate__"
+_AGGREGATE_CACHE_PROVIDER = "__aggregate__"
 _GENRE_CACHE_ENTITY_TYPE = "genres"
 _GENRE_CACHE_EXTERNAL_ID = "all"
+_ARTIST_CACHE_ENTITY_TYPE = "artists"
+_ALBUM_ARTIST_CACHE_ENTITY_TYPE = "album_artists"
+_ARTIST_CACHE_EXTERNAL_ID = "all"
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,6 +148,53 @@ def _decode_genre_cache(payload: str) -> list[GenreSummary] | None:
             )
         )
     return genres
+
+
+def _encode_artist_cache(indexes: list[ArtistIndex]) -> str:
+    """Serialize aggregated artist indexes for the metadata cache."""
+    return json.dumps(
+        [
+            {
+                "name": index.name,
+                "artists": [
+                    artist.model_dump(mode="json", exclude_defaults=True)
+                    for artist in index.artists
+                ],
+            }
+            for index in indexes
+        ],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+
+
+def _decode_artist_cache(payload: str) -> list[ArtistIndex] | None:
+    """Decode a cached artist-index payload; malformed payloads return None."""
+    try:
+        raw = json.loads(payload)
+    except ValueError:
+        return None
+    if not isinstance(raw, list):
+        return None
+    indexes: list[ArtistIndex] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            return None
+        name = item.get("name")
+        artists_raw = item.get("artists")
+        if not isinstance(name, str) or not isinstance(artists_raw, list):
+            return None
+        artists: list[Artist] = []
+        for artist_raw in artists_raw:
+            if not isinstance(artist_raw, dict):
+                return None
+            try:
+                artist = Artist.model_validate(artist_raw, strict=True)
+            except ValueError:
+                return None
+            artists.append(artist)
+        indexes.append(ArtistIndex(name=name, artists=artists))
+    return indexes
 
 
 def _qualify_cover(provider_id: str, cover_url: str | None) -> str | None:
@@ -1360,7 +1410,7 @@ class LibraryService:
         ttl_seconds = get_settings().storage.metadata_cache_ttl
         if ttl_seconds > 0:
             cached = await self._storage.cache_get(
-                _GENRE_CACHE_PROVIDER,
+                _AGGREGATE_CACHE_PROVIDER,
                 _GENRE_CACHE_ENTITY_TYPE,
                 _GENRE_CACHE_EXTERNAL_ID,
             )
@@ -1375,7 +1425,7 @@ class LibraryService:
         genres = aggregate_genres(albums)
         if ttl_seconds > 0 and not failures:
             await self._storage.cache_set(
-                _GENRE_CACHE_PROVIDER,
+                _AGGREGATE_CACHE_PROVIDER,
                 _GENRE_CACHE_ENTITY_TYPE,
                 _GENRE_CACHE_EXTERNAL_ID,
                 _encode_genre_cache(genres),
@@ -1498,9 +1548,37 @@ class LibraryService:
     async def _aggregated_artists(
         self, *, album_artists: bool, music_folder_ids: Iterable[str] | None = None
     ) -> list[ArtistIndex]:
+        """Aggregate artist indexes across participants with failure isolation.
+
+        Unfiltered results from a fully successful aggregation (no provider
+        failures) are cached in the SQLite metadata cache for
+        ``storage.metadata_cache_ttl`` seconds. A non-positive TTL disables the
+        cache; partial failures are returned but not cached so the next call
+        retries, and all-provider failure still raises. Invalidation is
+        TTL-based because artist data comes from provider APIs (upstream library
+        changes); no local mutation endpoint changes artist lists.
+        """
         participants = self._aggregation_participants(music_folder_ids)
         if not participants:
             return []
+        cache_entity_type = (
+            _ALBUM_ARTIST_CACHE_ENTITY_TYPE
+            if album_artists
+            else _ARTIST_CACHE_ENTITY_TYPE
+        )
+        cacheable = music_folder_ids is None
+        ttl_seconds = get_settings().storage.metadata_cache_ttl
+        if cacheable and ttl_seconds > 0:
+            cached = await self._storage.cache_get(
+                _AGGREGATE_CACHE_PROVIDER,
+                cache_entity_type,
+                _ARTIST_CACHE_EXTERNAL_ID,
+            )
+            if cached is not None:
+                indexes = _decode_artist_cache(cached)
+                if indexes is not None:
+                    return indexes
+                logger.debug("get_artists_cache_invalid")
 
         outcomes = await asyncio.gather(
             *(
@@ -1525,7 +1603,16 @@ class LibraryService:
                 merged.append(artist)
 
         self._raise_if_all_failed(failures, len(participants))
-        return self._group_aggregated_artists(merged)
+        indexes = self._group_aggregated_artists(merged)
+        if cacheable and ttl_seconds > 0 and not failures:
+            await self._storage.cache_set(
+                _AGGREGATE_CACHE_PROVIDER,
+                cache_entity_type,
+                _ARTIST_CACHE_EXTERNAL_ID,
+                _encode_artist_cache(indexes),
+                ttl_seconds,
+            )
+        return indexes
 
     async def _fetch_artist_list(
         self, provider: MusicProvider, *, album_artists: bool
