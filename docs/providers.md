@@ -209,17 +209,17 @@ upstream `bitRate` parameter; `LOSSLESS` means no transcoding.
 
 | Provider | Package | Version | Capabilities declared | Notes |
 |---|---|---|---|---|
-| Yandex Music | `subshim-provider-yandex` | `0.6.7` | `SEARCH`, `SEARCH_OFFSETS`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`, `STREAM`, `COVER_ART`, `LIBRARY_TRACKS`, `PLAYLISTS`, `STARRED`, `LYRICS`, `SIMILAR_SONGS` | External package; OAuth token via `SUBSHIM_YANDEX_OAUTH_TOKEN`; virtual folders (`get_folder`: root, waves, catalog, collection, pinned, history) and personal playlists |
-| KION Music | `subshim-provider-kion` | `0.2.3` | `SEARCH`, `SEARCH_OFFSETS`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`, `STREAM`, `COVER_ART`, `LIBRARY_TRACKS`, `PLAYLISTS`, `STARRED`, `LYRICS`, `SIMILAR_SONGS` | External package; OAuth token via `SUBSHIM_KION_OAUTH_TOKEN`; KION Plus required for lossless |
+| Yandex Music | `subshim-provider-yandex` | `0.6.8` | `SEARCH`, `SEARCH_OFFSETS`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`, `STREAM`, `COVER_ART`, `LIBRARY_TRACKS`, `PLAYLISTS`, `STARRED`, `LYRICS`, `SIMILAR_SONGS` | External package; OAuth token via `SUBSHIM_YANDEX_OAUTH_TOKEN`; virtual folders (`get_folder`: root, waves, catalog, collection, pinned, history) and personal playlists |
+| KION Music | `subshim-provider-kion` | `0.2.4` | `SEARCH`, `SEARCH_OFFSETS`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`, `STREAM`, `COVER_ART`, `LIBRARY_TRACKS`, `PLAYLISTS`, `STARRED`, `LYRICS`, `SIMILAR_SONGS` | External package; OAuth token via `SUBSHIM_KION_OAUTH_TOKEN`; KION Plus required for lossless |
 | Zvuk (SberZvuk) | `subshim-provider-zvuk` | `0.3.1` | `SEARCH`, `SEARCH_OFFSETS`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`, `STREAM`, `COVER_ART`, `LYRICS`, `PLAYLISTS`, `LIBRARY_TRACKS`, `STARRED`, `SIMILAR_SONGS` | External package; manual token via `SUBSHIM_ZVUK_TOKEN`; editorial + user playlists; editorial album pool for `getAlbumList2`; search count enrichment + editorial `get_all_artists`; track genre and release-order number; `SIMILAR_SONGS` radio via two-artist synthesis playlist; liked tracks/likes; also overrides the optional playlist write methods (`create_playlist`/`update_playlist`/`delete_playlist`, the `createPlaylist`/`updatePlaylist`/`deletePlaylist` endpoints) under `PLAYLISTS`; comment/description not writable |
 | Example (template) | `subshim-provider-example` | `0.1.0` | `SEARCH`, `GET_TRACK`, `GET_ALBUM`, `GET_ARTIST`, `STREAM`, `COVER_ART` | Reference scaffold from the template repo; offline, bundled media |
 
-### Yandex Music (`yandex`, `subshim-provider-yandex==0.6.7`)
+### Yandex Music (`yandex`, `subshim-provider-yandex==0.6.8`)
 
 Installed separately:
 
 ```bash
-pip install subshim-provider-yandex==0.6.7
+pip install subshim-provider-yandex==0.6.8
 ```
 
 It registers the `yandex` entry point in the `subshim.providers` group and
@@ -240,12 +240,12 @@ selection time (the service starts, but that upstream fails to load).
 
 Source: https://github.com/phxrus/subshim-provider-yandex
 
-### KION Music (`kion`, `subshim-provider-kion==0.2.3`)
+### KION Music (`kion`, `subshim-provider-kion==0.2.4`)
 
 Installed separately:
 
 ```bash
-pip install subshim-provider-kion==0.2.3
+pip install subshim-provider-kion==0.2.4
 ```
 
 It registers the `kion` entry point
@@ -360,7 +360,7 @@ the package and class, update `id`/`name`/`capabilities`, the entry point, and
 
    ```yaml
    plugins:
-     - subshim-provider-yandex==0.6.7
+     - subshim-provider-yandex==0.6.8
    ```
 
    and run sync:
@@ -374,7 +374,7 @@ the package and class, update `id`/`name`/`capabilities`, the entry point, and
    (it depends on a released `subshim` from PyPI — never pin a VCS revision):
 
    ```bash
-   pip install subshim-provider-yandex==0.6.7
+   pip install subshim-provider-yandex==0.6.8
    ```
 
    Or, from source, `pip install -e ".[testkit]"` in the provider repo.

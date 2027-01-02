@@ -73,7 +73,7 @@ The `yandex` provider is installed offline from `/config/plugins.yaml` into
 ```yaml
 # /config/plugins.yaml
 plugins:
-  - subshim-provider-yandex==0.6.7
+  - subshim-provider-yandex==0.6.8
 ```
 
 Run the sync once:

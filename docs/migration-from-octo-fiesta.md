@@ -79,7 +79,7 @@ uv pip install subshim==1.0.0
 If you used the Yandex provider in octo-fiesta, install the external package:
 
 ```bash
-pip install subshim-provider-yandex==0.6.7
+pip install subshim-provider-yandex==0.6.8
 ```
 
 ### 2. Migrate the download index (`.mappings.json` → SQLite)

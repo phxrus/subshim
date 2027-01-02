@@ -49,7 +49,7 @@ The built-in `local` and `subsonic_upstream` providers ship with core. The
 `yandex` provider is a separate package:
 
 ```bash
-pip install subshim-provider-yandex==0.6.7
+pip install subshim-provider-yandex==0.6.8
 ```
 
 Community providers install through the `subshim.providers` entry-point group
